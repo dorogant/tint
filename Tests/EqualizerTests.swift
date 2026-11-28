@@ -167,6 +167,10 @@ struct EqualizerTests {
     /// A writer and a reader on two threads, as in the app, each at its own
     /// pace for two seconds. Whatever the interleaving, what's read must be
     /// frames that were written, moving forward, with left and right together.
+    ///
+    /// It runs on past the two seconds until 200,000 frames have been looked
+    /// at: GitHub's runners sleep longer than asked and got through 150,000 to
+    /// 167,000 in the time, which failed five builds out of six with no fault found.
     static func ringThreadChecks() {
         final class Shared: @unchecked Sendable {
             let ring = AudioRing()
@@ -189,8 +193,10 @@ struct EqualizerTests {
         let reader = Thread {
             var left = [Float](repeating: 0, count: 512), right = [Float](repeating: 0, count: 512)
             var last = 0
-            let end = Date().addingTimeInterval(2)
-            while Date() < end {
+            let start = Date()
+            while true {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= 30 || (elapsed >= 2 && shared.frames > 200_000) { break }
                 _ = shared.ring.read(left: &left, right: &right, frames: 512)
                 for i in 0..<512 where left[i] != 0 || right[i] != 0 {
                     let value = Int(left[i])

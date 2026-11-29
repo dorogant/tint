@@ -12,6 +12,7 @@ struct LayerTests {
         _ = NSApplication.shared
         discIsUprightRoundAndSwapsAtOnce()
         cardStandsOverItsReflection()
+        cardFilmReflectsTheLightWhereItTurns()
         visualizerIsUpright()
         raysBrightenAsTheyGrow()
         haloBackLayerFollowsBass()
@@ -22,7 +23,7 @@ struct LayerTests {
         progressThickensAndShowsThumbOnlyUnderPointer()
         progressGlidesOnlyWhilePlaying()
         visualizerCost()
-        print("PASS: 13 layer checks (disc orientation, shape and swap, card and reflection, ring and bar orientation, ray brightness, halo bass layer, frame delivery, bead overlap, progress fill, resize, hover and glide)")
+        print("PASS: 14 layer checks (disc orientation, shape and swap, card and reflection, card glare, ring and bar orientation, ray brightness, halo bass layer, frame delivery, bead overlap, progress fill, resize, hover and glide)")
     }
 
     // MARK: - Checks
@@ -75,6 +76,52 @@ struct LayerTests {
         check(abs(turns[0] - FloatingCoverView.rest) < 1e-9 && abs(turns[turns.count - 1] - turns[0]) < 1e-9
               && abs(turns.max()! - FloatingCoverView.swing) < 0.01 && abs(turns.min()! + FloatingCoverView.swing) < 0.01,
               "the sway must loop from the resting turn through both ends of the swing")
+    }
+
+    /// The wash of light on the card's film lies where the turn puts it: left
+    /// of the middle on a card facing the viewer, further right as the right
+    /// edge comes nearer, off the right half at the far end of the swing, and
+    /// under a paused sway where a still card has it.
+    static func cardFilmReflectsTheLightWhereItTurns() {
+        let size = CGSize(width: 200, height: 200 * (1 + FloatingCover.foot))
+        let black = halves(top: .black, bottom: .black)
+        func shot(turn: Double?, sways: Bool = false) -> Image {
+            let view = FloatingCoverView()
+            return render(view, size: size) {
+                view.update(image: black, running: false, sways: sways, fade: false)
+                if let turn { view.stand(at: turn) }
+            }
+        }
+        // On a black cover, a pixel is as bright as the light on the film. Row 100 crosses the card's middle.
+        func light(_ image: Image, _ x: Int) -> Double { image.color(at: x, 100).brightness }
+        // Clear of the card's bright rim, which perspective draws a few pixels in at the far edge.
+        func peak(_ image: Image) -> Int { (24..<176).max { light(image, $0) < light(image, $1) }! }
+        // The card is 180 px wide, from 10.
+        func expected(_ turn: Double) -> Double { 10 + 180 * FloatingCoverView.glareCentre(turn: turn) }
+
+        let facing = shot(turn: 0), still = shot(turn: nil), rest = FloatingCoverView.rest
+        check(abs(Double(peak(facing)) - expected(0)) < 14 && light(facing, peak(facing)) > 0.15,
+              "a card facing the viewer must show the light left of its middle (at \(peak(facing)))")
+        check(abs(Double(peak(still)) - expected(rest)) < 16, "a still card must show the light where its turn puts it (at \(peak(still)))")
+        let peaks = [0.05, 0, -0.1, rest].map { peak(shot(turn: $0)) }
+        check(zip(peaks, peaks.dropFirst()).allSatisfy { $0 + 8 < $1 }, "the light must drift right as the right edge comes nearer (\(peaks))")
+        let away = shot(turn: FloatingCoverView.swing)
+        check((100..<176).allSatisfy { light(away, $0) < 0.03 }, "the light must leave the right half at the far end of the swing")
+        let paused = shot(turn: nil, sways: true)
+        check(peak(paused) == peak(still) && abs(light(paused, peak(paused)) - light(still, peak(still))) < 0.02,
+              "a paused sway must show the light where a still card has it")
+
+        // To look at: the swing in five turns, on `$FLOE_LAYER_COVER` when that names a picture.
+        guard ProcessInfo.processInfo.environment["FLOE_LAYER_PREVIEWS"] != nil else { return }
+        let picture = ProcessInfo.processInfo.environment["FLOE_LAYER_COVER"].flatMap { NSImage(contentsOfFile: $0) }?
+            .cgImage(forProposedRect: nil, context: nil, hints: nil) ?? halves(top: .red, bottom: .blue)
+        for (index, share) in [-1, -0.5, 0, 0.5, 1].enumerated() {
+            let view = FloatingCoverView()
+            save(render(view, size: CGSize(width: 440, height: 440 * (1 + FloatingCover.foot))) {
+                view.update(image: picture, running: false, sways: false, fade: false)
+                view.stand(at: share * FloatingCoverView.swing)
+            }, "card-turn-\(index)")
+        }
     }
 
     static func visualizerIsUpright() {

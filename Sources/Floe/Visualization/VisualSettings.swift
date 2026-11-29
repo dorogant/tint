@@ -14,6 +14,7 @@ final class VisualSettings {
     nonisolated static let punchRange = 0.0...2.0
     nonisolated static let vividnessRange = 0.5...1.5
     nonisolated static let beamCountRange = 4...8
+    nonisolated static let liveBlurRange = 0.0...2.0
     var showVisualizer: Bool { didSet { defaults.set(showVisualizer, forKey: "showVisualizer") } }
     var style: Style { didSet { defaults.set(style.rawValue, forKey: "visualizerStyle") } }
     var shape: Shape { didSet { defaults.set(shape.rawValue, forKey: "visualizerShape") } }
@@ -33,6 +34,11 @@ final class VisualSettings {
     /// Opt-in: beat-synced full-frame flashes, never more than three a second.
     /// For Rain it is lightning, which strikes far less often. No preset turns it on.
     var strobe: Bool { didSet { defaults.set(strobe, forKey: "backgroundStrobe") } }
+    /// How soft the live background's light is: 1 is each kind as designed, 0
+    /// its clearest, 2 a smooth wash. A taste, like the strobe, so no preset
+    /// sets it and moving it leaves the preset alone.
+    var liveBlur: Double { didSet { defaults.set(liveBlur, forKey: "backgroundLiveBlur") } }
+    /// The still cover picture behind everything.
     var backgroundBlur: Double { didSet { defaults.set(backgroundBlur, forKey: "backgroundBlur") } }
     /// Not part of any preset: it's about the Mac, not the look.
     /// The live background's preset; touching any knob it sets makes it `.custom`.
@@ -83,6 +89,7 @@ final class VisualSettings {
         vividness = clamped("backgroundVividness", Self.vividnessRange, fallback.vividness)
         beamCount = clamped("backgroundBeamCount", Self.beamCountRange, fallback.beamCount)
         strobe = defaults.bool(forKey: "backgroundStrobe")
+        liveBlur = clamped("backgroundLiveBlur", Self.liveBlurRange, 1)
         // Bloom, a third kind, was removed; its detail setting goes with it.
         defaults.removeObject(forKey: "bloomQuality")
         autoPreset = defaults.bool(forKey: "backgroundAutoPreset")

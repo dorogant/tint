@@ -324,6 +324,20 @@ preset uses it, and the auto preset picks Rainy for genres that name the mood
 ("sad", "slowcore", "melancholia"). **Bass punch** scales the kick response;
 black-and-white covers draw clean white light. Colours always come from the cover.
 
+**Blur** sets how soft the live light is, and it is drawn that way rather than
+blurred afterwards: 100% is each kind as designed. Toward 0% Fluid's colours keep to
+their own ink with an edge where two meet, a finer current draws threads out of it
+and the ink ends at an edge against the dark water; Beams narrow to half their width
+and brighten. Toward 200% Fluid's current barely stirs, its threads even out and its
+colours run together into round blobs; Beams widen to 2.2 times, dim to match and
+lose their motes. For Rain it is the mist on the pane: at 0% there is almost none,
+so the lamps stand clear and the drops are at their sharpest; at 200% the pane is
+all but fogged over and the drops are a faint grain in it. It is a taste like the strobe, so no preset sets it and moving it
+leaves the preset alone. The default look costs the GPU nothing extra; at the ends
+(M3, 1500x950 pt window) Fluid takes 0.57 ms a frame at 0% against 0.41, and Beams
+1.13 ms at 200% against 0.87; Rain costs the same at either end. The Blur under Settings ▸ Cover backdrop is a
+different thing: it blurs the still cover picture behind the light.
+
 Analysis runs at about 30 Hz only while an effect is visible and Tint is active;
 it splits the spectrum into bass, low-mids, mids and highs and detects kicks,
 snares, hats and the tempo. Two things are taken from the sound beyond its
@@ -515,7 +529,11 @@ On Now Playing the cover is a plain disc with a pale hairline rim in the cover's
 colour; it doesn't move. Visuals ▸ Cover swaps it for a **Card**: a rounded
 square standing in perspective over its reflection, swaying 19° to each side every
 11 seconds and stopping on pause. Core Animation runs the sway, and **Cover motion**
-turns it off (the card then holds a 12° turn). Nothing can ring the card, so its
+turns it off (the card then holds a 12° turn). The card is glossy: a wide, soft
+diagonal wash of light lies on it like a lamp's reflection in a film, and crosses
+toward whichever edge turns nearer, on the sway's own clock. A band with a bright
+core read as a stripe painted on the cover, so the wash has no edge in it.
+Nothing can ring the card, so its
 visualizer is always the strip along the bottom. The circular visualizer scales with
 the cover. **Rays**, the default, are 168 hairlines that brighten as they grow, so a
 quiet passage leaves a faint rim; **Bars** are mirrored radial bars with bass at the
@@ -560,8 +578,10 @@ ring, bottom bars stand on the floor, the halo is pale on top, and the progress 
 the elapsed part. Additional checks cover height-only progress resizing, the track
 thickening with a thumb only under the pointer (and with Reduce Motion), the playhead
 gliding only while playing, and the bead ribbon's overlap. The card must be upright
-and in perspective over a reflection that fades out, and a short ray must be fainter
-than a long one (`FLOE_LAYER_PREVIEWS=<dir>` writes both as PNGs). Its dim rear ribbon is now clipped by Core Animation rather
+and in perspective over a reflection that fades out, its light must lie
+where the turn puts it, and a short ray must be fainter than a long one
+(`FLOE_LAYER_PREVIEWS=<dir>` writes them as PNGs, with the card at five turns on the
+picture `FLOE_LAYER_COVER` names). Its dim rear ribbon is now clipped by Core Animation rather
 than a polygon subtraction on every frame. Synthetic path-generation time fell
 from 0.411–0.433 ms to 0.051 ms/frame (~88%); this excludes compositor/GPU work and
 is not a new whole-app CPU measurement.

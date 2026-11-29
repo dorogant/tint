@@ -65,6 +65,8 @@ struct BackgroundOptions: View {
                            displayedValue: percent(settings.glow))
             SettingsSlider("Vividness", value: $settings.vividness, range: VisualSettings.vividnessRange,
                            displayedValue: percent(settings.vividness))
+            SettingsSlider("Blur", value: $settings.liveBlur, range: VisualSettings.liveBlurRange,
+                           displayedValue: percent(settings.liveBlur))
             SettingsSlider("Bass punch", value: $settings.punch, range: VisualSettings.punchRange,
                            displayedValue: percent(settings.punch))
             SettingsStepper("Beam count", value: $settings.beamCount, range: VisualSettings.beamCountRange)

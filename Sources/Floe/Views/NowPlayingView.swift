@@ -62,7 +62,7 @@ struct NowPlayingView: View {
                         .frame(maxWidth: .infinity)
                         .padding(scale(compact ? 12 : 20))
                         if showLyrics {
-                            LyricsView().frame(width: lyricsWidth)
+                            LyricsView(controlsHidden: clean).frame(width: lyricsWidth)
                                 .background {
                                     RoundedRectangle(cornerRadius: scale.corner - scale.margin, style: .continuous)
                                         .fill(.black.opacity(0.08)).opacity(clean ? 0 : 1)

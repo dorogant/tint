@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LyricsView: View {
+    var controlsHidden = false
     @Environment(LyricsModel.self) private var lyrics
     @Environment(PlayerModel.self) private var player
     @Environment(\.interfaceScale) private var scale
@@ -36,7 +37,7 @@ struct LyricsView: View {
 
     @ViewBuilder private var content: some View {
         switch lyrics.state {
-        case .idle: MessageView(systemImage: "text.quote", message: L10n.string("Pick a song to see its lyrics."))
+        case .idle: note(MessageView(systemImage: "text.quote", message: L10n.string("Pick a song to see its lyrics.")))
         case .loading: LoadingView()
         case let .failed(message):
             VStack {
@@ -44,14 +45,21 @@ struct LyricsView: View {
                 Button("Try Again") { Task { await lyrics.load(player.displayTrack) } }
             }
         case .loaded(.instrumental):
-            MessageView(systemImage: "pianokeys", message: L10n.string("Instrumental"))
+            note(MessageView(systemImage: "pianokeys", message: L10n.string("Instrumental")))
         case .loaded(.missing):
-            MessageView(systemImage: "text.quote", message: L10n.string("No lyrics found for this song."))
+            note(MessageView(systemImage: "text.quote", message: L10n.string("No lyrics found for this song.")))
         case let .loaded(.plain(text)):
             PlainLyricsView(text: text)
         case let .loaded(.synced(lines)):
             SyncedLyricsView(lines: lines, follow: $follow)
         }
+    }
+
+    /// Keep the panel's layout while empty messages fade with the controls.
+    private func note(_ message: MessageView) -> some View {
+        message.opacity(controlsHidden ? 0 : 1)
+            .accessibilityHidden(controlsHidden)
+            .animation(FloeMotion.fade, value: controlsHidden)
     }
 
     /// Cheap animation key: which song and which state, never the lyric text itself.

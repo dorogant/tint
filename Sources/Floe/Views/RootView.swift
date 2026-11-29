@@ -84,7 +84,8 @@ struct MainView: View {
                             .accessibilityHidden(navigator.surface != .library)
                             .environment(\.isOnstage, navigator.surface == .library && windowVisible)
                         if navigator.surface == .lyrics {
-                            LyricsView().frame(maxWidth: scale(780)).frame(maxWidth: .infinity)
+                            LyricsView(controlsHidden: navigator.controlsHidden)
+                                .frame(maxWidth: scale(780)).frame(maxWidth: .infinity)
                                 .glassPanel(clear: navigator.controlsHidden)
                                 .overlay(alignment: .topTrailing) {
                                     // Stays mounted while the controls are away, so ⇧⌘H brings them back.

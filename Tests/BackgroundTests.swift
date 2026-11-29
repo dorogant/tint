@@ -25,7 +25,7 @@ struct BackgroundTests {
         // without waiting for the rest; a pass then says nothing about the others.
         let only = ProcessInfo.processInfo.environment["FLOE_BACKGROUND_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
         func part(_ name: String, _ run: () -> Void) { if only?.contains(name) ?? true { run() } }
-        part("renderer") { rendererChecks(device: device); pausedSwiftUIResize() }
+        part("renderer") { rendererChecks(device: device); pausedSwiftUIResize(); pausedFlashChecks(device: device) }
         part("settings") { paletteChecks(); settingsChecks() }
         part("detectors") { layerChecks(); detectorChecks() }
         part("fluid") { fluidChecks(device: device) }
@@ -186,6 +186,29 @@ struct BackgroundTests {
     }
 
     // MARK: - Palette
+
+    /// Disabling flashing must also update a paused frame, with no motion step.
+    static func pausedFlashChecks(device: MTLDevice) {
+        let renderer = try! OffscreenRenderer(device: device, width: 400, height: 250)
+        let frames = SyntheticTrack.frames([(SyntheticTrack(kick: 0.95, bass: 0.3, pad: 0.25, snare: 0.3), 20)])
+        for kind in [VisualSettings.BackgroundKind.beams, .rain, .highway] {
+            var configuration = BackgroundConfiguration(kind: kind, colors: Covers.palette(Covers.sunset), strobe: true)
+            var animator = BackgroundAnimator()
+            animator.configure(configuration, animated: false)
+            for frame in frames {
+                animator.advance(by: 1 / 30, frame: frame)
+                if (kind == .beams ? animator.beams.flash : animator.rain.flash) > 0.6 { break }
+            }
+            let flash = kind == .beams ? animator.beamUniforms(width: 400, height: 250).motion.z
+                : animator.rainPaneUniforms(width: 400, height: 250).light.y
+            check(flash > 0.6, "\(kind): fixture must reach a flash")
+            let lit = renderer.render(animator)
+            configuration.strobe = false
+            animator.configure(configuration, animated: false)
+            let dark = renderer.render(animator)
+            check(dark.meanLuma < lit.meanLuma - 0.02, "\(kind): disabling flashing while paused must remove the visible flash")
+        }
+    }
 
     static func paletteChecks() {
         for (name, cover) in [("sunset", Covers.sunset), ("ocean", Covers.ocean)] {
@@ -724,6 +747,7 @@ struct BackgroundTests {
     // MARK: - Highway
 
     static func highwayChecks(device: MTLDevice) {
+        streetCacheChecks(device: device)
         guard let renderer = try? OffscreenRenderer(device: device, width: 800, height: 500) else { fail("cannot build the offscreen renderer") }
         let palettes: [(String, [RGB])] = [("sunset", Covers.palette(Covers.sunset)), ("ocean", Covers.palette(Covers.ocean)),
                                           ("navy", Covers.palette(Covers.navy)), ("neutral", neutral)]
@@ -866,6 +890,40 @@ struct BackgroundTests {
         }
         check(brightest < 0.1 && meanest < 0.32,
               "Highway at full glow on a pale cover must stay dark enough for white text (\(brightest * 100)% above the limit, mean \(meanest))")
+    }
+
+    static func streetCacheChecks(device: MTLDevice) {
+        let targets = BackgroundRenderer.Targets(device: device)
+        var animator = BackgroundAnimator()
+        var settings = BackgroundConfiguration(kind: .highway, colors: Covers.palette(Covers.sunset))
+        animator.configure(settings, animated: false)
+        check(targets.street(width: 1088, height: 689) != nil, "street targets must allocate")
+        check(!targets.streetIsCurrent(for: animator), "new street targets must be drawn")
+        targets.drewStreet(for: animator)
+        check(!targets.streetIsCurrent(for: animator), "a still frame must draw afresh")
+        var redraws = 0
+        for _ in 0..<120 {
+            animator.step(by: 1 / 60)
+            if !targets.streetIsCurrent(for: animator) {
+                redraws += 1
+                targets.drewStreet(for: animator)
+            }
+        }
+        check(redraws == 60, "the street must draw at 30 Hz while the pane draws at 60 Hz (\(redraws) draws)")
+        animator.step(by: 1 / 60)
+        check(targets.streetIsCurrent(for: animator), "the following pane frame must reuse the street")
+        settings.glow = 1.5
+        animator.configure(settings, animated: false)
+        check(!targets.streetIsCurrent(for: animator), "a setting change must invalidate the street")
+        targets.drewStreet(for: animator)
+        animator.step(by: 1 / 60)
+        // Both widths round to the same half-resolution texture size, but have different aspect ratios.
+        check(targets.street(width: 1089, height: 689)?.drawableSize == SIMD2(1089, 689), "a one-pixel resize must update the street's drawable size")
+        check(!targets.streetIsCurrent(for: animator), "even a one-pixel resize must invalidate the street")
+        targets.drewStreet(for: animator)
+        var earlier = BackgroundAnimator()
+        earlier.configure(settings, animated: false)
+        check(!targets.streetIsCurrent(for: earlier), "an earlier scene must not reuse a future street")
     }
 
     // MARK: - Beams
@@ -1560,7 +1618,8 @@ struct BackgroundTests {
         }
         for (name, size, animator) in sizes {
             guard let renderer = try? OffscreenRenderer(device: device, width: Int(size.width), height: Int(size.height)) else { continue }
-            let time = renderer.gpuMilliseconds(animator)
+            // Highway redraws its street at every other frame of a running animation; a still one would time the worst frame.
+            let time = animator.configuration.kind == .highway ? renderer.gpuMilliseconds(animator, playing: true) : renderer.gpuMilliseconds(animator)
             let rate: Double = name.contains("old") ? 30 : (animator.configuration.kind == .fluid ? 30 : 60)
             print(String(format: "GPU per frame, %@ (%dx%d): %.2f ms, %.1f%% of the GPU at %.0f Hz", name, Int(size.width), Int(size.height),
                          time, time * rate / 10, rate))
@@ -1617,8 +1676,8 @@ struct BackgroundTests {
                         switch kind {
                         case .beams: sink += animator.beamUniforms(width: 1600, height: 1000).heads.0.x
                         case .fluid: sink += animator.fluidUniforms(width: 1600, height: 1000).motion.x
-                        case .rain: sink += animator.rainUniforms(width: 1600, height: 1000).motion.x
-                        case .highway: sink += animator.highwayUniforms(width: 1600, height: 1000).motion.x + animator.rainUniforms(width: 1600, height: 1000).motion.x
+                        case .rain: sink += animator.rainUniforms(width: 1600, height: 1000).pane.motion.x
+                        case .highway: sink += animator.highwayUniforms(width: 1600, height: 1000).motion.x + animator.rainPaneUniforms(width: 1600, height: 1000).motion.x
                         }
                     }
                 }

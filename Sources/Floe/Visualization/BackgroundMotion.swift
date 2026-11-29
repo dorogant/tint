@@ -110,20 +110,25 @@ struct BeamUniforms {
     var floorTints: FloorHeads
 }
 
-/// Matches `RainUniforms` in `ReactiveShader`.
-struct RainUniforms {
-    /// The cover's colours as linear light: the shader adds lamps up before it tone-maps.
-    var colors: Palette
+/// The wet pane shared by Rain and Highway; matches `RainPaneUniforms` in Metal.
+struct RainPaneUniforms {
     /// The clock, the running drops' clock, how hard it rains, the pane's jolt.
     var motion: SIMD4<Float>
     /// Drawable width and height, the haze's level, a spare.
     var size: SIMD4<Float>
     /// The glint on the drops (the hats), the lightning, the blur setting, a spare.
     var light: SIMD4<Float>
-    /// The glints' colour.
-    var pale: SIMD4<Float>
     /// Per heavy drop landing: age, seed, strength, spare.
     var kicks: Kicks
+}
+
+/// Matches `RainUniforms` in `ReactiveShader`.
+struct RainUniforms {
+    var pane: RainPaneUniforms
+    /// The cover's colours as linear light: the shader adds lamps up before it tone-maps.
+    var colors: Palette
+    /// The glints' colour.
+    var pale: SIMD4<Float>
     /// Per lamp beyond the glass: x (aspect-scaled), y, half height, spare.
     /// Placed on the CPU so the fragment shader skips fifty hashes per pixel.
     var lamps: Lamps
@@ -169,6 +174,9 @@ struct BackgroundAnimator {
     private(set) var beams = BeamRig()
     private(set) var rain = RainMotion()
     private(set) var highway = HighwayMotion()
+    /// Unscaled display time. Double keeps the street's 25 ms reuse window
+    /// accurate after hours of playback.
+    private(set) var elapsed: Double = 0
     static let crossfade: Float = 1.6
     /// The analysis rate, which is the detector's time step whatever the display does.
     static let analysisInterval: Float = 1 / 30
@@ -209,6 +217,7 @@ struct BackgroundAnimator {
     /// Moves everything on by `dt` seconds of display time.
     mutating func step(by dt: Float) {
         let dt = min(max(dt, 0), 0.1)
+        elapsed += Double(dt)
         if fade < 1 {
             fade = min(1, fade + dt / Self.crossfade)
             blend()
@@ -282,12 +291,19 @@ struct BackgroundAnimator {
         )
         let floor = beams.floorHeads(count: count, palette: palette, pair: pair, aspect: aspect)
         return BeamUniforms(colors: Self.palette(palette),
-                            motion: SIMD4(beams.haze, fill, beams.flash, configuration.glow),
+                            motion: SIMD4(beams.haze, fill, configuration.strobe ? beams.flash : 0, configuration.glow),
                             size: SIMD4(width, height, Float(count), Float(2 * BeamRig.floorPairs(heads: count))),
                             haze: SIMD4(haze, configuration.neutral ? 1 : 0),
                             average: SIMD4(average, configuration.blur),
                             heads: rig.heads, tints: rig.tints, geometry: geometry,
                             floorHeads: floor.heads, floorTints: floor.tints)
+    }
+
+    func rainPaneUniforms(width: Float, height: Float) -> RainPaneUniforms {
+        RainPaneUniforms(motion: SIMD4(rain.clock, rain.running, rain.amount, rain.jolt.position),
+                         size: SIMD4(width, height, configuration.glow * (0.035 + 0.05 * rain.lead + 0.03 * rain.thump), 0),
+                         light: SIMD4(rain.glint, configuration.strobe ? rain.flash : 0, configuration.blur, 0),
+                         kicks: rain.kicks)
     }
 
     func rainUniforms(width: Float, height: Float) -> RainUniforms {
@@ -317,12 +333,9 @@ struct BackgroundAnimator {
                 + 0.2 * sinf(rain.clock * l.rate + Float(i))
             return SIMD4(color * (level * l.level * glow), 0)
         }
-        return RainUniforms(colors: (SIMD4(light.0, 1), SIMD4(light.1, 1), SIMD4(light.2, 1), SIMD4(light.3, 1), SIMD4(light.4, 1)),
-                            motion: SIMD4(rain.clock, rain.running, rain.amount, rain.jolt.position),
-                            size: SIMD4(width, height, glow * (0.035 + 0.05 * rain.lead + 0.03 * rain.thump), 0),
-                            light: SIMD4(rain.glint, rain.flash, configuration.blur, 0),
+        return RainUniforms(pane: rainPaneUniforms(width: width, height: height),
+                            colors: (SIMD4(light.0, 1), SIMD4(light.1, 1), SIMD4(light.2, 1), SIMD4(light.3, 1), SIMD4(light.4, 1)),
                             pale: SIMD4(average * 0.5 + SIMD3(repeating: 0.5), 0),
-                            kicks: rain.kicks,
                             lamps: (lamp(0), lamp(1), lamp(2), lamp(3), lamp(4), lamp(5), lamp(6), lamp(7), lamp(8), lamp(9)),
                             tints: (tint(0), tint(1), tint(2), tint(3), tint(4), tint(5), tint(6), tint(7), tint(8), tint(9)))
     }

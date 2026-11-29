@@ -359,9 +359,12 @@ enum ReactiveShader {
     // size: width, height, haze level, spare. light: glint (hats), lightning, blur setting, spare.
     // pale: the glints' colour. kicks: age, seed, strength, spare.
     // lamps: x (aspect-scaled), y, half height, spare. tints: each lamp's light, already scaled.
+    struct RainPaneUniforms {
+        float4 motion; float4 size; float4 light; float4 kicks[3];
+    };
     struct RainUniforms {
-        float4 colors[5]; float4 motion; float4 size; float4 light; float4 pale;
-        float4 kicks[3]; float4 lamps[10]; float4 tints[10];
+        RainPaneUniforms pane; float4 colors[5]; float4 pale;
+        float4 lamps[10]; float4 tints[10];
     };
     static float rainHash(float n) { return hash21(float2(n, n * 0.618f + 3.1f)); }
     static float2 rainHash2(float2 p) { return float2(hash21(p), hash21(p + float2(17.17f, 31.7f))); }
@@ -414,7 +417,7 @@ enum ReactiveShader {
     }
 
     /// Heavy drops that hit the pane on a kick, with the ring each throws.
-    static float3 rainStruck(float2 uv, constant RainUniforms& u) {
+    static float3 rainStruck(float2 uv, constant RainPaneUniforms& u) {
         float3 acc = float3(0.0f);
         for (int k = 0; k < 3; k++) {
             float age = u.kicks[k].x, seed = u.kicks[k].y, strength = u.kicks[k].z;
@@ -439,12 +442,12 @@ enum ReactiveShader {
     /// glass puts it: the mist smears a lamp wide, a drop draws it thin.
     static float3 rainBeyond(float2 uv, float blur, float aspect, constant RainUniforms& u) {
         float2 q = float2(uv.x / aspect, uv.y);
-        float t = u.motion.x * 0.05f;
+        float t = u.pane.motion.x * 0.05f;
         float n1 = 0.5f + 0.5f * sin(q.x * 3.1f + t * 2.0f + sin(q.y * 2.3f - t) * 1.4f);
         float n2 = 0.5f + 0.5f * sin(q.y * 2.7f - t * 1.6f + sin(q.x * 3.7f + t * 1.3f) * 1.7f);
         float3 c = mix(mix(u.colors[1].rgb, u.colors[0].rgb, n1), mix(u.colors[3].rgb, u.colors[2].rgb, n2 * 0.6f),
                        0.45f + 0.25f * sin(q.x * 2.0f + q.y * 3.0f + t * 3.0f));
-        c *= u.size.z * (1.0f - smoothstep(0.1f, 1.2f, uv.y));
+        c *= u.pane.size.z * (1.0f - smoothstep(0.1f, 1.2f, uv.y));
         // The night itself. Small on purpose: the gamma at the end lifts 0.003 of light to 0.09 of luma.
         c += float3(0.0004f, 0.0006f, 0.0014f);
         for (int i = 0; i < 10; i++) {
@@ -458,19 +461,19 @@ enum ReactiveShader {
     }
 
     fragment half4 floeRainFragment(Vertex in [[stage_in]], constant RainUniforms& u [[buffer(0)]]) {
-        float aspect = u.size.x / max(u.size.y, 1.0f);
-        float2 uv = float2(in.uv.x * aspect, in.uv.y + u.motion.w);
-        float phase = u.motion.y, amount = u.motion.z;
+        float aspect = u.pane.size.x / max(u.pane.size.y, 1.0f);
+        float2 uv = float2(in.uv.x * aspect, in.uv.y + u.pane.motion.w);
+        float phase = u.pane.motion.y, amount = u.pane.motion.z;
         float3 a = rainRunning(uv, 2.2f, phase, 0.0f, amount);
         float3 b = rainRunning(uv * 1.3f + 3.7f, 3.3f, phase * 1.4f, 11.0f, amount);
-        float3 s1 = rainSitting(uv, 27.0f, u.motion.x, amount), s2 = rainSitting(uv + 5.3f, 13.0f, u.motion.x, amount);
-        float3 k = rainStruck(uv, u);
+        float3 s1 = rainSitting(uv, 27.0f, u.pane.motion.x, amount), s2 = rainSitting(uv + 5.3f, 13.0f, u.pane.motion.x, amount);
+        float3 k = rainStruck(uv, u.pane);
         float2 off = a.xy + b.xy + s1.xy * 0.6f + s2.xy * 0.7f + k.xy;
         float clear = saturate(max(max(a.z, b.z), max(max(s1.z, s2.z), k.z)));
         // The blur setting is the mist: none of it at 0, so the lamps stand clear
         // and the drops are at their sharpest; at 2 the pane is all but fogged
         // over and the drops are only a faint grain in it.
-        float soft = u.light.z;
+        float soft = u.pane.light.z;
         float mist = 0.25f + 0.7f * soft;
         float drops = soft < 1.0f ? mix(1.25f, 1.0f, soft) : mix(1.0f, 0.4f, soft - 1.0f);
         float3 col = rainBeyond(uv - off * (0.16f * drops), mix(mist, min(mist, 0.2f + 0.3f * max(soft - 1.0f, 0.0f)), clear), aspect, u)
@@ -478,16 +481,17 @@ enum ReactiveShader {
         // A darker rim and a glint on the side the light comes from give a drop its body.
         col *= 1.0f - 0.3f * drops * smoothstep(0.6f, 1.0f, saturate(length(off))) * clear;
         float glint = pow(saturate(dot(off, float2(0.5f, 0.86f))), 5.0f) * clear * drops;
-        col += glint * (float3(0.09f, 0.1f, 0.12f) + u.pale.rgb * (0.1f + 0.6f * u.light.x));
+        col += glint * (float3(0.09f, 0.1f, 0.12f) + u.pale.rgb * (0.1f + 0.6f * u.pane.light.x));
         col += float3(0.0004f, 0.0006f, 0.001f) * (1.0f - clear);
         // Lightning lights the mist from above, and every drop catches it.
-        col += u.light.y * (glint * 1.5f + float3(0.23f, 0.26f, 0.34f) * smoothstep(-0.2f, 1.1f, in.uv.y) * (0.25f + 0.75f * (1.0f - clear)));
+        col += u.pane.light.y * (glint * 1.5f + float3(0.23f, 0.26f, 0.34f) * smoothstep(-0.2f, 1.1f, in.uv.y) * (0.25f + 0.75f * (1.0f - clear)));
         col = 1.0f - exp(col * -1.5f); // lamps roll off toward white instead of clipping
         float2 v = in.uv - 0.5f;
         col *= 1.0f - dot(v, v) * 0.7f;
         half3 color = limitLuma(half3(pow(max(col, 0.0f), float3(1.0f / 2.2f))), 0.38h, 0.6h);
-        half alpha = 0.9h;
-        return half4(min(color, 1.0h) * alpha + dither(in.position.xy), alpha); // premultiplied, over the cover backdrop
+        // Opaque: nothing of the cover backdrop shows through a pane this dark, and a layer the
+        // compositor needn't blend with what is under it is one fewer to pay for at every frame.
+        return half4(min(color, 1.0h) * 0.9h + dither(in.position.xy), 1.0h);
     }
     """#
 
@@ -724,7 +728,7 @@ enum ReactiveShader {
         return float4(sum / total, 1.0f);
     }
 
-    fragment half4 floeHighwayPaneFragment(Vertex in [[stage_in]], constant RainUniforms& u [[buffer(0)]], texture2d<float> sharp [[texture(0)]],
+    fragment half4 floeHighwayPaneFragment(Vertex in [[stage_in]], constant RainPaneUniforms& u [[buffer(0)]], texture2d<float> sharp [[texture(0)]],
                                            texture2d<float> soft [[texture(1)]], texture2d<float> bloom [[texture(2)]]) {
         float aspect = u.size.x / max(u.size.y, 1.0f);
         float2 st = hwTex(in.uv), uv = float2(in.uv.x * aspect, in.uv.y + u.motion.w);
@@ -746,17 +750,17 @@ enum ReactiveShader {
         float3 mist = soft.sample(hwSampler, q).rgb * 0.85f + bloom.sample(hwSampler, q).rgb * (0.06f + 0.16f * mistiness);
         // Light runs up and down wet glass.
         float3 streak = float3(0.0f);
-        for (int i = 1; i <= 5; i++) {
-            float f = float(i) * 0.024f;
+        for (int i = 1; i <= 3; i++) {
+            float f = float(i) * 0.04f;
             streak += bloom.sample(hwSampler, q + float2(0.0f, f)).rgb + bloom.sample(hwSampler, q - float2(0.0f, f)).rgb;
         }
-        mist += streak * 0.02f;
+        mist += streak * 0.033f;
         // A drop is a small lens: the street sharp, upside down and wide, its colours a little apart.
         float2 r = float2(off.x / aspect, -off.y) * (0.2f * drops);
         // Read from the picture at less than half its size: a drop packs a fifth of the street into
         // itself, and at full size the lamps in it came and went from pixel to pixel as coloured specks.
-        float3 lens = float3(sharp.sample(hwSampler, st - r * 0.96f, level(1.6f)).r, sharp.sample(hwSampler, st - r, level(1.6f)).g,
-                             sharp.sample(hwSampler, st - r * 1.04f, level(1.6f)).b);
+        float3 lens = float3(sharp.sample(hwSampler, st - r * 0.96f, level(1.2f)).r, sharp.sample(hwSampler, st - r, level(1.2f)).g,
+                             sharp.sample(hwSampler, st - r * 1.04f, level(1.2f)).b);
         float3 around = bloom.sample(hwSampler, st).rgb;
         float3 col = mix(mist, lens * 1.15f + around * 0.12f, smoothstep(0.3f, 0.9f, clear) * min(1.0f, drops));
         col *= 1.0f - 0.35f * drops * smoothstep(0.6f, 1.0f, saturate(length(off))) * clear;
@@ -789,8 +793,7 @@ enum ReactiveShader {
         float most = max(col.r, max(col.g, col.b));
         if (most > 1.0f) col = target + (col - target) * ((1.0f - target) / (most - target));
         half3 color = half3(pow(saturate(col), float3(1.0f / 2.2f)));
-        half alpha = 0.92h;
-        return half4(min(color, 1.0h) * alpha + dither(in.position.xy), alpha); // premultiplied, over the cover backdrop
+        return half4(min(color, 1.0h) * 0.92h + dither(in.position.xy), 1.0h); // opaque, as Rain is
     }
     """#
 }

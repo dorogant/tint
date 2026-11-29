@@ -185,12 +185,15 @@ final class BackgroundRenderer {
         static let lightFormat = MTLPixelFormat.rgba16Float
         /// The street sharp, out of focus, and far out of focus, with the pass that draws each.
         struct Street {
+            let drawableSize: SIMD2<Int>
             let sharp, soft, bloom: MTLTexture
             let draw, defocus, spread: MTLRenderPassDescriptor
         }
         private let device: MTLDevice
         private var haze: MTLTexture?
         private var street: Street?
+        /// The moment and the settings of the street as last drawn.
+        private var streetDrawn: (elapsed: Double, configuration: BackgroundConfiguration)?
         private let smoke = MTLRenderPassDescriptor()
 
         init(device: MTLDevice) {
@@ -208,12 +211,13 @@ final class BackgroundRenderer {
             return haze.map { ($0, smoke) }
         }
 
-        /// Highway's three pictures for a drawable of this size. The sharp one is
-        /// seen only through drops, which show it small, so it is drawn at three
-        /// quarters of the drawable; the soft ones at a half and a quarter.
+        /// Half-resolution street and near blur, quarter-resolution bloom. The
+        /// drops shrink the street further; more detail isn't visible through them.
         func street(width: Int, height: Int) -> Street? {
-            let w = max(1, width * 3 / 4), h = max(1, height * 3 / 4)
-            if let street, street.sharp.width == w, street.sharp.height == h { return street }
+            let size = SIMD2(width, height)
+            let w = max(1, width / 2), h = max(1, height / 2)
+            if let street, street.drawableSize == size { return street }
+            streetDrawn = nil
             guard let sharp = texture(Self.lightFormat, width: w, height: h, sizes: 3),
                   let soft = texture(Self.lightFormat, width: max(1, width / 2), height: max(1, height / 2), sizes: 3),
                   let bloom = texture(Self.lightFormat, width: max(1, width / 4), height: max(1, height / 4)) else { return nil }
@@ -224,11 +228,22 @@ final class BackgroundRenderer {
                 pass.colorAttachments[0].storeAction = .store
                 return pass
             }
-            street = Street(sharp: sharp, soft: soft, bloom: bloom, draw: pass(sharp), defocus: pass(soft), spread: pass(bloom))
+            street = Street(drawableSize: size, sharp: sharp, soft: soft, bloom: bloom,
+                            draw: pass(sharp), defocus: pass(soft), spread: pass(bloom))
             return street
         }
 
-        /// `sizes` above 1 gives the texture that many halvings of itself, filled in by a blit after it is drawn.
+        /// Reuse the soft street on the next 60 Hz frame, while the pane keeps
+        /// moving. Still frames, rewinds and settings changes always draw afresh.
+        func streetIsCurrent(for animator: BackgroundAnimator) -> Bool {
+            guard let drawn = streetDrawn, drawn.configuration == animator.configuration else { return false }
+            let later = animator.elapsed - drawn.elapsed
+            return later > 0 && later < 0.025
+        }
+
+        func drewStreet(for animator: BackgroundAnimator) { streetDrawn = (animator.elapsed, animator.configuration) }
+
+        /// Extra levels are filled by a blit after rendering the base level.
         private func texture(_ format: MTLPixelFormat, width: Int, height: Int, sizes: Int = 1) -> MTLTexture? {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: sizes > 1)
             if sizes > 1 { descriptor.mipmapLevelCount = min(sizes, descriptor.mipmapLevelCount) }
@@ -273,23 +288,19 @@ final class BackgroundRenderer {
         }
     }
 
-    /// Highway draws its street sharp, puts it out of focus twice (a little, so
-    /// a car is still a car; then far, for the glow wet glass spreads), and
-    /// lays Rain's pane over the three.
-    private nonisolated static func encodeHighway(_ command: MTLCommandBuffer, pass: MTLRenderPassDescriptor, pipelines: Pipelines,
-                                                  targets: Targets, animator: BackgroundAnimator, width: Float, height: Float) -> Bool {
-        guard let street = targets.street(width: Int(width), height: Int(height)) else { return false }
+    /// The street sharp, then out of focus twice. Each blur reads a smaller copy
+    /// of its picture, made by a blit after the pass that drew it.
+    private nonisolated static func encodeStreet(_ command: MTLCommandBuffer, street: Targets.Street, pipelines: Pipelines,
+                                                 animator: BackgroundAnimator, aspect: Float) -> Bool {
         var scene = animator.highwayUniforms(width: Float(street.sharp.width), height: Float(street.sharp.height))
         guard let first = command.makeRenderCommandEncoder(descriptor: street.draw) else { return false }
         first.setRenderPipelineState(pipelines.street)
         first.setFragmentBytes(&scene, length: MemoryLayout<HighwayUniforms>.stride, index: 0)
         first.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         first.endEncoding()
-        // The street at a half and a quarter of its size too: what reads it reads it small.
         guard let halve = command.makeBlitCommandEncoder() else { return false }
         halve.generateMipmaps(for: street.sharp)
         halve.endEncoding()
-        let aspect = width / max(height, 1)
         func defocus(_ picture: MTLTexture, into pass: MTLRenderPassDescriptor, radius: Float, taps: Float, size: Float, fading: Bool) -> Bool {
             var uniforms = DefocusUniforms(spread: SIMD4(radius, aspect, taps, size), shape: SIMD4(fading ? 1 : 0, 0, 0, 0))
             guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
@@ -300,25 +311,43 @@ final class BackgroundRenderer {
             encoder.endEncoding()
             return true
         }
-        // The far one is a sixteenth of the pixels, so it can afford every tap; with fewer, turned
-        // per pixel to hide the gaps, its grain showed as a mesh round each lamp.
-        // It reads the picture at a quarter of its size: with the pane clear (Blur at 0) a lamp is
-        // still a point in the soft picture, and read at full size the far one drew it 64 times over,
-        // a disc of dots round every lamp.
-        guard defocus(street.sharp, into: street.defocus, radius: animator.defocus, taps: 32, size: 1, fading: false),
+        // The near blur reads a smaller copy the more it spreads: its taps stand further apart then,
+        // and must each take in the ground up to the next. With the pane clear they are close, and
+        // a copy that small would only blunt the street.
+        guard defocus(street.sharp, into: street.defocus, radius: animator.defocus, taps: 32,
+                      size: min(1, 0.3 + 0.7 * animator.configuration.blur), fading: false),
               let quarter = command.makeBlitCommandEncoder() else { return false }
         quarter.generateMipmaps(for: street.soft)
         quarter.endEncoding()
-        guard defocus(street.soft, into: street.spread, radius: 0.085, taps: 64, size: 2, fading: true),
-              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
-        var glass = animator.rainUniforms(width: width, height: height)
+        // The far one is a sixteenth of the pixels, so it can afford every tap. It reads the picture
+        // at a quarter of its size: with the pane clear (Blur at 0) a lamp is still a point in the
+        // soft picture, and read at full size the far one drew it 64 times over, a disc of dots.
+        return defocus(street.soft, into: street.spread, radius: 0.085, taps: 64, size: 2, fading: true)
+    }
+
+    /// Highway draws its street sharp, puts it out of focus twice (a little, so
+    /// a car is still a car; then far, for the glow wet glass spreads), and
+    /// lays Rain's pane over the three. Half-resolution street passes at 30 Hz
+    /// and fewer pane samples cut GPU time from 0.91 to 0.58 ms at 1088x689 on
+    /// the M3 (offline, 2026-11-29); the pane still moves at 60 Hz.
+    private nonisolated static func encodeHighway(_ command: MTLCommandBuffer, pass: MTLRenderPassDescriptor, pipelines: Pipelines,
+                                                  targets: Targets, animator: BackgroundAnimator, width: Float, height: Float) -> Bool {
+        guard let street = targets.street(width: Int(width), height: Int(height)) else { return false }
+        let redrawStreet = !targets.streetIsCurrent(for: animator)
+        if redrawStreet {
+            guard encodeStreet(command, street: street, pipelines: pipelines, animator: animator, aspect: width / max(height, 1)) else { return false }
+        }
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        var glass = animator.rainPaneUniforms(width: width, height: height)
         encoder.setRenderPipelineState(pipelines.pane)
-        encoder.setFragmentBytes(&glass, length: MemoryLayout<RainUniforms>.stride, index: 0)
+        encoder.setFragmentBytes(&glass, length: MemoryLayout<RainPaneUniforms>.stride, index: 0)
         encoder.setFragmentTexture(street.sharp, index: 0)
         encoder.setFragmentTexture(street.soft, index: 1)
         encoder.setFragmentTexture(street.bloom, index: 2)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
+        // Only cache a complete submission: a failed encoder discards the command.
+        if redrawStreet { targets.drewStreet(for: animator) }
         return true
     }
 
@@ -345,6 +374,9 @@ final class BackgroundRenderer {
         if let request, request.running == running, request.configuration == configuration { return }
         let changed = request?.configuration != configuration
         request = (running, configuration)
+        // The rain kinds draw an opaque picture; the others let a little of the cover backdrop through.
+        // Opaque, the compositor has one layer fewer to blend at every frame it is shown.
+        if changed { view?.metalLayer.isOpaque = configuration.kind == .rain || configuration.kind == .highway }
         // A running palette change crossfades; paused (and Reduce Motion) ones apply at once.
         if changed { loop.perform { $0.configure(configuration, animated: running) } }
         guard running else {

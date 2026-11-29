@@ -321,10 +321,14 @@ struct RenderedFrame {
     /// GPU time per frame in milliseconds while drawing continuously: frames
     /// submitted back to back (as a running display does, so the GPU is at its
     /// working clock), from the first one's start to the last one's end.
-    func gpuMilliseconds(_ animator: BackgroundAnimator, frames: Int = 120) -> Double {
+    /// `playing` advances the scene at 60 Hz, including Highway's street reuse.
+    func gpuMilliseconds(_ animator: BackgroundAnimator, playing: Bool = false, frames: Int = 120) -> Double {
+        var animator = animator
         func run(_ count: Int) -> Double {
             var buffers: [MTLCommandBuffer] = []
+            buffers.reserveCapacity(count)
             for _ in 0..<count {
+                if playing { animator.step(by: 1 / 60) }
                 let pass = MTLRenderPassDescriptor()
                 pass.colorAttachments[0].texture = texture
                 pass.colorAttachments[0].loadAction = .dontCare

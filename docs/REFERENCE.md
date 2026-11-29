@@ -333,7 +333,7 @@ lamps stay white and tail lamps red; the road's lamps are sodium turned a third 
 the way to the cover's colour. Its lamps are small, so they may pass the brightness
 that keeps text readable, as Beams' cores do; anything broad is held under it.
 Lightning and Blur work on it as on Rain. The **Rainy**
-preset uses it, and the auto preset picks Rainy for genres that name the mood
+preset uses Rain, and the auto preset picks Rainy for genres that name the mood
 ("sad", "slowcore", "melancholia"). **Bass punch** scales the kick response;
 black-and-white covers draw clean white light. Colours always come from the cover.
 
@@ -372,7 +372,7 @@ replaced: 0.45, 0.50, 0.24), and the snares missed in the full mix fall from 28%
 13%, the hats from 29% to 23%. Kicks are unchanged: a plucked bass note and a kick
 drum can't be told apart in a 46 ms window. Backing parts mixed near the centre
 still pass as leads. The analysis takes 20 µs a frame, up from 11. The Metal background draws at about one pixel per point
-on the display's refresh (Beams, Rain and Highway 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame and Highway, which draws four passes, 1.03 ms), with the haze at quarter
+on the display's refresh (Beams, Rain and Highway 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame and Highway averages 0.58 ms), with the haze at quarter
 resolution, on a thread of its own so the interface can't hold up its frames. Both clocks stop on pause, when effects are disabled, or with app/system
 Reduce Motion. Hidden visualizers stop analysis unless the live background needs
 it. Self-tests temporarily bypass the foreground requirement.
@@ -605,6 +605,16 @@ and window resizing redraw one static frame; unchanged settings stay idle. Chang
 that arrive during GPU work coalesce into the latest replacement frame. It also feeds
 synthetic songs (kicks, snares, hats, vocals, drops, silence) through the real
 analyzer and checks the layer mapping, motion limits, crisp edges and flash rate.
+
+Highway renders the street and its two blurs at 30 Hz while its wet pane runs at
+60 Hz. The street and near blur use half-resolution textures, and the bloom uses
+quarter resolution. In consecutive offline runs on the M3 (2026-11-29), this and
+fewer pane samples reduced GPU time from 0.91 to 0.58 ms per frame at 1088×689
+pixels (the drawable for a 1500×950 pt window), about 36%. These are GPU timings,
+not whole-app CPU measurements. The pane now uploads only its shared rain state,
+without calculating Rain's unused lamp positions and colours. Street reuse is
+invalidated by settings changes, still frames and even one-pixel resizes; the suite
+also checks that disabling flashing removes a flash from an already paused frame.
 
 **Auto preset** (off by default) picks the live-background preset for each song: from
 the artist's Spotify genres when available (cached per artist), otherwise from about

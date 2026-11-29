@@ -131,6 +131,23 @@ struct RainUniforms {
     var tints: Lamps
 }
 
+/// Matches `HighwayUniforms` in `ReactiveShader`: the street beyond the pane.
+struct HighwayUniforms {
+    /// Head lamps, tail lamps, the road's lamps, indicators, the hoarding's two colours, all as linear light.
+    var colors: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+    /// The clock, the lamps' level, the tail lamps' flare (1 at rest), the beacons.
+    var motion: SIMD4<Float>
+    /// The picture's width and height, the glow setting, a spare.
+    var size: SIMD4<Float>
+    /// Per car: x (aspect-scaled), lane (0 nearest), kind (0 saloon, 1 estate, 2 van, 3 lorry), seed.
+    var cars: Lamps
+}
+
+/// Matches `DefocusUniforms`: the disc's radius as a share of the height, the aspect, how many taps, 1 to turn them per pixel.
+struct DefocusUniforms {
+    var spread: SIMD4<Float>
+}
+
 /// The live background's state between frames, apart from Metal so tests can
 /// step it frame by frame: the beat detector, the palette crossfade and each
 /// kind's motion. Analysis frames arrive at 30 Hz through `receive`; `step`
@@ -149,6 +166,7 @@ struct BackgroundAnimator {
     private(set) var fluid = FluidMotion()
     private(set) var beams = BeamRig()
     private(set) var rain = RainMotion()
+    private(set) var highway = HighwayMotion()
     static let crossfade: Float = 1.6
     /// The analysis rate, which is the detector's time step whatever the display does.
     static let analysisInterval: Float = 1 / 30
@@ -179,6 +197,10 @@ struct BackgroundAnimator {
         case .fluid: fluid.receive(pulse, configuration: configuration)
         case .beams: beams.receive(pulse, configuration: configuration)
         case .rain: rain.receive(pulse, configuration: configuration)
+        case .highway:
+            // The same pane as Rain, with a road beyond it.
+            rain.receive(pulse, configuration: configuration)
+            highway.receive(pulse, configuration: configuration)
         }
     }
 
@@ -193,6 +215,9 @@ struct BackgroundAnimator {
         case .fluid: fluid.step(by: dt, pulse: pulse, configuration: configuration)
         case .beams: beams.step(by: dt, configuration: configuration)
         case .rain: rain.step(by: dt, pulse: pulse, configuration: configuration)
+        case .highway:
+            rain.step(by: dt, pulse: pulse, configuration: configuration)
+            highway.step(by: dt, pulse: pulse, configuration: configuration, clock: rain.clock)
         }
     }
 
@@ -299,6 +324,33 @@ struct BackgroundAnimator {
                             lamps: (lamp(0), lamp(1), lamp(2), lamp(3), lamp(4), lamp(5), lamp(6), lamp(7), lamp(8), lamp(9)),
                             tints: (tint(0), tint(1), tint(2), tint(3), tint(4), tint(5), tint(6), tint(7), tint(8), tint(9)))
     }
+
+    func highwayUniforms(width: Float, height: Float) -> HighwayUniforms {
+        /// As linear light, and no brighter than `cap`: a pale cover keeps its hue, not its lightness.
+        func light(_ c: SIMD3<Float>, cap: Float) -> SIMD4<Float> {
+            let l = SIMD3(powf(c.x, 2.2), powf(c.y, 2.2), powf(c.z, 2.2))
+            return SIMD4(l * min(1, cap / max((l * SIMD3(0.2126, 0.7152, 0.0722)).sum(), 0.01)), 1)
+        }
+        func blend(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ share: Float) -> SIMD3<Float> { a + (b - a) * share }
+        let accent = colors[0]
+        let average = colors.reduce(SIMD3<Float>.zero, +) / Float(colors.count)
+        // Head lamps stay white and tail lamps red, or it stops being a road. The
+        // road's own lamps are sodium, a third turned to the cover's colour, and the
+        // sky takes its glow from them; the hoarding is the cover's colours alone.
+        let c = highway.cars
+        return HighwayUniforms(colors: (light(blend(SIMD3(1, 0.97, 0.9), average, 0.12), cap: 1),
+                                        light(blend(SIMD3(1, 0.1, 0.05), accent, 0.15), cap: 1),
+                                        light(blend(SIMD3(1, 0.68, 0.36), accent, 0.35), cap: 0.8),
+                                        light(SIMD3(1, 0.6, 0.1), cap: 1),
+                                        light(accent, cap: 0.35), light(colors[1], cap: 0.35)),
+                               motion: SIMD4(rain.clock, highway.level, highway.brake, highway.beacon),
+                               size: SIMD4(width, height, configuration.glow, 0),
+                               cars: (c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9]))
+    }
+
+    /// How far out of focus the street is drawn, as a share of the picture's
+    /// height: the blur setting, where 1 is a car that is still a car.
+    var defocus: Float { 0.003 + 0.008 * powf(configuration.blur, 1.4) }
 
     /// Vividness pushes each colour away from (or toward) its own grey.
     private static func prepare(_ colors: [RGB], vividness: Float) -> [SIMD3<Float>] {
@@ -442,5 +494,91 @@ struct RainMotion {
         kicks.0.x += dt
         kicks.1.x += dt
         kicks.2.x += dt
+    }
+}
+
+/// Highway: the road beyond Rain's pane. Four lanes of traffic that thickens
+/// and speeds up with the song's loudness; every tail lamp flares on a kick,
+/// as a queue brakes together; the road's lamps rise a little with the voice;
+/// and the red lamps on the masts behind keep the beat. The pane itself is
+/// `RainMotion`, unchanged.
+struct HighwayMotion {
+    /// Per car: x along the road in picture heights (0 is the window's left
+    /// edge), lane (0 nearest), kind (0 saloon, 1 estate, 2 van, 3 lorry), seed.
+    /// Far lanes first, which is the order they are drawn in.
+    private(set) var cars: [SIMD4<Float>]
+    /// 1 at rest, up to 2.2 on a full kick with the punch setting at 1.
+    private(set) var brake: Float = 1
+    private(set) var level: Float = 0.8
+    private(set) var beacon: Float = 0
+    private var struck: Float = 0
+    private var flare: Float = 0
+    private var pace: Float = 0
+    private var state: UInt32 = 0x9E37_79B9
+    /// The stretch the cars travel before they come round again: wider than any window.
+    static let span: Float = 2.6
+    static let margin: Float = 0.5
+    /// Lanes 0 and 1 run right, 2 and 3 left. The far ones look slower because
+    /// they are smaller; the two by the median are the fast lanes. One pace to
+    /// a lane, so nobody drives through the car in front.
+    static let lanePace: [Float] = [0.9, 1.2 * 0.92, 1.15 * 0.8, 0.9 * 0.74]
+    /// The least room between two cars in a lane, nose to nose.
+    static let headway: Float = 0.45
+
+    init() {
+        let lanes: [Float] = [3, 3, 2, 2, 2, 1, 1, 1, 0, 0]
+        var placed: [SIMD4<Float>] = []
+        var inLane: [Float: Float] = [:]
+        var state: UInt32 = 0x1234_5678
+        func random() -> Float {
+            state ^= state << 13; state ^= state >> 17; state ^= state << 5
+            return Float(state & 0xFFFF) / 65536
+        }
+        for (i, lane) in lanes.enumerated() {
+            // Spread along the road, a headway and more apart; a lorry in each slow lane.
+            let x = (inLane[lane] ?? -Self.margin + random()) + Self.headway + random() * 0.9
+            inLane[lane] = x
+            placed.append(SIMD4(x, lane, i == 1 || i == 8 ? 3 : Float(Int(random() * 3)), random()))
+        }
+        cars = placed
+    }
+
+    private mutating func random() -> Float {
+        state ^= state << 13; state ^= state >> 17; state ^= state << 5
+        return Float(state & 0xFFFF) / 65536
+    }
+
+    mutating func receive(_ pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
+        if pulse.kick > 0 { struck = max(struck, min(1.2, pulse.kick * configuration.reactivity) * configuration.punch) }
+    }
+
+    mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration, clock: Float) {
+        let react = configuration.reactivity
+        pace += (pulse.energy - pace) * BeatDetector.rate(dt, 1.5)
+        let loud = min(1, pace * react)
+        let speed = configuration.speed * (0.1 + 0.22 * loud)
+        for i in cars.indices {
+            let lane = Int(cars[i].y), ahead: Float = lane < 2 ? 1 : -1
+            cars[i].x += ahead * speed * Self.lanePace[lane] * dt
+            // Off the far end: round again, behind whoever is already waiting to come on in
+            // that lane, and further back the quieter the song is, so a quiet road is an empty one.
+            guard ahead > 0 ? cars[i].x > Self.span + Self.margin : cars[i].x < -Self.margin else { continue }
+            var entry: Float = ahead > 0 ? -Self.margin : Self.span + Self.margin
+            for j in cars.indices where j != i && Int(cars[j].y) == lane {
+                entry = ahead > 0 ? min(entry, cars[j].x - Self.headway) : max(entry, cars[j].x + Self.headway)
+            }
+            cars[i].x = entry - ahead * random() * (0.2 + 1.4 * (1 - loud))
+            cars[i].w = random()
+            if cars[i].z < 2.5 { cars[i].z = Float(Int(random() * 3)) }
+        }
+        // The flare swells in over a few frames, as Rain's lamps do, so a kick never steps the frame's light.
+        struck *= expf(-dt / 0.15)
+        flare += (struck - flare) * BeatDetector.rate(dt, struck > flare ? 0.05 : 0.12)
+        brake = 1 + flare
+        level += (0.8 + 0.3 * min(1, pulse.lead * react) - level) * BeatDetector.rate(dt, 0.25)
+        // A beacon is lit for a quarter of every other beat; with no tempo found, about once in two seconds.
+        let turn = pulse.tempo > 0 ? pulse.beats / 2 : clock * 0.55
+        let phase = turn - turn.rounded(.down)
+        beacon = BeatDetector.smoothstep(0, 0.04, phase) * (1 - BeatDetector.smoothstep(0.2, 0.28, phase))
     }
 }

@@ -112,6 +112,10 @@ final class BackgroundRenderer {
         let beams: MTLRenderPipelineState
         let haze: MTLRenderPipelineState
         let rain: MTLRenderPipelineState
+        /// Highway's three steps: the street, putting it out of focus, and the wet pane over it.
+        let street: MTLRenderPipelineState
+        let defocus: MTLRenderPipelineState
+        let pane: MTLRenderPipelineState
     }
     /// Pixels per frame at most: a large window draws Beams at about one pixel
     /// per point, a small one at full Retina. The shaders pre-filter every line
@@ -123,6 +127,7 @@ final class BackgroundRenderer {
         case .beams: 1_600_000
         case .fluid: 600_000
         case .rain: 1_000_000
+        case .highway: 750_000
         }
     }
 
@@ -166,15 +171,26 @@ final class BackgroundRenderer {
             return try device.makeRenderPipelineState(descriptor: descriptor)
         }
         return Pipelines(fluid: try pipeline("floeFluidFragment", pixelFormat), beams: try pipeline("floeBeamsFragment", pixelFormat),
-                         haze: try pipeline("floeHazeFragment", Targets.hazeFormat), rain: try pipeline("floeRainFragment", pixelFormat))
+                         haze: try pipeline("floeHazeFragment", Targets.hazeFormat), rain: try pipeline("floeRainFragment", pixelFormat),
+                         street: try pipeline("floeHighwayFragment", Targets.lightFormat),
+                         defocus: try pipeline("floeDefocusFragment", Targets.lightFormat),
+                         pane: try pipeline("floeHighwayPaneFragment", pixelFormat))
     }
 
     /// Beams' smoke at a quarter of the drawable's resolution, with the pass
     /// that draws it, made again only when its size changes.
     final class Targets {
         static let hazeFormat = MTLPixelFormat.rg16Float
+        /// Highway's pictures hold light far above white (a head lamp is 22 where a wall is 0.01).
+        static let lightFormat = MTLPixelFormat.rgba16Float
+        /// The street sharp, out of focus, and far out of focus, with the pass that draws each.
+        struct Street {
+            let sharp, soft, bloom: MTLTexture
+            let draw, defocus, spread: MTLRenderPassDescriptor
+        }
         private let device: MTLDevice
         private var haze: MTLTexture?
+        private var street: Street?
         private let smoke = MTLRenderPassDescriptor()
 
         init(device: MTLDevice) {
@@ -190,6 +206,26 @@ final class BackgroundRenderer {
             haze = texture(Self.hazeFormat, width: w, height: h)
             smoke.colorAttachments[0].texture = haze
             return haze.map { ($0, smoke) }
+        }
+
+        /// Highway's three pictures for a drawable of this size. The sharp one is
+        /// seen only through drops, which show it small, so it is drawn at three
+        /// quarters of the drawable; the soft ones at a half and a quarter.
+        func street(width: Int, height: Int) -> Street? {
+            let w = max(1, width * 3 / 4), h = max(1, height * 3 / 4)
+            if let street, street.sharp.width == w, street.sharp.height == h { return street }
+            guard let sharp = texture(Self.lightFormat, width: w, height: h),
+                  let soft = texture(Self.lightFormat, width: max(1, width / 2), height: max(1, height / 2)),
+                  let bloom = texture(Self.lightFormat, width: max(1, width / 4), height: max(1, height / 4)) else { return nil }
+            func pass(_ texture: MTLTexture) -> MTLRenderPassDescriptor {
+                let pass = MTLRenderPassDescriptor()
+                pass.colorAttachments[0].texture = texture
+                pass.colorAttachments[0].loadAction = .dontCare
+                pass.colorAttachments[0].storeAction = .store
+                return pass
+            }
+            street = Street(sharp: sharp, soft: soft, bloom: bloom, draw: pass(sharp), defocus: pass(soft), spread: pass(bloom))
+            return street
         }
 
         private func texture(_ format: MTLPixelFormat, width: Int, height: Int) -> MTLTexture? {
@@ -230,7 +266,48 @@ final class BackgroundRenderer {
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
             return true
+        case .highway:
+            return encodeHighway(command, pass: pass, pipelines: pipelines, targets: targets, animator: animator, width: width, height: height)
         }
+    }
+
+    /// Highway draws its street sharp, puts it out of focus twice (a little, so
+    /// a car is still a car; then far, for the glow wet glass spreads), and
+    /// lays Rain's pane over the three.
+    private nonisolated static func encodeHighway(_ command: MTLCommandBuffer, pass: MTLRenderPassDescriptor, pipelines: Pipelines,
+                                                  targets: Targets, animator: BackgroundAnimator, width: Float, height: Float) -> Bool {
+        guard let street = targets.street(width: Int(width), height: Int(height)) else { return false }
+        var scene = animator.highwayUniforms(width: Float(street.sharp.width), height: Float(street.sharp.height))
+        guard let first = command.makeRenderCommandEncoder(descriptor: street.draw) else { return false }
+        first.setRenderPipelineState(pipelines.street)
+        first.setFragmentBytes(&scene, length: MemoryLayout<HighwayUniforms>.stride, index: 0)
+        first.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        first.endEncoding()
+        let aspect = width / max(height, 1)
+        func defocus(_ picture: MTLTexture, into pass: MTLRenderPassDescriptor, radius: Float, taps: Float, turned: Bool) -> Bool {
+            var uniforms = DefocusUniforms(spread: SIMD4(radius, aspect, taps, turned ? 1 : 0))
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
+            encoder.setRenderPipelineState(pipelines.defocus)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<DefocusUniforms>.stride, index: 0)
+            encoder.setFragmentTexture(picture, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+            return true
+        }
+        // The far one is a sixteenth of the pixels, so it can afford every tap; with fewer, turned
+        // per pixel to hide the gaps, its grain showed as a mesh round each lamp.
+        guard defocus(street.sharp, into: street.defocus, radius: animator.defocus, taps: 32, turned: false),
+              defocus(street.soft, into: street.spread, radius: 0.075, taps: 64, turned: false),
+              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        var glass = animator.rainUniforms(width: width, height: height)
+        encoder.setRenderPipelineState(pipelines.pane)
+        encoder.setFragmentBytes(&glass, length: MemoryLayout<RainUniforms>.stride, index: 0)
+        encoder.setFragmentTexture(street.sharp, index: 0)
+        encoder.setFragmentTexture(street.soft, index: 1)
+        encoder.setFragmentTexture(street.bloom, index: 2)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        return true
     }
 
     /// Beams draws its smoke small first, then the light over it.

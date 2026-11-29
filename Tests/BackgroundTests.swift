@@ -31,6 +31,7 @@ struct BackgroundTests {
         part("fluid") { fluidChecks(device: device) }
         part("beams") { beamChecks(device: device) }
         part("rain") { rainChecks(device: device) }
+        part("highway") { highwayChecks(device: device) }
         part("mapping") { mappingChecks(device: device) }
         part("crispness") { crispnessChecks(device: device) }
         part("smoke") { smokeChecks(device: device) }
@@ -38,7 +39,7 @@ struct BackgroundTests {
         part("presets") { presetPreviews(device: device) }
         part("performance") { performanceReport(device: device) }
         if let only { print("Only: \(only.sorted().joined(separator: ", "))") }
-        print("PASS: \(checks) background checks (renderer, palette, settings, layers, beats, Fluid, Beams, Rain, mapping, flash rate, crispness, blur)")
+        print("PASS: \(checks) background checks (renderer, palette, settings, layers, beats, Fluid, Beams, Rain, Highway, mapping, flash rate, crispness, blur)")
         if !Previews.written.isEmpty { print("Previews:\n" + Previews.written.joined(separator: "\n")) }
     }
 
@@ -707,6 +708,103 @@ struct BackgroundTests {
         }
     }
 
+    // MARK: - Highway
+
+    static func highwayChecks(device: MTLDevice) {
+        guard let renderer = try? OffscreenRenderer(device: device, width: 800, height: 500) else { fail("cannot build the offscreen renderer") }
+        let palettes: [(String, [RGB])] = [("sunset", Covers.palette(Covers.sunset)), ("ocean", Covers.palette(Covers.ocean)),
+                                          ("navy", Covers.palette(Covers.navy)), ("neutral", neutral)]
+        let quietTrack = SyntheticTrack(pad: 0.05)
+        let groove = SyntheticTrack(kicksPerSecond: 2, kick: 0.9, bass: 0.2, pad: 0.15, hats: 0.08, snare: 0.25, vocal: 0.1)
+        let quietFrames = SyntheticTrack.frames([(quietTrack, 6)])
+        let hitFrames = SyntheticTrack.frames([(quietTrack, 3), (SyntheticTrack(kicksPerSecond: 0.2, kick: 1, pad: 0.05, kickOffset: 3.0), 2)])
+        let loudFrames = SyntheticTrack.frames([(groove, 6)])
+        /// How far the cars have come, whichever way each drives.
+        func travelled(_ animator: BackgroundAnimator, from start: [SIMD4<Float>]) -> Float {
+            zip(animator.highway.cars, start).map { abs($0.x - $1.x) }.filter { $0 < 2 }.reduce(0, +)
+        }
+        /// The least room between two cars in one lane.
+        func room(_ animator: BackgroundAnimator) -> Float {
+            let cars = animator.highway.cars
+            var least = Float.infinity
+            for (i, a) in cars.enumerated() { for b in cars.dropFirst(i + 1) where a.y == b.y { least = min(least, abs(a.x - b.x)) } }
+            return least
+        }
+        var rows: [[RenderedFrame]] = []
+
+        for (name, colors) in palettes {
+            let settings = BackgroundConfiguration(kind: .highway, colors: colors)
+            var quiet = BackgroundAnimator()
+            quiet.configure(settings, animated: false)
+            let start = quiet.highway.cars
+            play(&quiet, quietFrames)
+            let quietFrame = renderer.render(quiet)
+            check(renderer.render(quiet).difference(from: quietFrame) == 0, "\(name): a highway that isn't stepped must not move")
+
+            var loud = BackgroundAnimator()
+            loud.configure(settings, animated: false)
+            var loudFrame: RenderedFrame?
+            var lumas: [Float] = []
+            var tightest = Float.infinity, lit: Float = 0, dark: Float = 1
+            play(&loud, loudFrames) { animator, i, display in
+                if display == loudFrames.count * 2 - 16 { loudFrame = renderer.render(animator) }
+                if i >= 90, i < 150 { lumas.append(renderer.render(animator).meanLuma) }
+                tightest = min(tightest, room(animator))
+                lit = max(lit, animator.highway.beacon); dark = min(dark, animator.highway.beacon)
+            }
+            check(travelled(loud, from: start) > travelled(quiet, from: start) * 1.5,
+                  "\(name): traffic must move faster through a loud passage (\(travelled(quiet, from: start)) → \(travelled(loud, from: start)))")
+            check(tightest >= HighwayMotion.headway * 0.99, "\(name): no car may drive into the one ahead (\(tightest) apart at the least)")
+            check(lit > 0.9 && dark < 0.1, "\(name): the masts' beacons must blink (\(dark) to \(lit))")
+            let steps = zip(lumas.dropFirst(), lumas).map { abs($0 - $1) }
+            check(steps.max()! < 0.02, "\(name): the highway must not flash on the beat (largest step in mean luma \(steps.max()!))")
+
+            var hit = BackgroundAnimator()
+            hit.configure(settings, animated: false)
+            var twin = hit
+            var flare: Float = 1
+            var braking: (frame: RenderedFrame, twin: RenderedFrame)?
+            var hitIndex = -1
+            for (i, frame) in hitFrames.enumerated() {
+                hit.advance(by: 1 / 30, frame: frame)
+                twin.advance(by: 1 / 30, frame: quietFrames[min(i, 89)])
+                if hitIndex < 0, hit.pulse.kick > 0, i >= 90 { hitIndex = i }
+                flare = max(flare, hit.highway.brake)
+                if hitIndex >= 0, i == hitIndex + 4 { braking = (renderer.render(hit), renderer.render(twin)) }
+            }
+            guard let braking else { fail("\(name): the kick after a quiet stretch must register") }
+            check(flare > 1.5, "\(name): a kick must flare the tail lamps (\(flare))")
+            check(braking.frame.difference(from: braking.twin) > 0.0004, "\(name): the flare must show (\(braking.frame.difference(from: braking.twin)))")
+
+            // Its lamps are small and may be brighter than the text limit, as Beams' cores are; the frame as a whole may not.
+            for frame in [quietFrame, braking.frame, loudFrame!] {
+                check(frame.share(above: legibleLuma) < 0.06 && frame.meanLuma < 0.2,
+                      "\(name): Highway must stay dark enough for text (\(frame.share(above: legibleLuma) * 100)% above the limit, mean \(frame.meanLuma))")
+            }
+            print(String(format: "Highway, %@: mean luma %.3f quiet, %.3f loud", name, quietFrame.meanLuma, loudFrame!.meanLuma))
+            Previews.write(quietFrame, "highway-\(name)-1-quiet")
+            Previews.write(loudFrame!, "highway-\(name)-2-loud")
+            rows.append([quietFrame, braking.twin, braking.frame, loudFrame!])
+        }
+        Previews.sheet(rows, "highway-sheet", scale: 0.4)
+
+        // The brightest settings with the loudest music on a pale cover still keep text readable.
+        var extreme = BackgroundAnimator()
+        extreme.configure(BackgroundConfiguration(kind: .highway, colors: [RGB(r: 1, g: 0.95, b: 0.6), RGB(r: 0.9, g: 1, b: 0.9)],
+                                                  reactivity: 2, speed: 2, glow: 2, punch: 2, vividness: 1.5), animated: false)
+        var brightest: Float = 0, meanest: Float = 0
+        for (i, frame) in loudFrames.enumerated() {
+            extreme.advance(by: 1 / 30, frame: frame)
+            if i % 3 == 0 || extreme.pulse.beat > 0 {
+                let rendered = renderer.render(extreme)
+                brightest = max(brightest, rendered.share(above: legibleLuma))
+                meanest = max(meanest, rendered.meanLuma)
+            }
+        }
+        check(brightest < 0.1 && meanest < 0.32,
+              "Highway at full glow on a pale cover must stay dark enough for white text (\(brightest * 100)% above the limit, mean \(meanest))")
+    }
+
     // MARK: - Beams
 
     static func beamChecks(device: MTLDevice) {
@@ -1359,8 +1457,11 @@ struct BackgroundTests {
         rain.configure(BackgroundConfiguration(kind: .rain, colors: Covers.palette(Covers.sunset)), animated: false)
         var floorOn = beams
         play(&beams, frames) { animator, _, _ in if animator.beams.floorLevel > floorOn.beams.floorLevel { floorOn = animator } }
+        var highway = BackgroundAnimator()
+        highway.configure(BackgroundConfiguration(kind: .highway, colors: Covers.palette(Covers.sunset)), animated: false)
         play(&fluid, frames)
         play(&rain, frames)
+        play(&highway, frames)
         print("GPU: \(device.name)")
         rendererCost(device: device, frames: frames)
         let windows: [(String, CGSize)] = [("1200x750 pt window", CGSize(width: 1200, height: 750)),
@@ -1372,6 +1473,7 @@ struct BackgroundTests {
             sizes.append(("\(name), Beams", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .beams), floorOn))
             sizes.append(("\(name), Fluid", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .fluid), fluid))
             sizes.append(("\(name), Rain", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .rain), rain))
+            sizes.append(("\(name), Highway", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .highway), highway))
         }
         sizes.append(("full Retina 3456x2234, Beams", CGSize(width: 3456, height: 2234), floorOn))
         // The rows above are a drop, with every floor head lit; these are the two ends of ordinary playing.
@@ -1384,7 +1486,7 @@ struct BackgroundTests {
         // The two ends of the blur setting, on the same drop: the clear end adds a
         // layer of current to Fluid, the soft end spreads every beam over more pixels.
         for blur: Float in [0, 2] {
-            for (kind, source) in [("Beams", floorOn), ("Fluid", fluid), ("Rain", rain)] {
+            for (kind, source) in [("Beams", floorOn), ("Fluid", fluid), ("Rain", rain), ("Highway", highway)] {
                 var blurred = source
                 var configuration = source.configuration
                 configuration.blur = blur
@@ -1453,6 +1555,7 @@ struct BackgroundTests {
                         case .beams: sink += animator.beamUniforms(width: 1600, height: 1000).heads.0.x
                         case .fluid: sink += animator.fluidUniforms(width: 1600, height: 1000).motion.x
                         case .rain: sink += animator.rainUniforms(width: 1600, height: 1000).motion.x
+                        case .highway: sink += animator.highwayUniforms(width: 1600, height: 1000).motion.x + animator.rainUniforms(width: 1600, height: 1000).motion.x
                         }
                     }
                 }

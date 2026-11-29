@@ -319,7 +319,18 @@ a few heavy drops and shivers the pane, the voice swells the lamps and the hats
 glint on the drops. Nothing in it flashes unless **Lightning** is on (the strobe's
 setting, under its other name for this kind): far off, lighting the mist and not
 the street, on a beat where the song steps up, at least five seconds apart, and
-once in 25 seconds through a loud passage that never does. The **Rainy**
+once in 25 seconds through a loud passage that never does. **Highway** is the
+same wet pane with a road beyond it: four lanes of cars, vans and lorries under
+the road's lamps, a town and its masts behind, a hoarding in the cover's colours.
+It is drawn as a camera would take it: the street sharp, in light far above white;
+that picture out of focus, so lamps spread and bloom; then the pane, whose mist
+shows the soft picture and whose drops show the sharp one upside down. Traffic
+thickens and speeds up with the song, every tail lamp flares on a kick, the road's
+lamps rise with the voice and the masts' red lamps blink on every other beat. Head
+lamps stay white and tail lamps red; the road's lamps are sodium turned a third of
+the way to the cover's colour. Its lamps are small, so they may pass the brightness
+that keeps text readable, as Beams' cores do; anything broad is held under it.
+Lightning and Blur work on it as on Rain. The **Rainy**
 preset uses it, and the auto preset picks Rainy for genres that name the mood
 ("sad", "slowcore", "melancholia"). **Bass punch** scales the kick response;
 black-and-white covers draw clean white light. Colours always come from the cover.
@@ -359,7 +370,7 @@ replaced: 0.45, 0.50, 0.24), and the snares missed in the full mix fall from 28%
 13%, the hats from 29% to 23%. Kicks are unchanged: a plucked bass note and a kick
 drum can't be told apart in a 46 ms window. Backing parts mixed near the centre
 still pass as leads. The analysis takes 20 µs a frame, up from 11. The Metal background draws at about one pixel per point
-on the display's refresh (Beams and Rain 60 Hz, Fluid 30 Hz; Rain takes 0.64 ms of GPU a frame in a 1500×950 window, M3), with the haze at quarter
+on the display's refresh (Beams, Rain and Highway 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame and Highway, which draws four passes, 1.29 ms), with the haze at quarter
 resolution, on a thread of its own so the interface can't hold up its frames. Both clocks stop on pause, when effects are disabled, or with app/system
 Reduce Motion. Hidden visualizers stop analysis unless the live background needs
 it. Self-tests temporarily bypass the foreground requirement.

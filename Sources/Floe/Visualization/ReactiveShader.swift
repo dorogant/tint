@@ -1,7 +1,7 @@
 /// Compiled with Metal at runtime so the CLT-only build needs no Metal compiler.
 /// One library holds every live background; each gets its own pipeline, built once.
 enum ReactiveShader {
-    static let source = prelude + fluid + beams + rain
+    static let source = prelude + fluid + beams + rain + highway
 
     /// The full-screen triangle, value noise, anti-aliased lines, dithering and
     /// the legibility limiter.
@@ -487,6 +487,286 @@ enum ReactiveShader {
         col *= 1.0f - dot(v, v) * 0.7f;
         half3 color = limitLuma(half3(pow(max(col, 0.0f), float3(1.0f / 2.2f))), 0.38h, 0.6h);
         half alpha = 0.9h;
+        return half4(min(color, 1.0h) * alpha + dither(in.position.xy), alpha); // premultiplied, over the cover backdrop
+    }
+    """#
+
+    /// A highway across the back of a rainy night, seen through the same wet
+    /// pane as Rain. Three steps, as a camera does it: the street is drawn
+    /// sharp, in light that goes far above white (a head lamp is hundreds of
+    /// times a wall); that picture is put out of focus, so each lamp spreads
+    /// into a disc and the bright ones bloom; and the pane goes over it, where
+    /// the mist shows the soft picture and each drop the sharp one, upside down.
+    ///
+    /// Traffic thickens and speeds up with the song, tail lamps flare on the
+    /// kick, the road's lamps follow the voice and the masts' beacons keep the
+    /// beat. The road's lamps and the sky take half their colour from the cover
+    /// and the hoarding all of it; head lamps stay white and tail lamps red,
+    /// or it would not read as a road.
+    private static let highway = #"""
+    // colors: head lamps, tail lamps, the road's lamps, indicators, the hoarding's two (all linear light).
+    // motion: clock, the lamps' level, brake (the kick), beacon. size: width, height, glow, spare.
+    // cars: x (aspect-scaled), lane (0 nearest), kind (0 saloon, 1 estate, 2 van, 3 lorry), seed.
+    struct HighwayUniforms { float4 colors[6]; float4 motion; float4 size; float4 cars[10]; };
+    // spread: the disc's radius (as a share of the height), aspect, how many taps (64 at most), 1 to turn them per pixel.
+    struct DefocusUniforms { float4 spread; };
+    constexpr sampler hwSampler(filter::linear, address::clamp_to_edge);
+    /// The pictures are drawn with y up and read back with y down.
+    static float2 hwTex(float2 uv) { return float2(uv.x, 1.0f - uv.y); }
+    static float hwG(float x) { return exp(-x * x); }
+    static float hwBox(float2 p, float2 b, float r) {
+        float2 d = abs(p) - b + r;
+        return length(max(d, 0.0f)) + min(max(d.x, d.y), 0.0f) - r;
+    }
+    static float hwSmin(float a, float b, float k) {
+        float h = saturate(0.5f + 0.5f * (b - a) / k);
+        return mix(b, a, h) - k * h * (1.0f - h);
+    }
+    /// A lamp: its filament, and the faint halo a wet night puts round it.
+    static float3 hwLamp(float2 p, float2 at, float r, float3 c, float power) {
+        float2 d = p - at;
+        float d2 = dot(d, d) / (r * r);
+        return c * power * (exp(-d2) + 0.012f / (1.0f + d2 * 0.08f));
+    }
+    /// Rain in the air, which shows only where a light is behind it.
+    static float hwRain(float2 p, float t) {
+        float n = noise(float2(p.x * 300.0f + p.y * 60.0f, p.y * 16.0f + t * 8.0f));
+        n *= n;
+        return n * n * 4.0f;
+    }
+    /// A car from the side. q: x along it (front at +0.5), y up from the road, in car lengths.
+    static void hwCar(float3& col, float2 q, float kind, float seed, float L, float brake, float2 p, float t, constant HighwayUniforms& u) {
+        float3 tail = u.colors[1].rgb, lampc = u.colors[2].rgb;
+        // Halogen or LED: every other car's lamps are the colder kind.
+        float3 head = u.colors[0].rgb * (fract(seed * 7.3f) < 0.5f ? float3(1.0f, 0.86f, 0.66f) : float3(0.86f, 0.93f, 1.0f));
+        float glow = u.size.z;
+        float wet = 0.4f + 0.6f * noise(float2(p.x * 40.0f, p.y * 300.0f));
+        // A saloon's cab sits in the middle and slopes at both ends; an estate's runs to the back; a van is a box.
+        float roof = kind < 0.5f ? 0.225f : kind < 1.5f ? 0.235f : 0.27f;
+        float mid = kind < 0.5f ? -0.05f : kind < 1.5f ? -0.12f : -0.06f;
+        float foot = kind < 0.5f ? 0.27f : kind < 1.5f ? 0.33f : 0.42f;
+        float slope = kind < 1.5f ? 0.6f : 0.12f, tall = kind < 1.5f ? 0.07f : 0.1f;
+        float body = hwBox(q - float2(0.0f, 0.11f), float2(0.5f, 0.07f), 0.05f);
+        float cab = hwBox(q - float2(mid, roof), float2(max(0.05f, foot - (q.y - 0.17f) * slope), tall), 0.05f);
+        float d = hwSmin(body, cab, 0.05f);
+        float wr = min(length(q - float2(0.31f, 0.058f)), length(q - float2(-0.31f, 0.058f)));
+        if (q.y < 0.0f) {
+            // What the wet road gives back: the lamps as streaks, the car as a darker patch.
+            col *= mix(1.0f, 0.45f, exp(q.y * 9.0f) * step(abs(q.x), 0.5f));
+            col += head * (1.6f * glow * hwG((q.x - 0.487f) / 0.03f) * exp(q.y * 4.5f) * wet);
+            col += tail * (0.5f * glow * brake * hwG((q.x + 0.49f) / 0.03f) * exp(q.y * 4.5f) * wet);
+        }
+        if (d < 0.0f || wr < 0.058f) {
+            float3 paint = seed < 0.3f ? float3(0.5f, 0.52f, 0.55f) : seed < 0.5f ? float3(0.05f, 0.08f, 0.22f)
+                : seed < 0.7f ? float3(0.45f, 0.05f, 0.04f) : seed < 0.85f ? float3(0.7f, 0.7f, 0.68f) : float3(0.04f);
+            float3 c = paint * (0.03f + 0.5f * L);
+            // The lamps overhead run along the roof and along the crease under the windows.
+            c += lampc * L * (0.45f * smoothstep(-0.035f, -0.006f, d) * smoothstep(0.12f, 0.2f, q.y) + 0.3f * hwG((q.y - 0.168f) / 0.006f));
+            float win = hwBox(q - float2(mid, roof + 0.01f), float2(max(0.03f, foot - 0.05f - (q.y - 0.19f) * slope), tall - 0.025f), 0.025f);
+            if (win < 0.0f && abs(q.x - mid - 0.02f) > 0.012f && kind < 1.5f) c = float3(0.006f, 0.008f, 0.012f) + lampc * L * 0.1f * smoothstep(0.2f, 0.28f, q.y);
+            if (win < 0.0f && kind > 1.5f && q.x > 0.2f) c = float3(0.006f, 0.008f, 0.012f) + lampc * L * 0.1f * smoothstep(0.2f, 0.3f, q.y);
+            if (wr < 0.072f && q.y < 0.11f) c *= 0.25f;
+            if (wr < 0.058f) c = float3(0.004f) + float3(0.05f) * (0.2f + L) * (1.0f - smoothstep(0.03f, 0.036f, wr)) * smoothstep(0.012f, 0.017f, wr);
+            col = c;
+        }
+        col += hwLamp(q, float2(0.487f, 0.135f), 0.016f, head, 40.0f * glow);
+        col += hwLamp(q, float2(-0.49f, 0.15f), 0.015f, tail, 12.0f * glow * brake);
+        // Its beam through the rain, and the road ahead of it.
+        float f = q.x - 0.5f;
+        if (f > 0.0f) {
+            float w = 0.035f + f * 0.17f;
+            col += head * (glow * hwG((q.y - 0.125f + f * 0.05f) / w) * exp(-f * 1.4f) * (0.06f / w) * (0.25f + 0.75f * hwRain(p, t)));
+            col += head * (0.5f * glow * hwG((f - 0.7f) / 0.6f) * (1.0f - smoothstep(0.0f, 0.07f, abs(q.y))) * wet);
+        } else if (q.x < -0.5f) {
+            // And the spray it throws up behind, lit by whatever is near.
+            float spray = hwG((q.y - 0.06f) / 0.08f) * exp((q.x + 0.5f) * 2.4f) * (0.5f + 0.5f * noise(float2(p.x * 30.0f - t * 3.0f, p.y * 60.0f)));
+            col += (lampc * L * 0.05f + tail * 0.06f * brake) * (spray * glow);
+        }
+    }
+    /// A lorry: a pale box, a cab, and its marker lamps.
+    static void hwLorry(float3& col, float2 q, float L, float brake, float2 p, float t, constant HighwayUniforms& u) {
+        float3 head = u.colors[0].rgb, tail = u.colors[1].rgb, lampc = u.colors[2].rgb, amber = u.colors[3].rgb;
+        float glow = u.size.z;
+        float box = hwBox(q - float2(-0.09f, 0.2f), float2(0.4f, 0.15f), 0.01f), cab = hwBox(q - float2(0.41f, 0.15f), float2(0.09f, 0.11f), 0.03f);
+        float wr = min(min(length(q - float2(0.38f, 0.03f)), length(q - float2(-0.3f, 0.03f))), length(q - float2(-0.4f, 0.03f)));
+        float wet = 0.4f + 0.6f * noise(float2(p.x * 40.0f, p.y * 300.0f));
+        if (q.y < 0.0f) {
+            col *= mix(1.0f, 0.45f, exp(q.y * 9.0f) * step(abs(q.x), 0.5f));
+            col += head * (0.9f * glow * hwG((q.x - 0.497f) / 0.02f) * exp(q.y * 7.0f) * wet);
+        }
+        if (box < 0.0f) col = float3(0.5f, 0.5f, 0.48f) * (0.02f + 0.45f * L) + lampc * L * 0.3f * smoothstep(-0.03f, -0.005f, box) * step(0.3f, q.y);
+        if (cab < 0.0f) col = float3(0.25f, 0.04f, 0.03f) * (0.03f + 0.5f * L);
+        if (cab < 0.0f && q.y > 0.17f && q.x > 0.42f) col = float3(0.006f, 0.008f, 0.012f) + lampc * L * 0.08f;
+        if (wr < 0.03f) col = float3(0.004f);
+        col += hwLamp(q, float2(0.497f, 0.09f), 0.009f, head, 40.0f * glow) + hwLamp(q, float2(-0.49f, 0.09f), 0.008f, tail, 12.0f * glow * brake);
+        for (int k = 0; k < 4; k++) col += hwLamp(q, float2(-0.42f + float(k) * 0.22f, 0.058f), 0.004f, amber, 9.0f * glow);
+        float f = q.x - 0.5f;
+        if (f > 0.0f) {
+            float w = 0.02f + f * 0.17f;
+            col += head * (glow * hwG((q.y - 0.08f + f * 0.03f) / w) * exp(-f * 3.0f) * (0.025f / w) * (0.25f + 0.75f * hwRain(p, t)));
+        } else if (q.x < -0.5f) {
+            float spray = hwG((q.y - 0.08f) / 0.1f) * exp((q.x + 0.5f) * 4.0f) * (0.5f + 0.5f * noise(float2(p.x * 30.0f - t * 3.0f, p.y * 60.0f)));
+            col += (lampc * L * 0.07f + tail * 0.06f * brake) * (spray * glow);
+        }
+    }
+
+    fragment float4 floeHighwayFragment(Vertex in [[stage_in]], constant HighwayUniforms& u [[buffer(0)]]) {
+        float aspect = u.size.x / max(u.size.y, 1.0f);
+        float2 p = float2(in.uv.x * aspect, in.uv.y);
+        float t = u.motion.x, level = u.motion.y, brake = u.motion.z, beacon = u.motion.w, glow = u.size.z;
+        float3 head = u.colors[0].rgb, tail = u.colors[1].rgb, lampc = u.colors[2].rgb;
+        // The horizon, the road's near and far edge, its middle, and the lamps' spacing.
+        const float hz = 0.56f, near = 0.392f, far = 0.505f, median = 0.452f, gap = 0.52f;
+        float over = max(p.y - hz, 0.0f);
+        // The sky, the town's glow on it, and low cloud that takes the glow.
+        // All of it faint: the gamma at the end lifts 0.02 of light to a quarter of the way to white,
+        // and what the sky takes of the frame's light the lamps can't have.
+        float3 col = float3(0.0015f, 0.002f, 0.004f) + lampc * (0.006f * glow * exp(-over * 7.0f));
+        col += lampc * (0.007f * glow * fbm3(float2(p.x * 1.4f + t * 0.012f, p.y * 5.0f)) * exp(-over * 3.5f));
+        // The town beyond the road, some of its windows lit.
+        float bx = floor(p.x * 24.0f), roofline = hz + 0.01f + 0.055f * hash21(float2(bx, 3.1f)) * hash21(float2(bx, 0.7f));
+        if (p.y < roofline) {
+            col = float3(0.003f, 0.004f, 0.006f);
+            float2 w = float2(p.x * 170.0f, p.y * 230.0f), wi = floor(w), wf = w - wi - 0.5f;
+            col += mix(lampc, head, hash21(wi.yx + 5.0f)) * (0.5f * glow * step(0.88f, hash21(wi + bx)) * step(abs(wf.x), 0.28f) * step(abs(wf.y), 0.3f));
+        }
+        // A hoarding over the roofs, in the cover's own colours.
+        float2 hd = p - float2(0.74f * aspect, 0.655f);
+        if ((abs(hd.x - 0.05f) < 0.0015f || abs(hd.x + 0.05f) < 0.0015f) && p.y > hz && hd.y < 0.0f) col = float3(0.004f);
+        if (hwBox(hd, float2(0.085f, 0.034f), 0.003f) < 0.0f) {
+            float3 face = mix(u.colors[4].rgb, u.colors[5].rgb, smoothstep(-0.07f, 0.07f, hd.x + hd.y * 0.8f));
+            // Lit from below by its own lamps, brighter toward the foot.
+            col = face * (glow * (0.7f + 0.9f * (1.0f - smoothstep(-0.034f, 0.034f, hd.y))) * (0.85f + 0.15f * step(0.5f, fract(hd.x * 40.0f + hd.y * 12.0f))));
+        }
+        // Masts, with the red lamps that keep the beat.
+        for (int m = 0; m < 3; m++) {
+            float mx = aspect * (0.16f + 0.3f * float(m)) + 0.03f * float(m), top = 0.7f + 0.035f * float(m == 1);
+            if (abs(p.x - mx) < 0.0009f && p.y > hz && p.y < top) col = float3(0.004f);
+            col += hwLamp(p, float2(mx, top), 0.0024f, tail, 7.0f * glow * beacon) + hwLamp(p, float2(mx, 0.5f * (top + hz) + 0.02f), 0.0016f, tail, 1.5f * glow);
+        }
+        if (p.y < hz) col = float3(0.0025f, 0.003f, 0.004f);
+        float xn = floor((p.x - 0.13f) / gap + 0.5f) * gap + 0.13f;
+        float L = hwG((p.x - xn) / 0.17f) * level;
+        if (p.y < far && p.y > near) {
+            float wet = 0.55f + 0.45f * noise(float2(p.x * 50.0f, p.y * 400.0f));
+            col = float3(0.003f, 0.0035f, 0.0045f) + lampc * (0.03f * L * wet);
+            float lanes = min(abs(p.y - 0.4275f), abs(p.y - 0.4775f)), edges = min(abs(p.y - 0.3975f), abs(p.y - 0.501f));
+            col += float3(0.05f, 0.05f, 0.045f) * ((0.2f + L) * (1.0f - smoothstep(0.0004f, 0.0012f, lanes)) * step(fract(p.x * 7.0f), 0.4f));
+            col += float3(0.04f) * ((0.2f + L) * (1.0f - smoothstep(0.0004f, 0.0012f, edges)));
+            if (abs(p.y - median) < 0.004f) col = float3(0.012f) + lampc * 0.05f * L;
+        }
+        if (p.y <= near) {
+            col = float3(0.003f, 0.0035f, 0.004f);
+            if (p.y > 0.386f) col = float3(0.012f) + lampc * 0.04f * L;
+            if (p.y < 0.3f) {
+                // Our side of it: wet ground with the road's lamps in it, brightest where it has pooled.
+                col = float3(0.004f, 0.005f, 0.007f);
+                float pooled = 0.35f + 0.65f * smoothstep(0.35f, 0.65f, noise(float2(p.x * 3.0f, p.y * 14.0f)));
+                float streak = hwG((p.x - xn - 0.014f) / 0.02f) * (1.0f - smoothstep(0.02f, 0.3f, p.y)) * (0.35f + 0.65f * noise(float2(p.x * 28.0f, p.y * 240.0f)));
+                col += lampc * (0.7f * glow * streak * pooled * level);
+            }
+        }
+        if (abs(p.x - xn) < 0.0014f && p.y > median && p.y < 0.625f) col = float3(0.008f) + lampc * 0.03f;
+        float2 lamp = float2(xn + 0.014f, 0.622f);
+        if (abs(p.y - 0.625f) < 0.0012f && p.x > xn && p.x < lamp.x) col = float3(0.01f);
+        float below = lamp.y - p.y;
+        if (below > 0.0f && below < 0.24f) {
+            // The rain is what shows the lamp's light on its way down.
+            float w = 0.01f + below * 0.34f;
+            col += lampc * (glow * hwG((p.x - lamp.x) / w) * exp(-below * 8.0f) * (0.011f / w) * (0.3f + 0.7f * hwRain(p, t)) * level);
+        }
+        for (int i = 0; i < 10; i++) {
+            float4 c = u.cars[i];
+            float foot = c.y < 0.5f ? 0.404f : c.y < 1.5f ? 0.428f : c.y < 2.5f ? 0.462f : 0.482f;
+            float scale = c.y < 0.5f ? 1.0f : c.y < 1.5f ? 0.92f : c.y < 2.5f ? 0.8f : 0.74f, dir = c.y < 1.5f ? 1.0f : -1.0f;
+            float len = (c.z > 2.5f ? 0.2f : c.z > 1.5f ? 0.115f : 0.105f) * scale;
+            float2 q = (p - float2(c.x, foot)) / len;
+            q.x *= dir;
+            if (abs(q.x) > 2.8f || q.y > 0.9f || q.y < -0.7f) continue;
+            float Lc = hwG((c.x - (floor((c.x - 0.13f) / gap + 0.5f) * gap + 0.13f)) / 0.17f) * level;
+            if (c.z > 2.5f) hwLorry(col, q, Lc, brake, p, t, u);
+            else hwCar(col, q, c.z, c.w, Lc, brake, p, t, u);
+        }
+        col += hwLamp(p, lamp, 0.0045f, lampc, 40.0f * glow * level);
+        return float4(col, 1.0f);
+    }
+
+    /// Out of focus as a lens puts it: every point of the picture spread over a disc.
+    fragment float4 floeDefocusFragment(Vertex in [[stage_in]], constant DefocusUniforms& u [[buffer(0)]], texture2d<float> picture [[texture(0)]]) {
+        float2 uv = hwTex(in.uv);
+        // A wide disc has its taps further apart than a lamp is across, and would show the lamp
+        // as so many copies: there they are turned by a different amount at each pixel, which
+        // trades the copies for grain. A narrow one is left alone; turned, it drew a mesh round every lamp.
+        float turn = u.spread.w * 6.2832f * fract(52.9829189f * fract(dot(in.position.xy, float2(0.06711056f, 0.00583715f))));
+        float3 sum = float3(0.0f);
+        float taps = u.spread.z;
+        for (int i = 0; i < 64; i++) {
+            float fi = float(i) + 0.5f;
+            if (fi > taps) break;
+            float a = fi * 2.39996f + turn, r = sqrt(fi / taps) * u.spread.x;
+            sum += picture.sample(hwSampler, uv + float2(cos(a) * r / u.spread.y, sin(a) * r)).rgb;
+        }
+        return float4(sum / taps, 1.0f);
+    }
+
+    fragment half4 floeHighwayPaneFragment(Vertex in [[stage_in]], constant RainUniforms& u [[buffer(0)]], texture2d<float> sharp [[texture(0)]],
+                                           texture2d<float> soft [[texture(1)]], texture2d<float> bloom [[texture(2)]]) {
+        float aspect = u.size.x / max(u.size.y, 1.0f);
+        float2 st = hwTex(in.uv), uv = float2(in.uv.x * aspect, in.uv.y + u.motion.w);
+        float phase = u.motion.y, amount = u.motion.z;
+        float3 a = rainRunning(uv, 2.2f, phase, 0.0f, amount);
+        float3 b = rainRunning(uv * 1.3f + 3.7f, 3.3f, phase * 1.4f, 11.0f, amount);
+        float3 s1 = rainSitting(uv, 27.0f, u.motion.x, amount), s2 = rainSitting(uv + 5.3f, 13.0f, u.motion.x, amount);
+        float3 s3 = rainSitting(uv * 1.9f + 7.0f, 44.0f, u.motion.x, amount);
+        float3 k = rainStruck(uv, u);
+        float2 off = a.xy + b.xy + s1.xy * 0.6f + s2.xy * 0.7f + s3.xy * 0.5f + k.xy;
+        float clear = saturate(max(max(a.z, b.z), max(max(s1.z, s2.z), max(s3.z, k.z))));
+        // The blur setting, as in Rain, is the mist: at 0 the pane is all but clear.
+        float mistiness = u.light.z;
+        float drops = mistiness < 1.0f ? mix(1.25f, 1.0f, mistiness) : mix(1.0f, 0.4f, mistiness - 1.0f);
+        // The sheet of water on the pane bends everything a little, and slides.
+        float2 w = (float2(noise(float2(uv.x * 7.0f, uv.y * 2.2f + phase * 2.0f)), noise(float2(uv.x * 6.0f + 9.0f, uv.y * 2.0f + phase * 2.0f))) - 0.5f)
+            * (0.012f + 0.01f * mistiness);
+        float2 q = st + float2(w.x / aspect, -w.y);
+        float3 mist = soft.sample(hwSampler, q).rgb * 0.85f + bloom.sample(hwSampler, q).rgb * (0.1f + 0.22f * mistiness);
+        // Light runs up and down wet glass.
+        float3 streak = float3(0.0f);
+        for (int i = 1; i <= 5; i++) {
+            float f = float(i) * 0.024f;
+            streak += bloom.sample(hwSampler, q + float2(0.0f, f)).rgb + bloom.sample(hwSampler, q - float2(0.0f, f)).rgb;
+        }
+        mist += streak * 0.02f;
+        // A drop is a small lens: the street sharp, upside down and wide, its colours a little apart.
+        float2 r = float2(off.x / aspect, -off.y) * (0.2f * drops);
+        float3 lens = float3(sharp.sample(hwSampler, st - r * 0.96f).r, sharp.sample(hwSampler, st - r).g, sharp.sample(hwSampler, st - r * 1.04f).b);
+        float3 around = bloom.sample(hwSampler, st).rgb;
+        float3 col = mix(mist, lens * 1.15f + around * 0.12f, smoothstep(0.3f, 0.9f, clear) * min(1.0f, drops));
+        col *= 1.0f - 0.35f * drops * smoothstep(0.6f, 1.0f, saturate(length(off))) * clear;
+        float glint = pow(saturate(dot(off, float2(0.5f, 0.86f))), 5.0f) * clear * drops;
+        col += glint * (float3(0.03f) + around * 1.6f) * (1.0f + 1.5f * u.light.x);
+        // Lightning, as in Rain, and held lower: here small lamps may pass the text limit, a lit sky may not.
+        col += u.light.y * (glint * 1.5f + float3(0.1f, 0.115f, 0.15f) * smoothstep(-0.2f, 1.1f, in.uv.y) * (0.25f + 0.75f * (1.0f - clear)));
+        // A film's shoulder and the text limit, both taken on the brightness alone, and the colour
+        // fitted to what is left: a lamp keeps its colour as it rolls off. Taken channel by channel
+        // a sodium lamp went white, and limited afterwards it went grey in an orange halo.
+        const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
+        col *= 2.6f;
+        float y = max(dot(col, luma), 0.0001f);
+        float shown = pow(saturate((y * (2.51f * y + 0.03f)) / (y * (2.43f * y + 0.59f) + 0.14f)), 1.0f / 2.2f);
+        // A lamp is small, so it may go brighter than text allows a whole frame to, as Beams' cores do.
+        // How much light there is all round says which it is: a lamp stands in the dark, a lit sky doesn't.
+        float wide = dot(around, luma) * 2.6f;
+        wide = pow(saturate((wide * (2.51f * wide + 0.03f)) / (wide * (2.43f * wide + 0.59f) + 0.14f)), 1.0f / 2.2f);
+        float limit = mix(0.92f, 0.62f, smoothstep(0.5f, 0.85f, wide)), knee = limit - 0.18f;
+        if (shown > knee) shown = knee + 0.18f * (1.0f - exp2((knee - shown) / 0.18f * 1.442695f));
+        float2 v = in.uv - 0.5f;
+        float target = pow(shown, 2.2f) * (1.0f - dot(v, v) * 0.7f);
+        col *= target / y;
+        // Where that asks for more red than there is, the colour pales toward white at the same brightness.
+        float most = max(col.r, max(col.g, col.b));
+        if (most > 1.0f) col = target + (col - target) * ((1.0f - target) / (most - target));
+        half3 color = half3(pow(saturate(col), float3(1.0f / 2.2f)));
+        half alpha = 0.92h;
         return half4(min(color, 1.0h) * alpha + dither(in.position.xy), alpha); // premultiplied, over the cover backdrop
     }
     """#

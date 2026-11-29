@@ -8,7 +8,7 @@ final class VisualSettings {
     enum Shape: String, CaseIterable, Identifiable { case rays, bars, wave; var id: Self { self } }
     /// How Now Playing shows the cover: as a plain disc, or as a card in perspective.
     enum Cover: String, CaseIterable, Identifiable { case disc, card; var id: Self { self } }
-    enum BackgroundKind: String, CaseIterable, Identifiable { case fluid, beams, rain; var id: Self { self } }
+    enum BackgroundKind: String, CaseIterable, Identifiable { case fluid, beams, rain, highway; var id: Self { self } }
     nonisolated static let speedRange = 0.25...2.0
     nonisolated static let glowRange = 0.0...2.0
     nonisolated static let punchRange = 0.0...2.0
@@ -32,7 +32,7 @@ final class VisualSettings {
     var vividness: Double { didSet { defaults.set(vividness, forKey: "backgroundVividness"); edited() } }
     var beamCount: Int { didSet { defaults.set(beamCount, forKey: "backgroundBeamCount"); edited() } }
     /// Opt-in: beat-synced full-frame flashes, never more than three a second.
-    /// For Rain it is lightning, which strikes far less often. No preset turns it on.
+    /// For Rain and Highway it is lightning, which strikes far less often. No preset turns it on.
     var strobe: Bool { didSet { defaults.set(strobe, forKey: "backgroundStrobe") } }
     /// How soft the live background's light is: 1 is each kind as designed, 0
     /// its clearest, 2 a smooth wash. A taste, like the strobe, so no preset

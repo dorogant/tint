@@ -56,6 +56,7 @@ struct BackgroundOptions: View {
                 Text("Fluid").tag(VisualSettings.BackgroundKind.fluid)
                 Text("Beams").tag(VisualSettings.BackgroundKind.beams)
                 Text("Rain").tag(VisualSettings.BackgroundKind.rain)
+                Text("Highway").tag(VisualSettings.BackgroundKind.highway)
             }.pickerStyle(.segmented)
             SettingsSlider("Reactivity", value: $settings.reactivity, range: 0...2,
                            displayedValue: percent(settings.reactivity))
@@ -71,7 +72,7 @@ struct BackgroundOptions: View {
                            displayedValue: percent(settings.punch))
             SettingsStepper("Beam count", value: $settings.beamCount, range: VisualSettings.beamCountRange)
                 .disabled(settings.backgroundKind != .beams)
-            // One opt-in for both kinds that can light the whole frame at once: Beams' strobe and Rain's lightning.
+            // One opt-in for the kinds that can light the whole frame at once: Beams' strobe, and lightning over Rain and Highway.
             Toggle(isOn: $settings.strobe) { Text(flashLabel) }
                 .disabled(settings.backgroundKind == .fluid)
         }.disabled(!settings.liveBackground)
@@ -80,7 +81,9 @@ struct BackgroundOptions: View {
         }
     }
 
-    private var flashLabel: LocalizedStringKey { settings.backgroundKind == .rain ? "Lightning" : "Strobe on the beat" }
+    private var flashLabel: LocalizedStringKey {
+        settings.backgroundKind == .rain || settings.backgroundKind == .highway ? "Lightning" : "Strobe on the beat"
+    }
 
     /// One click per preset, so looks can be compared quickly. The sliders below
     /// glide to the preset's values, and touching one switches to Custom, which

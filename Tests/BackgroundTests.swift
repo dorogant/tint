@@ -33,10 +33,11 @@ struct BackgroundTests {
         part("mapping") { mappingChecks(device: device) }
         part("crispness") { crispnessChecks(device: device) }
         part("smoke") { smokeChecks(device: device) }
+        part("blur") { blurChecks(device: device) }
         part("presets") { presetPreviews(device: device) }
         part("performance") { performanceReport(device: device) }
         if let only { print("Only: \(only.sorted().joined(separator: ", "))") }
-        print("PASS: \(checks) background checks (renderer, palette, settings, layers, beats, Fluid, Beams, mapping, flash rate, crispness)")
+        print("PASS: \(checks) background checks (renderer, palette, settings, layers, beats, Fluid, Beams, mapping, flash rate, crispness, blur)")
         if !Previews.written.isEmpty { print("Previews:\n" + Previews.written.joined(separator: "\n")) }
     }
 
@@ -236,6 +237,16 @@ struct BackgroundTests {
         let reloaded = VisualSettings(defaults: defaults)
         check(reloaded.backgroundKind == .beams && reloaded.motionSpeed == 1.5 && reloaded.strobe && reloaded.punch == 0.4,
               "background settings must persist")
+
+        // The blur is a taste, like the strobe: it persists and clamps, and moving it leaves the preset alone.
+        let tastes = TestDefaults.make()
+        let plain = VisualSettings(defaults: tastes)
+        check(plain.liveBlur == 1, "a fresh install must draw the live background as designed")
+        plain.liveBlur = 1.6
+        check(plain.backgroundPreset == .balanced, "moving the blur must leave the preset alone")
+        check(VisualSettings(defaults: tastes).liveBlur == 1.6, "the blur must persist")
+        tastes.set(9.0, forKey: "backgroundLiveBlur")
+        check(VisualSettings(defaults: tastes).liveBlur == VisualSettings.liveBlurRange.upperBound, "an out-of-range blur must clamp")
 
         // The old Shake scaled Fluid's random jolt, which is gone: it's dropped, not carried into Punch.
         let old = TestDefaults.make()
@@ -1094,6 +1105,65 @@ struct BackgroundTests {
         Previews.strip(cells, "presets-sheet", columns: 4, scale: 0.5)
     }
 
+    // MARK: - Blur
+
+    /// The blur setting moves both kinds from clear to soft: each step up
+    /// leaves less fine detail in the same moment of the same music, the frame
+    /// stays about as bright, and neither end costs white text its contrast.
+    static func blurChecks(device: MTLDevice) {
+        guard let renderer = try? OffscreenRenderer(device: device, width: 640, height: 400) else { fail("renderer") }
+        let groove = SyntheticTrack.frames([(SyntheticTrack(kick: 0.9, bass: 0.2, pad: 0.15, hats: 0.1, snare: 0.3, vocal: 0.12), 7)])
+        /// How much the light changes from one 4 px block to the next, against how
+        /// much light there is. Blocks, because the dither alone moves single
+        /// pixels by more than the ink does.
+        func detail(_ frame: RenderedFrame) -> Float {
+            let columns = frame.width / 4, rows = frame.height / 4
+            let blocks = frame.relativeLuminance(columns: columns, rows: rows)
+            var sum: Float = 0
+            for y in 0..<(rows - 1) {
+                for x in 0..<(columns - 1) {
+                    let here = blocks[y * columns + x]
+                    sum += abs(blocks[y * columns + x + 1] - here) + abs(blocks[(y + 1) * columns + x] - here)
+                }
+            }
+            return sum / Float((columns - 1) * (rows - 1)) / max(blocks.reduce(0, +) / Float(blocks.count), 0.001)
+        }
+        var cells: [(frame: RenderedFrame, label: String, mark: CGColor?)] = []
+        var kinds: [(kind: VisualSettings.BackgroundKind, shots: [(blur: Float, frame: RenderedFrame)])] = []
+        for kind in VisualSettings.BackgroundKind.allCases {
+            var shots: [(blur: Float, frame: RenderedFrame)] = []
+            for blur: Float in [0, 0.5, 1, 1.5, 2] {
+                var animator = BackgroundAnimator()
+                animator.configure(BackgroundConfiguration(kind: kind, colors: Covers.palette(Covers.sunset), beamCount: 6, blur: blur),
+                                   animated: false)
+                play(&animator, groove)
+                let frame = renderer.render(animator)
+                shots.append((blur, frame))
+                cells.append((frame, "\(kind), blur \(Int(blur * 100))%", nil))
+                print(String(format: "Blur %.0f%%, %@: detail %.4f, mean luma %.3f, %.1f%% of the frame above the text limit", blur * 100,
+                             "\(kind)", detail(frame), frame.meanLuma, frame.share(above: legibleLuma) * 100))
+            }
+            kinds.append((kind, shots))
+        }
+        // Written before the checks, so a look that fails one can still be looked at.
+        Previews.strip(cells, "blur-sheet", columns: 5, scale: 0.5)
+        for (kind, shots) in kinds {
+            for shot in shots {
+                check(shot.frame.meanLuma < 0.2 && shot.frame.share(above: legibleLuma) < 0.1,
+                      "\(kind) at blur \(shot.blur): must stay dark enough for text")
+            }
+            for (clearer, softer) in zip(shots, shots.dropFirst()) {
+                check(detail(clearer.frame) > detail(softer.frame) * 1.1,
+                      "\(kind): blur \(softer.blur) must leave less detail than \(clearer.blur) (\(detail(clearer.frame)) → \(detail(softer.frame)))")
+            }
+            let designed = shots[2].frame.meanLuma
+            for shot in shots {
+                check(shot.frame.meanLuma > designed * 0.6 && shot.frame.meanLuma < designed * 1.5,
+                      "\(kind): blur \(shot.blur) must leave the frame about as bright (\(designed) → \(shot.frame.meanLuma))")
+            }
+        }
+    }
+
     // MARK: - Cost
 
     /// The production renderer's own CPU cost while running, over a window-sized
@@ -1175,6 +1245,18 @@ struct BackgroundTests {
         let window = BackgroundRenderer.drawableSize(points: windows[1].1, scale: 2, kind: .beams)
         sizes.append(("\(windows[1].0), Beams in a steady groove", window, beams))
         sizes.append(("\(windows[1].0), Beams in a quiet passage", window, quiet))
+        // The two ends of the blur setting, on the same drop: the clear end adds a
+        // layer of current to Fluid, the soft end spreads every beam over more pixels.
+        for blur: Float in [0, 2] {
+            for (kind, source) in [("Beams", floorOn), ("Fluid", fluid)] {
+                var blurred = source
+                var configuration = source.configuration
+                configuration.blur = blur
+                blurred.configure(configuration, animated: false)
+                sizes.append(("\(windows[1].0), \(kind) at blur \(Int(blur * 100))%",
+                              BackgroundRenderer.drawableSize(points: windows[1].1, scale: 2, kind: source.configuration.kind), blurred))
+            }
+        }
         for (name, size, animator) in sizes {
             guard let renderer = try? OffscreenRenderer(device: device, width: Int(size.width), height: Int(size.height)) else { continue }
             let time = renderer.gpuMilliseconds(animator)

@@ -74,14 +74,20 @@ enum ReactiveShader {
     /// and the highs bring up its fine strands.
     private static let fluid = #"""
     // motion: flow clock, energy, glow, detail (highs). size: width, height, breath (bass), body (mids).
+    // look: blur (1 as designed, 0 clearest, 2 a smooth wash), spares.
     // blobs: precomputed centre x (aspect-scaled), centre y, inverse squared radius, spare.
-    struct FluidUniforms { float4 colors[5]; float4 motion; float4 size; float4 blobs[6]; };
+    struct FluidUniforms { float4 colors[5]; float4 motion; float4 size; float4 look; float4 blobs[6]; };
     fragment half4 floeFluidFragment(Vertex in [[stage_in]], constant FluidUniforms& u [[buffer(0)]]) {
         float t = u.motion.x;
         half energy = half(u.motion.y);
         half glow = half(u.motion.z);
         half detail = half(u.motion.w);
         half body = half(u.size.w);
+        // The blur setting, as how far it is turned toward clear or toward soft.
+        // At 1 both are 0 and every line below is the look as designed, at the
+        // same cost (M3, 973x616: 0.41 ms a frame; 0.57 fully clear, for the
+        // finer current, and 0.44 fully soft).
+        float sharp = saturate(1.0f - u.look.x), soft = saturate(u.look.x - 1.0f);
         float aspect = u.size.x / max(u.size.y, 1.0f);
         float2 middle = float2(0.5f * aspect, 0.5f);
         float2 p = float2(in.uv.x * aspect, in.uv.y);
@@ -95,29 +101,56 @@ enum ReactiveShader {
         float2 qw = q + 2.8f * warp;
         float2 curl = float2(fbm3(qw + float2(1.7f, 9.2f) + t * 0.06f),
                              fbm3(qw + float2(8.3f, 2.8f) - t * 0.08f));
-        float2 w = p + (curl - 0.5f) * 0.75f;
+        // Soft: the current barely stirs the ink, so the blobs stay round. Clear:
+        // a finer current on top draws the ink out into threads.
+        float2 w = p + (curl - 0.5f) * (0.75f * (1.0f - 0.6f * soft));
+        if (sharp > 0.0f) {
+            float2 fine = qw * 2.3f + curl * 2.0f;
+            w += (float2(fbm3(fine + float2(3.1f, t * 0.05f)), fbm3(fine + float2(-t * 0.045f, 6.7f))) - 0.5f) * (0.22f * sharp);
+        }
+        // Clear: each colour keeps to the ink nearest its own blob, with an edge
+        // where two meet. Soft: the colours run into each other further out.
+        float keep = (1.0f + 3.0f * sharp - 0.45f * soft) * -1.44269504f;
 
         half3 ink = 0;
-        half field = 0, halo = 0;
+        half field = 0, halo = 0, shares = 0;
+        float reach[6];
+        float nearest = 1e9f;
         for (int i = 0; i < 6; i++) {
             float4 b = u.blobs[i];
             float2 d = w - b.xy;
             float d2 = dot(d, d) * b.z;
-            half k = half(exp2(d2 * -1.44269504f));
-            ink += half3(u.colors[i % 5].rgb) * k;
-            field += k;
+            reach[i] = d2;
+            nearest = min(nearest, d2);
+            field += half(exp2(d2 * -1.44269504f));
             halo += half(exp2(d2 * (-0.22f * 1.44269504f)));
         }
-        ink /= max(field, 0.0001h);
+        // Measured from the nearest blob, so a steep `keep` can't run every
+        // share down to nothing far from the ink.
+        for (int i = 0; i < 6; i++) {
+            half share = half(exp2((reach[i] - nearest) * keep));
+            ink += half3(u.colors[i % 5].rgb) * share;
+            shares += share;
+        }
+        // Far from every blob the ink still fades to dark water, as it did when
+        // the shares were the field itself.
+        ink *= min(1.0h, field * 10000.0h) / shares;
         // Pale covers keep their hue but not their lightness, or they'd wash the frame out.
         ink *= min(1.0h, 0.42h / max(dot(ink, half3(0.2126h, 0.7152h, 0.0722h)), 0.01h));
-        half fill = smoothstep(0.06h - 0.03h * body, 0.9h, field);
+        // Clear: the ink ends at an edge against the dark water. Soft: it thins out evenly.
+        half fill = smoothstep(0.06h - 0.03h * body, half(0.9f - 0.45f * sharp), field);
+        fill = mix(fill, 0.5h, half(0.55f * soft));
         half strands = half(fbm(w * 2.4f + curl * 1.6f - t * 0.04f));
         // The highs sharpen the strands: more contrast between thread and gap.
         strands = mix(strands, smoothstep(0.3h, 0.75h, strands), 0.6h * detail);
+        // Clear: threads and gaps part further. Soft: they even out into one wash.
+        strands = mix(strands, smoothstep(0.34h, 0.66h, strands), half(sharp));
+        strands = mix(strands, 0.5h, half(soft));
+        // The threads carry more of the light as they sharpen, about a steady mean.
+        half threads = half(0.32f + 0.3f * sharp);
 
         half3 color = ink * (0.055h + 0.06h * strands);
-        color += ink * fill * (0.23h + 0.32h * strands) * (0.8h + 0.25h * energy + 0.2h * body);
+        color += ink * fill * (0.39h - 0.5h * threads + threads * strands) * (0.8h + 0.25h * energy + 0.2h * body);
         // The glow blooms out of the bright ink with energy and kicks.
         half bloom = glow / (1.0h + 0.35h * glow);
         half core = smoothstep(0.35h, 1.3h, field);
@@ -135,7 +168,7 @@ enum ReactiveShader {
     /// Everything else stays dark, so only the beams and flares are bright.
     private static let beams = #"""
     // motion: haze clock, haze fill (mids), strobe flash, glow. size: width, height, heads, floor heads.
-    // haze: haze colour, neutral cover. average: palette average rgb, spare.
+    // haze: haze colour, neutral cover. average: palette average rgb, blur (1 as designed, 0 clearest, 2 a wash).
     // heads: angle, intensity, spread, glint. tints: head colour, sin(angle).
     // geometry: precomputed source x, dir x, dir y, spare.
     // floorHeads: precomputed source x, dir x, dir y, intensity. floorTints: colour, spread.
@@ -145,13 +178,16 @@ enum ReactiveShader {
     };
     /// Light scattered by the haze along one cone, brightest at its core. Every
     /// profile is pre-filtered for the pixel size, so thin beams stay smooth.
+    /// `widen` is the blur setting as a width: a blurred beam is that much wider
+    /// and dimmer by `dim`, a clear one narrower and brighter.
     static half3 beam(float2 p, float2 source, float2 dir, float spread, float intensity, half3 color,
-                      float density, float glow, float glint, float pixel, float pixel2, float drift, float seed) {
+                      float density, float glow, float glint, float pixel, float pixel2, float drift, float seed,
+                      float widen, float dim) {
         float2 v = p - source;
         float along = dot(v, dir);
         if (along <= 0 || intensity <= 0.001f) return 0;
         float across = dot(v, float2(-dir.y, dir.x));
-        float width = 0.006f + along * spread;
+        float width = (0.006f + along * spread) * widen;
         float absAcross = abs(across);
         if (absAcross > width * 6.0f + 3.0f * pixel) return 0; // under a thousandth this far out
         float across2 = across * across;
@@ -172,12 +208,12 @@ enum ReactiveShader {
             core = half(line(across2, width * 0.17f, pixel2) * exp2((-1.6f * 1.44269504f) * along)
                         * (1.0f + 0.6f * glint + 1.5f * motes));
         }
-        half gain = half(intensity / (1.0f + along * along * 0.6f) * smoothstep(0.0f, 0.015f, along));
+        half gain = half(intensity * dim / (1.0f + along * along * 0.6f) * smoothstep(0.0f, 0.015f, along));
         return (color * half(cone + spill) + mix(color, half3(1.0h), 0.6h) * (core * 0.6h)) * gain;
     }
     /// The lens at a beam's source: a hot disk, a soft halo and a sideways streak.
-    static half3 flare(float2 p, float2 source, float intensity, half3 color, float glow) {
-        float2 d = p - source;
+    static half3 flare(float2 p, float2 source, float intensity, half3 color, float glow, float widen, float dim) {
+        float2 d = (p - source) / widen;
         float r2 = dot(d, d);
         if (r2 > 0.12f) return 0; // the halo is under a thousandth this far out
         half halo = half(exp2((-45.0f * 1.44269504f) * r2) * 0.16f);
@@ -189,7 +225,7 @@ enum ReactiveShader {
         if (dy2 < 0.005f) {
             hot += half(exp2((dy2 * -3500.0f - abs(d.x) * 9.0f) * 1.44269504f) * 0.3f);
         }
-        return (mix(color, half3(1.0h), 0.75h) * hot + color * halo) * half(intensity * (0.6f + 0.4f * glow));
+        return (mix(color, half3(1.0h), 0.75h) * hot + color * halo) * half(intensity * dim * (0.6f + 0.4f * glow));
     }
     /// Stage fog: large, soft volumes that drift sideways and slowly curl, with
     /// gentler billows inside them, and nothing smaller than a tenth of the
@@ -234,6 +270,15 @@ enum ReactiveShader {
         float2 p = float2(in.uv.x * aspect, in.uv.y);
         float haze = u.motion.x;
         float glow = u.motion.w;
+        // The blur setting: beams and lenses from half as wide to a little over
+        // twice, dimmer as they widen so a blurred frame is no brighter. Wider
+        // beams cover more pixels (M3, 1589x1007, a drop with every head lit:
+        // 0.87 ms a frame as designed, 0.79 fully clear, 1.13 fully soft).
+        float blur = u.average.w;
+        float widen = blur < 1.0f ? mix(0.5f, 1.0f, blur) : mix(1.0f, 2.2f, blur - 1.0f);
+        float dim = pow(widen, -0.9f);
+        // The motes are sharp points of light; a blurred beam has none.
+        float motes = saturate(2.0f - blur);
 
         half2 fogAndBillow = smoothSample(hazeMap, float2(in.uv.x, 1.0f - in.uv.y)); // textures run top-down
         float smoke = float(fogAndBillow.x), billow = float(fogAndBillow.y);
@@ -245,16 +290,18 @@ enum ReactiveShader {
 
         half3 light = 0;
         int count = int(u.size.z);
-        bool nearTruss = p.y > 0.638f;
+        // A lens's halo reaches 0.347 of the height, further when it's blurred.
+        float reach = 0.347f * max(widen, 1.0f);
+        bool nearTruss = p.y > 0.985f - reach;
         for (int i = 0; i < 8; i++) {
             if (i >= count) break;
             float4 h = u.heads[i];
             float4 g = u.geometry[i];
             half3 color = half3(u.tints[i].rgb);
             float2 source = float2(g.x, 0.985f);
-            light += beam(p, source, g.yz, h.z, h.y, color, density, glow, h.w, pixel, pixel2, haze, float(i) * 3.7f);
+            light += beam(p, source, g.yz, h.z, h.y, color, density, glow, h.w * motes, pixel, pixel2, haze, float(i) * 3.7f, widen, dim);
             if (nearTruss) {
-                light += flare(p, source, h.y, color, glow);
+                light += flare(p, source, h.y, color, glow, widen, dim);
             }
         }
         // Six floor heads in place of the two corner beams cost GPU time in step
@@ -262,7 +309,7 @@ enum ReactiveShader {
         // 0.62–0.72 ms a frame before; now 0.86–0.90 on a drop with all six lit,
         // 0.81–0.87 in a steady groove with four, 0.59–0.64 in a quiet passage.
         int floorCount = int(u.size.w);
-        bool nearFloor = p.y < 0.365f;
+        bool nearFloor = p.y < 0.015f + reach;
         for (int i = 0; i < 6; i++) {
             if (i >= floorCount) break;
             float4 f = u.floorHeads[i];
@@ -273,10 +320,10 @@ enum ReactiveShader {
             if (f.w <= 0.005f) continue;
             float4 tint = u.floorTints[i];
             half3 color = half3(tint.rgb);
-            light += beam(p, float2(f.x, 0.015f), f.yz, tint.w, f.w, color, density, glow, 0, pixel, pixel2, 0, 0);
+            light += beam(p, float2(f.x, 0.015f), f.yz, tint.w, f.w, color, density, glow, 0, pixel, pixel2, 0, 0, widen, dim);
             if (nearFloor) {
                 // The corner lenses sit just inside the frame.
-                light += flare(p, float2(clamp(f.x, 0.01f, aspect - 0.01f), 0.015f), f.w, color, glow);
+                light += flare(p, float2(clamp(f.x, 0.01f, aspect - 0.01f), 0.015f), f.w, color, glow, widen, dim);
             }
         }
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Offscreen pixel checks for the Core Animation views (cover, visualizer, progress track).
-# FLOE_LAYER_PREVIEWS=<dir> also writes the rays and the card as PNGs.
+# FLOE_LAYER_PREVIEWS=<dir> also writes the rays and the card as PNGs; the card's
+# five turns show the picture FLOE_LAYER_COVER names.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEMP="$(mktemp -d)"

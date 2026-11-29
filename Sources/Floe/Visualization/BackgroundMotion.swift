@@ -60,6 +60,8 @@ struct BackgroundConfiguration: Equatable {
     var vividness: Float = 1
     var beamCount = 6
     var strobe = false
+    /// How soft the light is: 1 as designed, 0 the clearest, 2 a smooth wash.
+    var blur: Float = 1
 }
 
 typealias Palette = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
@@ -75,6 +77,8 @@ struct FluidUniforms {
     var motion: SIMD4<Float>
     /// Drawable width and height, the bass breath, the ink's body (the mids).
     var size: SIMD4<Float>
+    /// The blur setting, then spares.
+    var look: SIMD4<Float>
     /// Per blob: centre x (aspect-scaled), centre y, inverse squared radius, spare.
     /// Precomputed on the CPU so the fragment shader skips 18 sines and 6 divides per pixel.
     var blobs: Blobs
@@ -89,7 +93,7 @@ struct BeamUniforms {
     var size: SIMD4<Float>
     /// The haze's colour, then 1 for a neutral cover.
     var haze: SIMD4<Float>
-    /// Average palette colour, then a spare.
+    /// Average palette colour, then the blur setting.
     var average: SIMD4<Float>
     /// Per head: angle from straight down, intensity, spread, glint.
     var heads: Heads
@@ -196,6 +200,7 @@ struct BackgroundAnimator {
         return FluidUniforms(colors: Self.palette(colors),
                              motion: SIMD4(t, min(1, pulse.energy * configuration.reactivity), fluid.glow, fluid.detail),
                              size: SIMD4(width, height, fluid.breath.position, fluid.body),
+                             look: SIMD4(configuration.blur, 0, 0, 0),
                              blobs: (blob(0), blob(1), blob(2), blob(3), blob(4), blob(5)))
     }
 
@@ -226,7 +231,7 @@ struct BackgroundAnimator {
                             motion: SIMD4(beams.haze, fill, beams.flash, configuration.glow),
                             size: SIMD4(width, height, Float(count), Float(2 * BeamRig.floorPairs(heads: count))),
                             haze: SIMD4(haze, configuration.neutral ? 1 : 0),
-                            average: SIMD4(average, 0),
+                            average: SIMD4(average, configuration.blur),
                             heads: rig.heads, tints: rig.tints, geometry: geometry,
                             floorHeads: floor.heads, floorTints: floor.tints)
     }

@@ -39,7 +39,8 @@ final class FloatingCoverView: NSView {
     /// Gives its sublayers perspective, from the middle of the card.
     private let stage = CALayer()
     private let card = CALayer()
-    private let gloss = CAGradientLayer()
+    /// The light on the card's glossy film: a soft diagonal wash that crosses the card as it turns.
+    private let glare = CAGradientLayer()
     /// Turns with the card, about the same axis; its image hangs upside down.
     private let mirror = CALayer()
     private let mirrorImage = CALayer()
@@ -55,7 +56,7 @@ final class FloatingCoverView: NSView {
         content.addSublayer(stage)
         stage.addSublayer(mirror)
         stage.addSublayer(card)
-        card.addSublayer(gloss)
+        card.addSublayer(glare)
         mirror.addSublayer(mirrorImage)
         mirror.mask = mirrorFade
         mirrorImage.transform = CATransform3DMakeScale(1, -1, 1)
@@ -68,11 +69,13 @@ final class FloatingCoverView: NSView {
         for layer in [card, mirror, mirrorImage] { layer.allowsEdgeAntialiasing = true }
         card.borderWidth = 1
         card.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
-        // Light falling across the top left corner.
-        gloss.colors = [NSColor.white.withAlphaComponent(0.22).cgColor, NSColor.white.withAlphaComponent(0).cgColor]
-        gloss.locations = [0, 0.45]
-        gloss.startPoint = CGPoint(x: 0, y: 0)
-        gloss.endPoint = CGPoint(x: 1, y: 1)
+        // Across the wash: a bell from 20% white in the middle to nothing at the
+        // sides. Any line or hard edge in it read as a stripe painted on the cover.
+        let rings: [Double] = [1, 0.8, 0.6, 0.45, 0.3, 0.15, 0]
+        let half = rings.map { (at: $0, light: $0 == 1 ? 0 : 0.2 * exp(-pow($0 / 0.45, 2))) }
+        let across = half.map { (at: 0.5 - $0.at / 2, light: $0.light) } + half.reversed().dropFirst().map { (at: 0.5 + $0.at / 2, light: $0.light) }
+        glare.colors = across.map { NSColor.white.withAlphaComponent($0.light).cgColor }
+        glare.locations = across.map { NSNumber(value: $0.at) }
         // The reflection is a third as bright where it meets the card and gone at the view's foot.
         mirrorFade.colors = [NSColor.black.withAlphaComponent(0.32).cgColor, NSColor.black.withAlphaComponent(0).cgColor]
         mirrorFade.startPoint = CGPoint(x: 0.5, y: 0)
@@ -143,7 +146,7 @@ final class FloatingCoverView: NSView {
         mirror.position = CGPoint(x: width / 2, y: width / 2 + side + 1)
         mirrorImage.bounds = square
         mirrorImage.position = CGPoint(x: side / 2, y: side / 2)
-        gloss.frame = square
+        glare.frame = square
         mirrorFade.frame = square
         for layer in [card, mirrorImage] { layer.cornerRadius = side * 0.085 }
         // The hero flight starts from a square with no room below; the reflection grows in with it.
@@ -156,15 +159,40 @@ final class FloatingCoverView: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? 2
-        for layer in [content, stage, card, gloss, mirror, mirrorImage, mirrorFade] { layer.contentsScale = scale }
+        for layer in [content, stage, card, glare, mirror, mirrorImage, mirrorFade] { layer.contentsScale = scale }
     }
 
-    /// Holds the card at its resting turn.
-    private func stand() {
+    /// Holds the card at one turn: its resting turn, unless a check asks for another.
+    func stand(at turn: Double = FloatingCoverView.rest) {
+        // An implicit animation started under a stopped clock never arrives.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for layer in [card, mirror] {
             layer.removeAnimation(forKey: "sway")
-            layer.setValue(Self.rest, forKeyPath: "transform.rotation.y")
+            layer.setValue(turn, forKeyPath: "transform.rotation.y")
         }
+        glare.removeAnimation(forKey: "sway")
+        let ends = Self.glareEnds(turn: turn)
+        glare.startPoint = ends.start
+        glare.endPoint = ends.end
+        CATransaction.commit()
+    }
+
+    /// Where the middle of the wash crosses the card's middle row at a turn, as
+    /// a share of the card's width from its left edge. The lamp hangs to the
+    /// upper left, so a card facing the viewer has the wash left of the middle.
+    /// A mirror throws a reflection toward whichever edge it turns nearer, so
+    /// the wash runs off the left at one end of the swing and reaches the right
+    /// edge at the other.
+    static func glareCentre(turn: Double) -> Double { 0.3 - 0.6 * turn / swing }
+
+    /// The wash's gradient axis at a turn, in the card's unit square, so one
+    /// sway fits every size of card. The wash leans 20° from upright and is
+    /// 1.2 cards wide along a row.
+    static func glareEnds(turn: Double) -> (start: CGPoint, end: CGPoint) {
+        let centre = glareCentre(turn: turn), lean = 20 * Double.pi / 180, width = 1.2 * cos(lean)
+        let x = width / 2 * cos(lean), y = width / 2 * sin(lean)
+        return (CGPoint(x: centre - x, y: 0.5 - y), CGPoint(x: centre + x, y: 0.5 + y))
     }
 
     /// One sway as turns a 48th of the period apart: a sine that starts from
@@ -186,5 +214,19 @@ final class FloatingCoverView: NSView {
             sway.beginTime = start
             layer.add(sway, forKey: "sway")
         }
+        // The light follows the same samples on the same clock, so it never
+        // parts from the turn it belongs to.
+        let ends = turns.map(Self.glareEnds)
+        let slide = CAAnimationGroup()
+        slide.animations = [("startPoint", ends.map(\.start)), ("endPoint", ends.map(\.end))].map { path, points in
+            let move = CAKeyframeAnimation(keyPath: path)
+            move.values = points.map { NSValue(point: $0) }
+            move.duration = Self.period
+            return move
+        }
+        slide.duration = Self.period
+        slide.repeatCount = .infinity
+        slide.beginTime = start
+        glare.add(slide, forKey: "sway")
     }
 }

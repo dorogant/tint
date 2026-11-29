@@ -45,6 +45,8 @@ struct AutoPresetTests {
             ("chillwave", .chill, true), ("downtempo", .chill, true), ("new age", .chill, true),
             ("trip hop", .chill, true), ("soundtrack", .chill, true), ("video game score", .chill, true),
             ("electronica", .chill, true),
+            ("sad lo-fi", .rainy, true), ("sadcore", .rainy, true), ("slowcore", .rainy, true), ("sad rap", .rainy, true),
+            ("melancholia", .rainy, true), ("crusade pop", .balanced, false),
             ("acoustic pop", .acoustic, true), ("indie folk", .acoustic, true), ("ukrainian folk", .acoustic, true),
             ("classical", .acoustic, true), ("neoclassical", .acoustic, true), ("jazz", .acoustic, true),
             ("singer-songwriter", .acoustic, true), ("russian bard", .acoustic, true), ("bossa nova", .acoustic, true),

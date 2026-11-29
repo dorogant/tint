@@ -8,7 +8,7 @@ final class VisualSettings {
     enum Shape: String, CaseIterable, Identifiable { case rays, bars, wave; var id: Self { self } }
     /// How Now Playing shows the cover: as a plain disc, or as a card in perspective.
     enum Cover: String, CaseIterable, Identifiable { case disc, card; var id: Self { self } }
-    enum BackgroundKind: String, CaseIterable, Identifiable { case fluid, beams; var id: Self { self } }
+    enum BackgroundKind: String, CaseIterable, Identifiable { case fluid, beams, rain; var id: Self { self } }
     nonisolated static let speedRange = 0.25...2.0
     nonisolated static let glowRange = 0.0...2.0
     nonisolated static let punchRange = 0.0...2.0
@@ -26,7 +26,7 @@ final class VisualSettings {
     var reactivity: Double { didSet { defaults.set(reactivity, forKey: "backgroundReactivity"); edited() } }
     var motionSpeed: Double { didSet { defaults.set(motionSpeed, forKey: "backgroundSpeed"); edited() } }
     var glow: Double { didSet { defaults.set(glow, forKey: "backgroundGlow"); edited() } }
-    /// How hard kicks move the light: Beams' outer beams, Fluid's breath.
+    /// How hard kicks move the light: Beams' outer beams, Fluid's breath, Rain's heavy drops.
     var punch: Double { didSet { defaults.set(punch, forKey: "backgroundPunch"); edited() } }
     var vividness: Double { didSet { defaults.set(vividness, forKey: "backgroundVividness"); edited() } }
     var beamCount: Int { didSet { defaults.set(beamCount, forKey: "backgroundBeamCount"); edited() } }
@@ -191,10 +191,10 @@ struct BackgroundLook: Equatable {
 /// lands on the layers (see `BeamRig`): general ones by intensity, genre ones
 /// by what carries the music.
 enum BackgroundPreset: String, CaseIterable, Identifiable {
-    case custom, subtle, balanced, intense, club, hipHop, rock, chill, acoustic
+    case custom, subtle, balanced, intense, club, hipHop, rock, chill, acoustic, rainy
     var id: Self { self }
     static let general: [Self] = [.subtle, .balanced, .intense]
-    static let genres: [Self] = [.club, .hipHop, .rock, .chill, .acoustic]
+    static let genres: [Self] = [.club, .hipHop, .rock, .chill, .acoustic, .rainy]
     static let balancedLook = BackgroundLook(kind: .beams, reactivity: 1, speed: 1, glow: 1, vividness: 1, punch: 1, beamCount: 6)
 
     /// The localization key.
@@ -209,6 +209,7 @@ enum BackgroundPreset: String, CaseIterable, Identifiable {
         case .rock: "Rock"
         case .chill: "Chill"
         case .acoustic: "Acoustic"
+        case .rainy: "Rainy"
         }
     }
 
@@ -234,6 +235,8 @@ enum BackgroundPreset: String, CaseIterable, Identifiable {
         case .chill: BackgroundLook(kind: .fluid, reactivity: 0.85, speed: 0.45, glow: 1, vividness: 1.05, punch: 0.6, beamCount: 6)
         // Little bass and few drums: the slowest, calmest ink, following the playing's dynamics.
         case .acoustic: BackgroundLook(kind: .fluid, reactivity: 0.75, speed: 0.35, glow: 0.8, vividness: 0.9, punch: 0.3, beamCount: 6)
+        // Sad and slow songs: rain on the window, unhurried, the lamps beyond it a little dimmed.
+        case .rainy: BackgroundLook(kind: .rain, reactivity: 0.9, speed: 0.8, glow: 0.9, vividness: 0.95, punch: 0.8, beamCount: 6)
         }
     }
 }

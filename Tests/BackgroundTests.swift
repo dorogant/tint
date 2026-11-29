@@ -30,13 +30,14 @@ struct BackgroundTests {
         part("detectors") { layerChecks(); detectorChecks() }
         part("fluid") { fluidChecks(device: device) }
         part("beams") { beamChecks(device: device) }
+        part("rain") { rainChecks(device: device) }
         part("mapping") { mappingChecks(device: device) }
         part("crispness") { crispnessChecks(device: device) }
         part("smoke") { smokeChecks(device: device) }
         part("presets") { presetPreviews(device: device) }
         part("performance") { performanceReport(device: device) }
         if let only { print("Only: \(only.sorted().joined(separator: ", "))") }
-        print("PASS: \(checks) background checks (renderer, palette, settings, layers, beats, Fluid, Beams, mapping, flash rate, crispness)")
+        print("PASS: \(checks) background checks (renderer, palette, settings, layers, beats, Fluid, Beams, Rain, mapping, flash rate, crispness)")
         if !Previews.written.isEmpty { print("Previews:\n" + Previews.written.joined(separator: "\n")) }
     }
 
@@ -562,6 +563,96 @@ struct BackgroundTests {
         }
         check(brightest <= legibleLuma && meanest < 0.32,
               "Fluid at full glow on a pale cover must stay dark enough for white text (peak \(brightest), mean \(meanest))")
+    }
+
+    // MARK: - Rain
+
+    static func rainChecks(device: MTLDevice) {
+        guard let renderer = try? OffscreenRenderer(device: device) else { fail("cannot build the offscreen renderer") }
+        let palettes: [(String, [RGB])] = [("sunset", Covers.palette(Covers.sunset)), ("ocean", Covers.palette(Covers.ocean)),
+                                          ("navy", Covers.palette(Covers.navy)), ("neutral", neutral)]
+        let quietTrack = SyntheticTrack(pad: 0.05)
+        let groove = SyntheticTrack(kicksPerSecond: 2, kick: 0.9, bass: 0.2, pad: 0.15, hats: 0.08, snare: 0.25, vocal: 0.1)
+        let quietFrames = SyntheticTrack.frames([(quietTrack, 3)])
+        // One kick after a quiet stretch, then quiet again until its drops have dried.
+        let hitFrames = SyntheticTrack.frames([(quietTrack, 3), (SyntheticTrack(kicksPerSecond: 0.2, kick: 1, pad: 0.05, kickOffset: 3.0), 4)])
+        let loudFrames = SyntheticTrack.frames([(groove, 6)])
+        var rows: [[RenderedFrame]] = []
+
+        for (name, colors) in palettes {
+            let settings = BackgroundConfiguration(kind: .rain, colors: colors)
+            var quiet = BackgroundAnimator()
+            quiet.configure(settings, animated: false)
+            play(&quiet, quietFrames)
+            let quietFrame = renderer.render(quiet)
+            check(renderer.render(quiet).difference(from: quietFrame) == 0, "\(name): rain that isn't stepped must not move")
+
+            var hit = BackgroundAnimator()
+            hit.configure(settings, animated: false)
+            var twin = hit
+            var hitIndex = -1
+            var landed: (frame: RenderedFrame, twin: RenderedFrame)?
+            var dried: (frame: RenderedFrame, twin: RenderedFrame)?
+            var shake: Float = 0
+            for (i, frame) in hitFrames.enumerated() {
+                hit.advance(by: 1 / 30, frame: frame)
+                twin.advance(by: 1 / 30, frame: quietFrames[min(i, quietFrames.count - 1)])
+                if hitIndex < 0, hit.pulse.kick > 0, i >= quietFrames.count { hitIndex = i }
+                shake = max(shake, abs(hit.rain.jolt.position))
+                if hitIndex >= 0, i == hitIndex + 6 { landed = (renderer.render(hit), renderer.render(twin)) }
+                if hitIndex >= 0, i == hitIndex + 100 { dried = (renderer.render(hit), renderer.render(twin)) }
+            }
+            guard let landed, let dried else { fail("\(name): the kick after a quiet stretch must register") }
+            let struck = landed.frame.difference(from: landed.twin)
+            check(hit.rain.kicks.0.z > 0, "\(name): a kick must land heavy drops")
+            check(shake > 0.0004 && shake < 0.004, "\(name): a kick must shiver the pane, by a point or two at most (\(shake) of the height)")
+            check(struck > 0.002, "\(name): the drops a kick lands must show (\(struck))")
+            check(dried.frame.difference(from: dried.twin) < struck * 0.6,
+                  "\(name): a kick's drops must dry within a few seconds (\(struck) → \(dried.frame.difference(from: dried.twin)))")
+
+            var loud = BackgroundAnimator()
+            loud.configure(settings, animated: false)
+            var loudFrame: RenderedFrame?
+            var lumas: [Float] = []
+            play(&loud, loudFrames) { animator, i, display in
+                if display == loudFrames.count * 2 - 16 { loudFrame = renderer.render(animator) }
+                if i >= 90, i < 150 { lumas.append(renderer.render(animator).meanLuma) }
+            }
+            check(loud.rain.amount > quiet.rain.amount + 0.2,
+                  "\(name): a loud passage must rain harder than a quiet one (\(quiet.rain.amount) → \(loud.rain.amount))")
+            check(loud.rain.running > quiet.rain.running * 1.5, "\(name): and its drops must run faster")
+            // Nothing in it flashes: the whole frame's light changes by little from one frame to the next, kick or no kick.
+            let steps = zip(lumas.dropFirst(), lumas).map { abs($0 - $1) }
+            check(steps.max()! < 0.02, "\(name): rain must not flash on the beat (largest step in mean luma \(steps.max()!))")
+
+            for frame in [quietFrame, landed.frame, loudFrame!] {
+                check(frame.maxLuma <= legibleLuma && frame.meanLuma < 0.2,
+                      "\(name): Rain must stay dark enough for text (peak \(frame.maxLuma), mean \(frame.meanLuma))")
+            }
+            print(String(format: "Rain, %@: mean luma %.3f quiet, %.3f loud; a kick's drops change %.4f of the frame", name,
+                         quietFrame.meanLuma, loudFrame!.meanLuma, struck))
+            Previews.write(quietFrame, "rain-\(name)-1-quiet")
+            Previews.write(landed.frame, "rain-\(name)-2-kick")
+            Previews.write(loudFrame!, "rain-\(name)-3-loud")
+            rows.append([quietFrame, landed.twin, landed.frame, dried.frame, loudFrame!])
+        }
+        Previews.sheet(rows, "rain-sheet", scale: 0.4)
+
+        // The brightest settings with the loudest music on a pale cover still keep text readable.
+        var extreme = BackgroundAnimator()
+        extreme.configure(BackgroundConfiguration(kind: .rain, colors: [RGB(r: 1, g: 0.95, b: 0.6), RGB(r: 0.9, g: 1, b: 0.9)],
+                                                  reactivity: 2, speed: 2, glow: 2, punch: 2, vividness: 1.5), animated: false)
+        var brightest: Float = 0, meanest: Float = 0
+        for (i, frame) in loudFrames.enumerated() {
+            extreme.advance(by: 1 / 30, frame: frame)
+            if i % 3 == 0 || extreme.pulse.beat > 0 {
+                let rendered = renderer.render(extreme)
+                brightest = max(brightest, rendered.maxLuma)
+                meanest = max(meanest, rendered.meanLuma)
+            }
+        }
+        check(brightest <= legibleLuma && meanest < 0.32,
+              "Rain at full glow on a pale cover must stay dark enough for white text (peak \(brightest), mean \(meanest))")
     }
 
     // MARK: - Beams
@@ -1153,9 +1244,12 @@ struct BackgroundTests {
         beams.configure(BackgroundConfiguration(kind: .beams, colors: Covers.palette(Covers.sunset), beamCount: 8), animated: false)
         var fluid = BackgroundAnimator()
         fluid.configure(BackgroundConfiguration(kind: .fluid, colors: Covers.palette(Covers.sunset)), animated: false)
+        var rain = BackgroundAnimator()
+        rain.configure(BackgroundConfiguration(kind: .rain, colors: Covers.palette(Covers.sunset)), animated: false)
         var floorOn = beams
         play(&beams, frames) { animator, _, _ in if animator.beams.floorLevel > floorOn.beams.floorLevel { floorOn = animator } }
         play(&fluid, frames)
+        play(&rain, frames)
         print("GPU: \(device.name)")
         rendererCost(device: device, frames: frames)
         let windows: [(String, CGSize)] = [("1200x750 pt window", CGSize(width: 1200, height: 750)),
@@ -1166,6 +1260,7 @@ struct BackgroundTests {
         for (name, points) in windows {
             sizes.append(("\(name), Beams", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .beams), floorOn))
             sizes.append(("\(name), Fluid", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .fluid), fluid))
+            sizes.append(("\(name), Rain", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .rain), rain))
         }
         sizes.append(("full Retina 3456x2234, Beams", CGSize(width: 3456, height: 2234), floorOn))
         // The rows above are a drop, with every floor head lit; these are the two ends of ordinary playing.
@@ -1178,7 +1273,7 @@ struct BackgroundTests {
         for (name, size, animator) in sizes {
             guard let renderer = try? OffscreenRenderer(device: device, width: Int(size.width), height: Int(size.height)) else { continue }
             let time = renderer.gpuMilliseconds(animator)
-            let rate: Double = name.contains("old") ? 30 : (animator.configuration.kind == .beams ? 60 : 30)
+            let rate: Double = name.contains("old") ? 30 : (animator.configuration.kind == .fluid ? 30 : 60)
             print(String(format: "GPU per frame, %@ (%dx%d): %.2f ms, %.1f%% of the GPU at %.0f Hz", name, Int(size.width), Int(size.height),
                          time, time * rate / 10, rate))
         }
@@ -1234,6 +1329,7 @@ struct BackgroundTests {
                         switch kind {
                         case .beams: sink += animator.beamUniforms(width: 1600, height: 1000).heads.0.x
                         case .fluid: sink += animator.fluidUniforms(width: 1600, height: 1000).motion.x
+                        case .rain: sink += animator.rainUniforms(width: 1600, height: 1000).motion.x
                         }
                     }
                 }

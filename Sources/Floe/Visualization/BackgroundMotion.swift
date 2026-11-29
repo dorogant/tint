@@ -67,6 +67,9 @@ typealias Blobs = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4
 typealias Heads = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
                    SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
 typealias FloorHeads = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+typealias Kicks = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+typealias Lamps = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
+                   SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
 
 /// Matches `FluidUniforms` in `ReactiveShader`.
 struct FluidUniforms {
@@ -103,6 +106,27 @@ struct BeamUniforms {
     var floorTints: FloorHeads
 }
 
+/// Matches `RainUniforms` in `ReactiveShader`.
+struct RainUniforms {
+    /// The cover's colours as linear light: the shader adds lamps up before it tone-maps.
+    var colors: Palette
+    /// The clock, the running drops' clock, how hard it rains, the pane's jolt.
+    var motion: SIMD4<Float>
+    /// Drawable width and height, the haze's level, a spare.
+    var size: SIMD4<Float>
+    /// The glint on the drops (the hats), then spares.
+    var light: SIMD4<Float>
+    /// The glints' colour.
+    var pale: SIMD4<Float>
+    /// Per heavy drop landing: age, seed, strength, spare.
+    var kicks: Kicks
+    /// Per lamp beyond the glass: x (aspect-scaled), y, half height, spare.
+    /// Placed on the CPU so the fragment shader skips fifty hashes per pixel.
+    var lamps: Lamps
+    /// Per lamp: its light, already scaled by the music and the glow setting.
+    var tints: Lamps
+}
+
 /// The live background's state between frames, apart from Metal so tests can
 /// step it frame by frame: the beat detector, the palette crossfade and each
 /// kind's motion. Analysis frames arrive at 30 Hz through `receive`; `step`
@@ -120,6 +144,7 @@ struct BackgroundAnimator {
     private(set) var colors = [SIMD3<Float>](repeating: .zero, count: CoverColorExtractor.paletteSize)
     private(set) var fluid = FluidMotion()
     private(set) var beams = BeamRig()
+    private(set) var rain = RainMotion()
     static let crossfade: Float = 1.6
     /// The analysis rate, which is the detector's time step whatever the display does.
     static let analysisInterval: Float = 1 / 30
@@ -149,6 +174,7 @@ struct BackgroundAnimator {
         switch configuration.kind {
         case .fluid: fluid.receive(pulse, configuration: configuration)
         case .beams: beams.receive(pulse, configuration: configuration)
+        case .rain: rain.receive(pulse, configuration: configuration)
         }
     }
 
@@ -162,6 +188,7 @@ struct BackgroundAnimator {
         switch configuration.kind {
         case .fluid: fluid.step(by: dt, pulse: pulse, configuration: configuration)
         case .beams: beams.step(by: dt, configuration: configuration)
+        case .rain: rain.step(by: dt, pulse: pulse, configuration: configuration)
         }
     }
 
@@ -231,6 +258,43 @@ struct BackgroundAnimator {
                             floorHeads: floor.heads, floorTints: floor.tints)
     }
 
+    func rainUniforms(width: Float, height: Float) -> RainUniforms {
+        let aspect = width / max(height, 1)
+        // Pale covers keep their hue but not their lightness, or ten lamps of them wash the pane out
+        // (a sea-blue cover averaged 0.23 in luma, over the 0.2 that keeps text readable).
+        func linear(_ c: SIMD3<Float>) -> SIMD3<Float> {
+            let l = SIMD3(powf(c.x, 2.2), powf(c.y, 2.2), powf(c.z, 2.2))
+            return l * min(1, 0.25 / max((l * SIMD3(0.2126, 0.7152, 0.0722)).sum(), 0.01))
+        }
+        let light = (linear(colors[0]), linear(colors[1]), linear(colors[2]), linear(colors[3]), linear(colors[4]))
+        let average = (light.0 + light.1 + light.2 + light.3 + light.4) / 5
+        let glow = configuration.glow
+        func lamp(_ i: Int) -> SIMD4<Float> {
+            let l = RainMotion.lamps[i]
+            // A few of them are cars: they cross the street and come round again.
+            let span = aspect * 1.2
+            var x = (l.x * span + rain.clock * l.drive).truncatingRemainder(dividingBy: span)
+            if x < 0 { x += span }
+            return SIMD4(x - 0.1 * aspect, l.y, l.tall, 0)
+        }
+        func tint(_ i: Int) -> SIMD4<Float> {
+            let l = RainMotion.lamps[i]
+            let color = i % 5 == 0 ? light.0 : i % 5 == 1 ? light.1 : i % 5 == 2 ? light.2 : i % 5 == 3 ? light.3 : light.4
+            // One lamp in five answers the voice most; the first five take the kick.
+            let level = 0.5 + rain.lead * (i % 5 == 2 ? 0.8 : 0.35) + (i < 5 ? 0.7 * rain.thump : 0)
+                + 0.2 * sinf(rain.clock * l.rate + Float(i))
+            return SIMD4(color * (level * l.level * glow), 0)
+        }
+        return RainUniforms(colors: (SIMD4(light.0, 1), SIMD4(light.1, 1), SIMD4(light.2, 1), SIMD4(light.3, 1), SIMD4(light.4, 1)),
+                            motion: SIMD4(rain.clock, rain.running, rain.amount, rain.jolt.position),
+                            size: SIMD4(width, height, glow * (0.035 + 0.05 * rain.lead + 0.03 * rain.thump), 0),
+                            light: SIMD4(rain.glint, 0, 0, 0),
+                            pale: SIMD4(average * 0.5 + SIMD3(repeating: 0.5), 0),
+                            kicks: rain.kicks,
+                            lamps: (lamp(0), lamp(1), lamp(2), lamp(3), lamp(4), lamp(5), lamp(6), lamp(7), lamp(8), lamp(9)),
+                            tints: (tint(0), tint(1), tint(2), tint(3), tint(4), tint(5), tint(6), tint(7), tint(8), tint(9)))
+    }
+
     /// Vividness pushes each colour away from (or toward) its own grey.
     private static func prepare(_ colors: [RGB], vividness: Float) -> [SIMD3<Float>] {
         let source = colors.isEmpty ? CoverColorExtractor.shades(of: .fallback) : colors
@@ -280,5 +344,74 @@ struct FluidMotion {
         glow += (target - glow) * BeatDetector.rate(dt, target > glow ? 0.08 : 0.4)
         body += (min(1, pulse.lead * react) - body) * BeatDetector.rate(dt, 0.4)
         detail += (min(1, pulse.high * react) - detail) * BeatDetector.rate(dt, 0.3)
+    }
+}
+
+/// Rain on a window: how hard it rains follows the song's loudness over a
+/// second or so, and the drops run faster with it. A kick lands a few heavy
+/// drops and shakes the pane, the voice swells the lamps beyond the glass, and
+/// the hats glint on the drops. Nothing here flashes: there is no lightning.
+struct RainMotion {
+    /// Seconds of rain so far, at the speed setting: the sitting drops' lives,
+    /// the lamps' drift and the haze's.
+    private(set) var clock: Float = 0
+    /// The running drops' clock, in cells fallen.
+    private(set) var running: Float = 0
+    /// 0.38 in silence: a quiet song is what this is for, and it should still
+    /// be raining on it. 1 is a downpour.
+    private(set) var amount: Float = 0.4
+    /// The pane, as a share of its height: a kick knocks it and it rings out.
+    private(set) var jolt = Spring()
+    private(set) var lead: Float = 0
+    /// The kick, on the lamps and the haze. It swells in over a few frames:
+    /// taken at once it stepped the whole frame's light by 0.022 on a kick.
+    private(set) var thump: Float = 0
+    private var struck: Float = 0
+    /// The hats, on the drops.
+    private(set) var glint: Float = 0
+    /// The last three heavy drops' landings: age, seed, strength, spare.
+    private(set) var kicks: Kicks = (.zero, .zero, .zero)
+    private var pace: Float = 0
+    private var landed = 0
+
+    /// Where each lamp stands (as a share of the street, and of the height), its
+    /// half height, how fast it drives, how bright it is and how fast it wavers.
+    static let lamps: [(x: Float, y: Float, tall: Float, drive: Float, level: Float, rate: Float)] = (0..<10).map { i in
+        func hash(_ n: Float) -> Float { let x = sinf(n * 127.1) * 43758.5453; return x - x.rounded(.down) }
+        let fi = Float(i)
+        return (hash(fi * 1.3 + 0.7), 0.2 + 0.45 * hash(fi * 2.9 + 4), 0.1 + 0.09 * hash(fi * 4.4),
+                hash(fi * 8.7) > 0.55 ? (hash(fi * 5.1) - 0.5) * 0.06 : 0, 0.5 + 0.8 * hash(fi * 6.1), 0.6 + 2 * hash(fi))
+    }
+
+    mutating func receive(_ pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
+        let react = configuration.reactivity
+        if pulse.kick > 0 {
+            let strength = min(1.2, pulse.kick * react)
+            struck = max(struck, strength)
+            // 0.09 of the height a second is a pane that shivers by a point or two, not one that moves.
+            jolt.velocity -= 0.09 * strength * configuration.punch
+            if strength * configuration.punch > 0.35 {
+                landed += 1
+                kicks = (SIMD4(0, Float(landed % 97), min(1.2, strength * configuration.punch), 0), kicks.0, kicks.1)
+            }
+        }
+        if pulse.hat > 0 { glint = max(glint, min(1, pulse.hat * react)) }
+    }
+
+    mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
+        let react = configuration.reactivity
+        pace += (pulse.energy - pace) * BeatDetector.rate(dt, 1.5)
+        let loud = min(1, pace * react)
+        amount += (0.38 + 0.62 * loud - amount) * BeatDetector.rate(dt, 0.8)
+        clock += dt * configuration.speed
+        running += dt * configuration.speed * (0.1 + 0.5 * loud)
+        jolt.step(toward: 0, frequency: 4.8, damping: 0.57, dt: dt)
+        struck *= expf(-dt / 0.15)
+        thump += (struck - thump) * BeatDetector.rate(dt, struck > thump ? 0.05 : 0.12)
+        glint *= expf(-dt / 0.06)
+        lead += (min(1, pulse.lead * react) - lead) * BeatDetector.rate(dt, 0.25)
+        kicks.0.x += dt
+        kicks.1.x += dt
+        kicks.2.x += dt
     }
 }

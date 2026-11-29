@@ -209,6 +209,7 @@
 "Kind" = "Вид";
 "Fluid" = "Рідина";
 "Beams" = "Промені";
+"Rain" = "Дощ";
 "Speed" = "Швидкість";
 "Glow" = "Сяйво";
 "Vividness" = "Насиченість";
@@ -228,6 +229,7 @@
 "Rock" = "Рок";
 "Chill" = "Чіл";
 "Acoustic" = "Акустика";
+"Rainy" = "Дощовий";
 /* Live backgrounds: auto preset */
 "Auto preset" = "Автоматичний пресет";
 "Picks a preset for each song from its genre on Spotify, or from how it sounds. Choosing a preset or moving a slider turns it off." = "Добирає пресет для кожної пісні за її жанром у Spotify або за звучанням. Якщо вибрати пресет чи посунути повзунок вручну, автоматичний вибір вимкнеться.";

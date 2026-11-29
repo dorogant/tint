@@ -311,8 +311,15 @@ change look every eight bars or on a drop, and come to rest in silence. The opt-
 strobe follows the song's beat clock, so it flashes evenly on the beat while the
 drums play (every other beat above 165 BPM, never more than three times a second)
 and falls back to the kicks only when no tempo can be found. **Fluid** swirls the cover's colours and breathes with the
-bass. **Bass punch** scales the kick response; black-and-white covers draw clean
-white light. Colours always come from the cover.
+bass. **Rain** is a window at night: the cover's colours hang beyond the glass as
+a slow haze with tall smears of lamplight, and drops on the pane show the same view
+sharper and upside down. It rains harder and the drops run faster as the song gets
+louder (it never quite stops, so a quiet song still has its rain), each kick lands
+a few heavy drops and shivers the pane, the voice swells the lamps and the hats
+glint on the drops. It has no lightning and nothing in it flashes. The **Rainy**
+preset uses it, and the auto preset picks Rainy for genres that name the mood
+("sad", "slowcore", "melancholia"). **Bass punch** scales the kick response;
+black-and-white covers draw clean white light. Colours always come from the cover.
 
 Analysis runs at about 30 Hz only while an effect is visible and Tint is active;
 it splits the spectrum into bass, low-mids, mids and highs and detects kicks,
@@ -335,7 +342,7 @@ replaced: 0.45, 0.50, 0.24), and the snares missed in the full mix fall from 28%
 13%, the hats from 29% to 23%. Kicks are unchanged: a plucked bass note and a kick
 drum can't be told apart in a 46 ms window. Backing parts mixed near the centre
 still pass as leads. The analysis takes 20 µs a frame, up from 11. The Metal background draws at about one pixel per point
-on the display's refresh (Beams 60 Hz, Fluid 30 Hz), with the haze at quarter
+on the display's refresh (Beams and Rain 60 Hz, Fluid 30 Hz; Rain takes 0.64 ms of GPU a frame in a 1500×950 window, M3), with the haze at quarter
 resolution, on a thread of its own so the interface can't hold up its frames. Both clocks stop on pause, when effects are disabled, or with app/system
 Reduce Motion. Hidden visualizers stop analysis unless the live background needs
 it. Self-tests temporarily bypass the foreground requirement.

@@ -55,6 +55,7 @@ struct BackgroundOptions: View {
             Picker("Kind", selection: $settings.backgroundKind) {
                 Text("Fluid").tag(VisualSettings.BackgroundKind.fluid)
                 Text("Beams").tag(VisualSettings.BackgroundKind.beams)
+                Text("Rain").tag(VisualSettings.BackgroundKind.rain)
             }.pickerStyle(.segmented)
             SettingsSlider("Reactivity", value: $settings.reactivity, range: 0...2,
                            displayedValue: percent(settings.reactivity))

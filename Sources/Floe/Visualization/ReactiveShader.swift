@@ -1,7 +1,7 @@
 /// Compiled with Metal at runtime so the CLT-only build needs no Metal compiler.
 /// One library holds every live background; each gets its own pipeline, built once.
 enum ReactiveShader {
-    static let source = prelude + fluid + beams
+    static let source = prelude + fluid + beams + rain
 
     /// The full-screen triangle, value noise, anti-aliased lines, dithering and
     /// the legibility limiter.
@@ -294,6 +294,143 @@ enum ReactiveShader {
         color = 1.0h - exp2(color * (-1.15h * 1.442695h)); // highlights roll off toward white instead of clipping
         half alpha = clamp(0.86h + dot(color, half3(0.33h)) * 0.3h, 0.0h, 0.97h);
         return half4(color * alpha + dither(in.position.xy), alpha); // premultiplied, over the cover backdrop
+    }
+    """#
+
+    /// A window at night in the rain. Beyond the glass the cover's colours hang
+    /// as a slow haze, with tall smears of light the way a wet street returns
+    /// its lamps; the mist on the pane puts all of it out of focus. A drop is a
+    /// small lens: it shows the same view sharper, upside down and wide.
+    ///
+    /// How hard it rains follows the song. Each kick lands a few heavy drops
+    /// and shakes the pane, the voice swells the lights, the hats glint on the
+    /// drops. Nothing behind the glass has an edge (the owner's call,
+    /// 2026-11-29: out-of-focus discs "don't really fit").
+    private static let rain = #"""
+    // colors: the cover's five, as linear light. motion: clock, running clock, rain amount, pane jolt.
+    // size: width, height, haze level, spare. light: glint (hats), spare, spare, spare.
+    // pale: the glints' colour. kicks: age, seed, strength, spare.
+    // lamps: x (aspect-scaled), y, half height, spare. tints: each lamp's light, already scaled.
+    struct RainUniforms {
+        float4 colors[5]; float4 motion; float4 size; float4 light; float4 pale;
+        float4 kicks[3]; float4 lamps[10]; float4 tints[10];
+    };
+    static float rainHash(float n) { return hash21(float2(n, n * 0.618f + 3.1f)); }
+    static float2 rainHash2(float2 p) { return float2(hash21(p), hash21(p + float2(17.17f, 31.7f))); }
+
+    /// Drops that run down the pane. Each lives in one cell of a grid that
+    /// itself slides down; inside its cell the drop climbs at the same pace, so
+    /// it hangs still on the glass, then lets go and runs a cell's height. xy:
+    /// which way the drop bends the view, z: how far it has cleared the mist.
+    static float3 rainRunning(float2 uv, float scale, float phase, float seed, float amount) {
+        const float wide = 3.2f;
+        float2 st = uv * scale * float2(wide, 1.0f);
+        st.y += rainHash(floor(st.x) * 7.3f + seed) * 10.0f + phase;
+        float2 id = floor(st), gv = st - id - 0.5f;
+        float n = hash21(id + seed);
+        // More rain puts a drop in more of the cells; a drop grows in as its turn comes.
+        float on = smoothstep(0.0f, 0.15f, amount * 1.15f - n);
+        if (on < 0.01f) return float3(0.0f);
+        float tau = fract(phase + n * 17.0f);
+        float yl = tau < 0.7f ? tau - 0.35f : 0.35f - 0.7f * smoothstep(0.7f, 1.0f, tau);
+        float xc = (n - 0.5f) * 0.4f + 0.05f * sin(uv.y * scale * 9.0f + n * 6.28f);
+        float2 p = gv - float2(xc, yl);
+        p.x /= wide;
+        float run = smoothstep(0.7f, 0.8f, tau) * (1.0f - smoothstep(0.9f, 1.0f, tau));
+        // Stretched while it runs, and always a little heavier below.
+        float2 q = float2(p.x, p.y * (1.0f - 0.3f * run) + p.x * p.x * 6.0f);
+        float r = (0.04f + 0.035f * hash21(id + 3.0f + seed)) * on;
+        float m = 1.0f - smoothstep(r * 0.55f, r, length(q));
+        float2 off = q / r * m;
+        // What it leaves behind: a wiped path, and beads that shrink as they dry.
+        float above = gv.y - yl, w = r * 0.7f;
+        float trail = (1.0f - smoothstep(w * 0.4f, w, abs(p.x))) * smoothstep(0.0f, 0.05f, above) * (1.0f - smoothstep(0.0f, 0.6f, above));
+        float2 tp = float2(p.x, (fract(gv.y * 9.0f + n * 5.0f) - 0.5f) / 9.0f);
+        float tr = r * 0.4f * (1.0f - smoothstep(0.05f, 0.6f, above)) * step(0.03f, above);
+        float tm = tr > 0.0005f ? 1.0f - smoothstep(tr * 0.5f, tr, length(tp)) : 0.0f;
+        off += tp / max(tr, 0.0005f) * tm;
+        return float3(off, max(max(m, tm), trail * 0.65f));
+    }
+
+    /// Small drops that land, sit and dry.
+    static float3 rainSitting(float2 uv, float scale, float clock, float amount) {
+        float2 st = uv * scale, id = floor(st), gv = st - id - 0.5f;
+        float epoch = clock * 0.1f + hash21(id) * 7.0f, born = floor(epoch), life = epoch - born;
+        float2 r = rainHash2(id + born * 13.1f);
+        float here = smoothstep(0.0f, 0.1f, 0.2f + 0.65f * amount - r.y);
+        if (here <= 0.0f) return float3(0.0f);
+        float2 d = gv - (rainHash2(id + born * 5.7f) - 0.5f) * 0.6f;
+        float size = (0.08f + 0.2f * r.x) * smoothstep(0.0f, 0.03f, life) * (1.0f - life) * here;
+        float m = 1.0f - smoothstep(size * 0.5f, size, length(d));
+        return float3(d / max(size, 0.001f) * m, m);
+    }
+
+    /// Heavy drops that hit the pane on a kick, with the ring each throws.
+    static float3 rainStruck(float2 uv, constant RainUniforms& u) {
+        float3 acc = float3(0.0f);
+        for (int k = 0; k < 3; k++) {
+            float age = u.kicks[k].x, seed = u.kicks[k].y, strength = u.kicks[k].z;
+            if (strength <= 0.0f || age > 2.6f) continue;
+            float2 st = uv * 4.2f + seed * float2(3.1f, 7.7f), id = floor(st), gv = st - id - 0.5f;
+            float2 r = rainHash2(id + seed);
+            if (r.x > 0.1f + 0.12f * strength) continue;
+            float2 d2 = gv - (rainHash2(id + seed + 9.0f) - 0.5f) * 0.3f;
+            float d = length(d2);
+            float size = (0.09f + 0.08f * r.y) * smoothstep(0.0f, 0.05f, age) * (1.0f - smoothstep(1.2f, 2.6f, age));
+            float m = 1.0f - smoothstep(size * 0.5f, size, d);
+            // The ring stays inside the drop's own cell, or the next cell would cut it.
+            float e = (d - size - age * 0.45f) / 0.02f;
+            float ring = exp(-e * e) * (1.0f - smoothstep(0.0f, 0.4f, age));
+            acc.xy += d2 / max(size, 0.001f) * m + d2 / max(d, 0.001f) * ring * 0.7f;
+            acc.z = max(acc.z, max(m, ring * 0.5f));
+        }
+        return acc;
+    }
+
+    /// What is beyond the glass. `blur` is how far out of focus this bit of
+    /// glass puts it: the mist smears a lamp wide, a drop draws it thin.
+    static float3 rainBeyond(float2 uv, float blur, float aspect, constant RainUniforms& u) {
+        float2 q = float2(uv.x / aspect, uv.y);
+        float t = u.motion.x * 0.05f;
+        float n1 = 0.5f + 0.5f * sin(q.x * 3.1f + t * 2.0f + sin(q.y * 2.3f - t) * 1.4f);
+        float n2 = 0.5f + 0.5f * sin(q.y * 2.7f - t * 1.6f + sin(q.x * 3.7f + t * 1.3f) * 1.7f);
+        float3 c = mix(mix(u.colors[1].rgb, u.colors[0].rgb, n1), mix(u.colors[3].rgb, u.colors[2].rgb, n2 * 0.6f),
+                       0.45f + 0.25f * sin(q.x * 2.0f + q.y * 3.0f + t * 3.0f));
+        c *= u.size.z * (1.0f - smoothstep(0.1f, 1.2f, uv.y));
+        // The night itself. Small on purpose: the gamma at the end lifts 0.003 of light to 0.09 of luma.
+        c += float3(0.0004f, 0.0006f, 0.0014f);
+        for (int i = 0; i < 10; i++) {
+            float4 lamp = u.lamps[i];
+            float2 s = float2(0.018f + blur * 0.075f, lamp.z + blur * 0.08f);
+            float2 d = (uv - lamp.xy) / s;
+            // The same light whatever it is spread over.
+            c += u.tints[i].rgb * (exp(-dot(d, d)) * 0.006f / (s.x * s.y));
+        }
+        return c;
+    }
+
+    fragment half4 floeRainFragment(Vertex in [[stage_in]], constant RainUniforms& u [[buffer(0)]]) {
+        float aspect = u.size.x / max(u.size.y, 1.0f);
+        float2 uv = float2(in.uv.x * aspect, in.uv.y + u.motion.w);
+        float phase = u.motion.y, amount = u.motion.z;
+        float3 a = rainRunning(uv, 2.2f, phase, 0.0f, amount);
+        float3 b = rainRunning(uv * 1.3f + 3.7f, 3.3f, phase * 1.4f, 11.0f, amount);
+        float3 s1 = rainSitting(uv, 27.0f, u.motion.x, amount), s2 = rainSitting(uv + 5.3f, 13.0f, u.motion.x, amount);
+        float3 k = rainStruck(uv, u);
+        float2 off = a.xy + b.xy + s1.xy * 0.6f + s2.xy * 0.7f + k.xy;
+        float clear = saturate(max(max(a.z, b.z), max(max(s1.z, s2.z), k.z)));
+        float3 col = rainBeyond(uv - off * 0.16f, mix(0.95f, 0.2f, clear), aspect, u) * (1.0f + 0.5f * clear);
+        // A darker rim and a glint on the side the light comes from give a drop its body.
+        col *= 1.0f - 0.3f * smoothstep(0.6f, 1.0f, saturate(length(off))) * clear;
+        float glint = pow(saturate(dot(off, float2(0.5f, 0.86f))), 5.0f) * clear;
+        col += glint * (float3(0.09f, 0.1f, 0.12f) + u.pale.rgb * (0.1f + 0.6f * u.light.x));
+        col += float3(0.0004f, 0.0006f, 0.001f) * (1.0f - clear);
+        col = 1.0f - exp(col * -1.5f); // lamps roll off toward white instead of clipping
+        float2 v = in.uv - 0.5f;
+        col *= 1.0f - dot(v, v) * 0.7f;
+        half3 color = limitLuma(half3(pow(max(col, 0.0f), float3(1.0f / 2.2f))), 0.38h, 0.6h);
+        half alpha = 0.9h;
+        return half4(min(color, 1.0h) * alpha + dither(in.position.xy), alpha); // premultiplied, over the cover backdrop
     }
     """#
 }

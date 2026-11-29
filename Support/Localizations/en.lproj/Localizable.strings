@@ -209,6 +209,7 @@
 "Kind" = "Kind";
 "Fluid" = "Fluid";
 "Beams" = "Beams";
+"Rain" = "Rain";
 "Speed" = "Speed";
 "Glow" = "Glow";
 "Vividness" = "Vividness";
@@ -228,6 +229,7 @@
 "Rock" = "Rock";
 "Chill" = "Chill";
 "Acoustic" = "Acoustic";
+"Rainy" = "Rainy";
 /* Live backgrounds: auto preset */
 "Auto preset" = "Auto preset";
 "Picks a preset for each song from its genre on Spotify, or from how it sounds. Choosing a preset or moving a slider turns it off." = "Picks a preset for each song from its genre on Spotify, or from how it sounds. Choosing a preset or moving a slider turns it off.";

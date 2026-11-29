@@ -20,6 +20,8 @@ enum GenrePresets {
     /// first ("trip hop" is Chill, not Hip-hop; "rap rock" is Rock, not Hip-hop;
     /// "lo-fi hip hop" is Chill). Keywords are already normalized (see `normalize`).
     static let rules: [(keyword: String, preset: BackgroundPreset)] = [
+        // Rainy: a genre that names the mood outranks the one that names the sound ("sad rap", "sad lo-fi").
+        ("sad", .rainy), ("slowcore", .rainy), ("melanchol", .rainy), ("heartbreak", .rainy),
         // Exceptions to the broad keywords below.
         ("lo fi", .chill), ("lofi", .chill), ("trip hop", .chill), ("electronica", .chill),
         ("dream pop", .chill), ("emo rap", .hipHop), ("jazz rap", .hipHop), ("rap rock", .rock),

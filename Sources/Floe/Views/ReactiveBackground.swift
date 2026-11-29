@@ -111,15 +111,18 @@ final class BackgroundRenderer {
         let fluid: MTLRenderPipelineState
         let beams: MTLRenderPipelineState
         let haze: MTLRenderPipelineState
+        let rain: MTLRenderPipelineState
     }
     /// Pixels per frame at most: a large window draws Beams at about one pixel
     /// per point, a small one at full Retina. The shaders pre-filter every line
     /// for the pixel size they get, so Core Animation's upscale stays smooth.
-    /// Fluid has no hard edges anywhere, so it gets by with far fewer.
+    /// Fluid has no hard edges anywhere, so it gets by with far fewer. Rain's
+    /// drops are small and round, and their rims are a few pixels wide.
     nonisolated static func pixelBudget(_ kind: VisualSettings.BackgroundKind) -> CGFloat {
         switch kind {
         case .beams: 1_600_000
         case .fluid: 600_000
+        case .rain: 1_000_000
         }
     }
 
@@ -163,7 +166,7 @@ final class BackgroundRenderer {
             return try device.makeRenderPipelineState(descriptor: descriptor)
         }
         return Pipelines(fluid: try pipeline("floeFluidFragment", pixelFormat), beams: try pipeline("floeBeamsFragment", pixelFormat),
-                         haze: try pipeline("floeHazeFragment", Targets.hazeFormat))
+                         haze: try pipeline("floeHazeFragment", Targets.hazeFormat), rain: try pipeline("floeRainFragment", pixelFormat))
     }
 
     /// Beams' smoke at a quarter of the drawable's resolution, with the pass
@@ -219,6 +222,14 @@ final class BackgroundRenderer {
             return true
         case .beams:
             return encodeBeams(command, pass: pass, pipelines: pipelines, targets: targets, animator: animator, width: width, height: height)
+        case .rain:
+            var uniforms = animator.rainUniforms(width: width, height: height)
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
+            encoder.setRenderPipelineState(pipelines.rain)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<RainUniforms>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+            return true
         }
     }
 
@@ -261,8 +272,10 @@ final class BackgroundRenderer {
     }
 
     /// Beams' punches and wobbles need every refresh up to 60 Hz; Fluid only
-    /// drifts and swells, so half that looks the same at half the cost.
-    private static func frameRate(_ kind: VisualSettings.BackgroundKind) -> Float { kind == .beams ? 60 : 30 }
+    /// drifts and swells, so half that looks the same at half the cost. A drop
+    /// running down Rain's pane covers a cell (0.45 of the height) in as little
+    /// as half a second: 28 points a frame at 30 Hz in a 950-point window.
+    private static func frameRate(_ kind: VisualSettings.BackgroundKind) -> Float { kind == .fluid ? 30 : 60 }
 
     /// Frames come from the display's own clock, so each is shown for the same
     /// number of refreshes and motion doesn't judder against an unrelated timer.
@@ -382,7 +395,7 @@ final class RenderLoop: NSObject, @unchecked Sendable {
         self.pipelines = pipelines
         self.targets = targets
         self.feed = feed
-        // Both shaders draw a full-screen triangle that overwrites every pixel.
+        // Every shader draws a full-screen triangle that overwrites every pixel.
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
         runLoop = Self.startThread()

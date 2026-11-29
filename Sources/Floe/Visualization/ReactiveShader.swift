@@ -740,10 +740,9 @@ enum ReactiveShader {
         // The blur setting, as in Rain, is the mist: at 0 the pane is all but clear.
         float mistiness = u.light.z;
         float drops = mistiness < 1.0f ? mix(1.25f, 1.0f, mistiness) : mix(1.0f, 0.4f, mistiness - 1.0f);
-        // The sheet of water on the pane bends everything a little, and slides.
-        float2 w = (float2(noise(float2(uv.x * 7.0f, uv.y * 2.2f + phase * 2.0f)), noise(float2(uv.x * 6.0f + 9.0f, uv.y * 2.0f + phase * 2.0f))) - 0.5f)
-            * (0.012f + 0.01f * mistiness);
-        float2 q = st + float2(w.x / aspect, -w.y);
+        // Nothing bends the street but the drops. A sheet of water sliding down the pane was tried,
+        // and it made the road's straight edges sway (the owner's call, 2026-11-29: "get rid of it").
+        float2 q = st;
         float3 mist = soft.sample(hwSampler, q).rgb * 0.85f + bloom.sample(hwSampler, q).rgb * (0.06f + 0.16f * mistiness);
         // Light runs up and down wet glass.
         float3 streak = float3(0.0f);

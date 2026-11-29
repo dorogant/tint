@@ -264,6 +264,18 @@ and falls back to the kicks only when no tempo can be found. **Fluid** swirls th
 bass. **Bass punch** scales the kick response; black-and-white covers draw clean
 white light. Colours always come from the cover.
 
+**Blur** sets how soft the live light is, and it is drawn that way rather than
+blurred afterwards: 100% is each kind as designed. Toward 0% Fluid's colours keep to
+their own ink with an edge where two meet, a finer current draws threads out of it
+and the ink ends at an edge against the dark water; Beams narrow to half their width
+and brighten. Toward 200% Fluid's current barely stirs, its threads even out and its
+colours run together into round blobs; Beams widen to 2.2 times, dim to match and
+lose their motes. It is a taste like the strobe, so no preset sets it and moving it
+leaves the preset alone. The default look costs the GPU nothing extra; at the ends
+(M3, 1500x950 pt window) Fluid takes 0.57 ms a frame at 0% against 0.41, and Beams
+1.13 ms at 200% against 0.87. The Blur under Settings ▸ Cover backdrop is a
+different thing: it blurs the still cover picture behind the light.
+
 Analysis runs at about 30 Hz only while an effect is visible and Tint is active;
 it splits the spectrum into bass, low-mids, mids and highs and detects kicks,
 snares, hats and the tempo. Two things are taken from the sound beyond its

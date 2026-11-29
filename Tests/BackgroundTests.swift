@@ -653,6 +653,47 @@ struct BackgroundTests {
         }
         check(brightest <= legibleLuma && meanest < 0.32,
               "Rain at full glow on a pale cover must stay dark enough for white text (peak \(brightest), mean \(meanest))")
+
+        // Lightning is what the strobe setting means here: off unless asked for, on a beat
+        // where the song steps up, two strokes and gone, and never close to three flashes a second.
+        let storm = SyntheticTrack.frames([(quietTrack, 4), (groove, 8)])
+        for strobe in [false, true] {
+            var configuration = BackgroundConfiguration(kind: .rain, colors: Covers.palette(Covers.sunset), glow: 2)
+            configuration.strobe = strobe
+            var animator = BackgroundAnimator()
+            animator.configure(configuration, animated: false)
+            var cells: [[Float]] = Array(repeating: [], count: 17)
+            var strikes: [Int] = []
+            var peak: Float = 0
+            var lit: RenderedFrame?
+            var unlit: Float = 0
+            for (i, frame) in storm.enumerated() {
+                let before = animator.rain.strikes
+                if lit == nil { unlit = renderer.render(animator).meanLuma }
+                animator.advance(by: 1 / 30, frame: frame)
+                if animator.rain.strikes > before { strikes.append(i) }
+                let rendered = renderer.render(animator)
+                peak = max(peak, rendered.maxLuma)
+                if lit == nil, animator.rain.flash > 0.6 { lit = rendered }
+                let grid = rendered.relativeLuminance(columns: 4, rows: 4)
+                for (c, value) in grid.enumerated() { cells[c].append(value) }
+                cells[16].append(grid.reduce(0, +) / 16)
+            }
+            let worst = cells.map { mostFlashesPerSecond(transitions($0)) }.max()!
+            if strobe {
+                guard let lit else { fail("lightning must strike when the song steps up") }
+                check(strikes.first! >= 4 * 30, "lightning must wait for the song to step up (first strike at frame \(strikes.first!))")
+                check(zip(strikes.dropFirst(), strikes).allSatisfy { $0 - $1 >= Int(RainMotion.strikeInterval * 30) },
+                      "strikes must be at least \(RainMotion.strikeInterval) s apart (\(strikes))")
+                check(lit.meanLuma > unlit + 0.06, "a strike must light the whole pane (mean luma \(unlit) → \(lit.meanLuma))")
+                check(worst <= 2, "a strike is two strokes: no region may flash more often (\(worst) a second)")
+                check(peak <= legibleLuma, "lightning must stay under the legibility limit (\(peak))")
+                print("Rain with lightning: \(strikes.count) strikes in 8 s of a groove after 4 s of quiet; at most \(worst) WCAG flashes a second; mean luma \(lit.meanLuma) in the flash")
+                Previews.write(lit, "rain-lightning")
+            } else {
+                check(strikes.isEmpty && worst == 0, "lightning is opt-in (\(strikes.count) strikes, \(worst) flashes a second without it)")
+            }
+        }
     }
 
     // MARK: - Beams

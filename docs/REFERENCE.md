@@ -316,7 +316,10 @@ a slow haze with tall smears of lamplight, and drops on the pane show the same v
 sharper and upside down. It rains harder and the drops run faster as the song gets
 louder (it never quite stops, so a quiet song still has its rain), each kick lands
 a few heavy drops and shivers the pane, the voice swells the lamps and the hats
-glint on the drops. It has no lightning and nothing in it flashes. The **Rainy**
+glint on the drops. Nothing in it flashes unless **Lightning** is on (the strobe's
+setting, under its other name for this kind): far off, lighting the mist and not
+the street, on a beat where the song steps up, at least five seconds apart, and
+once in 25 seconds through a loud passage that never does. The **Rainy**
 preset uses it, and the auto preset picks Rainy for genres that name the mood
 ("sad", "slowcore", "melancholia"). **Bass punch** scales the kick response;
 black-and-white covers draw clean white light. Colours always come from the cover.

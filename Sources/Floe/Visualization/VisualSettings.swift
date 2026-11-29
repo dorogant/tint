@@ -31,7 +31,7 @@ final class VisualSettings {
     var vividness: Double { didSet { defaults.set(vividness, forKey: "backgroundVividness"); edited() } }
     var beamCount: Int { didSet { defaults.set(beamCount, forKey: "backgroundBeamCount"); edited() } }
     /// Opt-in: beat-synced full-frame flashes, never more than three a second.
-    /// No preset turns it on.
+    /// For Rain it is lightning, which strikes far less often. No preset turns it on.
     var strobe: Bool { didSet { defaults.set(strobe, forKey: "backgroundStrobe") } }
     var backgroundBlur: Double { didSet { defaults.set(backgroundBlur, forKey: "backgroundBlur") } }
     /// Not part of any preset: it's about the Mac, not the look.

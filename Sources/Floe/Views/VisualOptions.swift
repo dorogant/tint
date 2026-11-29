@@ -67,15 +67,18 @@ struct BackgroundOptions: View {
                            displayedValue: percent(settings.vividness))
             SettingsSlider("Bass punch", value: $settings.punch, range: VisualSettings.punchRange,
                            displayedValue: percent(settings.punch))
-            Group {
-                SettingsStepper("Beam count", value: $settings.beamCount, range: VisualSettings.beamCountRange)
-                Toggle("Strobe on the beat", isOn: $settings.strobe)
-            }.disabled(settings.backgroundKind != .beams)
+            SettingsStepper("Beam count", value: $settings.beamCount, range: VisualSettings.beamCountRange)
+                .disabled(settings.backgroundKind != .beams)
+            // One opt-in for both kinds that can light the whole frame at once: Beams' strobe and Rain's lightning.
+            Toggle(isOn: $settings.strobe) { Text(flashLabel) }
+                .disabled(settings.backgroundKind == .fluid)
         }.disabled(!settings.liveBackground)
         if settings.liveBackground, let error = visualization.backgroundFailure {
             Text(error).font(.callout).foregroundStyle(.orange)
         }
     }
+
+    private var flashLabel: LocalizedStringKey { settings.backgroundKind == .rain ? "Lightning" : "Strobe on the beat" }
 
     /// One click per preset, so looks can be compared quickly. The sliders below
     /// glide to the preset's values, and touching one switches to Custom, which

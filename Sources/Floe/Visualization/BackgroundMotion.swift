@@ -114,7 +114,7 @@ struct RainUniforms {
     var motion: SIMD4<Float>
     /// Drawable width and height, the haze's level, a spare.
     var size: SIMD4<Float>
-    /// The glint on the drops (the hats), then spares.
+    /// The glint on the drops (the hats), the lightning, then spares.
     var light: SIMD4<Float>
     /// The glints' colour.
     var pale: SIMD4<Float>
@@ -288,7 +288,7 @@ struct BackgroundAnimator {
         return RainUniforms(colors: (SIMD4(light.0, 1), SIMD4(light.1, 1), SIMD4(light.2, 1), SIMD4(light.3, 1), SIMD4(light.4, 1)),
                             motion: SIMD4(rain.clock, rain.running, rain.amount, rain.jolt.position),
                             size: SIMD4(width, height, glow * (0.035 + 0.05 * rain.lead + 0.03 * rain.thump), 0),
-                            light: SIMD4(rain.glint, 0, 0, 0),
+                            light: SIMD4(rain.glint, rain.flash, 0, 0),
                             pale: SIMD4(average * 0.5 + SIMD3(repeating: 0.5), 0),
                             kicks: rain.kicks,
                             lamps: (lamp(0), lamp(1), lamp(2), lamp(3), lamp(4), lamp(5), lamp(6), lamp(7), lamp(8), lamp(9)),
@@ -350,7 +350,9 @@ struct FluidMotion {
 /// Rain on a window: how hard it rains follows the song's loudness over a
 /// second or so, and the drops run faster with it. A kick lands a few heavy
 /// drops and shakes the pane, the voice swells the lamps beyond the glass, and
-/// the hats glint on the drops. Nothing here flashes: there is no lightning.
+/// the hats glint on the drops. Nothing here flashes unless the strobe setting
+/// is on, which for rain means lightning: a long way off, on a beat where the
+/// song steps up, and otherwise once in a long while.
 struct RainMotion {
     /// Seconds of rain so far, at the speed setting: the sitting drops' lives,
     /// the lamps' drift and the haze's.
@@ -369,6 +371,18 @@ struct RainMotion {
     private var struck: Float = 0
     /// The hats, on the drops.
     private(set) var glint: Float = 0
+    /// Lightning as drawn now: two strokes a tenth of a second apart, then an
+    /// afterglow. Two flashes a strike, so strikes five seconds apart stay far
+    /// inside three flashes a second (WCAG 2.3.1).
+    private(set) var flash: Float = 0
+    /// Strikes so far.
+    private(set) var strikes = 0
+    private var sinceStrike: Float = 60
+    private var strength: Float = 0
+    /// Seconds between strikes at the least, and how long a loud passage that
+    /// never steps up waits for one.
+    static let strikeInterval: Float = 5
+    static let idleInterval: Float = 25
     /// The last three heavy drops' landings: age, seed, strength, spare.
     private(set) var kicks: Kicks = (.zero, .zero, .zero)
     private var pace: Float = 0
@@ -396,6 +410,14 @@ struct RainMotion {
             }
         }
         if pulse.hat > 0 { glint = max(glint, min(1, pulse.hat * react)) }
+        // On a beat, so it lands with the music: where the song has just stepped
+        // up (a chorus coming in, a drop), or after a long stretch without one.
+        if configuration.strobe, pulse.beat > 0,
+           (pulse.lift > 0.72 && sinceStrike >= Self.strikeInterval) || (pulse.energy > 0.3 && sinceStrike >= Self.idleInterval) {
+            sinceStrike = 0
+            strikes += 1
+            strength = 0.7 + 0.3 * BeatDetector.smoothstep(0.5, 0.9, pulse.lift)
+        }
     }
 
     mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
@@ -410,6 +432,8 @@ struct RainMotion {
         thump += (struck - thump) * BeatDetector.rate(dt, struck > thump ? 0.05 : 0.12)
         glint *= expf(-dt / 0.06)
         lead += (min(1, pulse.lead * react) - lead) * BeatDetector.rate(dt, 0.25)
+        sinceStrike += dt
+        flash = sinceStrike < 1.5 ? strength * expf(-sinceStrike / 0.28) * (sinceStrike > 0.09 && sinceStrike < 0.16 ? 0.25 : 1) : 0
         kicks.0.x += dt
         kicks.1.x += dt
         kicks.2.x += dt

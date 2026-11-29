@@ -305,10 +305,11 @@ enum ReactiveShader {
     /// How hard it rains follows the song. Each kick lands a few heavy drops
     /// and shakes the pane, the voice swells the lights, the hats glint on the
     /// drops. Nothing behind the glass has an edge (the owner's call,
-    /// 2026-11-29: out-of-focus discs "don't really fit").
+    /// 2026-11-29: out-of-focus discs "don't really fit"). With the strobe
+    /// setting on there is lightning, far off: it lights the mist, not the street.
     private static let rain = #"""
     // colors: the cover's five, as linear light. motion: clock, running clock, rain amount, pane jolt.
-    // size: width, height, haze level, spare. light: glint (hats), spare, spare, spare.
+    // size: width, height, haze level, spare. light: glint (hats), lightning, spare, spare.
     // pale: the glints' colour. kicks: age, seed, strength, spare.
     // lamps: x (aspect-scaled), y, half height, spare. tints: each lamp's light, already scaled.
     struct RainUniforms {
@@ -425,6 +426,8 @@ enum ReactiveShader {
         float glint = pow(saturate(dot(off, float2(0.5f, 0.86f))), 5.0f) * clear;
         col += glint * (float3(0.09f, 0.1f, 0.12f) + u.pale.rgb * (0.1f + 0.6f * u.light.x));
         col += float3(0.0004f, 0.0006f, 0.001f) * (1.0f - clear);
+        // Lightning lights the mist from above, and every drop catches it.
+        col += u.light.y * (glint * 1.5f + float3(0.23f, 0.26f, 0.34f) * smoothstep(-0.2f, 1.1f, in.uv.y) * (0.25f + 0.75f * (1.0f - clear)));
         col = 1.0f - exp(col * -1.5f); // lamps roll off toward white instead of clipping
         float2 v = in.uv - 0.5f;
         col *= 1.0f - dot(v, v) * 0.7f;

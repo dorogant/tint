@@ -334,6 +334,11 @@ struct BackgroundAnimator {
             return SIMD4(l * min(1, cap / max((l * SIMD3(0.2126, 0.7152, 0.0722)).sum(), 0.01)), 1)
         }
         func blend(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ share: Float) -> SIMD3<Float> { a + (b - a) * share }
+        /// A poster's ink: the colour pushed well away from its own grey, so a pale cover's hoarding isn't a grey box.
+        func vivid(_ c: SIMD3<Float>) -> SIMD3<Float> {
+            let grey = SIMD3<Float>(repeating: (c * SIMD3(0.2126, 0.7152, 0.0722)).sum())
+            return simd_clamp(grey + (c - grey) * 2.4, .zero, .one)
+        }
         let accent = colors[0]
         let average = colors.reduce(SIMD3<Float>.zero, +) / Float(colors.count)
         // Head lamps stay white and tail lamps red, or it stops being a road. The
@@ -344,9 +349,11 @@ struct BackgroundAnimator {
                                         light(blend(SIMD3(1, 0.1, 0.05), accent, 0.15), cap: 1),
                                         light(blend(SIMD3(1, 0.68, 0.36), accent, 0.35), cap: 0.8),
                                         light(SIMD3(1, 0.6, 0.1), cap: 1),
-                                        light(accent, cap: 0.35), light(colors[1], cap: 0.35)),
+                                        light(vivid(accent), cap: 0.4), light(vivid(colors[1]), cap: 0.4)),
                                motion: SIMD4(rain.clock, highway.level, highway.brake, highway.beacon),
-                               size: SIMD4(width, height, configuration.glow, 0),
+                               // The root of the glow setting: taken whole, 200% put so much light in the lamps that
+                               // what the wet glass spread of it lay over the whole frame as a brown haze.
+                               size: SIMD4(width, height, sqrtf(configuration.glow), 0),
                                cars: (c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9]))
     }
 

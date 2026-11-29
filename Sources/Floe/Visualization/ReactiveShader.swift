@@ -571,8 +571,8 @@ enum ReactiveShader {
             if (wr < 0.058f) c = float3(0.004f) + float3(0.05f) * (0.2f + L) * (1.0f - smoothstep(0.03f, 0.036f, wr)) * smoothstep(0.012f, 0.017f, wr);
             col = c;
         }
-        col += hwLamp(q, float2(0.487f, 0.135f), 0.016f, head, 40.0f * glow);
-        col += hwLamp(q, float2(-0.49f, 0.15f), 0.015f, tail, 12.0f * glow * brake);
+        col += hwLamp(q, float2(0.487f, 0.135f), 0.016f, head, 20.0f * glow);
+        col += hwLamp(q, float2(-0.49f, 0.15f), 0.015f, tail, 8.0f * glow * brake);
         // Its beam through the rain, and the road ahead of it.
         float f = q.x - 0.5f;
         if (f > 0.0f) {
@@ -600,7 +600,7 @@ enum ReactiveShader {
         if (cab < 0.0f) col = float3(0.25f, 0.04f, 0.03f) * (0.03f + 0.5f * L);
         if (cab < 0.0f && q.y > 0.17f && q.x > 0.42f) col = float3(0.006f, 0.008f, 0.012f) + lampc * L * 0.08f;
         if (wr < 0.03f) col = float3(0.004f);
-        col += hwLamp(q, float2(0.497f, 0.09f), 0.009f, head, 40.0f * glow) + hwLamp(q, float2(-0.49f, 0.09f), 0.008f, tail, 12.0f * glow * brake);
+        col += hwLamp(q, float2(0.497f, 0.09f), 0.009f, head, 20.0f * glow) + hwLamp(q, float2(-0.49f, 0.09f), 0.008f, tail, 8.0f * glow * brake);
         for (int k = 0; k < 4; k++) col += hwLamp(q, float2(-0.42f + float(k) * 0.22f, 0.058f), 0.004f, amber, 9.0f * glow);
         float f = q.x - 0.5f;
         if (f > 0.0f) {
@@ -633,13 +633,17 @@ enum ReactiveShader {
             col += mix(lampc, head, hash21(wi.yx + 5.0f)) * (0.5f * glow * step(0.88f, hash21(wi + bx)) * step(abs(wf.x), 0.28f) * step(abs(wf.y), 0.3f));
         }
         // A hoarding over the roofs, in the cover's own colours.
-        float2 hd = p - float2(0.74f * aspect, 0.655f);
+        // It stands between two of the road's lamps, 0.39 along: under one, it was a box in the lamp's glare.
+        float2 hd = p - float2(0.39f, 0.66f);
         if ((abs(hd.x - 0.05f) < 0.0015f || abs(hd.x + 0.05f) < 0.0015f) && p.y > hz && hd.y < 0.0f) col = float3(0.004f);
-        if (hwBox(hd, float2(0.085f, 0.034f), 0.003f) < 0.0f) {
-            float3 face = mix(u.colors[4].rgb, u.colors[5].rgb, smoothstep(-0.07f, 0.07f, hd.x + hd.y * 0.8f));
-            // Lit from below by its own lamps, brighter toward the foot.
-            col = face * (glow * (0.7f + 0.9f * (1.0f - smoothstep(-0.034f, 0.034f, hd.y))) * (0.85f + 0.15f * step(0.5f, fract(hd.x * 40.0f + hd.y * 12.0f))));
+        float board = hwBox(hd, float2(0.085f, 0.036f), 0.003f);
+        if (board < 0.0f) {
+            // A poster in two broad bands of the cover's colours, inside a pale frame, lit by its own lamps from below.
+            float3 face = hd.x + hd.y * 0.9f < -0.012f ? u.colors[4].rgb : u.colors[5].rgb;
+            face = board > -0.0045f ? head * 0.5f : face;
+            col = face * (glow * (1.5f + 1.3f * (1.0f - smoothstep(-0.036f, 0.036f, hd.y))));
         }
+        col += hwLamp(p, float2(0.39f - 0.05f, 0.617f), 0.0022f, head, 4.0f * glow) + hwLamp(p, float2(0.39f + 0.05f, 0.617f), 0.0022f, head, 4.0f * glow);
         // Masts, with the red lamps that keep the beat.
         for (int m = 0; m < 3; m++) {
             float mx = aspect * (0.16f + 0.3f * float(m)) + 0.03f * float(m), top = 0.7f + 0.035f * float(m == 1);
@@ -692,7 +696,7 @@ enum ReactiveShader {
             else hwCar(col, q, c.z, c.w, Lc, brake, p, t, u);
         }
         // The lantern itself: a bright head, and the ball of lit rain round it that says "lamp" from a distance.
-        col += hwLamp(p, lamp, 0.006f, lampc, 40.0f * glow * level);
+        col += hwLamp(p, lamp, 0.006f, lampc, 18.0f * glow * level);
         float2 ball = (p - lamp) / 0.03f;
         col += lampc * (0.4f * sqrt(glow) * level * exp(-dot(ball, ball)));
         return float4(col, 1.0f);
@@ -740,7 +744,7 @@ enum ReactiveShader {
         float2 w = (float2(noise(float2(uv.x * 7.0f, uv.y * 2.2f + phase * 2.0f)), noise(float2(uv.x * 6.0f + 9.0f, uv.y * 2.0f + phase * 2.0f))) - 0.5f)
             * (0.012f + 0.01f * mistiness);
         float2 q = st + float2(w.x / aspect, -w.y);
-        float3 mist = soft.sample(hwSampler, q).rgb * 0.85f + bloom.sample(hwSampler, q).rgb * (0.1f + 0.22f * mistiness);
+        float3 mist = soft.sample(hwSampler, q).rgb * 0.85f + bloom.sample(hwSampler, q).rgb * (0.06f + 0.16f * mistiness);
         // Light runs up and down wet glass.
         float3 streak = float3(0.0f);
         for (int i = 1; i <= 5; i++) {

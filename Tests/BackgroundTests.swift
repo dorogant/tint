@@ -809,13 +809,16 @@ struct BackgroundTests {
             Previews.write(frame, "highway-window-size")
             // And as the owner had the sliders when the lamps came out as blotched columns with no
             // lamp to them (2026-11-29): everything up, and the pane clear.
+            // On a pale cover, as it was: cream paper with red and blue pencil.
+            let paper = [RGB(r: 0.93, g: 0.9, b: 0.82), RGB(r: 0.78, g: 0.32, b: 0.27), RGB(r: 0.36, g: 0.45, b: 0.72),
+                         RGB(r: 0.55, g: 0.53, b: 0.5), RGB(r: 0.2, g: 0.19, b: 0.19)]
             var loudest = BackgroundAnimator()
-            loudest.configure(BackgroundConfiguration(kind: .highway, colors: Covers.palette(Covers.sunset), reactivity: 2, speed: 1.17,
+            loudest.configure(BackgroundConfiguration(kind: .highway, colors: paper, reactivity: 2, speed: 1.17,
                                                       glow: 2, vividness: 1.5, blur: 0), animated: false)
             play(&loudest, loudFrames)
             Previews.write(window.render(loudest), "highway-window-size-all-up")
-            // 0.0225 with the grid, 0.0164 without it.
-            check(rough / light < 0.019, "the highway out of focus must be smooth, not a grid of dots (roughness \(rough / light))")
+            // 0.0225 with the grid; 0.0164 without it, and 0.0183 once the hoarding had its frame and lamps.
+            check(rough / light < 0.0205, "the highway out of focus must be smooth, not a grid of dots (roughness \(rough / light))")
         }
 
         // The brightest settings with the loudest music on a pale cover still keep text readable.

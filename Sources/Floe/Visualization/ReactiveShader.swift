@@ -535,7 +535,7 @@ enum ReactiveShader {
         return n * n * 4.0f;
     }
     /// A car from the side. q: x along it (front at +0.5), y up from the road, in car lengths.
-    static void hwCar(float3& col, float2 q, float kind, float seed, float L, float brake, float2 p, float t, constant HighwayUniforms& u) {
+    static void hwCar(thread float3& col, float2 q, float kind, float seed, float L, float brake, float2 p, float t, constant HighwayUniforms& u) {
         float3 tail = u.colors[1].rgb, lampc = u.colors[2].rgb;
         // Halogen or LED: every other car's lamps are the colder kind.
         float3 head = u.colors[0].rgb * (fract(seed * 7.3f) < 0.5f ? float3(1.0f, 0.86f, 0.66f) : float3(0.86f, 0.93f, 1.0f));
@@ -584,7 +584,7 @@ enum ReactiveShader {
         }
     }
     /// A lorry: a pale box, a cab, and its marker lamps.
-    static void hwLorry(float3& col, float2 q, float L, float brake, float2 p, float t, constant HighwayUniforms& u) {
+    static void hwLorry(thread float3& col, float2 q, float L, float brake, float2 p, float t, constant HighwayUniforms& u) {
         float3 head = u.colors[0].rgb, tail = u.colors[1].rgb, lampc = u.colors[2].rgb, amber = u.colors[3].rgb;
         float glow = u.size.z;
         float box = hwBox(q - float2(-0.09f, 0.2f), float2(0.4f, 0.15f), 0.01f), cab = hwBox(q - float2(0.41f, 0.15f), float2(0.09f, 0.11f), 0.03f);

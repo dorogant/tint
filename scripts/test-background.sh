@@ -5,7 +5,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEMP="$(mktemp -d)"
 trap 'rm -rf "$TEMP"' EXIT
-swiftc -swift-version 6 -O \
+# Built for the system the app is built for (Package.swift), not this Mac's: with no
+# options Metal compiles shader source in the language of the binary's target, and a
+# newer one accepted a shader the app then refused, which took every live background down.
+swiftc -swift-version 6 -O -target arm64-apple-macos26.0 \
     "$ROOT/Sources/Floe/Views/ReactiveBackground.swift" \
     "$ROOT/Sources/Floe/Visualization/ReactiveShader.swift" \
     "$ROOT/Sources/Floe/Visualization/BackgroundMotion.swift" \

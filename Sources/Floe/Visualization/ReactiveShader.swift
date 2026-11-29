@@ -508,9 +508,10 @@ enum ReactiveShader {
     // motion: clock, the lamps' level, brake (the kick), beacon. size: width, height, glow, spare.
     // cars: x (aspect-scaled), lane (0 nearest), kind (0 saloon, 1 estate, 2 van, 3 lorry), seed.
     struct HighwayUniforms { float4 colors[6]; float4 motion; float4 size; float4 cars[10]; };
-    // spread: the disc's radius (as a share of the height), aspect, how many taps (64 at most), 1 to turn them per pixel.
-    struct DefocusUniforms { float4 spread; };
-    constexpr sampler hwSampler(filter::linear, address::clamp_to_edge);
+    // spread: the disc's radius (as a share of the height), aspect, how many taps (64 at most), which size of the picture to read.
+    // shape: 1 for a spread that fades out toward its rim, 0 for a lens's even disc; spares.
+    struct DefocusUniforms { float4 spread; float4 shape; };
+    constexpr sampler hwSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
     /// The pictures are drawn with y up and read back with y down.
     static float2 hwTex(float2 uv) { return float2(uv.x, 1.0f - uv.y); }
     static float hwG(float x) { return exp(-x * x); }
@@ -530,7 +531,8 @@ enum ReactiveShader {
     }
     /// Rain in the air, which shows only where a light is behind it.
     static float hwRain(float2 p, float t) {
-        float n = noise(float2(p.x * 300.0f + p.y * 60.0f, p.y * 16.0f + t * 8.0f));
+        // 130 to the picture's height: at 300 the streaks were finer than its pixels, and came out as a mesh of blocks.
+        float n = noise(float2(p.x * 130.0f + p.y * 26.0f, p.y * 9.0f + t * 8.0f));
         n *= n;
         return n * n * 4.0f;
     }
@@ -575,7 +577,7 @@ enum ReactiveShader {
         float f = q.x - 0.5f;
         if (f > 0.0f) {
             float w = 0.035f + f * 0.17f;
-            col += head * (glow * hwG((q.y - 0.125f + f * 0.05f) / w) * exp(-f * 1.4f) * (0.06f / w) * (0.25f + 0.75f * hwRain(p, t)));
+            col += head * (glow * hwG((q.y - 0.125f + f * 0.05f) / w) * exp(-f * 1.4f) * (0.06f / w) * (0.7f + 0.3f * hwRain(p, t)));
             col += head * (0.5f * glow * hwG((f - 0.7f) / 0.6f) * (1.0f - smoothstep(0.0f, 0.07f, abs(q.y))) * wet);
         } else if (q.x < -0.5f) {
             // And the spray it throws up behind, lit by whatever is near.
@@ -603,7 +605,7 @@ enum ReactiveShader {
         float f = q.x - 0.5f;
         if (f > 0.0f) {
             float w = 0.02f + f * 0.17f;
-            col += head * (glow * hwG((q.y - 0.08f + f * 0.03f) / w) * exp(-f * 3.0f) * (0.025f / w) * (0.25f + 0.75f * hwRain(p, t)));
+            col += head * (glow * hwG((q.y - 0.08f + f * 0.03f) / w) * exp(-f * 3.0f) * (0.025f / w) * (0.7f + 0.3f * hwRain(p, t)));
         } else if (q.x < -0.5f) {
             float spray = hwG((q.y - 0.08f) / 0.1f) * exp((q.x + 0.5f) * 4.0f) * (0.5f + 0.5f * noise(float2(p.x * 30.0f - t * 3.0f, p.y * 60.0f)));
             col += (lampc * L * 0.07f + tail * 0.06f * brake) * (spray * glow);
@@ -673,7 +675,9 @@ enum ReactiveShader {
         if (below > 0.0f && below < 0.24f) {
             // The rain is what shows the lamp's light on its way down.
             float w = 0.01f + below * 0.34f;
-            col += lampc * (glow * hwG((p.x - lamp.x) / w) * exp(-below * 8.0f) * (0.011f / w) * (0.3f + 0.7f * hwRain(p, t)) * level);
+            // By the root of the glow setting: at 200% the cone filled to the text limit and swallowed the lamp at its head.
+            // And nearly smooth: from this far off a lamp's rain is a glow, not streaks, which came out as blocks.
+            col += lampc * (sqrt(glow) * hwG((p.x - lamp.x) / w) * exp(-below * 8.0f) * (0.008f / w) * (0.88f + 0.12f * hwRain(p, t)) * level);
         }
         for (int i = 0; i < 10; i++) {
             float4 c = u.cars[i];
@@ -687,26 +691,33 @@ enum ReactiveShader {
             if (c.z > 2.5f) hwLorry(col, q, Lc, brake, p, t, u);
             else hwCar(col, q, c.z, c.w, Lc, brake, p, t, u);
         }
-        col += hwLamp(p, lamp, 0.0045f, lampc, 40.0f * glow * level);
+        // The lantern itself: a bright head, and the ball of lit rain round it that says "lamp" from a distance.
+        col += hwLamp(p, lamp, 0.006f, lampc, 40.0f * glow * level);
+        float2 ball = (p - lamp) / 0.03f;
+        col += lampc * (0.4f * sqrt(glow) * level * exp(-dot(ball, ball)));
         return float4(col, 1.0f);
     }
 
     /// Out of focus as a lens puts it: every point of the picture spread over a disc.
     fragment float4 floeDefocusFragment(Vertex in [[stage_in]], constant DefocusUniforms& u [[buffer(0)]], texture2d<float> picture [[texture(0)]]) {
         float2 uv = hwTex(in.uv);
-        // A wide disc has its taps further apart than a lamp is across, and would show the lamp
-        // as so many copies: there they are turned by a different amount at each pixel, which
-        // trades the copies for grain. A narrow one is left alone; turned, it drew a mesh round every lamp.
-        float turn = u.spread.w * 6.2832f * fract(52.9829189f * fract(dot(in.position.xy, float2(0.06711056f, 0.00583715f))));
+        // The taps are never turned per pixel to hide their gaps: that drew a mesh round every lamp.
+        float turn = 0.0f;
         float3 sum = float3(0.0f);
-        float taps = u.spread.z;
+        float taps = u.spread.z, total = 0.0f;
         for (int i = 0; i < 64; i++) {
             float fi = float(i) + 0.5f;
             if (fi > taps) break;
             float a = fi * 2.39996f + turn, r = sqrt(fi / taps) * u.spread.x;
-            sum += picture.sample(hwSampler, uv + float2(cos(a) * r / u.spread.y, sin(a) * r)).rgb;
+            // The glow wet glass spreads has no rim. As an even disc it drew a ring round each lamp.
+            float weight = mix(1.0f, 1.0f - smoothstep(0.55f, 1.0f, fi / taps), u.shape.x);
+            total += weight;
+            // From the picture at half its size where it has one (`spread.w`), so each tap takes in
+            // the ground between it and the next: read at full size, a tap is a point, and a lamp
+            // or a streak of rain between two taps was simply missed.
+            sum += picture.sample(hwSampler, uv + float2(cos(a) * r / u.spread.y, sin(a) * r), level(u.spread.w)).rgb * weight;
         }
-        return float4(sum / taps, 1.0f);
+        return float4(sum / total, 1.0f);
     }
 
     fragment half4 floeHighwayPaneFragment(Vertex in [[stage_in]], constant RainUniforms& u [[buffer(0)]], texture2d<float> sharp [[texture(0)]],
@@ -717,10 +728,11 @@ enum ReactiveShader {
         float3 a = rainRunning(uv, 2.2f, phase, 0.0f, amount);
         float3 b = rainRunning(uv * 1.3f + 3.7f, 3.3f, phase * 1.4f, 11.0f, amount);
         float3 s1 = rainSitting(uv, 27.0f, u.motion.x, amount), s2 = rainSitting(uv + 5.3f, 13.0f, u.motion.x, amount);
-        float3 s3 = rainSitting(uv * 1.9f + 7.0f, 44.0f, u.motion.x, amount);
         float3 k = rainStruck(uv, u);
-        float2 off = a.xy + b.xy + s1.xy * 0.6f + s2.xy * 0.7f + s3.xy * 0.5f + k.xy;
-        float clear = saturate(max(max(a.z, b.z), max(max(s1.z, s2.z), max(s3.z, k.z))));
+        // The drops are Rain's and no finer: a third layer of droplets a pixel or two across
+        // stood one to a cell and read as a grid of dots over everything lit.
+        float2 off = a.xy + b.xy + s1.xy * 0.6f + s2.xy * 0.7f + k.xy;
+        float clear = saturate(max(max(a.z, b.z), max(max(s1.z, s2.z), k.z)));
         // The blur setting, as in Rain, is the mist: at 0 the pane is all but clear.
         float mistiness = u.light.z;
         float drops = mistiness < 1.0f ? mix(1.25f, 1.0f, mistiness) : mix(1.0f, 0.4f, mistiness - 1.0f);
@@ -738,7 +750,10 @@ enum ReactiveShader {
         mist += streak * 0.02f;
         // A drop is a small lens: the street sharp, upside down and wide, its colours a little apart.
         float2 r = float2(off.x / aspect, -off.y) * (0.2f * drops);
-        float3 lens = float3(sharp.sample(hwSampler, st - r * 0.96f).r, sharp.sample(hwSampler, st - r).g, sharp.sample(hwSampler, st - r * 1.04f).b);
+        // Read from the picture at less than half its size: a drop packs a fifth of the street into
+        // itself, and at full size the lamps in it came and went from pixel to pixel as coloured specks.
+        float3 lens = float3(sharp.sample(hwSampler, st - r * 0.96f, level(1.6f)).r, sharp.sample(hwSampler, st - r, level(1.6f)).g,
+                             sharp.sample(hwSampler, st - r * 1.04f, level(1.6f)).b);
         float3 around = bloom.sample(hwSampler, st).rgb;
         float3 col = mix(mist, lens * 1.15f + around * 0.12f, smoothstep(0.3f, 0.9f, clear) * min(1.0f, drops));
         col *= 1.0f - 0.35f * drops * smoothstep(0.6f, 1.0f, saturate(length(off))) * clear;
@@ -757,8 +772,13 @@ enum ReactiveShader {
         // How much light there is all round says which it is: a lamp stands in the dark, a lit sky doesn't.
         float wide = dot(around, luma) * 2.6f;
         wide = pow(saturate((wide * (2.51f * wide + 0.03f)) / (wide * (2.43f * wide + 0.59f) + 0.14f)), 1.0f / 2.2f);
-        float limit = mix(0.92f, 0.62f, smoothstep(0.5f, 0.85f, wide)), knee = limit - 0.18f;
-        if (shown > knee) shown = knee + 0.18f * (1.0f - exp2((knee - shown) / 0.18f * 1.442695f));
+        // And so does anything much brighter than what is round it, however lit that is: a lamp at
+        // the head of its own cone was being held to the cone's level, and the lantern vanished into it.
+        float limit = max(mix(0.92f, 0.62f, smoothstep(0.5f, 0.85f, wide)), mix(0.62f, 0.92f, smoothstep(0.04f, 0.2f, shown - wide)));
+        // A long shoulder under the limit, 0.34 of it: with a short one, at a high glow setting
+        // everything lit sat at the limit together, and a lamp's ball of light was a flat disc.
+        float knee = limit - 0.34f;
+        if (shown > knee) shown = knee + 0.34f * (1.0f - exp2((knee - shown) / 0.34f * 1.442695f));
         float2 v = in.uv - 0.5f;
         float target = pow(shown, 2.2f) * (1.0f - dot(v, v) * 0.7f);
         col *= target / y;

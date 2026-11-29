@@ -788,6 +788,36 @@ struct BackgroundTests {
         }
         Previews.sheet(rows, "highway-sheet", scale: 0.4)
 
+        // At the size a window draws at, the street out of focus must be smooth. Its taps once
+        // stood further apart than the picture's detail is wide, and every lamp, lorry and streak
+        // of rain came out as a grid of dots (seen in the app, 2026-11-29; a small preview hid it).
+        if let window = try? OffscreenRenderer(device: device, width: 1088, height: 689) {
+            var animator = BackgroundAnimator()
+            animator.configure(BackgroundConfiguration(kind: .highway, colors: Covers.palette(Covers.sunset)), animated: false)
+            play(&animator, loudFrames)
+            let frame = window.render(animator)
+            // How far each pixel stands from the mean of its four neighbours, against the light there is.
+            var rough: Float = 0, light: Float = 0
+            for y in stride(from: 1, to: frame.height - 1, by: 1) {
+                for x in stride(from: 1, to: frame.width - 1, by: 1) {
+                    let here = frame.luma(x, y)
+                    rough += abs(here - (frame.luma(x - 1, y) + frame.luma(x + 1, y) + frame.luma(x, y - 1) + frame.luma(x, y + 1)) / 4)
+                    light += here
+                }
+            }
+            print(String(format: "Highway at 1088x689: pixel-to-pixel roughness %.4f of its light", rough / light))
+            Previews.write(frame, "highway-window-size")
+            // And as the owner had the sliders when the lamps came out as blotched columns with no
+            // lamp to them (2026-11-29): everything up, and the pane clear.
+            var loudest = BackgroundAnimator()
+            loudest.configure(BackgroundConfiguration(kind: .highway, colors: Covers.palette(Covers.sunset), reactivity: 2, speed: 1.17,
+                                                      glow: 2, vividness: 1.5, blur: 0), animated: false)
+            play(&loudest, loudFrames)
+            Previews.write(window.render(loudest), "highway-window-size-all-up")
+            // 0.0225 with the grid, 0.0164 without it.
+            check(rough / light < 0.019, "the highway out of focus must be smooth, not a grid of dots (roughness \(rough / light))")
+        }
+
         // The brightest settings with the loudest music on a pale cover still keep text readable.
         var extreme = BackgroundAnimator()
         extreme.configure(BackgroundConfiguration(kind: .highway, colors: [RGB(r: 1, g: 0.95, b: 0.6), RGB(r: 0.9, g: 1, b: 0.9)],

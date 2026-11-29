@@ -214,8 +214,8 @@ final class BackgroundRenderer {
         func street(width: Int, height: Int) -> Street? {
             let w = max(1, width * 3 / 4), h = max(1, height * 3 / 4)
             if let street, street.sharp.width == w, street.sharp.height == h { return street }
-            guard let sharp = texture(Self.lightFormat, width: w, height: h),
-                  let soft = texture(Self.lightFormat, width: max(1, width / 2), height: max(1, height / 2)),
+            guard let sharp = texture(Self.lightFormat, width: w, height: h, sizes: 3),
+                  let soft = texture(Self.lightFormat, width: max(1, width / 2), height: max(1, height / 2), sizes: 3),
                   let bloom = texture(Self.lightFormat, width: max(1, width / 4), height: max(1, height / 4)) else { return nil }
             func pass(_ texture: MTLTexture) -> MTLRenderPassDescriptor {
                 let pass = MTLRenderPassDescriptor()
@@ -228,8 +228,10 @@ final class BackgroundRenderer {
             return street
         }
 
-        private func texture(_ format: MTLPixelFormat, width: Int, height: Int) -> MTLTexture? {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        /// `sizes` above 1 gives the texture that many halvings of itself, filled in by a blit after it is drawn.
+        private func texture(_ format: MTLPixelFormat, width: Int, height: Int, sizes: Int = 1) -> MTLTexture? {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: sizes > 1)
+            if sizes > 1 { descriptor.mipmapLevelCount = min(sizes, descriptor.mipmapLevelCount) }
             descriptor.usage = [.renderTarget, .shaderRead]
             descriptor.storageMode = .private
             return device.makeTexture(descriptor: descriptor)
@@ -283,9 +285,13 @@ final class BackgroundRenderer {
         first.setFragmentBytes(&scene, length: MemoryLayout<HighwayUniforms>.stride, index: 0)
         first.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         first.endEncoding()
+        // The street at a half and a quarter of its size too: what reads it reads it small.
+        guard let halve = command.makeBlitCommandEncoder() else { return false }
+        halve.generateMipmaps(for: street.sharp)
+        halve.endEncoding()
         let aspect = width / max(height, 1)
-        func defocus(_ picture: MTLTexture, into pass: MTLRenderPassDescriptor, radius: Float, taps: Float, turned: Bool) -> Bool {
-            var uniforms = DefocusUniforms(spread: SIMD4(radius, aspect, taps, turned ? 1 : 0))
+        func defocus(_ picture: MTLTexture, into pass: MTLRenderPassDescriptor, radius: Float, taps: Float, size: Float, fading: Bool) -> Bool {
+            var uniforms = DefocusUniforms(spread: SIMD4(radius, aspect, taps, size), shape: SIMD4(fading ? 1 : 0, 0, 0, 0))
             guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
             encoder.setRenderPipelineState(pipelines.defocus)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<DefocusUniforms>.stride, index: 0)
@@ -296,8 +302,14 @@ final class BackgroundRenderer {
         }
         // The far one is a sixteenth of the pixels, so it can afford every tap; with fewer, turned
         // per pixel to hide the gaps, its grain showed as a mesh round each lamp.
-        guard defocus(street.sharp, into: street.defocus, radius: animator.defocus, taps: 32, turned: false),
-              defocus(street.soft, into: street.spread, radius: 0.075, taps: 64, turned: false),
+        // It reads the picture at a quarter of its size: with the pane clear (Blur at 0) a lamp is
+        // still a point in the soft picture, and read at full size the far one drew it 64 times over,
+        // a disc of dots round every lamp.
+        guard defocus(street.sharp, into: street.defocus, radius: animator.defocus, taps: 32, size: 1, fading: false),
+              let quarter = command.makeBlitCommandEncoder() else { return false }
+        quarter.generateMipmaps(for: street.soft)
+        quarter.endEncoding()
+        guard defocus(street.soft, into: street.spread, radius: 0.085, taps: 64, size: 2, fading: true),
               let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
         var glass = animator.rainUniforms(width: width, height: height)
         encoder.setRenderPipelineState(pipelines.pane)

@@ -143,9 +143,11 @@ struct HighwayUniforms {
     var cars: Lamps
 }
 
-/// Matches `DefocusUniforms`: the disc's radius as a share of the height, the aspect, how many taps, 1 to turn them per pixel.
+/// Matches `DefocusUniforms`: the disc's radius as a share of the height, the aspect, how many taps, which size of the picture to read (0 the full one).
 struct DefocusUniforms {
     var spread: SIMD4<Float>
+    /// 1 for a spread that fades out toward its rim, 0 for a lens's even disc; spares.
+    var shape: SIMD4<Float>
 }
 
 /// The live background's state between frames, apart from Metal so tests can
@@ -350,7 +352,8 @@ struct BackgroundAnimator {
 
     /// How far out of focus the street is drawn, as a share of the picture's
     /// height: the blur setting, where 1 is a car that is still a car.
-    var defocus: Float { 0.003 + 0.008 * powf(configuration.blur, 1.4) }
+    /// Never quite sharp: with the pane clear a lamp still wants a little body, or it is a dot.
+    var defocus: Float { 0.0045 + 0.0065 * powf(configuration.blur, 1.4) }
 
     /// Vividness pushes each colour away from (or toward) its own grey.
     private static func prepare(_ colors: [RGB], vividness: Float) -> [SIMD3<Float>] {

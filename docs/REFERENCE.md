@@ -318,8 +318,10 @@ louder (it never quite stops, so a quiet song still has its rain), each kick lan
 a few heavy drops and shivers the pane, the voice swells the lamps and the hats
 glint on the drops. Nothing in it flashes unless **Lightning** is on (the strobe's
 setting, under its other name for this kind): far off, lighting the mist and not
-the street, on a beat where the song steps up, at least five seconds apart, and
-once in 25 seconds through a loud passage that never does. **Highway** is the
+the street, at once where the song steps up, and otherwise every ten seconds or
+so (sooner through a loud passage), on a kick or a snare if one comes within three
+seconds and without one if not, so a song with no drums has its storm too; never
+two strikes within five seconds. **Highway** is the
 same wet pane with a road beyond it: four lanes of cars, vans and lorries under
 the road's lamps, a town and its masts behind, a hoarding in the cover's colours.
 It is drawn as a camera would take it: the street sharp, in light far above white;

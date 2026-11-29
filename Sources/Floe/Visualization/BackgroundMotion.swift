@@ -418,8 +418,9 @@ struct FluidMotion {
 /// second or so, and the drops run faster with it. A kick lands a few heavy
 /// drops and shakes the pane, the voice swells the lamps beyond the glass, and
 /// the hats glint on the drops. Nothing here flashes unless the strobe setting
-/// is on, which for rain means lightning: a long way off, on a beat where the
-/// song steps up, and otherwise once in a long while.
+/// is on, which for rain means lightning: a long way off, at once where the
+/// song steps up, and otherwise every ten seconds or so, on a hit if the
+/// music offers one.
 struct RainMotion {
     /// Seconds of rain so far, at the speed setting: the sitting drops' lives,
     /// the lamps' drift and the haze's.
@@ -444,12 +445,16 @@ struct RainMotion {
     private(set) var flash: Float = 0
     /// Strikes so far.
     private(set) var strikes = 0
-    private var sinceStrike: Float = 60
+    private var sinceStrike: Float = 0
     private var strength: Float = 0
-    /// Seconds between strikes at the least, and how long a loud passage that
-    /// never steps up waits for one.
+    /// How long the storm waits for its next strike: about 14 s through a
+    /// quiet passage, about 8 through a loud one, never the same twice.
+    private var wanted: Float = 8
+    private var state: UInt32 = 0x2545_F491
+    /// Seconds between strikes at the least.
     static let strikeInterval: Float = 5
-    static let idleInterval: Float = 25
+    /// How long a strike that is due waits for a hit in the music to land on.
+    static let patience: Float = 3
     /// The last three heavy drops' landings: age, seed, strength, spare.
     private(set) var kicks: Kicks = (.zero, .zero, .zero)
     private var pace: Float = 0
@@ -477,13 +482,21 @@ struct RainMotion {
             }
         }
         if pulse.hat > 0 { glint = max(glint, min(1, pulse.hat * react)) }
-        // On a beat, so it lands with the music: where the song has just stepped
-        // up (a chorus coming in, a drop), or after a long stretch without one.
-        if configuration.strobe, pulse.beat > 0,
-           (pulse.lift > 0.72 && sinceStrike >= Self.strikeInterval) || (pulse.energy > 0.3 && sinceStrike >= Self.idleInterval) {
+        // The storm keeps its own time, and the music says when within it: at once where the
+        // song steps up (a chorus coming in, a drop), otherwise on the next hit once a strike is
+        // due, and without one after a few seconds more. It used to need a strong kick and a loud
+        // song every time, and the owner sat through whole songs without a single strike; a song
+        // with no drums, which is what Rain is for, could never have had one.
+        guard configuration.strobe else { return }
+        let steppedUp = pulse.lift > 0.68 && sinceStrike >= Self.strikeInterval
+        let hit = pulse.beat > 0 || pulse.kick > 0.2 || pulse.snare > 0.3
+        if steppedUp || (sinceStrike >= wanted && (hit || sinceStrike >= wanted + Self.patience)) {
             sinceStrike = 0
             strikes += 1
             strength = 0.7 + 0.3 * BeatDetector.smoothstep(0.5, 0.9, pulse.lift)
+            state ^= state << 13; state ^= state >> 17; state ^= state << 5
+            let chance = Float(state & 0xFFFF) / 65536
+            wanted = max(Self.strikeInterval + 0.5, (14 - 6 * min(1, pace * react)) * (0.7 + 0.6 * chance))
         }
     }
 

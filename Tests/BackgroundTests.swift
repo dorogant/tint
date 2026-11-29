@@ -701,6 +701,19 @@ struct BackgroundTests {
                 check(worst <= 2, "a strike is two strokes: no region may flash more often (\(worst) a second)")
                 check(peak <= legibleLuma, "lightning must stay under the legibility limit (\(peak))")
                 print("Rain with lightning: \(strikes.count) strikes in 8 s of a groove after 4 s of quiet; at most \(worst) WCAG flashes a second; mean luma \(lit.meanLuma) in the flash")
+                // A song with no drums at all still gets its storm: a strike every 10 to 20 s, never two within 5.
+                var calm = BackgroundAnimator()
+                calm.configure(configuration, animated: false)
+                var calmStrikes: [Int] = []
+                for (i, frame) in SyntheticTrack.frames([(SyntheticTrack(pad: 0.1, vocal: 0.15), 90)]).enumerated() {
+                    let before = calm.rain.strikes
+                    calm.advance(by: 1 / 30, frame: frame)
+                    if calm.rain.strikes > before { calmStrikes.append(i) }
+                }
+                check((4...10).contains(calmStrikes.count), "a drumless song must still have lightning (\(calmStrikes.count) strikes in 90 s)")
+                check(zip(calmStrikes.dropFirst(), calmStrikes).allSatisfy { $0 - $1 >= Int(RainMotion.strikeInterval * 30) },
+                      "and never two strikes within \(RainMotion.strikeInterval) s (\(calmStrikes))")
+                print("Rain with lightning, no drums: strikes at \(calmStrikes.map { $0 / 30 }) s of 90")
                 Previews.write(lit, "rain-lightning")
             } else {
                 check(strikes.isEmpty && worst == 0, "lightning is opt-in (\(strikes.count) strikes, \(worst) flashes a second without it)")
@@ -820,6 +833,23 @@ struct BackgroundTests {
             // 0.0225 with the grid; 0.0164 without it, and 0.0183 once the hoarding had its frame and lamps.
             check(rough / light < 0.0205, "the highway out of focus must be smooth, not a grid of dots (roughness \(rough / light))")
         }
+
+        // Lightning reaches the highway through the same pane, and must show there.
+        var stormy = BackgroundConfiguration(kind: .highway, colors: Covers.palette(Covers.sunset))
+        stormy.strobe = true
+        var storm = BackgroundAnimator()
+        storm.configure(stormy, animated: false)
+        var unlit: Float = 0
+        var lit: RenderedFrame?
+        for frame in SyntheticTrack.frames([(quietTrack, 4), (groove, 4)]) where lit == nil {
+            unlit = renderer.render(storm).meanLuma
+            storm.advance(by: 1 / 30, frame: frame)
+            if storm.rain.flash > 0.6 { lit = renderer.render(storm) }
+        }
+        guard let lit else { fail("lightning must strike over the highway when the song steps up") }
+        check(lit.meanLuma > unlit + 0.04 && lit.share(above: legibleLuma) < 0.1,
+              "a strike must light the highway's pane and leave text readable (mean luma \(unlit) → \(lit.meanLuma), \(lit.share(above: legibleLuma) * 100)% above the limit)")
+        Previews.write(lit, "highway-lightning")
 
         // The brightest settings with the loudest music on a pale cover still keep text readable.
         var extreme = BackgroundAnimator()

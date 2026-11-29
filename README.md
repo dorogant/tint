@@ -28,6 +28,14 @@ Built with SwiftUI, Core Animation and Metal on top of
 - Media keys and the Control Center player
 - English and Ukrainian
 
+## What's new in 0.4.5
+
+- **Rain**: a live background of a wet window at night. It rains harder and the drops run faster as the song gets louder, each kick lands a few heavy drops, and the lights beyond the glass take the cover's colours. The **Rainy** preset uses it, and Auto preset picks it for sad genres.
+- **Highway**: the same wet window with a road beyond it. Traffic thickens and speeds up with the song, tail lamps flare on the kick, and a roadside hoarding carries the cover's colours.
+- **Lightning** for both, under the checkbox that is the strobe for Beams: a far-off strike every ten seconds or so, on a hit in the music when there is one.
+- **Blur**: a slider for how soft the live background's light is, on every kind.
+- **The card** in Now Playing catches a soft wash of light as it turns.
+
 ## What's new in 0.4.4
 
 - **Albums**: a page in the sidebar with every album you've saved. Home's strip only ever showed the few that fit; it now has a **Show all** link.

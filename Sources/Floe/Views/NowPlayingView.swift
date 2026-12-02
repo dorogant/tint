@@ -85,6 +85,15 @@ struct NowPlayingView: View {
                 .animation(still ? FloeMotion.fade : FloeMotion.enter, value: settings.style)
                 .animation(still ? FloeMotion.fade : FloeMotion.enter, value: settings.cover)
             }
+            .overlay(alignment: .topLeading) {
+                // Escape is the hidden controls' way back while they're away, so it isn't this button's then.
+                LeaveButton(escapes: !navigator.controlsHidden) { navigator.back() }
+                    .padding(2 * scale.margin)
+                    .opacity(navigator.controlsHidden ? 0 : 1)
+                    .allowsHitTesting(!navigator.controlsHidden)
+                    .accessibilityHidden(navigator.controlsHidden)
+                    .animation(FloeMotion.fade, value: navigator.controlsHidden)
+            }
             .overlay(alignment: .topTrailing) {
                 // Both stay mounted while the controls are away, so ⇧⌘H and ⇧⌘L still work.
                 HStack(spacing: scale(8)) {
@@ -131,16 +140,26 @@ private struct Soften: ViewModifier {
 /// the shadow beneath deepening and dropping. Only the SwiftUI container
 /// scales; the Core Animation layers inside keep running untouched. With
 /// Reduce Motion only the shadow darkens.
+///
+/// A click opens the cover's own options (its shape, its visualizer) beside
+/// it; a small badge under the pointer says so. The cover stays lifted while
+/// they are open.
 private struct CoverStage<Ring: View>: View {
     let size: CGFloat
     let ring: CGFloat
     let card: Bool
     @ViewBuilder var ringView: Ring
+    @Environment(Navigator.self) private var navigator
+    @Environment(\.interfaceScale) private var scale
     @ReducedMotion private var still
     @ViewState private var hovering = false
+    @ViewState private var showingOptions = false
 
     var body: some View {
-        let lifted = hovering && !still
+        let raised = hovering || showingOptions
+        let lifted = raised && !still
+        // With the controls put away there is only the cover to watch: no badge, no panel.
+        let offers = !navigator.controlsHidden
         // The card's reflection hangs below the square the cover stands in.
         let foot = card ? size * FloatingCover.foot : 0
         ZStack {
@@ -149,17 +168,37 @@ private struct CoverStage<Ring: View>: View {
                 .frame(width: size * 1.05, height: size * 0.92)
                 .clipShape(Ellipse())
                 .offset(y: size * (lifted ? 0.1 : 0.06) - foot / 2)
-                .opacity(hovering ? 1 : 0.5)
+                .opacity(raised ? 1 : 0.5)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             ringView
             CoverView(size: size, card: card)
                 .contentShape(card ? AnyShape(Rectangle()) : AnyShape(Circle()))
                 .onHover { hovering = $0 }
+                .onTapGesture { if offers { showingOptions = true } }
+                .overlay(alignment: .bottom) {
+                    // Mounted only under the pointer: glass over the cover is sampled while it shows.
+                    if hovering && offers && !showingOptions {
+                        Image(systemName: "slider.horizontal.3")
+                            .floeFont(size: 12, weight: .semibold)
+                            .foregroundStyle(.white)
+                            .frame(width: scale(30), height: scale(30))
+                            .glassControl(in: .circle)
+                            .padding(.bottom, foot + size * 0.09)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
+                }
+                .popover(isPresented: $showingOptions, arrowEdge: .trailing) { CoverControls() }
+                .help("Cover and visualizer")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Cover and visualizer")
         }
         .frame(width: size * ring, height: size * ring + foot)
         .scaleEffect(lifted ? 1.02 : 1)
-        .floeHover(hovering)
+        .floeHover(raised)
+        .onChange(of: navigator.controlsHidden) { if navigator.controlsHidden { showingOptions = false } }
     }
 }
 
@@ -251,6 +290,39 @@ struct ControlsToggle: View {
     }
 }
 
+/// The way back from Now Playing, in the corner the eye starts from: the mini
+/// player's cover brings a person here with a chevron pointing up, and this
+/// one points back down. It goes where the toolbar's Back goes (to Lyrics, if
+/// that is where they came from), and Escape presses it.
+private struct LeaveButton: View {
+    /// Whether Escape is this button's: not while it belongs to the hidden controls.
+    let escapes: Bool
+    let action: () -> Void
+    @Environment(\.interfaceScale) private var scale
+    @ReducedMotion private var still
+    @ViewState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.down")
+                .floeFont(size: 12, weight: .bold)
+                .foregroundStyle(.white)
+                .opacity(hovering ? 1 : 0.62)
+                // The mini player's chevron rises under the pointer; this one sinks.
+                .offset(y: hovering && !still ? scale(1.5) : 0)
+                .frame(width: scale(30), height: scale(30))
+                .glassControl(in: .circle)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.floe)
+        .onHover { hovering = $0 }
+        .floeHover(hovering)
+        .keyboardShortcut(escapes ? KeyboardShortcut.cancelAction : nil)
+        .help("Back")
+        .accessibilityLabel("Back")
+    }
+}
+
 /// A capsule with its label, so it reads as the switch for the column beside
 /// it. On, it takes a tint from the cover; ⇧⌘L toggles it from the keyboard.
 private struct LyricsToggle: View {
@@ -284,7 +356,7 @@ private struct LyricsToggle: View {
     }
 }
 
-/// The cover in the shape chosen in Visuals: a still disc, or a card that sways
+/// The cover in the shape chosen from its own panel: a still disc, or a card that sways
 /// in perspective over its reflection. Core Animation draws both (see `DiscCover`
 /// and `FloatingCover`), so playback costs no per-frame work here.
 private struct CoverView: View {

@@ -184,10 +184,10 @@ struct MainView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button { showingVisuals.toggle() } label: {
-                Label { Text("Visuals") } icon: { ToolbarSymbol(systemImage: "waveform", open: showingVisuals) }
+                Label { Text("Live background") } icon: { ToolbarSymbol(systemImage: "water.waves", open: showingVisuals) }
             }
-            .help("Visuals")
-            .popover(isPresented: $showingVisuals) { VisualControls() }
+            .help("Live background")
+            .popover(isPresented: $showingVisuals) { BackgroundControls() }
             ForEach(ConnectSection.allCases) { section in
                 connectButton(section)
             }

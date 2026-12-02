@@ -174,6 +174,7 @@ struct BackgroundAnimator {
     private(set) var beams = BeamRig()
     private(set) var rain = RainMotion()
     private(set) var highway = HighwayMotion()
+    private(set) var plate = PlateMotion()
     /// Unscaled display time. Double keeps the street's 25 ms reuse window
     /// accurate after hours of playback.
     private(set) var elapsed: Double = 0
@@ -211,6 +212,7 @@ struct BackgroundAnimator {
             // The same pane as Rain, with a road beyond it.
             rain.receive(pulse, configuration: configuration)
             highway.receive(pulse, configuration: configuration)
+        case .chladni: plate.receive(frame, pulse: pulse, configuration: configuration)
         }
     }
 
@@ -229,6 +231,7 @@ struct BackgroundAnimator {
         case .highway:
             rain.step(by: dt, pulse: pulse, configuration: configuration)
             highway.step(by: dt, pulse: pulse, configuration: configuration, clock: rain.clock)
+        case .chladni: plate.step(by: dt, pulse: pulse, configuration: configuration)
         }
     }
 

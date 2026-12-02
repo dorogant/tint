@@ -8,7 +8,7 @@ final class VisualSettings {
     enum Shape: String, CaseIterable, Identifiable { case rays, bars, wave; var id: Self { self } }
     /// How Now Playing shows the cover: as a plain disc, or as a card in perspective.
     enum Cover: String, CaseIterable, Identifiable { case disc, card; var id: Self { self } }
-    enum BackgroundKind: String, CaseIterable, Identifiable { case fluid, beams, rain, highway; var id: Self { self } }
+    enum BackgroundKind: String, CaseIterable, Identifiable { case fluid, beams, rain, highway, chladni; var id: Self { self } }
     nonisolated static let speedRange = 0.25...2.0
     nonisolated static let glowRange = 0.0...2.0
     nonisolated static let punchRange = 0.0...2.0

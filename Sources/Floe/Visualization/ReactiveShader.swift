@@ -1,7 +1,7 @@
 /// Compiled with Metal at runtime so the CLT-only build needs no Metal compiler.
 /// One library holds every live background; each gets its own pipeline, built once.
 enum ReactiveShader {
-    static let source = prelude + fluid + beams + rain + highway
+    static let source = prelude + fluid + beams + rain + highway + sand
 
     /// The full-screen triangle, value noise, anti-aliased lines, dithering and
     /// the legibility limiter.
@@ -795,5 +795,168 @@ enum ReactiveShader {
         half3 color = half3(pow(saturate(col), float3(1.0f / 2.2f)));
         return half4(min(color, 1.0h) * 0.92h + dither(in.position.xy), 1.0h); // opaque, as Rain is
     }
+    """#
+    /// Sand on a square plate that the song shakes (see `ChladniPlate`). The
+    /// grains are simulated here, one thread to a grain: each is thrown about
+    /// as hard as the plate moves under it and nudged down the slope of that
+    /// motion, which is what a tilted, jumping surface does to a grain, so it
+    /// ends on a line where the plate is still. Then they are drawn as points
+    /// of light into a picture that keeps a moment of the last frames, so a
+    /// grain in flight leaves a short streak, and that picture is laid over
+    /// the dark plate with the glow a little sand gives off.
+    private static let sand = #"""
+    // modes: per tone four figures: p, q, how far it swings, a spare.
+    // plate: aspect, the plate's half side, the motion with no figure, how hard it shakes.
+    // motion: a grain's pace, the still band, the plate's jump, the step in sixtieths.
+    // state: grains, the step's floor, spares.
+    struct SandUniforms { float4 modes[16]; float4 plate; float4 motion; float4 state; };
+    // colors: three sands and the pale one. grain: size in pixels, the light left this frame, loudness, hats.
+    // frame: width, height, frame count, aspect. light: glow, blur, spares.
+    struct SandLook { float4 colors[4]; float4 grain; float4 frame; float4 light; };
+    // x from -1 to 1 across the window whatever its shape, so a resize moves no grain.
+    struct Grain { float2 position; float heat; uint random; };
+
+    static uint sandNext(uint s) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+    static float sandUnit(uint s) { return float(s >> 8) * (1.0f / 16777216.0f); }
+    /// The same number for a grain in every frame: which sand it is, how lazy.
+    static float sandSeed(uint id) {
+        uint n = id * 747796405u + 2891336453u;
+        n = ((n >> ((n >> 28) + 4u)) ^ n) * 277803737u;
+        return sandUnit(n ^ (n >> 22));
+    }
+
+    kernel void floeSandStep(device Grain* grains [[buffer(0)]], constant SandUniforms& u [[buffer(1)]],
+                             uint id [[thread_position_in_grid]]) {
+        if (id >= uint(u.state.x)) return;
+        Grain g = grains[id];
+        float aspect = u.plate.x, side = u.plate.y;
+        float2 pos = float2(g.position.x * aspect, g.position.y);
+        uint s = g.random;
+        s = sandNext(s); float r1 = sandUnit(s);
+        s = sandNext(s); float r2 = sandUnit(s);
+
+        // cos and sin of every whole number of waves, each from the one before.
+        float2 turn = pos * (M_PI_F / side);
+        float2 c1 = cos(turn), s1 = sin(turn);
+        float2 c[16], w[16];
+        c[0] = float2(1.0f); w[0] = float2(0.0f);
+        for (int n = 1; n < 16; n++) {
+            c[n] = c[n - 1] * c1 - w[n - 1] * s1;
+            w[n] = w[n - 1] * c1 + c[n - 1] * s1;
+        }
+        // The plate's motion under the grain, squared and summed over the tones
+        // (two tones of different pitch never cancel), and which way it falls.
+        float moving = 0.0f;
+        float2 slope = float2(0.0f);
+        for (int tone = 0; tone < 4; tone++) {
+            float a = 0.0f;
+            float2 da = float2(0.0f);
+            for (int i = 0; i < 4; i++) {
+                float4 mode = u.modes[tone * 4 + i];
+                int p = int(mode.x), q = int(mode.y);
+                a += mode.z * (c[p].x * c[q].y + c[q].x * c[p].y);
+                da -= mode.z * float2(mode.x * w[p].x * c[q].y + mode.y * w[q].x * c[p].y,
+                                      mode.y * c[p].x * w[q].y + mode.x * c[q].x * w[p].y);
+            }
+            moving += a * a;
+            slope += 2.0f * a * da;
+        }
+        slope *= M_PI_F / side;
+
+        float rest = u.plate.z, drive = u.plate.w, k = u.motion.w;
+        float level = sqrt(moving + rest);
+        // Below what it takes to lift a grain the grain lies still. Each has its
+        // own idea of that, so a line of sand has a width, as a ridge of it has.
+        float lane = u.motion.y * (0.35f + 0.65f * sandSeed(id));
+        float above = max(level - lane, 0.0f);
+        float2 fall = slope * (0.5f / max(level, 0.03f));
+        float2 move = -(u.motion.x * k * above) * fall / (dot(fall, fall) + u.state.y);
+        float far = length(move), most = 0.05f * k;
+        if (far > most) move *= most / far;
+        // Thrown as far as the figure moves under it: wide of the lines a grain is flung
+        // about and lands anywhere, on them it only trembles with whatever has no figure.
+        // Flung less, sand went to the nearest point of each new figure and no further, and
+        // after a few figures it lay in a few heaps where their lines had happened to cross.
+        float toss = (drive * (0.004f * above + 0.03f * min(moving, 2.0f)) + u.motion.z * (0.3f + 0.7f * r2)) * k;
+        float angle = r1 * (2.0f * M_PI_F);
+        move += float2(cos(angle), sin(angle)) * toss;
+        pos += move;
+        // Sand that leaves the plate is gone; as much again is sprinkled on.
+        if (abs(pos.x) > aspect + 0.04f || abs(pos.y) > 1.04f) {
+            s = sandNext(s); pos.x = (sandUnit(s) * 2.0f - 1.0f) * aspect;
+            s = sandNext(s); pos.y = sandUnit(s) * 2.0f - 1.0f;
+        }
+        g.heat += (length(move) / max(k, 0.01f) - g.heat) * (1.0f - pow(0.82f, k));
+        g.position = float2(pos.x / aspect, pos.y);
+        g.random = s;
+        grains[id] = g;
+    }
+
+    struct SandPoint { float4 position [[position]]; float size [[point_size]]; half3 tint [[user(tint)]]; };
+    struct SandInk { float4 position [[position]]; half3 tint [[user(tint)]]; };
+
+    vertex SandPoint floeSandVertex(uint id [[vertex_id]], const device Grain* grains [[buffer(0)]],
+                                    constant SandLook& u [[buffer(1)]]) {
+        Grain g = grains[id];
+        float seed = sandSeed(id);
+        // A grain in motion turns pale and bright, and settles back into its colour.
+        float heat = saturate(g.heat * 55.0f);
+        float r = length(float2(g.position.x * u.frame.w, g.position.y));
+        float3 sandColor = seed < 0.4f ? u.colors[0].rgb : (seed < 0.75f ? u.colors[1].rgb : u.colors[3].rgb);
+        sandColor = mix(sandColor, mix(u.colors[0].rgb, u.colors[1].rgb, smoothstep(0.2f, 1.6f, r)), 0.5f);
+        // A hat lights one grain in twenty-five at the most, a different one each frame.
+        float glint = step(fract(seed * 91.7f + u.frame.z * 0.618f), u.grain.w * 0.04f);
+        float3 color = mix(sandColor, u.colors[2].rgb, max(heat * 0.85f, glint));
+        float bright = (0.4f + 0.6f * u.grain.z) * (0.5f + 0.5f * fract(seed * 7.3f)) + heat * 1.2f + glint * 3.0f;
+        SandPoint out;
+        out.position = float4(g.position, 0.0f, 1.0f);
+        out.size = max(1.0f, u.grain.x * (0.75f + 0.6f * fract(seed * 3.1f) + heat * 0.7f + glint * 1.6f));
+        out.tint = half3(color * (0.6f * bright * u.grain.y));
+        return out;
+    }
+
+    fragment half4 floeSandGrainFragment(SandInk in [[stage_in]], float2 at [[point_coord]]) {
+        float d = length(at - 0.5f);
+        return half4(in.tint * half(smoothstep(0.5f, 0.15f, d)), 1.0h);
+    }
+
+    /// Drawn with the blend colour as what is kept of the last frames.
+    fragment half4 floeSandFadeFragment(Vertex in [[stage_in]]) { return half4(0.0h); }
+
+    fragment half4 floeSandFragment(Vertex in [[stage_in]], constant SandLook& u [[buffer(0)]],
+                                    texture2d<half> sandLight [[texture(0)]]) {
+        constexpr sampler soft(filter::linear, mip_filter::linear, address::clamp_to_edge);
+        float2 uv = float2(in.uv.x, 1.0f - in.uv.y);
+        float2 pixel = 1.0f / u.frame.xy;
+        half glow = half(u.light.x), blur = half(u.light.y);
+        half soften = saturate(blur - 1.0h), crisp = saturate(1.0h - blur);
+        // Blur melts the grains into their lines, by reading them from between the picture
+        // and its smaller copies: every grain apart at none, half of each spread over its
+        // neighbours as designed, and at the soft end a line of light with no grain left in it.
+        half3 grains = sandLight.sample(soft, uv, level(0.5f * min(float(blur), 1.0f) + 1.5f * float(soften))).rgb;
+        // The glow: the same light from smaller copies of the picture, four
+        // taps to each so a copy's own pixels don't show as squares.
+        half3 near = half3(0.0h), wide = half3(0.0h);
+        for (int i = 0; i < 4; i++) {
+            float2 o = float2(i & 1 ? 1.0f : -1.0f, i & 2 ? 1.0f : -1.0f);
+            near += sandLight.sample(soft, uv + o * pixel * 2.0f, level(2.0f)).rgb;
+            wide += sandLight.sample(soft, uv + o * pixel * 6.0f, level(3.6f)).rgb;
+        }
+        near *= 0.25h; wide *= 0.25h;
+        // The haze has a ceiling of its own. Where sand is flung about the whole plate (a
+        // loud song at full reactivity, glow and softness) it summed to a flat mean luma of
+        // 0.26 on a warm cover, and the song's title stood on fog; held under 0.12 the
+        // lines still glow and the plate stays dark.
+        half3 haze = near * glow * (0.3h + 0.3h * soften) * (1.0h - 0.7h * crisp)
+            + wide * glow * (0.45h + 0.35h * soften) * (1.0h - 0.5h * crisp);
+        haze *= 0.12h / (0.12h + dot(haze, half3(0.2126h, 0.7152h, 0.0722h)));
+        half3 light = grains * (0.55h + 0.45h * min(glow, 1.0h)) * (1.0h - 0.45h * soften) + haze;
+        // The plate: dark metal with a little of the cover's colour, darker toward the corners.
+        float2 p = float2((in.uv.x - 0.5f) * u.frame.w, in.uv.y - 0.5f) * 2.0f;
+        half3 metal = half3(u.colors[0].rgb + u.colors[1].rgb) * half(0.022f * (1.0f - 0.32f * saturate(dot(p, p) * 0.3f)));
+        half3 color = limitLuma(metal + light, 0.32h, 0.56h);
+        return half4(color + dither(in.position.xy), 1.0h);
+    }
+
     """#
 }

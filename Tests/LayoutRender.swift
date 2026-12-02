@@ -110,6 +110,19 @@ struct LayoutRender {
         navigator.surface = .nowPlaying
         await settle(window, steps: 10)
         if only?.contains("now-playing") ?? true { write(capture(window), to: output.appendingPathComponent("now-playing.png")) }
+        func pressEscape() {
+            if let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, characters: "\u{1B}",
+                                             charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53) {
+                _ = window.performKeyEquivalent(with: escape)
+            }
+        }
+        // Escape is the way back from Now Playing, as its chevron is.
+        pressEscape()
+        await settle(window, steps: 10)
+        check(navigator.surface == .library, "Escape leaves Now Playing")
+        navigator.surface = .nowPlaying
+        await settle(window, steps: 10)
         // The controls put away: no toolbar, and once the pointer has rested, no buttons at all.
         check(toolbarItems(in: window)?.isHidden == false, "the toolbar shows on Now Playing")
         navigator.controlsHidden = true
@@ -123,13 +136,9 @@ struct LayoutRender {
         if only?.contains("now-playing") ?? true {
             write(capture(window), to: output.appendingPathComponent("now-playing-hidden.png"))
         }
-        if let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                         windowNumber: window.windowNumber, context: nil, characters: "\u{1B}",
-                                         charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53) {
-            _ = window.performKeyEquivalent(with: escape)
-        }
+        pressEscape()
         await settle(window, steps: 10)
-        check(!navigator.controlsHidden, "Escape brings the controls back")
+        check(!navigator.controlsHidden && navigator.surface == .nowPlaying, "Escape brings the controls back, and stays on Now Playing")
         navigator.controlsHidden = true
         navigator.surface = .lyrics
         check(!navigator.controlsHidden, "leaving Now Playing brings the controls back")

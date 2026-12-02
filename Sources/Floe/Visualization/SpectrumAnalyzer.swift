@@ -11,6 +11,8 @@ struct SpectrumFrame: Equatable, Sendable {
     var rms: Float
     /// The same audio split into musical layers, for the live backgrounds.
     var layers = MusicLayers()
+    /// The loudest single tones in it, for whatever resonates.
+    var partials = Partials()
     static let quiet = SpectrumFrame(bands: Array(repeating: 0, count: 48),
                                      levels: Array(repeating: 0, count: 48), rms: 0)
 
@@ -23,6 +25,24 @@ struct SpectrumFrame: Equatable, Sendable {
         frame.layers.hat = max(layers.hat, earlier.layers.hat)
         return frame
     }
+}
+
+/// The loudest tones sounding now, loudest first, with their pitch to a few
+/// hertz: what a plate, a string or a glass would pick out of the music. The
+/// bands can't say this; each is two semitones wide.
+struct Partials: Equatable, Sendable {
+    static let count = 6
+    /// Tones are looked for from the low mids to where partials thin out.
+    static let range: ClosedRange<Float> = 150...7000
+    /// Hz; 0 where there was no tone to report.
+    var frequency = SIMD8<Float>.zero
+    /// Each tone's amplitude, 1 being full scale, tilted up 3 dB an octave
+    /// about 1 kHz: music falls off about that much, and without the tilt the
+    /// lowest note in the mix would be the loudest tone in every frame.
+    var amplitude = SIMD8<Float>.zero
+    /// Everything else in the range, tilted the same: noise, drums, a mix too
+    /// dense to have single tones.
+    var rest: Float = 0
 }
 
 /// The music as the live backgrounds hear it: four layers of the spectrum,
@@ -188,7 +208,48 @@ final class SpectrumAnalyzer {
         }
         adapt()
         return SpectrumFrame(bands: smoothed, levels: levels, rms: level,
-                             layers: layerAnalyzer.update(raw, mids: midPower, shared: sharedPower, floor: rawFloor, rms: rms))
+                             layers: layerAnalyzer.update(raw, mids: midPower, shared: sharedPower, floor: rawFloor, rms: rms),
+                             partials: tones(scale: scale))
+    }
+
+    /// The loudest peaks of the spectrum just transformed. A peak's bin is
+    /// 21.5 Hz wide; a parabola through it and its two neighbours, in decibels,
+    /// places a steady tone within a hertz or two (a 440 Hz sine reads 440.2).
+    private func tones(scale: Float) -> Partials {
+        let binWidth = Self.sampleRate / Float(Self.size)
+        let first = max(2, Int(Partials.range.lowerBound / binWidth))
+        let last = min(Self.size / 2 - 2, Int(Partials.range.upperBound / binWidth))
+        var found = Partials()
+        var total: Float = 0, taken: Float = 0
+        var below = stereoPower[first - 1] + power[first - 1], here = stereoPower[first] + power[first]
+        for bin in first...last {
+            let above = stereoPower[bin + 1] + power[bin + 1]
+            defer { below = here; here = above }
+            let tilt = Float(bin) * binWidth / 1000
+            total += here * tilt
+            guard here > below, here >= above, here * scale > 1e-9 else { continue }
+            // A Hann window spreads a tone over three bins; their sum is its power.
+            let weight = (below + here + above) * tilt
+            var slot = Partials.count - 1
+            guard weight > found.amplitude[slot] else { continue }
+            while slot > 0, weight > found.amplitude[slot - 1] {
+                found.amplitude[slot] = found.amplitude[slot - 1]
+                found.frequency[slot] = found.frequency[slot - 1]
+                slot -= 1
+            }
+            let a = log10f(max(below, 1e-20)), b = log10f(here), c = log10f(max(above, 1e-20))
+            let curve = a - 2 * b + c
+            let offset = curve < 0 ? min(0.5, max(-0.5, 0.5 * (a - c) / curve)) : 0
+            found.amplitude[slot] = weight
+            found.frequency[slot] = (Float(bin) + offset) * binWidth
+        }
+        // Powers until here, for the sorting; amplitudes from here on.
+        for i in 0..<Partials.count {
+            taken += found.amplitude[i]
+            found.amplitude[i] = sqrtf(found.amplitude[i] * scale)
+        }
+        found.rest = sqrtf(max(0, total - taken) * scale)
+        return found
     }
 
     /// Shows each band against its own last couple of seconds: hits stand out

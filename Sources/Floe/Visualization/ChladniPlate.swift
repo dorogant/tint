@@ -1,0 +1,345 @@
+import Foundation
+import simd
+
+/// A square metal plate with free edges, shaken at its centre: the plate of
+/// Chladni's figures, as wide as the window and cut off above and below.
+///
+/// Such a plate has its own ways of ringing, each at its own pitch. `p` and `q`
+/// whole waves across it one way and the other give the shape
+///
+///     cos(pπu)·cos(qπv) + cos(qπu)·cos(pπv)        u, v from −1 to 1
+///
+/// at a pitch that goes with p² + q² (a stiff plate's waves run faster the
+/// shorter they are, so twice the lines take four times the pitch). Those are
+/// the shapes a driver at the centre can reach: every other one stands still
+/// there. A tone near one of these pitches sets its shape ringing; a tone
+/// between two rings both, one pulling against the other, and the lines where
+/// the plate stays still bend from the one figure to the next as the tone
+/// climbs. Sand is thrown about wherever the plate moves and comes to rest on
+/// those lines.
+enum ChladniPlate {
+    /// The pitch that goes with p² + q² = 1. The figures then run from four
+    /// lines across the window near 240 Hz to thirty near 7 kHz.
+    static let fundamental: Float = 30
+    /// The most waves across the plate either way; the sand's shader keeps a
+    /// cosine for each.
+    static let finest = 15
+    /// Below the first figure the plate moves as one piece with its driver.
+    /// That is the kick's part (see `PlateMotion.hop`), and it has no figure.
+    static let lowest: Float = 225
+    static let highest: Float = 7200
+    /// How sharply the plate rings: a tone a third of a percent off a figure's
+    /// pitch moves it 0.7 as far, about what a metal plate with sand on it
+    /// does. At 40 a tone right on one figure still moved its neighbours by 3%
+    /// of it, enough to slide the sand along its lines into heaps.
+    static let quality: Float = 150
+
+    /// Every figure in range: p, q (p ≤ q), its pitch, and what brings its
+    /// shape to a mean square of 1 over the plate.
+    static let modes: [SIMD4<Float>] = {
+        var all: [SIMD4<Float>] = []
+        for q in 1...finest {
+            for p in 0...q {
+                let pitch = fundamental * Float(p * p + q * q)
+                guard pitch >= lowest, pitch <= highest else { continue }
+                all.append(SIMD4(Float(p), Float(q), pitch, p == 0 || p == q ? 1 : Float(2).squareRoot()))
+            }
+        }
+        return all
+    }()
+
+    /// How the plate moves under one tone: the four figures that take most of
+    /// it and how far each swings, the widest first. A figure pitched above
+    /// the tone swings with the driver and one below against it, so two
+    /// figures either side of a tone pull against each other. Only what
+    /// swings in step with the widest is kept, which is one shape with
+    /// lines where it is still; the rest, a quarter turn out of step, is the
+    /// small motion that keeps a real plate's line from being quite at rest.
+    struct Answer {
+        var p = SIMD4<Float>.zero
+        var q = SIMD4<Float>.zero
+        /// Scaled so the whole motion has a mean square of 1 over the plate.
+        var swing = SIMD4<Float>.zero
+        /// 1 for a tone right on a figure's pitch, falling off between figures.
+        var strength: Float = 0
+        /// The mean square of the motion's slope, for the sand's step.
+        var steepness: Float = 0
+    }
+
+    static func answer(to pitch: Float) -> Answer {
+        var answer = Answer()
+        guard pitch > 0 else { return answer }
+        var size = SIMD4<Float>.zero
+        var inStep = SIMD4<Float>.zero, behind = SIMD4<Float>.zero
+        for mode in modes {
+            // A driven resonator: 1 / (f₀² − f² + i·f·f₀/Q), in units of f².
+            let x = mode.z / pitch
+            let real = x * x - 1, lag = x / quality
+            // The driver is at the centre, where every shape here is at its largest: 2.
+            let reach = 2 * mode.w / (real * real + lag * lag)
+            let magnitude = reach * reach * (real * real + lag * lag)
+            guard magnitude > size[3] else { continue }
+            var slot = 3
+            while slot > 0, magnitude > size[slot - 1] {
+                size[slot] = size[slot - 1]
+                answer.p[slot] = answer.p[slot - 1]; answer.q[slot] = answer.q[slot - 1]
+                inStep[slot] = inStep[slot - 1]; behind[slot] = behind[slot - 1]
+                slot -= 1
+            }
+            size[slot] = magnitude
+            answer.p[slot] = mode.x; answer.q[slot] = mode.y
+            inStep[slot] = reach * real; behind[slot] = -reach * lag
+            if slot == 0 { answer.strength = magnitude.squareRoot() / (2 * mode.w * quality) }
+        }
+        guard size[0] > 0 else { return Answer() }
+        answer.swing = (inStep * inStep[0] + behind * behind[0]) / size[0].squareRoot()
+        answer.swing /= (answer.swing * answer.swing).sum().squareRoot()
+        let waves = (answer.p * answer.p + answer.q * answer.q) * answer.swing * answer.swing
+        answer.steepness = .pi * .pi * waves.sum()
+        answer.strength = min(1, answer.strength)
+        return answer
+    }
+}
+
+/// Chladni: sand on that plate, and the song is what shakes it.
+///
+/// | Music                                   | Plate and sand                                              |
+/// |-----------------------------------------|-------------------------------------------------------------|
+/// | The loudest single tones, to the hertz  | which figures ring: a higher note is a finer figure, a glide or a vibrato bends the lines |
+/// | Several tones at once                   | their figures laid over each other; sand rests where all of them are still |
+/// | Noise, drums, a dense mix               | the whole plate shivers a little, lines and all, and the figure loses its edge |
+/// | Loudness                                | how hard the plate shakes: louder, the sand travels faster and its lines draw in thinner; in silence nothing moves and the last figure stays |
+/// | Kick                                    | the plate jumps as one piece and all the sand hops                |
+/// | A step up in loudness (a drop)          | the sand is thrown into the air and settles as something new |
+/// | Hats                                    | single grains catch the light                               |
+///
+/// The sand itself lives on the GPU (`floeSandStep` in `ReactiveShader`); this
+/// is what the plate is doing under it.
+struct PlateMotion {
+    /// Tones the plate follows at once. A fifth and a sixth were tried: the
+    /// figures turn to dots, as they do on a real plate under a full chord.
+    static let voices = 4
+    /// The tones ringing now, in Hz, and how much of the plate's motion each has.
+    private(set) var pitch = SIMD4<Float>.zero
+    private(set) var power = SIMD4<Float>.zero
+    private var heard = SIMD4<Float>.zero
+    /// The motion that belongs to no tone.
+    private(set) var rest: Float = 0
+    private var restHeard: Float = 0
+    /// How hard the plate shakes: 0 in silence, about 1 in a loud passage.
+    private(set) var drive: Float = 0
+    /// The plate jumping whole: 1 on a full kick, more when the sand is thrown.
+    private(set) var hop: Float = 0
+    /// The hats, on single grains.
+    private(set) var glint: Float = 0
+    private(set) var energy: Float = 0
+    private var loudness: Float = 0
+    /// Times the sand was thrown, and how long ago the last was.
+    private(set) var throwsCount = 0
+    private var sinceThrow: Float = 10
+    /// Seconds between two throws at the least.
+    static let throwInterval: Float = 6
+    /// A tone within this share of a ringing one's pitch is the same tone, moved.
+    static let glide: Float = 0.045
+
+    /// What a tone does to the plate: its power, times how near it is to a
+    /// figure's pitch. On a real plate that factor runs to the square of the
+    /// plate's sharpness, 43 dB here, and the one tone nearest a figure owns
+    /// the plate; a floor under it keeps the plate answering a tune whose
+    /// notes fall between its figures.
+    private static func weight(_ amplitude: Float, at pitch: Float) -> Float {
+        guard pitch >= ChladniPlate.lowest * 0.9, pitch <= ChladniPlate.highest else { return 0 }
+        let strength = ChladniPlate.answer(to: pitch).strength
+        return amplitude * amplitude * (0.03 + 0.97 * strength * strength)
+    }
+
+    mutating func receive(_ frame: SpectrumFrame, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
+        let react = configuration.reactivity
+        let partials = frame.partials
+        // From the level itself, not the bands' mean the other kinds go by: one held
+        // note fills two bands of 48 and would count as silence. 0 below −48 dB, 1 at −12.
+        loudness = min(1.25, max(0, (20 * log10f(max(frame.rms, 1e-6)) + 48) / 36))
+        var free = SIMD8<Float>(repeating: 1)
+        heard = .zero
+        // A ringing tone keeps to the partial nearest it, so a held note that
+        // wavers is one figure bending, not two taking turns.
+        for voice in 0..<Self.voices where pitch[voice] > 0 {
+            var nearest = -1, distance = Self.glide
+            for i in 0..<Partials.count where free[i] > 0 && partials.frequency[i] > 0 {
+                let off = abs(partials.frequency[i] / pitch[voice] - 1)
+                if off < distance { nearest = i; distance = off }
+            }
+            guard nearest >= 0 else { continue }
+            free[nearest] = 0
+            heard[voice] = Self.weight(partials.amplitude[nearest], at: partials.frequency[nearest])
+            pitch[voice] += (partials.frequency[nearest] - pitch[voice]) * 0.7
+        }
+        // A new tone takes the faintest voice that has lost its own, once it is the louder.
+        var unplaced: Float = 0
+        for i in 0..<Partials.count where free[i] > 0 && partials.frequency[i] > 0 {
+            let weight = Self.weight(partials.amplitude[i], at: partials.frequency[i])
+            var faintest = -1
+            for voice in 0..<Self.voices where heard[voice] == 0 && (faintest < 0 || power[voice] < power[faintest]) { faintest = voice }
+            if faintest >= 0, weight > power[faintest] * 1.5 {
+                pitch[faintest] = partials.frequency[i]
+                heard[faintest] = weight
+                // What was left of the old tone goes on shaking the plate, without a figure.
+                rest += power[faintest]
+                power[faintest] = 0
+            } else {
+                unplaced += weight
+            }
+        }
+        // Noise reaches the plate only where it has a figure to ring: each takes a band
+        // a hundred and fiftieth of its pitch wide, and they stand some 75 Hz apart, so
+        // about an eighth of what isn't a tone gets in, to all the figures alike.
+        restHeard = partials.rest * partials.rest * 0.12 + unplaced
+
+        if pulse.kick > 0 { hop = max(hop, min(1.2, pulse.kick * react) * configuration.punch) }
+        if pulse.snare > 0 { hop = max(hop, 0.45 * min(1, pulse.snare * react) * configuration.punch) }
+        if pulse.hat > 0 { glint = max(glint, min(1, pulse.hat * react)) }
+        // Where the song steps up, the plate is struck hard enough to clear it.
+        if pulse.lift > 0.72, loudness > 0.6, sinceThrow >= Self.throwInterval {
+            sinceThrow = 0
+            throwsCount += 1
+            hop = max(hop, 3 * min(1.5, react))
+        }
+    }
+
+    mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
+        let react = configuration.reactivity
+        // A plate takes its sharpness in turns of the tone to ring up, and as many to
+        // ring down: a sixth of a second at 300 Hz, a sixtieth at 3 kHz. So a low
+        // note has to be held to draw its figure, and a click draws none.
+        for voice in 0..<Self.voices {
+            let ring = max(0.03, ChladniPlate.quality / (.pi * max(pitch[voice], 100)))
+            power[voice] += (heard[voice] - power[voice]) * BeatDetector.rate(dt, heard[voice] > power[voice] ? ring : max(0.12, ring))
+        }
+        rest += (restHeard - rest) * BeatDetector.rate(dt, 0.1)
+        energy += (min(1, loudness) - energy) * BeatDetector.rate(dt, 0.15)
+        drive += (min(1.6, react * loudness) - drive) * BeatDetector.rate(dt, 0.12)
+        // Nothing at all in silence: sand lies where it is until the plate moves again.
+        if loudness == 0, drive < 0.01 { drive = 0 }
+        hop *= expf(-dt / 0.07)
+        glint *= expf(-dt / 0.06)
+        sinceThrow += dt
+    }
+
+    /// Each voice's share of the plate's motion, and the share that has no figure.
+    ///
+    /// The tone the plate answers most takes the figure, and the others go to
+    /// the shiver: each voice's part of the tones' share is its power squared.
+    /// Laid over each other as they are, three tones of a chord are all still
+    /// only at a few points, and a held chord heaped the sand on those within
+    /// two seconds and kept it there. That is what a plate does under a chord,
+    /// and why nobody demonstrates one with chords. Two tones that answer alike
+    /// still share the figure.
+    var shares: (voices: SIMD4<Float>, rest: Float) {
+        let tones = power.sum(), total = tones + rest
+        guard total > 1e-12, tones > 0 else { return (.zero, total > 1e-12 ? 1 : 0) }
+        let leading = power * power
+        let figure = leading / leading.sum() * (leading.sum() / (tones * tones)).squareRoot() * (tones / total)
+        return (figure, 1 - figure.sum())
+    }
+}
+
+typealias SandModes = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>,
+                       SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+
+/// Matches `SandUniforms` in `ReactiveShader`: one step of the sand.
+struct SandUniforms {
+    /// Four figures to each tone: p, q, how far the figure swings (the tone's
+    /// share already in it), a spare.
+    var modes: SandModes
+    /// The window's width over its height, the plate's half side in half heights,
+    /// the share of the motion with no figure, how hard the plate shakes.
+    var plate: SIMD4<Float>
+    /// The share of its way to rest a grain covers in a step, how far from a
+    /// still line the laziest grain stops, the plate's jump, the step in sixtieths of a second.
+    var motion: SIMD4<Float>
+    /// How many grains, then the figure's mean square slope. A grain's step is
+    /// its height above rest over the slope under it, held down by this where
+    /// the slope is slight: across a line that is most of the way in one step
+    /// of six, along it (down the slope of a fainter tone's figure) a crawl.
+    /// With a twentieth of it the sand ran along every line to the few points
+    /// where all the tones are still, within a quarter second, and no chord
+    /// ever showed a line; a real plate's sand takes seconds over that.
+    var state: SIMD4<Float>
+}
+
+/// Matches `SandLook` in `ReactiveShader`: drawing the grains, and the light they give.
+struct SandLook {
+    /// Three sands and the pale one a moving grain turns, as light.
+    var colors: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+    /// A grain's size in pixels, the share of its light it leaves this frame,
+    /// the song's loudness, the hats.
+    var grain: SIMD4<Float>
+    /// Width, height, a count of frames for the glints, the window's width over its height.
+    var frame: SIMD4<Float>
+    /// The glow setting, the blur setting, spares.
+    var light: SIMD4<Float>
+}
+
+extension BackgroundAnimator {
+    /// How many grains a view of this many points holds: about one to every 26
+    /// square points, which leaves a settled line grainy. Three times as many
+    /// (the sketch's count for its size) drew every line as a solid white rule.
+    static func grains(width: Float, height: Float, scale: Float) -> Int {
+        let points = width * height / max(scale * scale, 0.01)
+        return min(SandGrains.capacity, max(4000, Int(points / 16)))
+    }
+
+    /// One step of `dt` seconds for `grains` grains. `settling` is the plate
+    /// before any music: one figure ringing steadily, for the sand a new
+    /// window starts with.
+    func sandUniforms(width: Float, height: Float, dt: Float, grains: Int, settling: Bool = false) -> SandUniforms {
+        let aspect = width / max(height, 1)
+        var modes: SandModes = (.zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero,
+                                .zero, .zero, .zero, .zero, .zero, .zero, .zero, .zero)
+        var steepness: Float = 0
+        let shares = settling ? (voices: SIMD4<Float>(1, 0, 0, 0), rest: Float(0)) : plate.shares
+        let pitches = settling ? SIMD4<Float>(1020, 0, 0, 0) : plate.pitch
+        withUnsafeMutableBytes(of: &modes) { raw in
+            let slots = raw.bindMemory(to: SIMD4<Float>.self)
+            for voice in 0..<PlateMotion.voices where shares.voices[voice] > 0 {
+                let answer = ChladniPlate.answer(to: pitches[voice])
+                let share = shares.voices[voice].squareRoot()
+                for i in 0..<4 {
+                    // The shader's shapes aren't scaled to a mean square of 1; the scale goes in here.
+                    let scale = share * (answer.p[i] == 0 || answer.p[i] == answer.q[i] ? 1 : Float(2).squareRoot())
+                    slots[voice * 4 + i] = SIMD4(answer.p[i], answer.q[i], answer.swing[i] * scale, 0)
+                }
+                steepness += shares.voices[voice] * answer.steepness
+            }
+        }
+        let side = max(aspect, 1)
+        let drive = settling ? 1 : plate.drive
+        // Louder, the plate is above what lifts a grain nearer to its still lines, so the
+        // sand draws in thinner; the blur setting widens or narrows the same band.
+        let lane = min(0.4, 0.1 / max(drive, 0.05)) * (0.35 + 0.65 * configuration.blur)
+        let pace = 0.14 * (settling ? 1 : configuration.speed) * min(1, drive * 1.4)
+        return SandUniforms(modes: modes,
+                            plate: SIMD4(aspect, side, shares.rest, drive),
+                            motion: SIMD4(pace, lane, settling ? 0 : 0.02 * plate.hop, min(3, max(0, dt * 60))),
+                            state: SIMD4(Float(grains), max(0.5, steepness / (side * side)), 0, 0))
+    }
+
+    func sandLook(width: Float, height: Float, scale: Float, deposit: Float, frame: Float) -> SandLook {
+        /// Sand is lit, not painted: a cover's colour as light, the darker ones kept from going out.
+        func light(_ c: SIMD3<Float>) -> SIMD4<Float> {
+            let lifted = simd_max(c, SIMD3(repeating: 0.06))
+            return SIMD4(powf(lifted.x, 1.6), powf(lifted.y, 1.6), powf(lifted.z, 1.6), 1)
+        }
+        let average = colors.reduce(SIMD3<Float>.zero, +) / Float(colors.count)
+        let pale = average * 0.3 + SIMD3<Float>(repeating: 0.7)
+        return SandLook(colors: (light(colors[0]), light(colors[1]), light(pale), light(colors[2])),
+                        grain: SIMD4(1.7 * scale * (0.85 + 0.15 * configuration.blur), deposit, plate.energy, plate.glint),
+                        frame: SIMD4(width, height, frame, width / max(height, 1)),
+                        light: SIMD4(configuration.glow, configuration.blur, 0, 0))
+    }
+}
+
+/// How many grains there can be: a full-screen window's worth.
+enum SandGrains {
+    static let capacity = 180_000
+}

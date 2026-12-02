@@ -116,6 +116,11 @@ final class BackgroundRenderer {
         let street: MTLRenderPipelineState
         let defocus: MTLRenderPipelineState
         let pane: MTLRenderPipelineState
+        /// Chladni's sand: moving the grains, dimming the last frames, drawing the grains, and the plate under their light.
+        let sandStep: MTLComputePipelineState
+        let sandFade: MTLRenderPipelineState
+        let sandGrains: MTLRenderPipelineState
+        let sandLight: MTLRenderPipelineState
     }
     /// Pixels per frame at most: a large window draws Beams at about one pixel
     /// per point, a small one at full Retina. The shaders pre-filter every line
@@ -128,6 +133,8 @@ final class BackgroundRenderer {
         case .fluid: 600_000
         case .rain: 1_000_000
         case .highway: 750_000
+        // A grain is two points across: fewer pixels than points and it is a smudge.
+        case .chladni: 1_500_000
         }
     }
 
@@ -163,18 +170,35 @@ final class BackgroundRenderer {
 
     nonisolated static func makePipelines(device: MTLDevice, pixelFormat: MTLPixelFormat) throws -> Pipelines {
         let library = try device.makeLibrary(source: ReactiveShader.source, options: nil)
-        func pipeline(_ fragment: String, _ format: MTLPixelFormat) throws -> MTLRenderPipelineState {
+        /// `adding` lays what is drawn over what is there; `keeping` leaves of what is
+        /// there the share the encoder's blend colour says, and draws nothing.
+        enum Blend { case none, adding, keeping }
+        func pipeline(_ fragment: String, _ format: MTLPixelFormat, vertex: String = "floeBackgroundVertex",
+                      blend: Blend = .none) throws -> MTLRenderPipelineState {
             let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = library.makeFunction(name: "floeBackgroundVertex")
+            descriptor.vertexFunction = library.makeFunction(name: vertex)
             descriptor.fragmentFunction = library.makeFunction(name: fragment)
-            descriptor.colorAttachments[0].pixelFormat = format
+            let attachment = descriptor.colorAttachments[0]!
+            attachment.pixelFormat = format
+            if blend != .none {
+                attachment.isBlendingEnabled = true
+                attachment.sourceRGBBlendFactor = blend == .adding ? .one : .zero
+                attachment.sourceAlphaBlendFactor = attachment.sourceRGBBlendFactor
+                attachment.destinationRGBBlendFactor = blend == .adding ? .one : .blendColor
+                attachment.destinationAlphaBlendFactor = attachment.destinationRGBBlendFactor
+            }
             return try device.makeRenderPipelineState(descriptor: descriptor)
         }
+        guard let step = library.makeFunction(name: "floeSandStep") else { throw Failure.unavailable }
         return Pipelines(fluid: try pipeline("floeFluidFragment", pixelFormat), beams: try pipeline("floeBeamsFragment", pixelFormat),
                          haze: try pipeline("floeHazeFragment", Targets.hazeFormat), rain: try pipeline("floeRainFragment", pixelFormat),
                          street: try pipeline("floeHighwayFragment", Targets.lightFormat),
                          defocus: try pipeline("floeDefocusFragment", Targets.lightFormat),
-                         pane: try pipeline("floeHighwayPaneFragment", pixelFormat))
+                         pane: try pipeline("floeHighwayPaneFragment", pixelFormat),
+                         sandStep: try device.makeComputePipelineState(function: step),
+                         sandFade: try pipeline("floeSandFadeFragment", Targets.sandFormat, blend: .keeping),
+                         sandGrains: try pipeline("floeSandGrainFragment", Targets.sandFormat, vertex: "floeSandVertex", blend: .adding),
+                         sandLight: try pipeline("floeSandFragment", pixelFormat))
     }
 
     /// Beams' smoke at a quarter of the drawable's resolution, with the pass
@@ -189,9 +213,52 @@ final class BackgroundRenderer {
             let sharp, soft, bloom: MTLTexture
             let draw, defocus, spread: MTLRenderPassDescriptor
         }
+        /// The sand's light: no alpha to keep, and half the bytes of the street's format.
+        static let sandFormat = MTLPixelFormat.rg11b10Float
+        /// Chladni's grains, and the picture their light is gathered in, which keeps a moment of the frames before.
+        final class Sand {
+            let grains: MTLBuffer
+            let light: MTLTexture
+            let draw = MTLRenderPassDescriptor()
+            /// The moment the grains were last moved to, and the settings their light was last drawn with.
+            var moved: Double?
+            var drawn: BackgroundConfiguration?
+            var frames: Float = 0
+
+            init?(device: MTLDevice, width: Int, height: Int, grains: MTLBuffer?) {
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Targets.sandFormat, width: width, height: height, mipmapped: true)
+                descriptor.mipmapLevelCount = min(5, descriptor.mipmapLevelCount)
+                descriptor.usage = [.renderTarget, .shaderRead]
+                descriptor.storageMode = .private
+                guard let light = device.makeTexture(descriptor: descriptor),
+                      let grains = grains ?? Self.scatter(device: device) else { return nil }
+                self.light = light
+                self.grains = grains
+                draw.colorAttachments[0].texture = light
+                draw.colorAttachments[0].storeAction = .store
+                draw.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+            }
+
+            /// Sand shaken evenly over the plate, each grain with its own run of chances.
+            private static func scatter(device: MTLDevice) -> MTLBuffer? {
+                let stride = MemoryLayout<SIMD4<Float>>.stride
+                guard let buffer = device.makeBuffer(length: SandGrains.capacity * stride, options: .storageModeShared) else { return nil }
+                let raw = buffer.contents()
+                var state: UInt32 = 0x9E37_79B9
+                func next() -> UInt32 { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state }
+                for i in 0..<SandGrains.capacity {
+                    let x = Float(next() >> 8) / Float(1 << 23) - 1, y = Float(next() >> 8) / Float(1 << 23) - 1
+                    raw.storeBytes(of: SIMD3<Float>(x, y, 0), toByteOffset: i * stride, as: SIMD3<Float>.self)
+                    // Never 0, which is where this kind of chance stays for good.
+                    raw.storeBytes(of: next() | 1, toByteOffset: i * stride + 12, as: UInt32.self)
+                }
+                return buffer
+            }
+        }
         private let device: MTLDevice
         private var haze: MTLTexture?
         private var street: Street?
+        private var sand: Sand?
         /// The moment and the settings of the street as last drawn.
         private var streetDrawn: (elapsed: Double, configuration: BackgroundConfiguration)?
         private let smoke = MTLRenderPassDescriptor()
@@ -233,6 +300,15 @@ final class BackgroundRenderer {
             return street
         }
 
+        /// The sand for a drawable of this size. The grains outlive a resize; the picture of their light doesn't.
+        func sand(width: Int, height: Int) -> Sand? {
+            if let sand, sand.light.width == width, sand.light.height == height { return sand }
+            let grains = sand?.grains, moved = sand?.moved
+            sand = Sand(device: device, width: width, height: height, grains: grains)
+            sand?.moved = moved
+            return sand
+        }
+
         /// Reuse the soft street on the next 60 Hz frame, while the pane keeps
         /// moving. Still frames, rewinds and settings changes always draw afresh.
         func streetIsCurrent(for animator: BackgroundAnimator) -> Bool {
@@ -261,9 +337,10 @@ final class BackgroundRenderer {
     }
 
     /// Encodes one frame of the animator's current state into `pass`.
+    /// `scale` is the drawable's pixels to a point, for what is sized in points (a grain of sand).
     @discardableResult
     nonisolated static func encode(_ command: MTLCommandBuffer, pass: MTLRenderPassDescriptor, pipelines: Pipelines, targets: Targets,
-                                   animator: BackgroundAnimator, width: Float, height: Float) -> Bool {
+                                   animator: BackgroundAnimator, width: Float, height: Float, scale: Float = 1) -> Bool {
         switch animator.configuration.kind {
         case .fluid:
             var uniforms = animator.fluidUniforms(width: width, height: height)
@@ -285,7 +362,79 @@ final class BackgroundRenderer {
             return true
         case .highway:
             return encodeHighway(command, pass: pass, pipelines: pipelines, targets: targets, animator: animator, width: width, height: height)
+        case .chladni:
+            return encodeSand(command, pass: pass, pipelines: pipelines, targets: targets, animator: animator,
+                              width: width, height: height, scale: scale)
         }
+    }
+
+    /// How long a grain's light stays in the picture: a grain in flight draws a streak three frames long.
+    private nonisolated static let sandTrail: Float = 0.047
+    /// Steps the plate rings one steady figure for before a new window's first frame, so it opens on a figure and not on spilt sand.
+    private nonisolated static let sandSettling = 150
+
+    /// Chladni moves its grains (when time has passed since it last did), adds
+    /// their light to what is left of the last frames', and draws the plate
+    /// under it. Paused, the grains lie where they are: the same frame again.
+    private nonisolated static func encodeSand(_ command: MTLCommandBuffer, pass: MTLRenderPassDescriptor, pipelines: Pipelines,
+                                               targets: Targets, animator: BackgroundAnimator, width: Float, height: Float, scale: Float) -> Bool {
+        guard let sand = targets.sand(width: Int(width), height: Int(height)) else { return false }
+        let count = BackgroundAnimator.grains(width: width, height: height, scale: scale)
+        let fresh = sand.moved == nil
+        let passed = sand.moved.map { Float(min(0.1, max(0, animator.elapsed - $0))) } ?? 0
+        func move(_ uniforms: SandUniforms, steps: Int) -> Bool {
+            var uniforms = uniforms
+            guard let compute = command.makeComputeCommandEncoder() else { return false }
+            compute.setComputePipelineState(pipelines.sandStep)
+            compute.setBuffer(sand.grains, offset: 0, index: 0)
+            compute.setBytes(&uniforms, length: MemoryLayout<SandUniforms>.stride, index: 1)
+            let width = pipelines.sandStep.threadExecutionWidth
+            for _ in 0..<steps {
+                compute.dispatchThreadgroups(MTLSize(width: (count + width - 1) / width, height: 1, depth: 1),
+                                             threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
+            }
+            compute.endEncoding()
+            return true
+        }
+        if fresh {
+            guard move(animator.sandUniforms(width: width, height: height, dt: 1 / 60, grains: count, settling: true),
+                       steps: sandSettling) else { return false }
+        } else if passed > 0 {
+            guard move(animator.sandUniforms(width: width, height: height, dt: passed, grains: count), steps: 1) else { return false }
+        }
+        // Still, with nothing changed: the picture of the light is as it should be.
+        let redraw = fresh || passed > 0 || sand.drawn != animator.configuration
+        if redraw {
+            let running = passed > 0 && !fresh && sand.drawn != nil
+            let kept = running ? expf(-passed / sandTrail) : 0
+            sand.frames += 1
+            var look = animator.sandLook(width: width, height: height, scale: scale, deposit: 1 - kept, frame: sand.frames)
+            sand.draw.colorAttachments[0].loadAction = running ? .load : .clear
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: sand.draw) else { return false }
+            if running {
+                encoder.setRenderPipelineState(pipelines.sandFade)
+                encoder.setBlendColor(red: kept, green: kept, blue: kept, alpha: kept)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            }
+            encoder.setRenderPipelineState(pipelines.sandGrains)
+            encoder.setVertexBuffer(sand.grains, offset: 0, index: 0)
+            encoder.setVertexBytes(&look, length: MemoryLayout<SandLook>.stride, index: 1)
+            encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: count)
+            encoder.endEncoding()
+            guard let smaller = command.makeBlitCommandEncoder() else { return false }
+            smaller.generateMipmaps(for: sand.light)
+            smaller.endEncoding()
+        }
+        var look = animator.sandLook(width: width, height: height, scale: scale, deposit: 1, frame: sand.frames)
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        encoder.setRenderPipelineState(pipelines.sandLight)
+        encoder.setFragmentBytes(&look, length: MemoryLayout<SandLook>.stride, index: 0)
+        encoder.setFragmentTexture(sand.light, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        sand.moved = animator.elapsed
+        sand.drawn = animator.configuration
+        return true
     }
 
     /// The street sharp, then out of focus twice. Each blur reads a smaller copy
@@ -376,7 +525,7 @@ final class BackgroundRenderer {
         request = (running, configuration)
         // The rain kinds draw an opaque picture; the others let a little of the cover backdrop through.
         // Opaque, the compositor has one layer fewer to blend at every frame it is shown.
-        if changed { view?.metalLayer.isOpaque = configuration.kind == .rain || configuration.kind == .highway }
+        if changed { view?.metalLayer.isOpaque = configuration.kind != .fluid && configuration.kind != .beams }
         // A running palette change crossfades; paused (and Reduce Motion) ones apply at once.
         if changed { loop.perform { $0.configure(configuration, animated: running) } }
         guard running else {
@@ -635,7 +784,8 @@ final class RenderLoop: NSObject, @unchecked Sendable {
             pass.colorAttachments[0].texture = drawable.texture
             defer { pass.colorAttachments[0].texture = nil }
             guard BackgroundRenderer.encode(command, pass: pass, pipelines: pipelines, targets: targets, animator: animator,
-                                            width: Float(size.width), height: Float(size.height))
+                                            width: Float(size.width), height: Float(size.height),
+                                            scale: Float(size.width / max(points.width, 1)))
             else { return }
             inFlight.add(1, ordering: .sequentiallyConsistent)
             needsStaticDraw = false

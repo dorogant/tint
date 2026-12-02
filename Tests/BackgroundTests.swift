@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Metal
 import simd
 import SwiftUI
@@ -32,6 +33,7 @@ struct BackgroundTests {
         part("beams") { beamChecks(device: device) }
         part("rain") { rainChecks(device: device) }
         part("highway") { highwayChecks(device: device) }
+        part("chladni") { chladniChecks(device: device) }
         part("mapping") { mappingChecks(device: device) }
         part("crispness") { crispnessChecks(device: device) }
         part("smoke") { smokeChecks(device: device) }
@@ -39,7 +41,7 @@ struct BackgroundTests {
         part("presets") { presetPreviews(device: device) }
         part("performance") { performanceReport(device: device) }
         if let only { print("Only: \(only.sorted().joined(separator: ", "))") }
-        print("PASS: \(checks) background checks (renderer, palette, settings, layers, beats, Fluid, Beams, Rain, Highway, mapping, flash rate, crispness, blur)")
+        print("PASS: \(checks) background checks (renderer, palette, settings, layers, beats, Fluid, Beams, Rain, Highway, Chladni, mapping, flash rate, crispness, blur)")
         if !Previews.written.isEmpty { print("Previews:\n" + Previews.written.joined(separator: "\n")) }
     }
 
@@ -741,6 +743,249 @@ struct BackgroundTests {
             } else {
                 check(strikes.isEmpty && worst == 0, "lightning is opt-in (\(strikes.count) strikes, \(worst) flashes a second without it)")
             }
+        }
+    }
+
+    // MARK: - Chladni
+
+    /// Analysis frames of plain tones, one after another: each a pitch in Hz (0
+    /// for silence), how loud, and for how long. The phase runs on through a
+    /// change of pitch, as a singer's does.
+    static func tones(_ notes: [(pitch: Float, level: Float, seconds: Float)], analyzer: SpectrumAnalyzer = SpectrumAnalyzer()!) -> [SpectrumFrame] {
+        let block = Int(SpectrumAnalyzer.sampleRate / 30)
+        var frames: [SpectrumFrame] = []
+        var phase: Float = 0
+        var samples = [Float](repeating: 0, count: block)
+        for note in notes {
+            for _ in 0..<Int(note.seconds * 30) {
+                for i in 0..<block {
+                    phase += 2 * .pi * note.pitch / SpectrumAnalyzer.sampleRate
+                    if phase > 2 * .pi { phase -= 2 * .pi }
+                    samples[i] = note.level * sinf(phase)
+                }
+                frames.append(analyzer.process(left: samples, right: samples, count: block))
+            }
+        }
+        return frames
+    }
+
+    /// Analysis frames of sound files mixed together and looped to `seconds`.
+    static func recorded(_ paths: [String], seconds: Float) -> [SpectrumFrame] {
+        let block = Int(SpectrumAnalyzer.sampleRate / 30), length = Int(seconds * 30) * block
+        var left = [Float](repeating: 0, count: length), right = left
+        for path in paths {
+            guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+                  (try? file.read(into: buffer)) != nil, let data = buffer.floatChannelData, buffer.frameLength > 0 else {
+                print("Chladni: cannot read \(path)")
+                continue
+            }
+            let n = Int(buffer.frameLength), stereo = file.processingFormat.channelCount > 1
+            for i in 0..<length {
+                left[i] += data[0][i % n]
+                right[i] += data[stereo ? 1 : 0][i % n]
+            }
+        }
+        let analyzer = SpectrumAnalyzer()!
+        return stride(from: 0, to: length, by: block).map {
+            analyzer.process(left: Array(left[$0..<$0 + block]), right: Array(right[$0..<$0 + block]), count: block)
+        }
+    }
+
+    /// Plays `frames` to a plate, moving its sand at every display frame as the
+    /// app does. The grains are the renderer's, so each plate needs its own.
+    static func shake(_ renderer: OffscreenRenderer, _ animator: inout BackgroundAnimator, _ frames: [SpectrumFrame],
+                      each: (BackgroundAnimator, _ analysis: Int, _ display: Int) -> Void = { _, _, _ in }) {
+        play(&animator, frames) { animator, i, display in
+            renderer.encodeOnly(animator, frames: 1)
+            each(animator, i, display)
+        }
+    }
+
+    /// How much more light lies where the figure `p`, `q` is still than where
+    /// it swings widest: 1 for sand spread evenly.
+    static func gathered(_ frame: RenderedFrame, p: Int, q: Int) -> Float {
+        let aspect = Float(frame.width) / Float(frame.height)
+        var still: Float = 0, stillCount: Float = 0, swinging: Float = 0, swingingCount: Float = 0
+        let scale: Float = p == 0 || p == q ? 1 : Float(2).squareRoot()
+        for y in 0..<frame.height {
+            let v = (1 - (Float(y) + 0.5) / Float(frame.height) * 2) / max(aspect, 1)
+            for x in 0..<frame.width {
+                let u = ((Float(x) + 0.5) / Float(frame.width) * 2 - 1) * aspect / max(aspect, 1)
+                let shape = scale * (cosf(Float(p) * .pi * u) * cosf(Float(q) * .pi * v) + cosf(Float(q) * .pi * u) * cosf(Float(p) * .pi * v))
+                if abs(shape) < 0.12 { still += frame.luma(x, y); stillCount += 1 }
+                if abs(shape) > 0.9 { swinging += frame.luma(x, y); swingingCount += 1 }
+            }
+        }
+        return (still / max(stillCount, 1)) / max(swinging / max(swingingCount, 1), 1e-4)
+    }
+
+    static func plate(_ colors: [RGB], reactivity: Float = 1, glow: Float = 1, punch: Float = 1, blur: Float = 1) -> BackgroundAnimator {
+        var animator = BackgroundAnimator()
+        animator.configure(BackgroundConfiguration(kind: .chladni, colors: colors, reactivity: reactivity, glow: glow, punch: punch, blur: blur),
+                           animated: false)
+        return animator
+    }
+
+    static func chladniChecks(device: MTLDevice) {
+        let sunset = Covers.palette(Covers.sunset)
+        func renderer(_ width: Int = 768, _ height: Int = 480) -> OffscreenRenderer {
+            guard let renderer = try? OffscreenRenderer(device: device, width: width, height: height) else { fail("cannot build the offscreen renderer") }
+            return renderer
+        }
+        // The analyzer has to name a tone's pitch far closer than a band is wide, or the wrong figure rings.
+        for pitch: Float in [240, 441.3, 1020, 2917, 6200] {
+            let heard = tones([(pitch, 0.4, 0.5)]).last!.partials
+            check(abs(heard.frequency[0] - pitch) < 2.5, "a \(pitch) Hz tone must be heard at its pitch (\(heard.frequency[0]) Hz)")
+            check(heard.amplitude[0] > 4 * heard.amplitude[1], "and as one tone, not several (\(heard.amplitude))")
+        }
+        check(tones([(0, 0, 0.5)]).last!.partials.amplitude == .zero, "silence has no tones")
+
+        // The plate itself: a tone on a figure's pitch rings that figure alone, one between two rings both, against each other.
+        let onFigure = ChladniPlate.answer(to: 30 * 34)
+        check(onFigure.p[0] == 3 && onFigure.q[0] == 5 && onFigure.strength > 0.99, "1020 Hz is the pitch of the figure 3, 5 (\(onFigure))")
+        check(abs(onFigure.swing[0]) > 0.999, "which swings alone there (\(onFigure.swing))")
+        let between = ChladniPlate.answer(to: 30 * 35)
+        check(Set([between.q[0], between.q[1]]) == [5, 6] && between.swing[0] * between.swing[1] < 0,
+              "a tone between two figures rings both, pulling against each other (\(between))")
+        check(between.strength < 0.5, "and moves the plate less than a tone on either's pitch (\(between.strength))")
+        check(ChladniPlate.modes.allSatisfy { Int($0.y) <= ChladniPlate.finest && $0.x <= $0.y }, "no figure is finer than the shader has waves for")
+
+        // New sand, before any music: already a figure, and the same picture however often it is drawn.
+        let first = renderer()
+        let still = plate(sunset)
+        let opening = first.render(still)
+        check(first.render(still).difference(from: opening) == 0, "sand that isn't shaken must not move")
+        check(gathered(opening, p: 3, q: 5) > 3, "a new plate opens on a figure, not on spilt sand (\(gathered(opening, p: 3, q: 5)))")
+        Previews.write(opening, "chladni-opening")
+
+        // A held tone gathers the sand on its figure's still lines; another tone, another figure.
+        var rows: [[RenderedFrame]] = []
+        // Each against a figure it shares no line with (two with odd counts both ways share four).
+        for (pitch, p, q, other) in [(Float(30 * 13), 2, 3, (3, 5)), (30 * 34, 3, 5, (2, 6)), (30 * 72, 6, 6, (4, 7)), (30 * 106, 5, 9, (4, 8))] {
+            let own = renderer()
+            var animator = plate(sunset)
+            shake(own, &animator, tones([(pitch, 0.4, 3)]))
+            let frame = own.render(animator)
+            let here = gathered(frame, p: p, q: q), elsewhere = gathered(frame, p: other.0, q: other.1)
+            check(here > 3, "a \(pitch) Hz tone must gather the sand on the figure \(p), \(q) (\(here) times the light on its still lines)")
+            check(elsewhere < here * 0.8, "and on no other figure (\(elsewhere) against \(here))")
+            check(frame.share(above: legibleLuma) == 0 && frame.meanLuma < 0.2, "sand must stay dark enough for text (mean \(frame.meanLuma))")
+            print(String(format: "Chladni, %.0f Hz: %.1f times the light on the still lines of %d, %d; mean luma %.3f", pitch, here, p, q, frame.meanLuma))
+            rows.append([frame])
+        }
+        Previews.sheet(rows.map { $0 }, "chladni-tones", scale: 0.6)
+
+        // Louder, the sand travels faster. In silence it lies where it is.
+        func after(_ seconds: Float, level: Float) -> Float {
+            let own = renderer()
+            var animator = plate(sunset)
+            shake(own, &animator, tones([(30 * 72, level, seconds)]))
+            return gathered(own.render(animator), p: 6, q: 6)
+        }
+        let loudSoon = after(0.4, level: 0.5), quietSoon = after(0.4, level: 0.012)
+        check(loudSoon > quietSoon * 1.3, "a loud tone must draw its figure sooner than a quiet one (\(quietSoon) quiet, \(loudSoon) loud after 0.4 s)")
+        let own = renderer()
+        var animator = plate(sunset)
+        var settled: RenderedFrame?
+        shake(own, &animator, tones([(30 * 34, 0.4, 3), (0, 0, 4)])) { animator, i, display in
+            if display == (3 * 30 + 45) * 2 { settled = own.render(animator) }
+        }
+        let later = own.render(animator)
+        check(later.difference(from: settled!) < 0.0005, "in silence the sand must lie still (\(later.difference(from: settled!)))")
+        check(gathered(later, p: 3, q: 5) > 3, "and keep the last figure (\(gathered(later, p: 3, q: 5)))")
+        check(animator.plate.drive == 0, "a silent plate doesn't shake at all (\(animator.plate.drive))")
+
+        // A kick makes all the sand hop, and it settles back on the same lines.
+        let quietTone = SyntheticTrack(pad: 0.3)
+        let struck = SyntheticTrack.frames([(quietTone, 3), (SyntheticTrack(kicksPerSecond: 0.2, kick: 1, pad: 0.3, kickOffset: 3.0), 3)])
+        let unstruck = SyntheticTrack.frames([(quietTone, 6)])
+        let hitPlate = renderer(), calmPlate = renderer()
+        var hit = plate(sunset), calm = plate(sunset)
+        var jumped: Float = 0, hop: Float = 0
+        var landed: (hit: RenderedFrame, calm: RenderedFrame)?
+        var calmFrames: [Int: RenderedFrame] = [:]
+        shake(calmPlate, &calm, unstruck) { animator, i, display in
+            if i >= 90, i < 110, display % 2 == 1 { calmFrames[i] = calmPlate.render(animator) }
+        }
+        shake(hitPlate, &hit, struck) { animator, i, display in
+            hop = max(hop, animator.plate.hop)
+            if i >= 90, i < 110, display % 2 == 1, let twin = calmFrames[i] {
+                let frame = hitPlate.render(animator)
+                if frame.difference(from: twin) > jumped { jumped = frame.difference(from: twin); landed = (frame, twin) }
+            }
+        }
+        check(hop > 0.5, "a kick must make the plate jump (\(hop))")
+        guard let landed else { fail("the kick must show in the sand") }
+        check(jumped > 0.004, "a kick must make the sand hop (\(jumped))")
+        let back = hitPlate.render(hit), never = calmPlate.render(calm)
+        check(abs(back.meanLuma - never.meanLuma) < 0.01, "and the sand must settle again (\(never.meanLuma) → \(back.meanLuma))")
+        Previews.sheet([[landed.calm, landed.hit, back]], "chladni-kick", scale: 0.6)
+
+        // The same music twice is the same picture twice: nothing here is left to chance between runs.
+        // And no cover, glow or blur may put more light on the plate than text can stand.
+        var looks: [[RenderedFrame]] = []
+        let groove = SyntheticTrack.frames([(SyntheticTrack(kicksPerSecond: 2, kick: 0.9, bass: 0.2, pad: 0.15, hats: 0.08, snare: 0.25, vocal: 0.2), 5)])
+        let paper = [RGB(r: 1, g: 0.97, b: 0.9), RGB(r: 0.9, g: 0.95, b: 1), RGB(r: 1, g: 1, b: 0.85)]
+        for (name, colors) in [("sunset", sunset), ("ocean", Covers.palette(Covers.ocean)), ("navy", Covers.palette(Covers.navy)), ("neutral", neutral), ("paper", paper)] {
+            var row: [RenderedFrame] = []
+            for (glow, blur) in [(Float(1), Float(1)), (2, 2), (2, 0)] {
+                let own = renderer()
+                var animator = plate(colors, reactivity: glow, glow: glow, blur: blur)
+                var brightest: Float = 0, lightest: Float = 0
+                shake(own, &animator, groove) { animator, i, display in
+                    guard i >= 100, display % 8 == 0 else { return }
+                    let frame = own.render(animator)
+                    brightest = max(brightest, frame.share(above: legibleLuma)); lightest = max(lightest, frame.meanLuma)
+                }
+                check(brightest == 0 && lightest < 0.2,
+                      "\(name): the plate at glow \(glow), blur \(blur) must stay dark enough for text (\(brightest * 100)% above the limit, mean \(lightest))")
+                row.append(own.render(animator))
+            }
+            looks.append(row)
+            print(String(format: "Chladni, %@: mean luma %.3f as designed, %.3f at full glow and blur", name, row[0].meanLuma, row[1].meanLuma))
+        }
+        Previews.sheet(looks, "chladni-looks", scale: 0.5)
+        chladniStrips(device: device, colors: sunset)
+    }
+
+    /// What the plate does through a tune, a groove and (FLOE_CHLADNI_AUDIO=a.caf,b.caf)
+    /// recorded music, a frame every third of a second, at a window's size.
+    static func chladniStrips(device: MTLDevice, colors: [RGB]) {
+        guard Previews.directory != nil else { return }
+        // A scale, a held note with vibrato, then a chord.
+        var tune: [(pitch: Float, level: Float, seconds: Float)] = [262, 294, 330, 349, 392, 440, 494, 523, 587, 659, 784, 880].map { ($0, 0.35, 0.5) }
+        tune += [(1020, 0.4, 1.5), (0, 0, 1), (1560, 0.2, 1.5)]
+        var sources: [(String, [SpectrumFrame])] = [
+            ("tune", tones(tune)),
+            ("groove", SyntheticTrack.frames([(SyntheticTrack(kicksPerSecond: 2, kick: 0.9, bass: 0.2, pad: 0.15, hats: 0.08, snare: 0.25, vocal: 0.2), 8)])),
+            ("quiet-then-drop", SyntheticTrack.frames([(SyntheticTrack(pad: 0.08, vocal: 0.05), 4),
+                                                       (SyntheticTrack(kicksPerSecond: 2, kick: 0.95, bass: 0.3, pad: 0.25, hats: 0.12, snare: 0.3, vocal: 0.2), 4)])),
+        ]
+        if let audio = ProcessInfo.processInfo.environment["FLOE_CHLADNI_AUDIO"] {
+            for (n, mix) in audio.split(separator: ";").enumerated() {
+                sources.append(("recorded-\(n + 1)", recorded(mix.split(separator: ",").map(String.init), seconds: 10)))
+            }
+        }
+        for (name, frames) in sources {
+            guard let renderer = try? OffscreenRenderer(device: device, width: 1088, height: 689) else { continue }
+            var animator = plate(colors)
+            var cells: [(frame: RenderedFrame, label: String, mark: CGColor?)] = []
+            var last: RenderedFrame?
+            shake(renderer, &animator, frames) { animator, i, display in
+                guard display % 20 == 19 else { return }
+                let plate = animator.plate, shares = plate.shares
+                var label = String(format: "%.1fs", Float(display) / 60)
+                for voice in 0..<PlateMotion.voices where shares.voices[voice] > 0.05 {
+                    label += String(format: " %.0f:%.0f%%", plate.pitch[voice], shares.voices[voice] * 100)
+                }
+                label += String(format: " rest %.0f%% drive %.2f", shares.rest * 100, plate.drive)
+                let frame = renderer.render(animator)
+                cells.append((frame, label, plate.hop > 0.3 ? CGColor(srgbRed: 1, green: 0.3, blue: 0.25, alpha: 1) : nil))
+                last = frame
+            }
+            Previews.strip(cells, "chladni-strip-\(name)", columns: 5, scale: 0.5)
+            if let last { Previews.write(last, "chladni-last-\(name)") }
         }
     }
 
@@ -1466,9 +1711,11 @@ struct BackgroundTests {
         let groove = SyntheticTrack.frames([(SyntheticTrack(kick: 0.9, bass: 0.2, pad: 0.15, hats: 0.1, snare: 0.3, vocal: 0.12), 7)])
         /// How much the light changes from one 4 px block to the next, against how
         /// much light there is. Blocks, because the dither alone moves single
-        /// pixels by more than the ink does.
-        func detail(_ frame: RenderedFrame) -> Float {
-            let columns = frame.width / 4, rows = frame.height / 4
+        /// pixels by more than the ink does. The plate is the exception: its sand
+        /// lies in lines a grain wide, far brighter than the dither and finer than
+        /// any block, so it is measured pixel by pixel.
+        func detail(_ frame: RenderedFrame, block: Int = 4) -> Float {
+            let columns = frame.width / block, rows = frame.height / block
             let blocks = frame.relativeLuminance(columns: columns, rows: rows)
             var sum: Float = 0
             for y in 0..<(rows - 1) {
@@ -1492,7 +1739,7 @@ struct BackgroundTests {
                 shots.append((blur, frame))
                 cells.append((frame, "\(kind), blur \(Int(blur * 100))%", nil))
                 print(String(format: "Blur %.0f%%, %@: detail %.4f, mean luma %.3f, %.1f%% of the frame above the text limit", blur * 100,
-                             "\(kind)", detail(frame), frame.meanLuma, frame.share(above: legibleLuma) * 100))
+                             "\(kind)", detail(frame, block: kind == .chladni ? 1 : 4), frame.meanLuma, frame.share(above: legibleLuma) * 100))
             }
             kinds.append((kind, shots))
         }
@@ -1503,9 +1750,10 @@ struct BackgroundTests {
                 check(shot.frame.meanLuma < 0.2 && shot.frame.share(above: legibleLuma) < 0.1,
                       "\(kind) at blur \(shot.blur): must stay dark enough for text")
             }
+            let block = kind == .chladni ? 1 : 4
             for (clearer, softer) in zip(shots, shots.dropFirst()) {
-                check(detail(clearer.frame) > detail(softer.frame) * 1.1,
-                      "\(kind): blur \(softer.blur) must leave less detail than \(clearer.blur) (\(detail(clearer.frame)) → \(detail(softer.frame)))")
+                check(detail(clearer.frame, block: block) > detail(softer.frame, block: block) * 1.1,
+                      "\(kind): blur \(softer.blur) must leave less detail than \(clearer.blur) (\(detail(clearer.frame, block: block)) → \(detail(softer.frame, block: block)))")
             }
             let designed = shots[2].frame.meanLuma
             for shot in shots {
@@ -1580,9 +1828,12 @@ struct BackgroundTests {
         play(&beams, frames) { animator, _, _ in if animator.beams.floorLevel > floorOn.beams.floorLevel { floorOn = animator } }
         var highway = BackgroundAnimator()
         highway.configure(BackgroundConfiguration(kind: .highway, colors: Covers.palette(Covers.sunset)), animated: false)
+        var chladni = BackgroundAnimator()
+        chladni.configure(BackgroundConfiguration(kind: .chladni, colors: Covers.palette(Covers.sunset)), animated: false)
         play(&fluid, frames)
         play(&rain, frames)
         play(&highway, frames)
+        play(&chladni, frames)
         print("GPU: \(device.name)")
         rendererCost(device: device, frames: frames)
         let windows: [(String, CGSize)] = [("1200x750 pt window", CGSize(width: 1200, height: 750)),
@@ -1595,6 +1846,7 @@ struct BackgroundTests {
             sizes.append(("\(name), Fluid", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .fluid), fluid))
             sizes.append(("\(name), Rain", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .rain), rain))
             sizes.append(("\(name), Highway", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .highway), highway))
+            sizes.append(("\(name), Chladni", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .chladni), chladni))
         }
         sizes.append(("full Retina 3456x2234, Beams", CGSize(width: 3456, height: 2234), floorOn))
         // The rows above are a drop, with every floor head lit; these are the two ends of ordinary playing.
@@ -1619,7 +1871,9 @@ struct BackgroundTests {
         for (name, size, animator) in sizes {
             guard let renderer = try? OffscreenRenderer(device: device, width: Int(size.width), height: Int(size.height)) else { continue }
             // Highway redraws its street at every other frame of a running animation; a still one would time the worst frame.
-            let time = animator.configuration.kind == .highway ? renderer.gpuMilliseconds(animator, playing: true) : renderer.gpuMilliseconds(animator)
+            // The plate moves its sand only when time has passed; a still one would time the picture alone.
+            let runs = animator.configuration.kind == .highway || animator.configuration.kind == .chladni
+            let time = runs ? renderer.gpuMilliseconds(animator, playing: true) : renderer.gpuMilliseconds(animator)
             let rate: Double = name.contains("old") ? 30 : (animator.configuration.kind == .fluid ? 30 : 60)
             print(String(format: "GPU per frame, %@ (%dx%d): %.2f ms, %.1f%% of the GPU at %.0f Hz", name, Int(size.width), Int(size.height),
                          time, time * rate / 10, rate))
@@ -1678,6 +1932,8 @@ struct BackgroundTests {
                         case .fluid: sink += animator.fluidUniforms(width: 1600, height: 1000).motion.x
                         case .rain: sink += animator.rainUniforms(width: 1600, height: 1000).pane.motion.x
                         case .highway: sink += animator.highwayUniforms(width: 1600, height: 1000).motion.x + animator.rainPaneUniforms(width: 1600, height: 1000).motion.x
+                        case .chladni: sink += animator.sandUniforms(width: 1600, height: 1000, dt: 1 / 60, grains: 60_000).plate.w
+                            + animator.sandLook(width: 1600, height: 1000, scale: 1, deposit: 0.3, frame: 1).grain.x
                         }
                     }
                 }

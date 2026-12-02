@@ -15,7 +15,7 @@ struct CoverOptions: View {
     }
 }
 
-/// Rows only, so the same controls sit in the Visuals popover and in a Settings `Form`.
+/// Rows only, so the same controls sit in the cover's popover and in a Settings `Form`.
 struct VisualizerOptions: View {
     @Environment(VisualSettings.self) private var settings
     var body: some View {
@@ -40,52 +40,91 @@ struct VisualizerOptions: View {
     }
 }
 
-/// Rows that don't apply to the selected kind stay in place, disabled, so
-/// switching kinds doesn't make the popover jump.
+/// Every row of the live background, for Settings' form. The toolbar's panel
+/// (`BackgroundControls`) lays the same parts out more tightly.
 struct BackgroundOptions: View {
-    @Environment(VisualizationModel.self) private var visualization
     @Environment(VisualSettings.self) private var settings
-    @ReducedMotion private var reduceMotion
     var body: some View {
         @Bindable var settings = settings
         Toggle("Live background", isOn: $settings.liveBackground)
         Group {
-            presets
-            autoPreset
+            BackgroundPresetOptions()
             Picker("Kind", selection: $settings.backgroundKind) {
-                Text("Fluid").tag(VisualSettings.BackgroundKind.fluid)
-                Text("Beams").tag(VisualSettings.BackgroundKind.beams)
-                Text("Rain").tag(VisualSettings.BackgroundKind.rain)
-                Text("Highway").tag(VisualSettings.BackgroundKind.highway)
+                ForEach(VisualSettings.BackgroundKind.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented)
-            SettingsSlider("Reactivity", value: $settings.reactivity, range: 0...2,
-                           displayedValue: percent(settings.reactivity))
-            SettingsSlider("Speed", value: $settings.motionSpeed, range: VisualSettings.speedRange,
-                           displayedValue: percent(settings.motionSpeed))
-            SettingsSlider("Glow", value: $settings.glow, range: VisualSettings.glowRange,
-                           displayedValue: percent(settings.glow))
-            SettingsSlider("Vividness", value: $settings.vividness, range: VisualSettings.vividnessRange,
-                           displayedValue: percent(settings.vividness))
-            SettingsSlider("Blur", value: $settings.liveBlur, range: VisualSettings.liveBlurRange,
-                           displayedValue: percent(settings.liveBlur))
-            SettingsSlider("Bass punch", value: $settings.punch, range: VisualSettings.punchRange,
-                           displayedValue: percent(settings.punch))
-            SettingsStepper("Beam count", value: $settings.beamCount, range: VisualSettings.beamCountRange)
-                .disabled(settings.backgroundKind != .beams)
-            // One opt-in for the kinds that can light the whole frame at once: Beams' strobe, and lightning over Rain and Highway.
-            Toggle(isOn: $settings.strobe) { Text(flashLabel) }
-                .disabled(settings.backgroundKind == .fluid)
+            BackgroundTuning()
         }.disabled(!settings.liveBackground)
-        if settings.liveBackground, let error = visualization.backgroundFailure {
-            Text(error).font(.callout).foregroundStyle(.orange)
+        BackgroundFailure()
+    }
+}
+
+private extension VisualSettings.BackgroundKind {
+    var title: LocalizedStringKey {
+        switch self {
+        case .fluid: "Fluid"
+        case .beams: "Beams"
+        case .rain: "Rain"
+        case .highway: "Highway"
+        case .chladni: "Chladni"
         }
     }
 
-    private var flashLabel: LocalizedStringKey {
-        settings.backgroundKind == .rain || settings.backgroundKind == .highway ? "Lightning" : "Strobe on the beat"
+    var symbol: String {
+        switch self {
+        case .fluid: "drop.fill"
+        case .beams: "rays"
+        case .rain: "cloud.rain.fill"
+        case .highway: "road.lanes"
+        case .chladni: "circle.grid.cross"
+        }
     }
 
-    /// One click per preset, so looks can be compared quickly. The sliders below
+    /// Which kinds can light the whole frame at once: Beams' strobe, and lightning over Rain and Highway.
+    var flashes: Bool { self == .beams || self == .rain || self == .highway }
+}
+
+/// The kinds as tiles, a picture and a name each: five names don't fit a
+/// segmented control at the panel's width in either language.
+struct BackgroundKindTiles: View {
+    @Binding var selection: VisualSettings.BackgroundKind
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(VisualSettings.BackgroundKind.allCases) { kind in
+                let selected = kind == selection
+                let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                Button { selection = kind } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: kind.symbol).font(.system(size: 16, weight: .medium)).frame(height: 20)
+                        Text(kind.title).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 8).padding(.horizontal, 2)
+                    .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                    .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: shape)
+                    .contentShape(shape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .opacity(isEnabled ? 1 : 0.5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Kind")
+    }
+}
+
+/// The preset menu and the checkbox that picks one per song.
+struct BackgroundPresetOptions: View {
+    @Environment(VisualSettings.self) private var settings
+    @ReducedMotion private var reduceMotion
+
+    var body: some View {
+        presets
+        autoPreset
+    }
+
+    /// One click per preset, so looks can be compared quickly. The sliders
     /// glide to the preset's values, and touching one switches to Custom, which
     /// keeps the last hand-tuned values to come back to.
     private var presets: some View {
@@ -134,23 +173,100 @@ struct BackgroundOptions: View {
     }
 }
 
+/// What a preset sets, to adjust by hand. Rows that don't apply to the selected
+/// kind stay in place, disabled, so switching kinds doesn't make the panel jump.
+struct BackgroundTuning: View {
+    @Environment(VisualSettings.self) private var settings
+    var body: some View {
+        @Bindable var settings = settings
+        SettingsSlider("Reactivity", value: $settings.reactivity, range: 0...2,
+                       displayedValue: percent(settings.reactivity))
+        SettingsSlider("Speed", value: $settings.motionSpeed, range: VisualSettings.speedRange,
+                       displayedValue: percent(settings.motionSpeed))
+        SettingsSlider("Glow", value: $settings.glow, range: VisualSettings.glowRange,
+                       displayedValue: percent(settings.glow))
+        SettingsSlider("Vividness", value: $settings.vividness, range: VisualSettings.vividnessRange,
+                       displayedValue: percent(settings.vividness))
+        SettingsSlider("Blur", value: $settings.liveBlur, range: VisualSettings.liveBlurRange,
+                       displayedValue: percent(settings.liveBlur))
+        SettingsSlider("Bass punch", value: $settings.punch, range: VisualSettings.punchRange,
+                       displayedValue: percent(settings.punch))
+        SettingsStepper("Beam count", value: $settings.beamCount, range: VisualSettings.beamCountRange)
+            .disabled(settings.backgroundKind != .beams)
+        // One opt-in for the kinds that can light the whole frame at once.
+        Toggle(isOn: $settings.strobe) { Text(flashLabel) }
+            .disabled(!settings.backgroundKind.flashes)
+    }
+
+    private var flashLabel: LocalizedStringKey {
+        settings.backgroundKind == .rain || settings.backgroundKind == .highway ? "Lightning" : "Strobe on the beat"
+    }
+}
+
+/// Why there is no live background, when the Mac can't draw one.
+struct BackgroundFailure: View {
+    @Environment(VisualizationModel.self) private var visualization
+    @Environment(VisualSettings.self) private var settings
+    var body: some View {
+        if settings.liveBackground, let error = visualization.backgroundFailure {
+            Text(error).font(.callout).foregroundStyle(.orange)
+        }
+    }
+}
+
 /// A slider's value as a whole percentage, rounded (1.149 reads 115%, not 114%).
 private func percent(_ value: Double) -> Text { Text("\(Int((value * 100).rounded()))%") }
 
-struct VisualControls: View {
+/// The toolbar's panel: the live background and nothing else. What a person
+/// changes from song to song is on top (on or off, which kind, which preset);
+/// the eight rows a preset sets wait under Fine-tune, which stays as it was
+/// left. With the cover and the visualizer it was nineteen rows, taller than a
+/// small window; those two now open from the cover they change (`CoverControls`).
+struct BackgroundControls: View {
+    @Environment(VisualSettings.self) private var settings
+    @AppStorage("backgroundFineTune") private var fineTune = false
+
     var body: some View {
+        @Bindable var settings = settings
         VStack(alignment: .leading, spacing: 14) {
-            Text("Visuals").font(.title3.bold())
-            CoverOptions()
-            Divider()
-            VisualizerOptions()
-            Divider()
-            // Tighter than the sections around it: the background has the most rows.
-            VStack(alignment: .leading, spacing: 9) { BackgroundOptions() }
-            Text("Motion stops when playback pauses or Tint is in the background. Reduce Motion keeps the effects still. Live backgrounds use extra energy.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text("Live background").font(.title3.bold())
+                Spacer()
+                Toggle("Live background", isOn: $settings.liveBackground)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            Group {
+                BackgroundKindTiles(selection: $settings.backgroundKind)
+                VStack(alignment: .leading, spacing: 9) { BackgroundPresetOptions() }
+                DisclosureGroup("Fine-tune", isExpanded: $fineTune) {
+                    VStack(alignment: .leading, spacing: 9) {
+                        BackgroundTuning()
+                        Text("Motion stops when playback pauses or Tint is in the background. Reduce Motion keeps the effects still. Live backgrounds use extra energy.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 3)
+                    }
+                    .padding(.top, 9)
+                }
+            }.disabled(!settings.liveBackground)
+            BackgroundFailure()
         }
         .environment(\.settingsLabelWidth, 92) // one label column, so the sliders line up
         .padding(20).frame(width: 340)
+    }
+}
+
+/// What a click on Now Playing's cover opens: the cover's shape, and the
+/// visualizer round it or under it. Both are seen only there, so they are set
+/// there, beside what they change.
+struct CoverControls: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Cover and visualizer").font(.title3.bold())
+            CoverOptions()
+            Divider()
+            VisualizerOptions()
+        }
+        .environment(\.settingsLabelWidth, 92)
+        .padding(20).frame(width: 320)
     }
 }

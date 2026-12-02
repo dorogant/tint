@@ -296,10 +296,15 @@ Tools; XCTest is unavailable in the CLT-only installation.
 
 ### Visualizers and live background
 
-Open **Visuals** using the waveform icon in the top toolbar. The default is a
-circular bar visualizer around the cover; **Normal** places it across the bottom.
-Both styles support **Bars** and **Wave**. Sensitivity changes only the visual
-response. The optional **Live background** turns the backdrop into a light show
+The visualizer and the cover are set where they are seen: click the cover on Now
+Playing and a panel opens beside it (a badge under the pointer says so). The
+default is a circular bar visualizer around the cover; **Normal** places it across
+the bottom. Both styles support **Bars** and **Wave**. Sensitivity changes only the
+visual response. The **Live background** has the toolbar's panel (the waves icon)
+to itself: its switch, the five kinds as tiles, the preset menu and **Auto preset**.
+The sliders a preset sets, the beam count, the strobe and lightning wait under
+**Fine-tune**, which opens as it was left. Settings shows all of it in full. The live
+background turns the backdrop into a light show
 that plays along in layers. **Beams**: bass lights, widens and punches the outer
 beams on each kick; hi-hats light the middle beams and glint in the haze; snares
 flick the middle pairs across; the voice or lead instrument tints the smoke. Uplights stand in
@@ -334,7 +339,24 @@ the way to the cover's colour. Its lamps are small, so they may pass the brightn
 that keeps text readable, as Beams' cores do; anything broad is held under it.
 Lightning and Blur work on it as on Rain. The **Rainy**
 preset uses Rain, and the auto preset picks Rainy for genres that name the mood
-("sad", "slowcore", "melancholia"). **Bass punch** scales the kick response;
+("sad", "slowcore", "melancholia"). **Chladni** is a square metal plate seen from
+above, with sand on it, and the song shaking it from the middle. The plate has the
+standing waves of a real one: figures of p by q half-waves, each ringing at a pitch
+of 30 Hz × (p² + q²), from 225 Hz to 7.2 kHz, and as sharp as steel rings (a Q of
+150). The analyzer finds the six strongest pitches in the music (within 3 Hz for a
+steady note); the plate follows four of them, and each shakes the figures tuned
+near it, harder the nearer, in step above its pitch and against it below, so the
+lines bend as a note slides and snap to a new figure as it crosses one. About
+90,000 grains in a 1500×950 window, moved on the GPU, are thrown about wherever
+the plate moves and lie still where it doesn't, so they gather on the nodal lines:
+a held note draws a clean figure in a second or two, a chord draws the figure of its
+strongest note with the rest as a tremble, and noise with no pitch (hats, a
+distorted guitar) only makes the sand shiver where it lies. Louder music moves the
+sand faster and silence leaves it exactly where it was. A low note needs longer to
+ring the plate up than a high one, as on steel. Kicks make every grain hop
+(**Bass punch**), a drop throws the sand off its lines to gather again, and hats
+glint on it. **Blur** melts the grains into lines of light; **Glow** sets the haze
+round them. It has no strobe. **Bass punch** scales the kick response;
 black-and-white covers draw clean white light. Colours always come from the cover.
 
 **Blur** sets how soft the live light is, and it is drawn that way rather than
@@ -372,7 +394,7 @@ replaced: 0.45, 0.50, 0.24), and the snares missed in the full mix fall from 28%
 13%, the hats from 29% to 23%. Kicks are unchanged: a plucked bass note and a kick
 drum can't be told apart in a 46 ms window. Backing parts mixed near the centre
 still pass as leads. The analysis takes 20 µs a frame, up from 11. The Metal background draws at about one pixel per point
-on the display's refresh (Beams, Rain and Highway 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame and Highway averages 0.58 ms), with the haze at quarter
+on the display's refresh (Beams, Rain, Highway and Chladni 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame, Highway averages 0.58 ms and Chladni takes 0.74 ms with its sand moving), with the haze at quarter
 resolution, on a thread of its own so the interface can't hold up its frames. Both clocks stop on pause, when effects are disabled, or with app/system
 Reduce Motion. Hidden visualizers stop analysis unless the live background needs
 it. Self-tests temporarily bypass the foreground requirement.
@@ -490,7 +512,7 @@ and Ukrainian.
 
 Tint follows macOS conventions where they fit. The window has a standard unified
 toolbar beside the window controls: Back, a Library / Now Playing / Lyrics switcher,
-and one group of Visuals, Queue, Devices, Appearance and Settings buttons, all in
+and one group of Live background, Queue, Devices, Appearance and Settings buttons, all in
 the system's Liquid Glass. Settings is a standard tabbed window with grouped forms.
 The Play buttons use interactive glass, search lives in the toolbar
 (⌘F), and SF Symbols morph
@@ -504,7 +526,8 @@ Motion is short and event-driven, and app or system Reduce Motion turns it off.
 Going from Library to Now Playing, the cover flies out of the mini player into place
 (and back again). Library recedes and softens while Now Playing and Lyrics rise
 over it, and the visualizer ring fades in once the cover lands. Clicking the mini
-player's cover also opens Now Playing. On a new song the title and mini-player
+player's cover also opens Now Playing, and the chevron at Now Playing's top left
+(or Escape) goes back to where that was done. On a new song the title and mini-player
 details roll up into place and the cover dips and springs back. Shelves ease cards
 in at their edges as they scroll, artwork lifts on hover, and the playing indicators
 in the sidebar and track lists animate. Volume and the mini player's progress are
@@ -539,7 +562,7 @@ opaque grey background. Tint hides that background, so the toolbar sits on the
 backdrop as it does in a window.
 
 On Now Playing the cover is a plain disc with a pale hairline rim in the cover's
-colour; it doesn't move. Visuals ▸ Cover swaps it for a **Card**: a rounded
+colour; it doesn't move. Its panel (a click on the cover) swaps it for a **Card**: a rounded
 square standing in perspective over its reflection, swaying 19° to each side every
 11 seconds and stopping on pause. Core Animation runs the sway, and **Cover motion**
 turns it off (the card then holds a 12° turn). The card is glossy: a wide, soft
@@ -605,6 +628,12 @@ and window resizing redraw one static frame; unchanged settings stay idle. Chang
 that arrive during GPU work coalesce into the latest replacement frame. It also feeds
 synthetic songs (kicks, snares, hats, vocals, drops, silence) through the real
 analyzer and checks the layer mapping, motion limits, crisp edges and flash rate.
+For Chladni it plays pure tones and checks that the sand gathers on the nodal
+lines of the figure the plate's physics names for each (390 Hz on 2 by 3, 1020 Hz
+on 3 by 5, 2160 Hz on 6 by 6, 3180 Hz on 5 by 9: 5 to 14 times the light there),
+that louder moves it faster, that silence leaves it still and a kick makes it hop.
+`FLOE_CHLADNI_AUDIO=a.caf,b.caf` with `FLOE_BACKGROUND_PREVIEWS` writes strips of
+the plate under recorded music.
 
 Highway renders the street and its two blurs at 30 Hz while its wet pane runs at
 60 Hz. The street and near blur use half-resolution textures, and the bloom uses
@@ -651,8 +680,8 @@ before the clock change.
 
 ### Settings and recovery
 
-The native Settings window shares the same visual preferences as the toolbar
-popover. Background blur is computed from a tiny cover thumbnail, with slider
+The native Settings window shares the same visual preferences as the toolbar's
+and the cover's panels. Background blur is computed from a tiny cover thumbnail, with slider
 changes coalesced; glass intensity and four fixed accent colors apply immediately.
 English/Ukrainian switching changes interface text, including count plurals;
 catalogue metadata and lyrics retain their original language.

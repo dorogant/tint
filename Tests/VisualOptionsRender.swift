@@ -1,10 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Offscreen renders of the Visuals popover's controls (presets at the top of
-/// the live background), in English and Ukrainian, on a preset and on Custom,
-/// of the equalizer in Settings, and of Settings ▸ About's updates with the
-/// sidebar's offer.
+/// Offscreen renders of the toolbar's live background panel (closed, and with
+/// Fine-tune open), in English and Ukrainian, on a preset and on Custom, of the
+/// panel the Now Playing cover opens, of the equalizer in Settings, and of
+/// Settings ▸ About's updates with the sidebar's offer.
 /// Synthetic settings in a private defaults suite; nothing plays or signs in.
 @main
 @MainActor
@@ -16,8 +16,12 @@ struct VisualOptionsRender {
         // Hand-picked presets, then the auto preset's captions (from a genre, from the sound, still choosing).
         let scenarios: [(language: String, name: String, setUp: (VisualSettings) -> Void)] = [
             ("en", "club", { $0.choose(.club) }),
-            ("en", "custom", { $0.choose(.intense); $0.glow = 1.86 }),
             ("uk", "hipHop", { $0.choose(.hipHop) }),
+            ("en", "off", { $0.liveBackground = false }),
+            ("en", "tuned-custom", { $0.choose(.intense); $0.glow = 1.86; $0.backgroundKind = .chladni }),
+            ("uk", "tuned-hipHop", { $0.choose(.hipHop); $0.backgroundKind = .rain }),
+            ("en", "cover-disc", { $0.cover = .disc }),
+            ("uk", "cover-card", { $0.cover = .card }),
             ("en", "auto-genre", { auto($0, .club, .genre(.club, "ukrainian electronic")) }),
             ("uk", "auto-genre", { auto($0, .hipHop, .genre(.hipHop, "ukrainian hip hop")) }),
             ("en", "auto-sound", { auto($0, .chill, .sound(.chill)) }),
@@ -32,9 +36,11 @@ struct VisualOptionsRender {
             settings.liveBackground = true
             setUp(settings)
             // "settings-…" scenarios draw the rows as Settings ▸ Background's grouped form does.
+            // "tuned-…" ones open the panel's Fine-tune, "cover-…" ones draw the cover's panel.
+            UserDefaults.standard.set(name.hasPrefix("tuned-"), forKey: "backgroundFineTune")
             let content = name.hasPrefix("settings-")
                 ? AnyView(Form { Section("Motion") { BackgroundOptions() } }.formStyle(.grouped).frame(width: 520, height: 640))
-                : AnyView(VisualControls())
+                : name.hasPrefix("cover-") ? AnyView(CoverControls()) : AnyView(BackgroundControls())
             let view = content
                 .environment(VisualizationModel())
                 .environment(settings)

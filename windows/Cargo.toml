@@ -1,0 +1,17 @@
+# Tint for Windows. Everything that doesn't draw the interface lives in these crates,
+# and all of them build and test on a Mac too, because the Windows build is only ever
+# compiled and run on GitHub's machines (.github/workflows/windows.yml).
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+debug = false

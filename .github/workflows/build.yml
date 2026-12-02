@@ -3,13 +3,18 @@
 # network login or audio device.
 name: Build
 
+# Changes that only touch the Windows version (windows/, built by windows.yml) don't
+# need a Mac: those machines are scarce and a build takes a quarter of an hour.
 on:
   push:
+    paths-ignore: ['windows/**', '.github/workflows/windows.yml']
   pull_request:
+    paths-ignore: ['windows/**', '.github/workflows/windows.yml']
   workflow_dispatch:
 
 jobs:
   build:
+    if: github.ref_name != 'windows'
     # Apple Silicon with Xcode 26: Swift 6.2+ and the macOS 26 SDK, which Tint needs.
     # If this label isn't available to your account, use macos-latest once it is
     # macOS 26 or later; older images fail the build script's SDK check.

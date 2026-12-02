@@ -28,6 +28,10 @@ Built with SwiftUI, Core Animation and Metal on top of
 - Media keys and the Control Center player
 - English and Ukrainian
 
+## What's new in 0.4.8
+
+- **The live background no longer stays frozen** after Tint has been in the background for a while. In 0.4.7 it could stand still through every pause and play until Tint was restarted; now it starts again by itself within a couple of seconds.
+
 ## What's new in 0.4.7
 
 - **A paused live background comes to rest** instead of freezing mid-movement. It keeps its light and loses its pace over a second or so: the ink, the rain and the traffic glide to a stop, the sand hops less and less and lies where it is, the beams swing in, and a flash fades out. Pressing play picks it up again at once.

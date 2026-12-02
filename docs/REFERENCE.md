@@ -402,7 +402,9 @@ resolution, on a thread of its own so the interface can't hold up its frames. Bo
 Reduce Motion. A background paused in view doesn't stop where it stands: it keeps its light and loses its pace over 1.4 s
 (the ink, the rain and the traffic glide to a halt, the sand hops less and less and lies where it is, the beams' heads swing in on their
 springs, a flash fades out), and its clock stops 2.2 s after the pause, 66 frames later for Fluid. Covered, minimised or with
-Reduce Motion it stops at once, as before. A kind's textures are let go when another kind is chosen (they used to stay: 9.9 MB of street after
+Reduce Motion it stops at once, as before. The wind-down is ended by a timer on the main thread, every play starts a new clock, and a running clock
+that has tried no frame in two seconds is started again: a display link can stop firing unannounced, and in 0.4.7 one that did so during a wind-down
+left the background standing still until Tint was restarted. A kind's textures are let go when another kind is chosen (they used to stay: 9.9 MB of street after
 Highway and 11.4 MB of sand after Chladni in a 1539×975 drawable); the suite's `memory` part checks that, and that frames, resizes and renderers made and let go leave nothing behind. Hidden visualizers stop analysis unless the live background needs
 it. Self-tests temporarily bypass the foreground requirement.
 

@@ -3,6 +3,7 @@ import Metal
 import QuartzCore
 import SwiftUI
 import Synchronization
+import os
 
 /// A Metal layer behind the glass, drawn in step with the display (up to 60 Hz)
 /// at about one pixel per point, on a thread of its own. On pause it comes to
@@ -143,6 +144,8 @@ final class BackgroundRenderer {
         }
     }
 
+    /// How often a running clock is looked at, in seconds (see `checkClock`).
+    nonisolated static let heartbeat: TimeInterval = 2
     private enum Clock { case link, timer }
     private weak var view: BackgroundMetalView?
     private weak var status: VisualizationModel?
@@ -151,11 +154,18 @@ final class BackgroundRenderer {
     /// the backdrop; only a change is passed on to the render thread.
     private var request: (running: Bool, coasts: Bool, configuration: BackgroundConfiguration)?
     /// Paused, with the clock still going while the motion comes to rest, and
-    /// how many times that has begun: a wind-down that reports its end late
-    /// must not stop the next one.
+    /// the timer that ends it. The end is timed here, on the main thread, and
+    /// not reported by the clock: a display link can stop firing without a word
+    /// (its display sleeps, its window is covered), and a wind-down waiting on
+    /// one never ended. Its dead clock was then kept through every pause and
+    /// play, and the background stood still until Tint was restarted.
     private var isCoasting = false
-    private var coasts = 0
+    private var coastEnd: Timer?
     private var clock: Clock?
+    /// While the clock runs: looks every `heartbeat` seconds whether it still fires.
+    private var pulse: Timer?
+    private var attemptsSeen = 0
+    private let log = Logger(subsystem: "com.antonchurchyn.floe", category: "background")
     private var rate: Float = 60
     /// While the frames come from a timer: looks for the window coming on screen.
     private var watch: Timer?
@@ -169,9 +179,6 @@ final class BackgroundRenderer {
         self.status = status
         loop.onFailure = { [weak self] in
             DispatchQueue.main.async { self?.failed() }
-        }
-        loop.onRest = { [weak self] coast in
-            DispatchQueue.main.async { self?.cameToRest(coast) }
         }
         view.onResize = { [weak self] in self?.layoutChanged() }
         view.onWindowChange = { [weak self] in self?.windowChanged() }
@@ -567,17 +574,14 @@ final class BackgroundRenderer {
         if changed { loop.perform { $0.configure(configuration, animated: running) } }
         guard running else {
             guard coasts, clock != nil, wasRunning || isCoasting else { return rest(changed: changed) }
-            if !isCoasting {
-                isCoasting = true
-                self.coasts += 1
-                let coast = self.coasts
-                loop.perform { $0.coast(coast) }
-            }
+            if !isCoasting { beginCoast() }
             return
         }
+        // Playing again during a wind-down starts on a new clock, as every play
+        // does: the old one may have stopped firing while nobody was looking.
         if isCoasting {
-            isCoasting = false
-            loop.perform { $0.resume() }
+            endCoast()
+            stopClock()
         }
         if clock == nil {
             startClock()
@@ -602,6 +606,14 @@ final class BackgroundRenderer {
         guard let configuration = request?.configuration else { return }
         let rate = Self.frameRate(configuration.kind)
         self.rate = rate
+        attemptsSeen = drawAttempts
+        let pulse = Timer(timeInterval: Self.heartbeat, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkClock() }
+        }
+        // One comparison every two seconds, and only while the clock runs.
+        pulse.tolerance = 0.5
+        RunLoop.main.add(pulse, forMode: .common)
+        self.pulse = pulse
         if let view, view.window?.isVisible == true {
             let link = view.displayLink(target: loop, selector: #selector(RenderLoop.tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: rate, preferred: rate)
@@ -628,18 +640,51 @@ final class BackgroundRenderer {
 
     /// Stops the clock at once and leaves one still frame.
     private func rest(changed: Bool) {
-        isCoasting = false
+        endCoast()
         stopClock()
         loop.perform { $0.rest(changed: changed) }
     }
 
-    /// The render thread's word that a wind-down is over.
-    private func cameToRest(_ coast: Int) {
-        guard isCoasting, coast == coasts else { return }
-        rest(changed: false)
+    /// The clock goes on while the motion comes to rest, for a little longer
+    /// than that takes; then it is stopped from here whatever became of it.
+    private func beginCoast() {
+        isCoasting = true
+        loop.perform { $0.coast() }
+        let end = Timer(timeInterval: TimeInterval(BackgroundAnimator.windDown) + 0.2, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isCoasting else { return }
+                self.rest(changed: false)
+            }
+        }
+        RunLoop.main.add(end, forMode: .common)
+        coastEnd = end
+    }
+
+    private func endCoast() {
+        isCoasting = false
+        coastEnd?.invalidate()
+        coastEnd = nil
+    }
+
+    /// A running clock that hasn't tried a frame since the last look has stopped
+    /// firing, and is started again. Nothing else would: the next pause used to
+    /// stop it, and the play after that to start a new one, which is why a
+    /// background that froze came back on its own until pauses wound down.
+    /// The render thread counts an attempt on every tick, drawable or none, so
+    /// a slow frame is never taken for a dead clock.
+    private func checkClock() {
+        let attempts = drawAttempts
+        defer { attemptsSeen = attempts }
+        // At the end of a wind-down nothing is drawn on purpose, and its timer ends it.
+        guard clock != nil, !isCoasting, attempts == attemptsSeen else { return }
+        log.notice("The live background's clock stopped firing; starting it again")
+        stopClock()
+        startClock()
     }
 
     private func stopClock() {
+        pulse?.invalidate()
+        pulse = nil
         watch?.invalidate()
         watch = nil
         guard clock != nil else { return }
@@ -655,10 +700,7 @@ final class BackgroundRenderer {
         stopClock()
         startClock()
         // The new clock goes on with the wind-down the old one was in.
-        if isCoasting {
-            let coast = coasts
-            loop.perform { $0.coast(coast) }
-        }
+        if isCoasting { loop.perform { $0.coast() } }
     }
 
     /// The render thread can't ask the view for its size, so it is told. A
@@ -671,7 +713,7 @@ final class BackgroundRenderer {
 
     /// Stops drawing. The next `update` starts from nothing, as the first did.
     func stop() {
-        isCoasting = false
+        endCoast()
         stopClock()
         request = nil
     }
@@ -680,6 +722,10 @@ final class BackgroundRenderer {
         status?.backgroundFailure = L10n.string("Live background stopped unexpectedly.")
         stop()
     }
+
+    /// For the tests: the clock stops firing and nobody is told, which is what a
+    /// display link does when its display sleeps or goes away.
+    func stallClock() { loop.perform { $0.stall() } }
 
     /// Frames the render thread tried to draw, and the last texture it presented
     /// (kept only when the layer's textures can be read back). For the tests.
@@ -704,9 +750,6 @@ final class RenderLoop: NSObject, @unchecked Sendable {
     private let pass = MTLRenderPassDescriptor()
     /// Set once, before the first frame.
     fileprivate var onFailure: (@Sendable () -> Void)?
-    /// Called on the render thread when a wind-down has come to rest, with the
-    /// number it was started with. Set once, before the first frame.
-    fileprivate var onRest: (@Sendable (Int) -> Void)?
 
     private var animator = BackgroundAnimator()
     private var configured = false
@@ -718,7 +761,7 @@ final class RenderLoop: NSObject, @unchecked Sendable {
     private var lastDrawableSize = CGSize.zero
     private var needsStaticDraw = true
     /// Paused and coming to rest: the clock still ticks, and no analysis is read.
-    private var coasting: Int?
+    private var coasting = false
 
     private let inFlight = Atomic<Int>(0)
     /// A still frame was asked for while another was on the GPU: draw it when that one is done.
@@ -781,7 +824,7 @@ final class RenderLoop: NSObject, @unchecked Sendable {
         animator.configure(configuration, animated: animated && configured)
         configured = true
         // A change that arrives as a wind-down ends, after its last frame, is drawn by `rest`.
-        if coasting != nil { needsStaticDraw = true }
+        if coasting { needsStaticDraw = true }
     }
 
     fileprivate func resize(points: CGSize, scale: CGFloat) {
@@ -811,17 +854,21 @@ final class RenderLoop: NSObject, @unchecked Sendable {
         timer?.invalidate()
         timer = nil
         previous = nil
-        coasting = nil
+        coasting = false
     }
 
-    /// Playback paused with the window in view: the clock goes on until the
-    /// motion has come to rest, and the main thread is told so it can stop it.
-    fileprivate func coast(_ number: Int) {
+    /// The clock as a display that went to sleep leaves it: still there, never firing.
+    fileprivate func stall() {
+        link?.isPaused = true
+        timer?.invalidate()
+    }
+
+    /// Playback paused with the window in view: the clock goes on while the
+    /// motion comes to rest, and the main thread stops it when the time is up.
+    fileprivate func coast() {
         guard isTicking else { return }
-        coasting = number
+        coasting = true
     }
-
-    fileprivate func resume() { coasting = nil }
 
     /// Paused: the motion comes to rest and one still frame shows it.
     fileprivate func rest(changed: Bool) {
@@ -838,12 +885,11 @@ final class RenderLoop: NSObject, @unchecked Sendable {
     private func advance(to time: CFTimeInterval) {
         let dt = previous.map { Float(time - $0) } ?? 1 / 60
         previous = time
-        if let coasting {
+        if coasting {
             // At rest the clock is about to be stopped from the main thread; nothing more is drawn.
             guard !animator.isAtRest else { return }
             animator.coast(by: dt)
             draw()
-            if animator.isAtRest { onRest?(coasting) }
             return
         }
         if let frame = feed.take() { animator.receive(frame) }

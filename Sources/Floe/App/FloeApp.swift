@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 @main
@@ -49,6 +50,8 @@ struct FloeApp: App {
     /// The auto preset only chooses while there's a live background to show it.
     private var autoPresetActive: Bool { visuals.autoPreset && visuals.liveBackground }
 
+    private static let log = Logger(subsystem: "com.antonchurchyn.floe", category: "effects")
+
     private var needsAnalysis: Bool {
         player.isPlaying && ((presence.isActive && presence.isVisible) || SelfTest.isEnabled)
             && !reduceMotion && !systemReduceMotion
@@ -78,6 +81,9 @@ struct FloeApp: App {
                 .environment(\.appActive, presence.isActive || SelfTest.isEnabled)
                 .environment(\.coverPalette, accentFromCover ? appearance.palette : CoverPalette.fixed(settings.fixedAccent))
                 .onChange(of: needsAnalysis, initial: true) {
+                    // In the system log, so a report of visuals standing still can be told
+                    // apart: switched off here (and by which of these), or on and not drawing.
+                    Self.log.notice("Live effects \(needsAnalysis ? "on" : "off", privacy: .public): playing \(player.isPlaying), in front \(presence.isActive), visible \(presence.isVisible)")
                     visualization.setRunning(needsAnalysis)
                     FloeCore.shared.setSoloistTapRunning(needsAnalysis)
                 }

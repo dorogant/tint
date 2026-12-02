@@ -381,6 +381,39 @@ struct BackgroundTests {
         pump(for: 0.5)
         check(fixture.status.backgroundFramesDrawn == hidden && fixture.renderer.drawAttempts == hiddenDraws,
               "out of view a wind-down must stop at once")
+        // A clock can stop firing without a word: a display link does when its display
+        // sleeps. Whatever state that happens in, the background must come back. Before
+        // this was checked, a clock that died during a wind-down was kept for good, and
+        // the background stood still through every pause and play until Tint was restarted.
+        play()
+        fixture.renderer.update(running: false, coasts: true, configuration: playing)
+        pump(for: 0.2)
+        fixture.renderer.stallClock()
+        pump(for: 0.3)
+        var stalled = fixture.status.backgroundFramesDrawn
+        fixture.renderer.update(running: true, coasts: true, configuration: playing)
+        pump(for: 0.6)
+        check(fixture.status.backgroundFramesDrawn >= stalled + 8,
+              "playing again after the clock died in a wind-down must draw (\(fixture.status.backgroundFramesDrawn - stalled) frames in 0.6 s)")
+
+        fixture.renderer.update(running: false, coasts: true, configuration: playing)
+        pump(for: 0.2)
+        fixture.renderer.stallClock()
+        pump(for: windDown + 0.6)
+        stalled = fixture.status.backgroundFramesDrawn
+        fixture.renderer.update(running: false, coasts: true, configuration: configuration(Self.green))
+        waitUntil("a wind-down whose clock died must still end, and a change after it draw") {
+            fixture.status.backgroundFramesDrawn == stalled + 1
+        }
+
+        play()
+        fixture.renderer.stallClock()
+        pump(for: 0.3)
+        stalled = fixture.status.backgroundFramesDrawn
+        pump(for: 2 * BackgroundRenderer.heartbeat + 0.6)
+        check(fixture.status.backgroundFramesDrawn >= stalled + 8,
+              "a clock that dies while the song plays must be started again (\(fixture.status.backgroundFramesDrawn - stalled) frames after it)")
+
         // And stopped while out of view, there is no wind-down to see.
         fixture.renderer.update(running: true, coasts: false, configuration: playing)
         pump(for: 0.2)

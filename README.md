@@ -28,6 +28,13 @@ Built with SwiftUI, Core Animation and Metal on top of
 - Media keys and the Control Center player
 - English and Ukrainian
 
+## What's new in 0.4.6
+
+- **Chladni**: a live background of sand on a metal plate that the song shakes. The plate rings as a real one does, so a held note draws its figure in the sand, a sliding note bends the lines, and noise only makes the sand shiver. Kicks make it hop, a drop throws it off its lines, and louder music moves it faster. **Figure size** sets how large the figures are.
+- **The live background has the toolbar's panel to itself**: its switch, the five kinds as tiles, the preset and Auto preset, with the sliders under **Fine-tune**.
+- **The cover and the visualizer are set from the cover**: click it on Now Playing.
+- **A way back from Now Playing**: the chevron at its top left, or Escape.
+
 ## What's new in 0.4.5
 
 - **Rain**: a live background of a wet window at night. It rains harder and the drops run faster as the song gets louder, each kick lands a few heavy drops, and the lights beyond the glass take the cover's colours. The **Rainy** preset uses it, and Auto preset picks it for sad genres.

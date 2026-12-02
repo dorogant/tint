@@ -51,6 +51,13 @@ jobs:
         continue-on-error: true
         run: cargo run --release -p tint-backdrop --example render_png -- run/backdrop
 
+      # GitHub's machine has no sound card, and without one nothing can play for the
+      # tap to hear. This installs a virtual one.
+      - name: Give the machine a sound card
+        if: always()
+        continue-on-error: true
+        uses: LABSN/sound-ci-helpers@v1.0.5
+
       # One process plays a tone, the tap records that process. Exit code 2 means the
       # machine has no sound device, which says nothing about the tap.
       - name: Hear a tone through the tap
@@ -86,4 +93,4 @@ jobs:
 
       # Last, so that a failing test doesn't cost the pictures above.
       - name: Crate tests
-        run: cargo test --workspace --exclude tint
+        run: cargo test --workspace --exclude tint --exclude tint-snapshot

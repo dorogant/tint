@@ -26,15 +26,15 @@ struct Limits {
 /// off, and the luma limit 0.61 for 0.6 gave 0.10 with 0.18% two off.
 const APPLE: Limits = Limits { mean: 0.1, largest: 2, over_one: 0.0002 };
 
-/// Any other GPU (Direct3D's software one on GitHub's machine, and whatever a
-/// user has) also does its own arithmetic: no fused multiply-adds where Metal's
-/// fast math may fuse them, its own `exp2` and `pow`. `hash21` turns a last
-/// bit into up to 0.0008 of noise, which the warp moves the ink by. Nobody has
-/// measured that yet, so these are wide: they hold the format, the colour, the
-/// way up, the uniforms' layout and the shader compiler to account (any of
-/// those wrong is whole code values everywhere), and leave the last constant
-/// to the Mac. Tighten them to twice what Windows prints once it has.
-const OTHER: Limits = Limits { mean: 0.3, largest: 8, over_one: 0.03 };
+/// Any other GPU also does its own arithmetic: no fused multiply-adds where
+/// Metal's fast math may fuse them, its own `exp2` and `pow`, its own rounding to
+/// 8 bits. Measured on Direct3D 12's software adapter (GitHub's Windows machine)
+/// over the four pictures: 27% to 30% of bytes one code value off, nearly all of
+/// them one higher (mean 0.27 to 0.30, bias +0.27 to +0.28), at most 0.0045% two
+/// off and none more than three. The limits are twice that. They still tell a
+/// slip in the fill, the alpha or the warp from rounding (see above: those gave
+/// bytes 5 to 14 off, or 0.18% two off), though no longer by the mean alone.
+const OTHER: Limits = Limits { mean: 0.6, largest: 6, over_one: 0.0001 };
 
 #[test]
 fn fluid_draws_the_picture_metal_drew() {

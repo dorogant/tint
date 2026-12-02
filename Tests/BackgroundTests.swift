@@ -28,6 +28,7 @@ struct BackgroundTests {
         func part(_ name: String, _ run: () -> Void) { if only?.contains(name) ?? true { run() } }
         part("renderer") { rendererChecks(device: device); pausedSwiftUIResize(); pausedFlashChecks(device: device) }
         part("coast") { coastChecks(device: device); coastingRendererChecks(device: device) }
+        part("memory") { memoryChecks(device: device) }
         part("settings") { paletteChecks(); settingsChecks() }
         part("detectors") { layerChecks(); detectorChecks() }
         part("fluid") { fluidChecks(device: device) }
@@ -389,6 +390,118 @@ struct BackgroundTests {
         pump(for: 0.5)
         check(fixture.renderer.drawAttempts == unseen, "a background nobody is looking at must stop without winding down")
         check(fixture.status.backgroundFailure == nil, "all GPU commands must complete successfully")
+    }
+
+    // MARK: - Memory
+
+    static func megabytes() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return status == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+
+    /// Nothing may pile up: not over a long run of frames, not over resizes, not
+    /// over renderers made and let go, and not from kinds that are no longer shown.
+    /// GPU memory is read from the device, which counts every texture and buffer;
+    /// the footprint is the number Activity Monitor shows, and wanders by a megabyte or two.
+    static func memoryChecks(device: MTLDevice) {
+        let frames = SyntheticTrack.frames([(SyntheticTrack(kick: 0.95, bass: 0.5, pad: 0.3, hats: 0.3, snare: 0.4, vocal: 0.4), 2)])
+        func gpu() -> Double { Double(device.currentAllocatedSize) / 1_048_576 }
+        func animator(_ kind: VisualSettings.BackgroundKind) -> BackgroundAnimator {
+            var animator = BackgroundAnimator()
+            animator.configure(BackgroundConfiguration(kind: kind, colors: Covers.palette(Covers.sunset)), animated: false)
+            return animator
+        }
+        func play(_ renderer: OffscreenRenderer, _ animator: inout BackgroundAnimator, frames count: Int) {
+            for i in 0..<count {
+                animator.advance(by: 1 / 60, frame: frames[i % frames.count])
+                autoreleasepool { renderer.encodeOnly(animator, frames: 1) }
+            }
+        }
+
+        // One renderer, every kind in turn, and back to the first.
+        autoreleasepool {
+            let renderer = try! OffscreenRenderer(device: device, width: 1539, height: 975)
+            var kept: [String] = []
+            var first = 0.0
+            for (i, kind) in [VisualSettings.BackgroundKind.fluid, .beams, .highway, .chladni, .rain, .fluid].enumerated() {
+                var a = animator(kind)
+                play(renderer, &a, frames: 30)
+                if i == 0 { first = gpu() }
+                kept.append(String(format: "%@ %.1f", "\(kind)", gpu() - first))
+            }
+            print("GPU memory beyond Fluid's, one 1539x975 renderer through every kind (MB): " + kept.joined(separator: ", "))
+            check(gpu() < first + 1, "a kind that is no longer shown must give its textures back (\(gpu() - first) MB kept after a round of them)")
+        }
+
+        // A long run of the kind with the most state.
+        autoreleasepool {
+            let renderer = try! OffscreenRenderer(device: device, width: 1539, height: 975)
+            var a = animator(.chladni)
+            play(renderer, &a, frames: 600)
+            let before = megabytes(), beforeGPU = gpu()
+            play(renderer, &a, frames: 3000)
+            print(String(format: "Chladni over 3000 frames: footprint %+.2f MB, GPU %+.2f MB", megabytes() - before, gpu() - beforeGPU))
+            check(megabytes() - before < 4 && gpu() - beforeGPU < 0.5, "playing must not grow the memory (\(megabytes() - before) MB over 3000 frames)")
+        }
+
+        // Resizes: a new picture of the sand's light for each size, and the old one given back.
+        autoreleasepool {
+            var a = animator(.chladni)
+            let targets = BackgroundRenderer.Targets(device: device)
+            let pipelines = try! BackgroundRenderer.makePipelines(device: device, pixelFormat: .bgra8Unorm)
+            let queue = device.makeCommandQueue()!
+            var early = 0.0, earlyGPU = 0.0
+            for i in 0..<300 {
+                autoreleasepool {
+                    let w = 1200 + (i * 37) % 400, h = 700 + (i * 53) % 300
+                    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+                    descriptor.usage = [.renderTarget]
+                    descriptor.storageMode = .private
+                    let pass = MTLRenderPassDescriptor()
+                    pass.colorAttachments[0].texture = device.makeTexture(descriptor: descriptor)!
+                    pass.colorAttachments[0].loadAction = .dontCare
+                    pass.colorAttachments[0].storeAction = .store
+                    a.advance(by: 1 / 60, frame: frames[i % frames.count])
+                    let command = queue.makeCommandBuffer()!
+                    BackgroundRenderer.encode(command, pass: pass, pipelines: pipelines, targets: targets, animator: a,
+                                              width: Float(w), height: Float(h))
+                    command.commit()
+                    command.waitUntilCompleted()
+                }
+                if i == 99 { early = megabytes(); earlyGPU = gpu() }
+            }
+            print(String(format: "Chladni over 200 more sizes: footprint %+.1f MB, GPU %+.1f MB", megabytes() - early, gpu() - earlyGPU))
+            check(megabytes() - early < 12 && gpu() - earlyGPU < 12,
+                  "resizing must not pile up textures (\(megabytes() - early) MB, \(gpu() - earlyGPU) MB of GPU over 200 sizes)")
+        }
+
+        // Real renderers with their threads, each paused into a wind-down and let go.
+        func cycle(_ count: Int) {
+            for _ in 0..<count {
+                autoreleasepool {
+                    let fixture = Fixture(device: device, bounds: CGRect(x: 0, y: 0, width: 1024, height: 640))
+                    fixture.renderer.update(running: true, coasts: true, configuration: configuration(red, kind: .chladni))
+                    pump(for: 0.12)
+                    fixture.renderer.update(running: false, coasts: true, configuration: configuration(red, kind: .chladni))
+                    pump(for: 0.08)
+                    fixture.renderer.stop()
+                    fixture.window.close()
+                }
+            }
+            pump(for: 0.3)
+        }
+        cycle(4)
+        let before = megabytes(), beforeGPU = gpu()
+        cycle(16)
+        print(String(format: "Sixteen renderers made, paused and let go: footprint %+.1f MB, GPU %+.1f MB", megabytes() - before, gpu() - beforeGPU))
+        check(megabytes() - before < 6 && gpu() - beforeGPU < 2,
+              "a renderer that is let go must give back what it held (\(megabytes() - before) MB, \(gpu() - beforeGPU) MB of GPU after sixteen)")
     }
 
     // MARK: - Palette
@@ -2326,6 +2439,8 @@ struct BackgroundTests {
             // Readback is test-only; Floe's view keeps framebufferOnly enabled.
             view.metalLayer.framebufferOnly = false
             window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+            // A window made in code releases itself on close unless told not to, which is one release too many under ARC.
+            window.isReleasedWhenClosed = false
             window.contentView = view
             window.displayIfNeeded()
             do { renderer = try BackgroundRenderer(view: view, status: status) }

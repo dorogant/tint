@@ -313,6 +313,22 @@ final class BackgroundRenderer {
             return street
         }
 
+        /// Lets go of what the other kinds drew into. Each used to stay for as long
+        /// as the background was on: in a 1539×975 drawable, 9.9 MB of street after
+        /// Highway and 11.4 MB of sand after Chladni, still held under Fluid, which
+        /// needs neither. A plate come back to starts from fresh sand.
+        func keep(only kind: VisualSettings.BackgroundKind) {
+            if kind != .beams, haze != nil {
+                haze = nil
+                smoke.colorAttachments[0].texture = nil
+            }
+            if kind != .highway, street != nil {
+                street = nil
+                streetDrawn = nil
+            }
+            if kind != .chladni, sand != nil { sand = nil }
+        }
+
         /// The sand for a drawable of this size. The grains outlive a resize; the picture of their light doesn't.
         func sand(width: Int, height: Int) -> Sand? {
             if let sand, sand.light.width == width, sand.light.height == height { return sand }
@@ -354,6 +370,7 @@ final class BackgroundRenderer {
     @discardableResult
     nonisolated static func encode(_ command: MTLCommandBuffer, pass: MTLRenderPassDescriptor, pipelines: Pipelines, targets: Targets,
                                    animator: BackgroundAnimator, width: Float, height: Float, scale: Float = 1) -> Bool {
+        targets.keep(only: animator.configuration.kind)
         switch animator.configuration.kind {
         case .fluid:
             var uniforms = animator.fluidUniforms(width: width, height: height)

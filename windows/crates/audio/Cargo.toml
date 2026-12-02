@@ -1,0 +1,19 @@
+[package]
+name = "tint-audio"
+version = "0.1.0"
+description = "Hears the music: capture of the player's sound on Windows and the analysis the visuals run on"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+realfft = "3.5.1"
+rtrb = "0.4.1"
+tint-signal = { path = "../signal" }
+
+[dev-dependencies]
+serde_json = "1.0.154"
+
+[target."cfg(windows)".dependencies]
+wasapi = "0.28.0"

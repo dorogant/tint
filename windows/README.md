@@ -5,9 +5,10 @@ does not yet hold a player.
 
 - `crates/`: everything that doesn't draw the interface, in Rust. Each crate builds
   and is tested on a Mac as well as on Windows.
-- `app/`: the window. A Tauri shell: the interface is a web page (`app/ui`), and the
-  live background is drawn natively with wgpu on the window underneath it
-  (`app/src-tauri/src/backdrop.rs`).
+- `app/`: the window, also in Rust. The interface is written in Slint (`app/ui`), a
+  native toolkit: no browser engine and no .NET, because the point of Tint on Windows
+  is to be light beside a running game. The live background is drawn with wgpu into
+  a texture on the same device the interface uses (`app/src/backdrop.rs`).
 - `scripts/photograph.ps1`: starts the app and saves a picture of the screen.
 
 Nobody working on this has a Windows PC. `.github/workflows/windows.yml` builds it on

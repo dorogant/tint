@@ -3,7 +3,7 @@
 # compiled and run on GitHub's machines (.github/workflows/windows.yml).
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "app"]
 
 [workspace.package]
 edition = "2024"

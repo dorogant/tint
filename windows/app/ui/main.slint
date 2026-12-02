@@ -1,0 +1,48 @@
+// The first window: it only shows that the interface is drawn over the live picture
+// and that frames keep coming. The real interface replaces it.
+export component MainWindow inherits Window {
+    title: "Tint";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 880px;
+    min-height: 560px;
+    background: black;
+
+    // The live background, drawn by the app into a texture the size of the window.
+    in property <image> backdrop;
+    in property <string> status;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.backdrop;
+        image-fit: fill;
+    }
+
+    Rectangle {
+        width: 392px;
+        height: 150px;
+        border-radius: 18px;
+        background: #00000059;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+
+            Text {
+                text: "Tint";
+                color: white;
+                font-size: 34px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: root.status;
+                color: #ffffffcc;
+                font-size: 15px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

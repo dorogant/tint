@@ -22,13 +22,11 @@ jobs:
 
       - name: Toolchain
         run: |
+          rustup update stable --no-self-update
+          rustup default stable
           rustc --version
-          cargo --version
-          node --version
           [System.Environment]::OSVersion.VersionString
           Get-CimInstance Win32_VideoController | ForEach-Object { "GPU: $($_.Name)" }
-          $webview = Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue
-          "WebView2: $($webview.pv)"
 
       - uses: actions/cache@v4
         with:
@@ -37,21 +35,17 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             windows/target
-            windows/app/src-tauri/target
           key: windows-cargo-${{ hashFiles('windows/**/Cargo.toml', 'windows/**/Cargo.lock') }}
           restore-keys: windows-cargo-
 
       - name: Crate tests
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude tint
 
       - name: Build Tint.exe
-        working-directory: windows/app
-        run: |
-          npm ci
-          npx tauri build --no-bundle
+        run: cargo build --release -p tint
 
       - name: Run it and photograph the screen
-        run: scripts/photograph.ps1 -Exe app/src-tauri/target/release/Tint.exe -Out run
+        run: scripts/photograph.ps1 -Exe target/release/Tint.exe -Out run
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -61,7 +55,7 @@ jobs:
           retention-days: 7
 
       - name: Zip
-        run: Compress-Archive -Path app/src-tauri/target/release/Tint.exe -DestinationPath Tint-windows.zip
+        run: Compress-Archive -Path target/release/Tint.exe -DestinationPath Tint-windows.zip
 
       - uses: actions/upload-artifact@v4
         with:

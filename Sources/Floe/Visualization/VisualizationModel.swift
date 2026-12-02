@@ -57,6 +57,15 @@ final class VisualizationModel {
 
 /// Shared atomics between the main actor and `AnalysisWorker` so frames stay
 /// off the main thread when only the live background is listening.
+/// The rate of the sound in the analysis buffer, in Hz. librespot's is always
+/// 44.1 kHz. Soloist's is whatever the device it plays to runs at, so the tap
+/// says so here and the analysis brings it to the rate it is tuned to.
+final class AnalysisInput: Sendable {
+    static let shared = AnalysisInput()
+    static let tunedRate = Int(SpectrumAnalyzer.sampleRate)
+    let sampleRate = Atomic<Int>(AnalysisInput.tunedRate)
+}
+
 private final class AnalysisCounters: Sendable {
     let analyzed = Atomic<UInt64>(0)
     let needsMainDelivery = Atomic<Bool>(UserDefaults.standard.bool(forKey: "FloeSelfTest"))
@@ -74,6 +83,12 @@ private final class AnalysisWorker: @unchecked Sendable {
     private var right = [Float](repeating: 0, count: SpectrumAnalyzer.size)
     private var epoch: UInt64 = 0
     private var feed: BackgroundFeed?
+    /// Made when the sound arrives at another rate than the analysis is tuned to,
+    /// with room for the 4096 samples the Rust tap holds.
+    private var resampler: AnalysisResampler?
+    private var rawLeft: [Float] = []
+    private var rawRight: [Float] = []
+    private var inputRate = AnalysisInput.tunedRate
 
     func start(feed: BackgroundFeed, counters: AnalysisCounters,
                deliver: @escaping @MainActor @Sendable (SpectrumFrame) -> Void) {
@@ -89,8 +104,19 @@ private final class AnalysisWorker: @unchecked Sendable {
             timer.schedule(deadline: .now(), repeating: .nanoseconds(33_333_333), leeway: .milliseconds(4))
             timer.setEventHandler { [weak self] in
                 guard let self, let analyzer = self.analyzer else { return }
+                self.follow(rate: AnalysisInput.shared.sampleRate.load(ordering: .relaxed), analyzer)
                 var epoch: UInt64 = 0
-                let count = Int(floe_read_analysis(&self.left, &self.right, UInt32(SpectrumAnalyzer.size), &epoch))
+                var count: Int
+                if let resampler = self.resampler {
+                    // As many as come out as one analysis block at most.
+                    let most = min(self.rawLeft.count, SpectrumAnalyzer.size * self.inputRate / AnalysisInput.tunedRate - 1)
+                    count = Int(floe_read_analysis(&self.rawLeft, &self.rawRight, UInt32(most), &epoch))
+                    if epoch != self.epoch { resampler.reset() }
+                    count = resampler.process(left: self.rawLeft, right: self.rawRight, count: count,
+                                              into: &self.left, &self.right)
+                } else {
+                    count = Int(floe_read_analysis(&self.left, &self.right, UInt32(SpectrumAnalyzer.size), &epoch))
+                }
                 if epoch != self.epoch { analyzer.reset(); self.epoch = epoch }
                 let frame = analyzer.process(left: self.left, right: self.right, count: count)
                 counters.analyzed.add(1, ordering: .relaxed)
@@ -102,6 +128,19 @@ private final class AnalysisWorker: @unchecked Sendable {
             self.timer = timer
             timer.resume()
         }
+    }
+
+    /// The sound's rate changes when Soloist's tap starts or stops, a few times a
+    /// session at most.
+    private func follow(rate: Int, _ analyzer: SpectrumAnalyzer) {
+        guard rate != inputRate else { return }
+        inputRate = rate
+        resampler = rate == AnalysisInput.tunedRate ? nil : AnalysisResampler(from: rate)
+        if resampler != nil, rawLeft.isEmpty {
+            rawLeft = [Float](repeating: 0, count: 4096)
+            rawRight = [Float](repeating: 0, count: 4096)
+        }
+        analyzer.reset()
     }
 
     func stop() {

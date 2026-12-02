@@ -79,6 +79,134 @@ struct MusicLayers: Equatable, Sendable {
     static let highBands = 37..<48
 }
 
+/// Brings sound at another rate to the 44.1 kHz the analysis is tuned to. Soloist's
+/// sound arrives at the rate of the device it plays to, 48 kHz on a MacBook's
+/// speakers and on AirPods. Read as 44.1 kHz, every pitch came out 8.1% low (a
+/// 440 Hz tone as 404 Hz, so the plate drew the figure of another note) and every
+/// band edge sat a semitone and a half too high.
+///
+/// A windowed-sinc filter, tabulated at 256 positions between two samples with a
+/// straight line between neighbouring positions. Coming down from 48 kHz it is
+/// flat to 17 kHz and shut by 25 kHz, so everything up to 16 kHz, where the
+/// bands end, keeps its level and nothing folds down into them. Only the
+/// analysis reads the result; it is the same filter as Tint for Windows uses
+/// (windows/crates/audio/src/resample.rs).
+///
+/// Queue-confined like the analyzer. Everything is allocated in `init`.
+final class AnalysisResampler {
+    /// Filter positions tabulated between two input samples.
+    private static let phases = 256
+    let inputRate: Int
+    /// 32 at rates up to 44.1 kHz; above, as many more as the rate is higher.
+    private let taps: Int
+    /// `phases + 1` rows of `taps` coefficients; row `p` places the output
+    /// `p / phases` of a sample past the window's middle.
+    private let table: [Float]
+    /// The last `taps` samples of each channel, written twice over so they can
+    /// always be read as one run.
+    private var left: [Float]
+    private var right: [Float]
+    private var row: [Float]
+    private var write = 0
+    /// Where the next output falls after the newest input sample, in 44100ths
+    /// of an input sample's share of the ratio.
+    private var position = 0
+
+    /// For input at `rate` Hz, between 8 kHz and 384 kHz.
+    init?(from rate: Int) {
+        guard (8_000...384_000).contains(rate) else { return nil }
+        let to = Double(SpectrumAnalyzer.sampleRate), from = Double(rate)
+        var taps = Int((32 * max(1, from / to)).rounded(.up))
+        taps += taps % 2
+        // Half the level at 0.475 of the lower rate: 20.9 kHz coming down from 48 kHz.
+        let cutoff = 0.475 * min(from, to) / from
+        let middle = Double(taps / 2 - 1), beta = 9.0
+        var table = [Float](repeating: 0, count: (Self.phases + 1) * taps)
+        var coefficients = [Double](repeating: 0, count: taps)
+        for phase in 0...Self.phases {
+            let fraction = Double(phase) / Double(Self.phases)
+            var sum = 0.0
+            for tap in 0..<taps {
+                let x = Double(tap) - middle - fraction
+                let edge = x / Double(taps / 2)
+                // A Kaiser window with side lobes about 90 dB down.
+                let window = abs(edge) < 1 ? Self.bessel(beta * (1 - edge * edge).squareRoot()) / Self.bessel(beta) : 0
+                let angle = 2 * Double.pi * cutoff * x
+                coefficients[tap] = 2 * cutoff * (abs(angle) < 1e-9 ? 1 : sin(angle) / angle) * window
+                sum += coefficients[tap]
+            }
+            // Each row adds up to one, so a steady level comes through as it went
+            // in wherever between two samples the output falls.
+            for tap in 0..<taps { table[phase * taps + tap] = Float(coefficients[tap] / sum) }
+        }
+        inputRate = rate
+        self.taps = taps
+        self.table = table
+        left = [Float](repeating: 0, count: taps * 2)
+        right = [Float](repeating: 0, count: taps * 2)
+        row = [Float](repeating: 0, count: taps)
+    }
+
+    /// Forgets the sound so far, as after a seek or a new song.
+    func reset() {
+        for i in left.indices { left[i] = 0; right[i] = 0 }
+        write = 0
+        position = 0
+    }
+
+    /// The first `count` samples of the input at 44.1 kHz, written from the
+    /// start of the outputs. Returns how many came out; what would not fit is dropped.
+    func process(left inputLeft: [Float], right inputRight: [Float], count: Int,
+                 into outputLeft: inout [Float], _ outputRight: inout [Float]) -> Int {
+        let to = Int(SpectrumAnalyzer.sampleRate), taps = taps, length = vDSP_Length(taps), from = inputRate
+        let room = min(outputLeft.count, outputRight.count)
+        let count = min(max(0, count), inputLeft.count, inputRight.count)
+        var filled = 0, write = write, position = position
+        // One set of pointers for the whole block: taken per output sample, the
+        // bookkeeping cost four times the filter (88 µs a 30 Hz tick against 19).
+        table.withUnsafeBufferPointer { table in
+        left.withUnsafeMutableBufferPointer { left in
+        right.withUnsafeMutableBufferPointer { right in
+        row.withUnsafeMutableBufferPointer { row in
+        outputLeft.withUnsafeMutableBufferPointer { outputLeft in
+        outputRight.withUnsafeMutableBufferPointer { outputRight in
+            for i in 0..<count {
+                left[write] = inputLeft[i]; left[write + taps] = inputLeft[i]
+                right[write] = inputRight[i]; right[write + taps] = inputRight[i]
+                write = (write + 1) % taps
+                while position < to, filled < room {
+                    let place = Float(position) / Float(to) * Float(Self.phases)
+                    let phase = min(Int(place), Self.phases - 1)
+                    var blend = place - Float(phase)
+                    vDSP_vintb(table.baseAddress! + phase * taps, 1, table.baseAddress! + (phase + 1) * taps, 1,
+                               &blend, row.baseAddress!, 1, length)
+                    // The last `taps` samples, oldest first, in one run.
+                    vDSP_dotpr(left.baseAddress! + write, 1, row.baseAddress!, 1, outputLeft.baseAddress! + filled, length)
+                    vDSP_dotpr(right.baseAddress! + write, 1, row.baseAddress!, 1, outputRight.baseAddress! + filled, length)
+                    filled += 1
+                    position += from
+                }
+                position -= min(position, to)
+            }
+        }}}}}}
+        self.write = write
+        self.position = position
+        return filled
+    }
+
+    /// The modified Bessel function of the first kind and order zero, by its series.
+    private static func bessel(_ x: Double) -> Double {
+        let quarter = x * x / 4
+        var sum = 1.0, term = 1.0
+        for k in 1..<64 {
+            term *= quarter / Double(k * k)
+            sum += term
+            if term < sum * 1e-17 { break }
+        }
+        return sum
+    }
+}
+
 /// Queue-confined, reusable vDSP buffers. Stereo power avoids phase cancellation;
 /// this never runs on Core Audio's render thread and never stores audio to disk.
 final class SpectrumAnalyzer {

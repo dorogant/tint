@@ -112,12 +112,17 @@ final class SoloistAudioTap {
             return .failed
         }
 
+        // Before the first samples arrive, so none are analysed at the wrong rate.
+        let rate = Int((format?.mSampleRate ?? 0).rounded())
+        AnalysisInput.shared.sampleRate.store(rate > 0 ? rate : AnalysisInput.tunedRate, ordering: .relaxed)
         let startStatus = AudioDeviceStart(newAggregate, newProc)
         guard startStatus == noErr else {
             log.error("Failed to start tap device (OSStatus \(startStatus))")
+            AnalysisInput.shared.sampleRate.store(AnalysisInput.tunedRate, ordering: .relaxed)
             Self.teardown(tapID: newTap, aggregateID: newAggregate, ioProcID: newProc)
             return .failed
         }
+        log.notice("Soloist's sound is tapped at \(rate) Hz")
 
         tapID = newTap
         aggregateID = newAggregate
@@ -130,6 +135,8 @@ final class SoloistAudioTap {
 
     func stop() {
         Self.teardown(tapID: tapID, aggregateID: aggregateID, ioProcID: ioProcID)
+        // Whatever fills the analysis buffer next is librespot's, at 44.1 kHz.
+        AnalysisInput.shared.sampleRate.store(AnalysisInput.tunedRate, ordering: .relaxed)
         tapID = AudioObjectID(kAudioObjectUnknown)
         aggregateID = AudioObjectID(kAudioObjectUnknown)
         ioProcID = nil

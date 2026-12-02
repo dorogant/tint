@@ -851,7 +851,13 @@ scripts/              build-app.sh, package-app.sh, install-app.sh, release.sh, 
   WebSocket protocol (`SoloistProtocol`) translated directly into `CoreEvent`s.
   `SoloistAudioTap` uses macOS's Core Audio Process Tap (`CATapDescription` +
   `AudioHardwareCreateProcessTap`) to tap Soloist's child PID and feed stereo float32
-  PCM into `floe_push_analysis` only while visual effects are active. The Soloist API key
+  PCM into `floe_push_analysis` only while visual effects are active. The tap delivers at
+  the rate of the device Soloist plays to (48 kHz on a MacBook's speakers and on AirPods)
+  and the analysis is tuned to 44.1 kHz, so the tap says its rate (`AnalysisInput`) and
+  the analysis queue brings the sound to 44.1 kHz first (`AnalysisResampler`, a
+  windowed-sinc filter, 19 µs a 30 Hz tick beside the analysis's 15). Before 0.4.9 the
+  48 kHz samples were read as 44.1 kHz: every pitch 8.1% low, a 440 Hz tone as 404 Hz.
+  The Soloist API key
   is stored in `CredentialStore` (`soloist-api-key`, 0600). `librespot` remains available
   as an opt-in legacy engine in Onboarding and Settings → Playback.
 - **Starting a list with Soloist.** Soloist's `play` takes one URI and its queue can only

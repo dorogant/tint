@@ -267,7 +267,8 @@ struct SandUniforms {
     /// of six, along it (down the slope of a fainter tone's figure) a crawl.
     /// With a twentieth of it the sand ran along every line to the few points
     /// where all the tones are still, within a quarter second, and no chord
-    /// ever showed a line; a real plate's sand takes seconds over that.
+    /// ever showed a line; a real plate's sand takes seconds over that. Then the
+    /// share of its pace the sand keeps: 1 playing, running out to 0 after a pause.
     var state: SIMD4<Float>
 }
 
@@ -326,7 +327,7 @@ extension BackgroundAnimator {
         return SandUniforms(modes: modes,
                             plate: SIMD4(aspect, side, shares.rest, drive),
                             motion: SIMD4(pace, lane, settling ? 0 : 0.02 * plate.hop, min(3, max(0, dt * 60))),
-                            state: SIMD4(Float(grains), max(0.5, steepness / (side * side)), 0, 0))
+                            state: SIMD4(Float(grains), max(0.5, steepness / (side * side)), settling ? 1 : momentum, 0))
     }
 
     func sandLook(width: Float, height: Float, scale: Float, deposit: Float, frame: Float) -> SandLook {

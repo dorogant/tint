@@ -879,14 +879,22 @@ enum ReactiveShader {
         // after a few figures it lay in a few heaps where their lines had happened to cross.
         float toss = (drive * (0.004f * above + 0.03f * min(moving, 2.0f)) + u.motion.z * (0.3f + 0.7f * r2)) * k;
         float angle = r1 * (2.0f * M_PI_F);
-        move += float2(cos(angle), sin(angle)) * toss;
+        float2 flung = float2(cos(angle), sin(angle)) * toss;
+        // After a pause the sand's time runs out. A grain's way to its line is cut by
+        // the share of the pace that is left, its hopping by the root of that, as a
+        // random walk's reach goes with the root of its time. Cut alike, the pull won
+        // and every line drew in to a hair within half a second (mean luma 0.072 to 0.023).
+        float pace = u.state.z;
+        float speed = length(move + flung);
+        move = move * pace + flung * sqrt(pace);
         pos += move;
         // Sand that leaves the plate is gone; as much again is sprinkled on.
         if (abs(pos.x) > aspect + 0.04f || abs(pos.y) > 1.04f) {
             s = sandNext(s); pos.x = (sandUnit(s) * 2.0f - 1.0f) * aspect;
             s = sandNext(s); pos.y = sandUnit(s) * 2.0f - 1.0f;
         }
-        g.heat += (length(move) / max(k, 0.01f) - g.heat) * (1.0f - pow(0.82f, k));
+        // A grain keeps the glow it had as its time stops, so a paused plate looks like a playing one.
+        g.heat += (speed / max(k, 0.01f) - g.heat) * (1.0f - pow(0.82f, k * pace));
         g.position = float2(pos.x / aspect, pos.y);
         g.random = s;
         grains[id] = g;

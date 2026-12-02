@@ -16,6 +16,8 @@ struct Backdrop: View {
     @Environment(\.coverPalette) private var palette
     @Environment(CoverAppearance.self) private var appearance
     @Environment(VisualSettings.self) private var visuals
+    @Environment(\.windowVisible) private var windowVisible
+    @ReducedMotion private var reduceMotion
 
     var body: some View {
         GeometryReader { geometry in
@@ -31,7 +33,7 @@ struct Backdrop: View {
                 if visuals.liveBackground {
                     // The album's own colours, even when the interface uses a fixed accent.
                     let cover = appearance.coverURL == nil ? palette : appearance.palette
-                    ReactiveBackground(colors: cover.colors, neutral: cover.isNeutral)
+                    ReactiveBackground(colors: cover.colors, neutral: cover.isNeutral, coasts: windowVisible && !reduceMotion)
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }

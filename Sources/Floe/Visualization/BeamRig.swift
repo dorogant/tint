@@ -137,7 +137,7 @@ struct BeamRig {
     }
 
     /// Moves the rig on by `dt` seconds of display time.
-    mutating func step(by dt: Float, configuration: BackgroundConfiguration) {
+    mutating func step(by dt: Float, configuration: BackgroundConfiguration, momentum: Float = 1) {
         let react = configuration.reactivity
         if !started {
             started = true
@@ -147,7 +147,7 @@ struct BeamRig {
         sincePattern += dt
         sinceFlash += dt
         sinceBeat += dt
-        haze += dt * configuration.speed * (0.4 + 0.5 * energy)
+        haze += dt * momentum * configuration.speed * (0.4 + 0.5 * energy)
 
         // The clock runs at the song's tempo when there is one; otherwise at an
         // easy pace that slows down in quiet music and stops in silence, so the
@@ -158,8 +158,11 @@ struct BeamRig {
         let sounding = BeatDetector.smoothstep(0, 0.12, energy)
         rate += ((free + (song - free) * min(1, confidence * 1.5)) * sounding - rate) * BeatDetector.rate(dt, 0.5)
         let previous = clock
-        clock += dt * rate
-        if (previous / Self.phrase).rounded(.down) != (clock / Self.phrase).rounded(.down), sincePattern > 6 { change() }
+        clock += dt * momentum * rate
+        // Paused and running out, the rig neither changes its look nor strobes: the
+        // clock can still pass a beat or a phrase on its way to a stop.
+        let playing = momentum >= 1
+        if (previous / Self.phrase).rounded(.down) != (clock / Self.phrase).rounded(.down), sincePattern > 6, playing { change() }
         // The strobe flashes as the clock passes a beat, so it keeps even time
         // through kicks the detector misses and ignores the stray ones between
         // beats: on the raw kicks it came and went at random. It stops within
@@ -170,7 +173,7 @@ struct BeamRig {
         if stride != strobeStride {
             // Counting beats differently isn't a beat passing.
             strobeStride = stride
-        } else if beat > strobeBeat, locked, sinceBeat < 1.2 {
+        } else if beat > strobeBeat, locked, sinceBeat < 1.2, playing {
             strobe(configuration)
         }
         strobeBeat = beat
@@ -191,7 +194,11 @@ struct BeamRig {
         let target = min(1.3, 0.06 + react * (0.15 + 0.55 * latest.energy) * (0.35 + 1.05 * latest.lift))
         follow(&level, target, attack: 0.1, release: 0.5)
         let calm = BeatDetector.smoothstep(0.08, 0.55, latest.energy) * (0.45 + 0.55 * latest.lift)
-        follow(&reach, 0.3 + 0.7 * min(1, calm * 1.4), attack: 0.6, release: 1.2)
+        // The sweeps widen and narrow over seconds, which is longer than a pause
+        // waits: with the clock running out they stay as wide as they are, or every
+        // head would still be creeping when the frames stop.
+        let wide = 0.3 + 0.7 * min(1, calm * 1.4)
+        reach += (wide - reach) * BeatDetector.rate(dt * momentum, wide > reach ? 0.6 : 1.2)
         // The floor holds about half its light through a loud passage, a little
         // more or less as the song swells and eases, and takes the rest on a drop.
         let drop = BeatDetector.smoothstep(0.62, 0.92, latest.lift) * min(1, latest.energy * react * 1.4)

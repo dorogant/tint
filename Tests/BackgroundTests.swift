@@ -27,6 +27,7 @@ struct BackgroundTests {
         let only = ProcessInfo.processInfo.environment["FLOE_BACKGROUND_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
         func part(_ name: String, _ run: () -> Void) { if only?.contains(name) ?? true { run() } }
         part("renderer") { rendererChecks(device: device); pausedSwiftUIResize(); pausedFlashChecks(device: device) }
+        part("coast") { coastChecks(device: device); coastingRendererChecks(device: device) }
         part("settings") { paletteChecks(); settingsChecks() }
         part("detectors") { layerChecks(); detectorChecks() }
         part("fluid") { fluidChecks(device: device) }
@@ -185,6 +186,209 @@ struct BackgroundTests {
         settle()
         check(afterKind > beforeSetting + 1 && status.backgroundFramesDrawn == afterKind && status.backgroundFailure == nil,
               "switching kinds while paused must draw once and stay idle")
+    }
+
+    // MARK: - Coming to rest after a pause
+
+    /// A pause mustn't freeze a kind in the middle of a movement: what drifts
+    /// keeps most of its pace on the first frame and glides out, what the music
+    /// was driving is let go of, and at the end nothing moves at all.
+    static func coastChecks(device: MTLDevice) {
+        let renderer = try! OffscreenRenderer(device: device, width: 400, height: 250)
+        let frames = SyntheticTrack.frames([(SyntheticTrack(kick: 0.95, bass: 0.5, pad: 0.3, hats: 0.3, snare: 0.4, vocal: 0.4), 4)])
+        let dt: Float = 1 / 60
+        let steps = Int((BackgroundAnimator.windDown / dt).rounded(.up)) + 1
+        // For the previews: each kind as the song is paused, and 0.2, 0.5, 1 s and the whole wind-down later.
+        var sheet: [[RenderedFrame]] = []
+        for kind in VisualSettings.BackgroundKind.allCases {
+            let configuration = BackgroundConfiguration(kind: kind, colors: Covers.palette(Covers.sunset), strobe: true)
+            // What moves by itself in each kind, as one number that only ever grows.
+            func travelled(_ animator: BackgroundAnimator) -> Float {
+                switch kind {
+                case .fluid: animator.fluid.flow
+                case .beams: animator.beams.clock + animator.beams.haze
+                case .rain: animator.rain.running + animator.rain.clock
+                case .highway: animator.highway.cars.reduce(0) { $0 + abs($1.x) } + animator.rain.clock
+                case .chladni: 0
+                }
+            }
+            var animator = BackgroundAnimator()
+            animator.configure(configuration, animated: false)
+            var playing: Float = 0, picture = renderer.render(animator), playingChange: Float = 0
+            for (i, frame) in frames.enumerated() {
+                animator.receive(frame)
+                for _ in 0..<2 {
+                    let before = travelled(animator)
+                    animator.step(by: dt)
+                    playing = abs(travelled(animator) - before)
+                    if i >= frames.count - 30 {
+                        let next = renderer.render(animator)
+                        playingChange += next.difference(from: picture) / 60
+                        picture = next
+                    } else if i == frames.count - 31 {
+                        picture = renderer.render(animator)
+                    }
+                }
+            }
+            check(animator.momentum == 1 && !animator.isAtRest, "\(kind): a playing background has all its momentum")
+            let drive = animator.plate.drive
+            let strikes = animator.rain.strikes, flashes = animator.beams.flashes
+
+            var first: Float = 0, halfway: Float = 0, last: Float = 0, momentum = animator.momentum
+            var firstChange: Float = 0, lastChange: Float = 0
+            var falling = true
+            var row = [picture]
+            let paused = picture.meanLuma
+            for step in 0..<steps {
+                let before = travelled(animator)
+                animator.coast(by: dt)
+                let moved = abs(travelled(animator) - before)
+                if step == 0 { first = moved }
+                if step == Int(BackgroundAnimator.glide / dt / 2) { halfway = moved }
+                last = moved
+                falling = falling && animator.momentum <= momentum
+                momentum = animator.momentum
+                // Every frame is drawn, as the view draws them: the sand's light is built up over several.
+                let next = renderer.render(animator)
+                if step == 0 { firstChange = next.difference(from: picture) }
+                if step == steps - 1 { lastChange = next.difference(from: picture) }
+                picture = next
+                if [12, 30, 60, steps - 1].contains(step + 1) { row.append(next) }
+                if step == steps - 2 { check(!animator.isAtRest || steps < 3, "\(kind): the wind-down takes its whole time") }
+            }
+            sheet.append(row)
+            print(String(format: "Coming to rest, %@: picture changes per frame %.5f playing, %.5f on the first frame of the pause, %.6f on the last; mean luma %.3f paused, %.3f at rest",
+                         "\(kind)", playingChange, firstChange, lastChange, paused, picture.meanLuma))
+            check(animator.isAtRest && animator.momentum == 0 && falling, "\(kind): the momentum must run out, never rising, and say when it has")
+            if kind == .chladni {
+                // The sand is on the GPU: its pace is the picture's.
+                check(drive > 0.3 && animator.plate.drive > drive * 0.8,
+                      "chladni: the plate keeps the figure and the light it had (drive \(drive) to \(animator.plate.drive))")
+                check(firstChange > playingChange * 0.4,
+                      "chladni: the sand must still be hopping on the first frame of a pause (\(firstChange) against \(playingChange) playing)")
+                check(lastChange < 0.00005, "chladni: every grain must lie still at the end (\(lastChange) a frame)")
+            } else {
+                check(playing > 0, "\(kind): the fixture must be moving")
+                check(first > playing * 0.9, "\(kind): the first frame of a pause must keep its pace (\(first) against \(playing) playing)")
+                check(halfway < first * 0.6 && halfway > first * 0.02,
+                      "\(kind): halfway through the glide it must be slower and still moving (\(halfway) against \(first))")
+                check(last == 0, "\(kind): at rest nothing drifts (\(last))")
+            }
+            check(firstChange < max(playingChange * 3, 0.004),
+                  "\(kind): a pause must not jolt the picture (\(firstChange) on its first frame against \(playingChange) playing)")
+            // The fixture's kicks keep half the sand in the air, pale and wide of its lines, which is
+            // as bright as a plate gets: lying on them at rest it gives 0.47 of that light.
+            check(picture.meanLuma > paused * (kind == .chladni ? 0.4 : 0.75),
+                  "\(kind): a paused background keeps its light (mean luma \(paused) to \(picture.meanLuma))")
+            check(firstChange > lastChange * 4 || firstChange < 0.0005,
+                  "\(kind): the picture must still be moving on the first frame of a pause (\(firstChange) against \(lastChange) at rest)")
+            check(lastChange < 0.0008, "\(kind): the picture must be still when the wind-down ends (\(lastChange) a frame)")
+            check(animator.rain.strikes == strikes && animator.beams.flashes == flashes, "\(kind): nothing may flash once the song is paused")
+            check(animator.beams.flash < 0.001 && animator.rain.flash < 0.001, "\(kind): a flash must have faded out by the end")
+
+            // The song goes on: the drift is back within half a second, and stays.
+            for (i, frame) in frames.prefix(30).enumerated() {
+                animator.advance(by: 1 / 30, frame: frame)
+                if i == 0 { check(!animator.isAtRest && animator.momentum > 0.15, "\(kind): playing again must move at once") }
+                if i == 14 { check(animator.momentum > 0.9, "\(kind): half a second on, the drift is back (\(animator.momentum))") }
+            }
+            check(animator.momentum == 1, "\(kind): a second on, all of it")
+            // Paused again before it was back: the glide starts from what there was.
+            animator.coast(by: 1)
+            animator.step(by: 0.05)
+            let regained = animator.momentum
+            animator.coast(by: dt)
+            check(animator.momentum <= regained && animator.momentum > regained * 0.9,
+                  "\(kind): a second pause straight after must carry on from the pace there was")
+        }
+
+        Previews.sheet(sheet, "coast", scale: 1)
+
+        // Paused in the middle of a flash: it fades out as it would have, and isn't held on screen.
+        for kind in [VisualSettings.BackgroundKind.beams, .rain, .highway] {
+            var animator = BackgroundAnimator()
+            animator.configure(BackgroundConfiguration(kind: kind, colors: Covers.palette(Covers.sunset), strobe: true), animated: false)
+            let flashing = SyntheticTrack.frames([(SyntheticTrack(kick: 0.95, bass: 0.3, pad: 0.25, snare: 0.3), 20)])
+            func flash() -> Float { kind == .beams ? animator.beams.flash : animator.rain.flash }
+            for frame in flashing {
+                animator.advance(by: 1 / 30, frame: frame)
+                if flash() > 0.6 { break }
+            }
+            check(flash() > 0.6, "\(kind): fixture must reach a flash")
+            let lit = renderer.render(animator)
+            for _ in 0..<steps { animator.coast(by: dt) }
+            let after = renderer.render(animator)
+            check(flash() < 0.001 && after.meanLuma < lit.meanLuma - 0.02,
+                  "\(kind): a pause during a flash must let it fade (\(flash()), luma \(lit.meanLuma) to \(after.meanLuma))")
+        }
+    }
+
+    /// The real renderer and its thread: a pause in view goes on drawing until
+    /// the motion is at rest and then stops its clock; out of view it stops at once.
+    static func coastingRendererChecks(device: MTLDevice) {
+        let fixture = Fixture(device: device)
+        defer { fixture.renderer.stop(); fixture.window.close() }
+        let playing = configuration(red)
+        let windDown = TimeInterval(BackgroundAnimator.windDown)
+        func play() {
+            let before = fixture.status.backgroundFramesDrawn
+            fixture.renderer.update(running: true, coasts: true, configuration: playing)
+            waitUntil("a running background must draw") { fixture.status.backgroundFramesDrawn >= before + 4 }
+        }
+
+        play()
+        fixture.renderer.update(running: false, coasts: true, configuration: playing)
+        let atPause = fixture.status.backgroundFramesDrawn
+        pump(for: 1)
+        let early = fixture.status.backgroundFramesDrawn - atPause
+        check(early >= 15, "a pause in view must go on drawing while the motion comes to rest (\(early) frames in the first second)")
+        // Changing a setting in the middle doesn't start it again or cut it short.
+        fixture.renderer.update(running: false, coasts: true, configuration: configuration(green))
+        pump(for: windDown - 1 + 0.4)
+        let rested = fixture.status.backgroundFramesDrawn, restedDraws = fixture.renderer.drawAttempts
+        pump(for: 0.5)
+        print("Frames drawn after a pause in view: \(rested - atPause), over \(BackgroundAnimator.windDown) s")
+        check(fixture.status.backgroundFramesDrawn == rested && fixture.renderer.drawAttempts == restedDraws,
+              "once at rest the clock must stop: no frames and no attempts (\(fixture.renderer.drawAttempts - restedDraws) more)")
+        check(rested - atPause <= Int((windDown + 0.3) * 30) + 3, "the wind-down must not outlast its time (\(rested - atPause) frames)")
+        let green = fixture.pixel()
+        check(green.green > green.red, "a colour chosen during the wind-down must be the one left on screen")
+
+        // At rest it is the paused background it always was: a change draws once.
+        fixture.renderer.update(running: false, coasts: true, configuration: configuration(blue))
+        waitUntil("a change after the wind-down must draw") { fixture.status.backgroundFramesDrawn == rested + 1 }
+        settle()
+        check(fixture.status.backgroundFramesDrawn == rested + 1, "and draw once")
+
+        // Played again in the middle of a wind-down: it goes on past the time the wind-down had left.
+        play()
+        fixture.renderer.update(running: false, coasts: true, configuration: playing)
+        pump(for: 0.5)
+        fixture.renderer.update(running: true, coasts: true, configuration: playing)
+        pump(for: windDown)
+        let before = fixture.status.backgroundFramesDrawn
+        pump(for: 0.4)
+        check(fixture.status.backgroundFramesDrawn >= before + 6,
+              "playing again during a wind-down must keep the clock running (\(fixture.status.backgroundFramesDrawn - before) frames in 0.4 s)")
+
+        // The window is covered, or Reduce Motion comes on, during a wind-down: it stops where it is.
+        fixture.renderer.update(running: false, coasts: true, configuration: playing)
+        pump(for: 0.3)
+        fixture.renderer.update(running: false, coasts: false, configuration: playing)
+        settle()
+        let hidden = fixture.status.backgroundFramesDrawn, hiddenDraws = fixture.renderer.drawAttempts
+        pump(for: 0.5)
+        check(fixture.status.backgroundFramesDrawn == hidden && fixture.renderer.drawAttempts == hiddenDraws,
+              "out of view a wind-down must stop at once")
+        // And stopped while out of view, there is no wind-down to see.
+        fixture.renderer.update(running: true, coasts: false, configuration: playing)
+        pump(for: 0.2)
+        fixture.renderer.update(running: false, coasts: false, configuration: playing)
+        settle()
+        let unseen = fixture.renderer.drawAttempts
+        pump(for: 0.5)
+        check(fixture.renderer.drawAttempts == unseen, "a background nobody is looking at must stop without winding down")
+        check(fixture.status.backgroundFailure == nil, "all GPU commands must complete successfully")
     }
 
     // MARK: - Palette

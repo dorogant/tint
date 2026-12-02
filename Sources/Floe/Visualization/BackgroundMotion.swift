@@ -161,7 +161,8 @@ struct DefocusUniforms {
 /// step it frame by frame: the beat detector, the palette crossfade and each
 /// kind's motion. Analysis frames arrive at 30 Hz through `receive`; `step`
 /// moves the motion on at whatever rate the display draws. Its clock only
-/// moves while it's stepped, so it freezes on pause.
+/// moves while it's stepped, so it stops on pause, once `coast` has brought
+/// everything to rest.
 struct BackgroundAnimator {
     private(set) var configuration = BackgroundConfiguration()
     private(set) var pulse = BeatDetector.Pulse()
@@ -180,7 +181,23 @@ struct BackgroundAnimator {
     /// Unscaled display time. Double keeps the street's 25 ms reuse window
     /// accurate after hours of playback.
     private(set) var elapsed: Double = 0
+    /// The share of its pace everything that travels keeps (the ink's drift, the
+    /// falling rain, the traffic, the rig's clock, the sand's hopping): 1 while
+    /// a song plays, running out to 0 after a pause, and back within half a
+    /// second of the song going on.
+    private(set) var momentum: Float = 1
+    /// Seconds into coasting to rest, and the momentum it began with.
+    private var coasted: Float?
+    private var carried: Float = 1
     static let crossfade: Float = 1.6
+    /// How long what drifts takes to stop after a pause. Its pace falls as the
+    /// square of the time left, so it covers a third of what it would have and
+    /// arrives without a jolt.
+    static let glide: Float = 1.4
+    /// How long a pause is given before the clock stops: the glide, and then
+    /// the slowest of what is still settling (the rig's heads swinging in on
+    /// their springs, 0.8 s; the afterglow of a lightning strike, 1.5 s from its start).
+    static let windDown: Float = 2.2
     /// The analysis rate, which is the detector's time step whatever the display does.
     static let analysisInterval: Float = 1 / 30
 
@@ -203,8 +220,12 @@ struct BackgroundAnimator {
         return true
     }
 
+    /// True once `coast` has run its course: nothing is moving and the clock can stop.
+    var isAtRest: Bool { (coasted ?? 0) >= Self.windDown }
+
     /// One new analysis frame. Hits are read here, exactly once each.
     mutating func receive(_ frame: SpectrumFrame) {
+        coasted = nil
         pulse = detector.update(frame, dt: Self.analysisInterval)
         switch configuration.kind {
         case .fluid: fluid.receive(pulse, configuration: configuration)
@@ -218,21 +239,56 @@ struct BackgroundAnimator {
         }
     }
 
-    /// Moves everything on by `dt` seconds of display time.
+    /// Moves everything on by `dt` seconds of display time, with the song playing.
     mutating func step(by dt: Float) {
         let dt = min(max(dt, 0), 0.1)
+        coasted = nil
+        // After a pause the drift picks up at once and is at full pace in half a second.
+        if momentum < 1 {
+            momentum += (1 - momentum) * BeatDetector.rate(dt, 0.15)
+            if momentum > 0.995 { momentum = 1 }
+        }
+        move(by: dt)
+    }
+
+    /// Moves everything on by `dt` seconds after the song was paused. Stopping
+    /// the clock where it stood froze every kind in the middle of a movement.
+    /// Now the picture keeps the light the song had given it and loses its pace
+    /// with `momentum`: the ink, the rain and the traffic glide to a stop, the
+    /// sand hops less and less and lies where it is, the beams' clock runs out
+    /// and their heads swing in on their springs. What a hit had started (a
+    /// flash, a kick's glow, the pane shaking) dies away in its own time, and
+    /// no new one starts. `isAtRest` says when it is over.
+    ///
+    /// Taking the sound away as well, so that each kind did what it does in
+    /// silence, was tried first: Beams went almost dark (mean luma 0.081 to
+    /// 0.019) and so did the sand (0.072 to 0.016), so a paused window looked
+    /// switched off.
+    mutating func coast(by dt: Float) {
+        let dt = min(max(dt, 0), 0.1)
+        if coasted == nil {
+            coasted = 0
+            carried = momentum
+        }
+        coasted = min(Self.windDown, (coasted ?? 0) + dt)
+        let left = max(0, 1 - (coasted ?? 0) / Self.glide)
+        momentum = carried * left * left
+        move(by: dt)
+    }
+
+    private mutating func move(by dt: Float) {
         elapsed += Double(dt)
         if fade < 1 {
             fade = min(1, fade + dt / Self.crossfade)
             blend()
         }
         switch configuration.kind {
-        case .fluid: fluid.step(by: dt, pulse: pulse, configuration: configuration)
-        case .beams: beams.step(by: dt, configuration: configuration)
-        case .rain: rain.step(by: dt, pulse: pulse, configuration: configuration)
+        case .fluid: fluid.step(by: dt, pulse: pulse, configuration: configuration, momentum: momentum)
+        case .beams: beams.step(by: dt, configuration: configuration, momentum: momentum)
+        case .rain: rain.step(by: dt, pulse: pulse, configuration: configuration, momentum: momentum)
         case .highway:
-            rain.step(by: dt, pulse: pulse, configuration: configuration)
-            highway.step(by: dt, pulse: pulse, configuration: configuration, clock: rain.clock)
+            rain.step(by: dt, pulse: pulse, configuration: configuration, momentum: momentum)
+            highway.step(by: dt, pulse: pulse, configuration: configuration, clock: rain.clock, momentum: momentum)
         case .chladni: plate.step(by: dt, pulse: pulse, configuration: configuration)
         }
     }
@@ -417,10 +473,10 @@ struct FluidMotion {
         if pulse.kick > 0 { swell = max(swell, min(1.2, pulse.kick * configuration.reactivity)) }
     }
 
-    mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
+    mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration, momentum: Float = 1) {
         let react = configuration.reactivity
         pace += (pulse.energy - pace) * BeatDetector.rate(dt, 1.5)
-        flow += dt * configuration.speed * (0.35 + 0.65 * min(1, pace * react))
+        flow += dt * momentum * configuration.speed * (0.35 + 0.65 * min(1, pace * react))
         swell *= expf(-dt / 0.3)
         // Critically damped: the field swells and settles without wobbling.
         let depth = configuration.punch * react * (0.45 * pulse.bass + 0.7 * swell)
@@ -518,13 +574,13 @@ struct RainMotion {
         }
     }
 
-    mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
+    mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration, momentum: Float = 1) {
         let react = configuration.reactivity
         pace += (pulse.energy - pace) * BeatDetector.rate(dt, 1.5)
         let loud = min(1, pace * react)
         amount += (0.38 + 0.62 * loud - amount) * BeatDetector.rate(dt, 0.8)
-        clock += dt * configuration.speed
-        running += dt * configuration.speed * (0.1 + 0.5 * loud)
+        clock += dt * momentum * configuration.speed
+        running += dt * momentum * configuration.speed * (0.1 + 0.5 * loud)
         jolt.step(toward: 0, frequency: 4.8, damping: 0.57, dt: dt)
         struck *= expf(-dt / 0.15)
         thump += (struck - thump) * BeatDetector.rate(dt, struck > thump ? 0.05 : 0.12)
@@ -593,11 +649,12 @@ struct HighwayMotion {
         if pulse.kick > 0 { struck = max(struck, min(1.2, pulse.kick * configuration.reactivity) * configuration.punch) }
     }
 
-    mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration, clock: Float) {
+    mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration, clock: Float,
+                       momentum: Float = 1) {
         let react = configuration.reactivity
         pace += (pulse.energy - pace) * BeatDetector.rate(dt, 1.5)
         let loud = min(1, pace * react)
-        let speed = configuration.speed * (0.1 + 0.22 * loud)
+        let speed = momentum * configuration.speed * (0.1 + 0.22 * loud)
         for i in cars.indices {
             let lane = Int(cars[i].y), ahead: Float = lane < 2 ? 1 : -1
             cars[i].x += ahead * speed * Self.lanePace[lane] * dt

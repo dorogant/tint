@@ -399,7 +399,10 @@ drum can't be told apart in a 46 ms window. Backing parts mixed near the centre
 still pass as leads. The analysis takes 20 µs a frame, up from 11. The Metal background draws at about one pixel per point
 on the display's refresh (Beams, Rain, Highway and Chladni 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame, Highway averages 0.58 ms and Chladni takes 0.73 ms with its sand moving, at any figure size; a new plate's first frame settles its sand in about 12 ms, once; encoding a frame takes the render thread 36 µs, as Highway's does), with the haze at quarter
 resolution, on a thread of its own so the interface can't hold up its frames. Both clocks stop on pause, when effects are disabled, or with app/system
-Reduce Motion. Hidden visualizers stop analysis unless the live background needs
+Reduce Motion. A background paused in view doesn't stop where it stands: it keeps its light and loses its pace over 1.4 s
+(the ink, the rain and the traffic glide to a halt, the sand hops less and less and lies where it is, the beams' heads swing in on their
+springs, a flash fades out), and its clock stops 2.2 s after the pause, 66 frames later for Fluid. Covered, minimised or with
+Reduce Motion it stops at once, as before. Hidden visualizers stop analysis unless the live background needs
 it. Self-tests temporarily bypass the foreground requirement.
 
 ```sh

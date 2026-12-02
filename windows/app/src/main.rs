@@ -1,25 +1,31 @@
 // A release build is a window app: without this Windows opens a console beside it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app;
 mod backdrop;
 mod journal;
+mod links;
+mod sound;
+mod vault;
 
 use slint::wgpu_30::{WGPUConfiguration, WGPUSettings, wgpu};
 
 slint::include_modules!();
 
 fn main() {
+    let vault = vault::Vault::open();
+    journal::start(vault.path("tint.log"));
     journal::note(&format!("tint {} starting", env!("CARGO_PKG_VERSION")));
     // A window app has nowhere to print: what stops it goes to the log.
     std::panic::set_hook(Box::new(|panic| journal::note(&format!("tint: panicked: {panic}"))));
-    if let Err(error) = run() {
+    if let Err(error) = run(vault) {
         journal::note(&format!("tint: stopped: {error}"));
         std::process::exit(1);
     }
     journal::note("tint: closed");
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn run(vault: vault::Vault) -> Result<(), Box<dyn std::error::Error>> {
     let mut graphics = WGPUSettings::default();
     // The integrated GPU where there are two: Tint's drawing is light, and it should
     // stay off the GPU a game is using and not wake it on battery.
@@ -41,12 +47,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let window = MainWindow::new().map_err(|error| format!("the window could not be made: {error}"))?;
     journal::note("tint: window made");
-    let _clock = backdrop::attach(&window).map_err(|error| format!("the backdrop could not be attached: {error:?}"))?;
+    app::start(&window, vault)?;
     // `TINT_DRY` stops short of showing the window: enough to check on a developer's
     // machine that the graphics set-up works, without putting a window on their screen.
-    if std::env::var_os("TINT_DRY").is_some() {
-        return Ok(());
-    }
-    window.run().map_err(|error| format!("the window stopped: {error}"))?;
+    let shown = if std::env::var_os("TINT_DRY").is_some() { Ok(()) } else { window.run() };
+    app::close();
+    shown.map_err(|error| format!("the window stopped: {error}"))?;
     Ok(())
 }

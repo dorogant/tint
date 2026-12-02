@@ -1,70 +1,171 @@
 //! The live background behind the interface. It is drawn into a texture on the
 //! device the interface itself is drawn with, and the interface shows that texture
 //! as its bottom layer, so both arrive in one frame.
+//!
+//! It costs GPU time only while there is something to see move: a song playing in
+//! a window that can be seen. After a pause it glides to a stop and the clock
+//! stops with it; minimised or covered, the clock stops at once. The interface
+//! redrawing for its own reasons (a button under the pointer) doesn't draw the
+//! background again: the texture keeps its last picture.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use slint::wgpu_30::wgpu;
 use slint::{ComponentHandle, GraphicsAPI, RenderingState, Timer, TimerMode};
-use tint_backdrop::{BackgroundAnimator, BackgroundKind, Renderer};
+use tint_backdrop::{BackgroundAnimator, BackgroundConfiguration, BackgroundKind, Renderer};
 
+use crate::sound::Sound;
 use crate::{MainWindow, journal};
 
-/// Starts drawing behind `window`. The returned timer is the frame clock: drop it
-/// and the picture stops.
-pub fn attach(window: &MainWindow) -> Result<Timer, slint::SetRenderingNotifierError> {
-    let weak = window.as_weak();
-    let started = Instant::now();
-    let mut painter: Option<Painter> = None;
-    let mut reported = 0;
-    window.window().set_rendering_notifier(move |state, graphics| {
-        let Some(window) = weak.upgrade() else { return };
-        match state {
-            RenderingState::RenderingSetup => {
-                if let GraphicsAPI::WGPU30 { device, queue, .. } = graphics {
-                    match Painter::new(device.clone(), queue) {
-                        Ok(ready) => painter = Some(ready),
-                        Err(error) => journal::note(&format!("backdrop: no renderer: {error}")),
-                    }
-                    journal::note("backdrop: the interface's device is ready");
-                }
-            }
-            RenderingState::BeforeRendering => {
-                let Some(painter) = painter.as_mut() else { return };
-                let size = window.window().size();
-                let scale = f64::from(window.window().scale_factor());
-                if let Some(image) = painter.fit(size.width, size.height, scale) {
-                    window.set_backdrop(image);
-                }
-                painter.draw();
+pub struct Backdrop {
+    state: Rc<State>,
+    window: slint::Weak<MainWindow>,
+}
 
-                let second = started.elapsed().as_secs();
-                if second > reported {
-                    reported = second;
-                    window.set_status(format!("{} frames drawn", painter.frames).into());
-                    if second <= 10 {
+struct State {
+    /// The frame clock: 30 a second, as Fluid runs on the Mac.
+    clock: Timer,
+    playing: Cell<bool>,
+    visible: Cell<bool>,
+    /// The glide after a pause has finished: nothing is moving.
+    rested: Cell<bool>,
+    /// The clock ticked since the last draw.
+    due: Cell<bool>,
+    /// Colours to take up at the next draw, and whether to fade to them.
+    palette: RefCell<Option<(BackgroundConfiguration, bool)>>,
+}
+
+impl Backdrop {
+    /// Starts drawing behind `window`, moved by what `sound` hears.
+    pub fn attach(window: &MainWindow, sound: Rc<Sound>) -> Result<Backdrop, slint::SetRenderingNotifierError> {
+        let state = Rc::new(State {
+            clock: Timer::default(),
+            playing: Cell::new(false),
+            visible: Cell::new(true),
+            rested: Cell::new(false),
+            due: Cell::new(true),
+            palette: RefCell::new(None),
+        });
+        let weak = window.as_weak();
+        let shared = state.clone();
+        let started = Instant::now();
+        let mut painter: Option<Painter> = None;
+        let mut reported = 0;
+        window.window().set_rendering_notifier(move |rendering, graphics| {
+            let Some(window) = weak.upgrade() else { return };
+            match rendering {
+                RenderingState::RenderingSetup => {
+                    if let GraphicsAPI::WGPU30 { device, queue, .. } = graphics {
+                        match Painter::new(device.clone(), queue) {
+                            Ok(ready) => painter = Some(ready),
+                            Err(error) => journal::note(&format!("backdrop: no renderer: {error}")),
+                        }
+                        journal::note("backdrop: the interface's device is ready");
+                    }
+                }
+                RenderingState::BeforeRendering => {
+                    let Some(painter) = painter.as_mut() else { return };
+                    let size = window.window().size();
+                    let scale = f64::from(window.window().scale_factor());
+                    let mut stale = shared.due.take();
+                    if let Some(image) = painter.fit(size.width, size.height, scale) {
+                        window.set_backdrop(image);
+                        stale = true;
+                    }
+                    if let Some((palette, faded)) = shared.palette.take() {
+                        painter.animator.configure(palette, faded);
+                        stale = true;
+                    }
+                    if !stale {
+                        return;
+                    }
+                    if shared.playing.get() {
+                        if let Some(frame) = sound.take() {
+                            painter.animator.receive(&frame);
+                        }
+                        painter.draw(Motion::Playing);
+                    } else if shared.rested.get() {
+                        painter.draw(Motion::Still);
+                    } else {
+                        painter.draw(Motion::Gliding);
+                        if painter.animator.is_at_rest() {
+                            shared.rested.set(true);
+                            shared.clock.stop();
+                        }
+                    }
+
+                    // The first seconds go in the log: how fast a machine nobody
+                    // here has seen draws.
+                    let second = started.elapsed().as_secs();
+                    if second > reported && second <= 10 {
+                        reported = second;
                         journal::note(&format!(
                             "backdrop: {} frames after {second} s, window {}x{}, picture {}x{}",
                             painter.frames, size.width, size.height, painter.width, painter.height
                         ));
                     }
                 }
+                RenderingState::RenderingTeardown => painter = None,
+                _ => {}
             }
-            RenderingState::RenderingTeardown => painter = None,
-            _ => {}
-        }
-    })?;
+        })?;
+        let backdrop = Backdrop { state, window: window.as_weak() };
+        backdrop.pace();
+        Ok(backdrop)
+    }
 
-    // 30 frames a second, as Fluid runs on the Mac. Nothing else asks the window to
-    // draw while the interface is still, so this timer is the picture's whole cost.
-    let weak = window.as_weak();
-    let clock = Timer::default();
-    clock.start(TimerMode::Repeated, Duration::from_millis(33), move || {
-        if let Some(window) = weak.upgrade() {
+    /// Whether a song is playing: the picture moves with it, and glides to a stop
+    /// when it pauses.
+    pub fn set_playing(&self, playing: bool) {
+        if self.state.playing.replace(playing) != playing {
+            self.state.rested.set(false);
+            self.pace();
+        }
+    }
+
+    /// Whether the window can be seen at all.
+    pub fn set_visible(&self, visible: bool) {
+        if self.state.visible.replace(visible) != visible {
+            self.pace();
+        }
+    }
+
+    /// The colours to draw with, `faded` in over a moment or at once.
+    pub fn set_palette(&self, palette: BackgroundConfiguration, faded: bool) {
+        *self.state.palette.borrow_mut() = Some((palette, faded));
+        // A fade needs frames even when nothing else is moving.
+        self.state.rested.set(false);
+        self.pace();
+        if let Some(window) = self.window.upgrade() {
             window.window().request_redraw();
         }
-    });
-    Ok(clock)
+    }
+
+    /// Runs the clock exactly while there is movement someone can see.
+    fn pace(&self) {
+        let state = &self.state;
+        let wanted = state.visible.get() && (state.playing.get() || !state.rested.get());
+        if !wanted {
+            state.clock.stop();
+        } else if !state.clock.running() {
+            let weak = self.window.clone();
+            let shared = Rc::downgrade(state);
+            state.clock.start(TimerMode::Repeated, Duration::from_millis(33), move || {
+                if let (Some(window), Some(state)) = (weak.upgrade(), shared.upgrade()) {
+                    state.due.set(true);
+                    window.window().request_redraw();
+                }
+            });
+        }
+    }
+}
+
+enum Motion {
+    Playing,
+    Gliding,
+    Still,
 }
 
 struct Painter {
@@ -86,10 +187,13 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 impl Painter {
     fn new(device: wgpu::Device, queue: &wgpu::Queue) -> Result<Painter, tint_backdrop::RendererError> {
         let renderer = Renderer::new(&device, queue, FORMAT)?;
+        let mut animator = BackgroundAnimator::new();
+        // An animator has no colours until it is given some, and draws black.
+        animator.configure(BackgroundConfiguration::default(), false);
         Ok(Painter {
             device,
             renderer,
-            animator: BackgroundAnimator::new(),
+            animator,
             target: None,
             fitted: (0, 0, 0.0),
             width: 0,
@@ -134,12 +238,18 @@ impl Painter {
         }
     }
 
-    fn draw(&mut self) {
+    fn draw(&mut self, motion: Motion) {
         let Some(target) = &self.target else { return };
         let now = Instant::now();
+        // The animator takes at most a tenth of a second at once, so the first
+        // frame after the clock was stopped doesn't jump.
         let dt = self.drawn.map_or(0.0, |before| now.duration_since(before).as_secs_f32());
         self.drawn = Some(now);
-        self.animator.step(dt);
+        match motion {
+            Motion::Playing => self.animator.step(dt),
+            Motion::Gliding => self.animator.coast(dt),
+            Motion::Still => {}
+        }
         self.renderer.draw(target, &self.animator, self.width as f32, self.height as f32);
         self.frames += 1;
     }

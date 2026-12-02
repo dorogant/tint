@@ -39,7 +39,7 @@ jobs:
           restore-keys: windows-cargo-
 
       - name: Build Tint.exe
-        run: cargo build --release -p tint
+        run: cargo build --locked --release -p tint
 
       - name: Run it and photograph the screen
         run: scripts/photograph.ps1 -Exe target/release/Tint.exe -Out run
@@ -83,7 +83,7 @@ jobs:
           retention-days: 7
 
       - name: Zip
-        run: Compress-Archive -Path target/release/Tint.exe -DestinationPath Tint-windows.zip
+        run: Compress-Archive -Path target/release/Tint.exe, QUICKSTART.txt, ../LICENSE -DestinationPath Tint-windows.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -92,5 +92,5 @@ jobs:
           retention-days: 14
 
       # Last, so that a failing test doesn't cost the pictures above.
-      - name: Crate tests
-        run: cargo test --workspace --exclude tint --exclude tint-snapshot
+      - name: Offline tests
+        run: cargo test --locked --workspace --exclude tint-snapshot

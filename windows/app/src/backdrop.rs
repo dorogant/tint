@@ -44,7 +44,7 @@ impl Backdrop {
             clock: Timer::default(),
             playing: Cell::new(false),
             visible: Cell::new(true),
-            rested: Cell::new(false),
+            rested: Cell::new(true),
             due: Cell::new(true),
             palette: RefCell::new(None),
         });
@@ -75,13 +75,15 @@ impl Backdrop {
                         stale = true;
                     }
                     if let Some((palette, faded)) = shared.palette.take() {
-                        painter.animator.configure(palette, faded);
+                        painter.animator.configure(palette, faded && shared.playing.get());
                         stale = true;
                     }
                     if !stale {
                         return;
                     }
-                    if shared.playing.get() {
+                    if !shared.visible.get() {
+                        painter.draw(Motion::Still);
+                    } else if shared.playing.get() {
                         if let Some(frame) = sound.take() {
                             painter.animator.receive(&frame);
                         }
@@ -111,9 +113,7 @@ impl Backdrop {
                 _ => {}
             }
         })?;
-        let backdrop = Backdrop { state, window: window.as_weak() };
-        backdrop.pace();
-        Ok(backdrop)
+        Ok(Backdrop { state, window: window.as_weak() })
     }
 
     /// Whether a song is playing: the picture moves with it, and glides to a stop
@@ -129,16 +129,16 @@ impl Backdrop {
     pub fn set_visible(&self, visible: bool) {
         if self.state.visible.replace(visible) != visible {
             self.pace();
+            if visible && self.state.palette.borrow().is_some() && let Some(window) = self.window.upgrade() {
+                window.window().request_redraw();
+            }
         }
     }
 
     /// The colours to draw with, `faded` in over a moment or at once.
     pub fn set_palette(&self, palette: BackgroundConfiguration, faded: bool) {
         *self.state.palette.borrow_mut() = Some((palette, faded));
-        // A fade needs frames even when nothing else is moving.
-        self.state.rested.set(false);
-        self.pace();
-        if let Some(window) = self.window.upgrade() {
+        if self.state.visible.get() && let Some(window) = self.window.upgrade() {
             window.window().request_redraw();
         }
     }

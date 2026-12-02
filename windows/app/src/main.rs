@@ -2,12 +2,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod artwork;
 mod backdrop;
+mod icon;
 mod journal;
 mod links;
+mod presence;
 mod sound;
 mod vault;
 
+use slint::ComponentHandle;
 use slint::wgpu_30::{WGPUConfiguration, WGPUSettings, wgpu};
 
 slint::include_modules!();
@@ -50,6 +54,13 @@ fn run(vault: vault::Vault) -> Result<(), Box<dyn std::error::Error>> {
     app::start(&window, vault)?;
     // `TINT_DRY` stops short of showing the window: enough to check on a developer's
     // machine that the graphics set-up works, without putting a window on their screen.
+    // The native window exists only once the event loop has shown it.
+    let weak = window.as_weak();
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        if let Some(window) = weak.upgrade() {
+            icon::show(window.window());
+        }
+    });
     let shown = if std::env::var_os("TINT_DRY").is_some() { Ok(()) } else { window.run() };
     app::close();
     shown.map_err(|error| format!("the window stopped: {error}"))?;

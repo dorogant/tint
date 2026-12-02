@@ -1,0 +1,20 @@
+Tint for Windows - test build (x64)
+===================================
+
+1. Extract the ZIP and open Tint.exe. This preview is unsigned. Use only a
+   copy you received from someone you trust.
+2. Install Spotify Soloist separately. In Tint, use "Open the download page"
+   to get it from Spotify, then "Choose soloist.exe" if Tint doesn't find it.
+   Soloist requires Spotify Premium and your own Soloist API key. Use "Get a
+   key" in Tint to open Spotify's dashboard. Don't send anyone your key.
+3. Paste your key into Tint and select "Connect". In the Spotify app on your
+   phone or computer, start a track and choose Tint in the device picker.
+
+What to try: play, pause, skip, and change volume. Check that the cover and
+Fluid background update when the track changes. Then minimize Tint or bring a
+game over the entire window: music should keep playing while the visualization
+stops, and the visualization should return when you uncover Tint.
+
+If something goes wrong, note your Windows version, what you did, and what
+happened. The app log is at %APPDATA%\Tint\tint.log. Review it for anything
+private before sharing it.

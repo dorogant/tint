@@ -7,17 +7,20 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Timer, TimerMode};
+use tint_backdrop::BackgroundConfiguration;
 use tint_player::{Changes, DEFAULT_VOLUME, Player, Session};
 use tint_soloist::{CoreEvent, Events, SoloistBackend, SoloistConfig};
 use tokio::runtime::Runtime;
 
+use crate::artwork::{Artwork, Cover};
 use crate::backdrop::Backdrop;
 use crate::sound::Sound;
 use crate::vault::{Settings, Vault};
-use crate::{MainWindow, Page, journal, links};
+use crate::{MainWindow, Page, journal, links, presence};
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -44,12 +47,13 @@ pub struct App {
     /// old one still had to say is not taken for the new one's.
     engine: u64,
     backdrop: Backdrop,
+    artwork: Artwork,
     sound: Rc<Sound>,
     vault: Vault,
     settings: Settings,
     /// A key is in use: a failure can be tried again without typing it.
     has_key: bool,
-    /// The window can be seen: not minimised.
+    /// The window can be seen: not minimised, and not wholly under another.
     visible: bool,
     /// Fires at the player's next deadline (a reconnect after a dropped session).
     deadline: Timer,
@@ -57,6 +61,9 @@ pub struct App {
     progress: Timer,
     /// Looks once a second whether the window can still be seen, while a song plays.
     presence: Timer,
+    /// `TINT_WATCH` is set: look even with nothing playing. The run on GitHub's
+    /// machine, which has no Spotify account to play from, checks the looking so.
+    always_looking: bool,
     /// Saves the volume a moment after the slider stops.
     saving: Timer,
     // Last, so Soloist's tasks outlive everything that talks to them.
@@ -77,11 +84,15 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         .map_err(|error| format!("the backdrop could not be attached: {error:?}"))?;
     let volume = settings.volume.unwrap_or(DEFAULT_VOLUME);
     let player = engine(&runtime, &settings, volume, 0);
+    let covers = std::env::var_os("LOCALAPPDATA")
+        .map(|local| PathBuf::from(local).join("Tint").join("covers"))
+        .or_else(|| vault.path("covers"));
     let mut app = App {
         window: window.as_weak(),
         player,
         engine: 0,
         backdrop,
+        artwork: Artwork::new(covers),
         sound,
         vault,
         settings,
@@ -90,6 +101,7 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         deadline: Timer::default(),
         progress: Timer::default(),
         presence: Timer::default(),
+        always_looking: std::env::var_os("TINT_WATCH").is_some(),
         saving: Timer::default(),
         runtime,
     };
@@ -239,6 +251,14 @@ impl App {
             window.set_track_title(track.map(|track| track.name.as_str()).unwrap_or_default().into());
             window.set_track_artists(track.map(|track| track.artist_line()).unwrap_or_default().into());
             window.set_duration(clock(track.map_or(0.0, |track| track.duration_ms)).into());
+            let url = track.and_then(|track| track.cover_url.as_deref()).filter(|url| !url.is_empty());
+            if self.artwork.select(url) {
+                window.set_has_cover(false);
+                window.set_cover(slint::Image::default());
+                if url.is_none() {
+                    self.backdrop.set_palette(BackgroundConfiguration::default(), self.visible && state.is_playing);
+                }
+            }
         }
         if changes.contains(Changes::VOLUME) {
             window.set_volume(state.volume as f32);
@@ -253,6 +273,9 @@ impl App {
         }
         if changes.intersects(Changes::PLAYING | Changes::SESSION) {
             self.pace();
+        }
+        if changes.contains(Changes::TRACK) {
+            self.sync_artwork();
         }
         if changes.intersects(Changes::POSITION | Changes::TRACK | Changes::PLAYING) {
             self.show_position();
@@ -279,6 +302,32 @@ impl App {
         window.set_elapsed(clock(position).into());
     }
 
+    fn sync_artwork(&mut self) {
+        if self.visible {
+            self.artwork.load(|generation, cover| {
+                let _ = slint::invoke_from_event_loop(move || with(|app| app.show_cover(generation, cover)));
+            });
+        } else {
+            self.artwork.suspend();
+        }
+    }
+
+    fn show_cover(&mut self, generation: u64, cover: Option<Arc<Cover>>) {
+        if !self.artwork.accept(generation) {
+            return;
+        }
+        let Some(window) = self.window.upgrade() else { return };
+        let palette = if let Some(cover) = cover {
+            window.set_cover(slint::Image::from_rgba8_premultiplied(cover.pixels.clone()));
+            window.set_has_cover(true);
+            cover.palette.clone()
+        } else {
+            BackgroundConfiguration::default()
+        };
+        let state = self.player.state();
+        self.backdrop.set_palette(palette, state.is_playing && state.is_connected());
+    }
+
     /// Runs what costs something exactly while it is of use: the listening and the
     /// moving background while a song plays in a window that can be seen, the
     /// progress bar likewise, and the look at the window only while a song plays.
@@ -293,21 +342,22 @@ impl App {
         } else if !self.progress.running() {
             self.progress.start(TimerMode::Repeated, Duration::from_millis(250), || with(|app| app.show_position()));
         }
-        if !playing {
+        if !playing && !self.always_looking {
             self.presence.stop();
         } else if !self.presence.running() {
             self.presence.start(TimerMode::Repeated, Duration::from_secs(1), || with(|app| app.look()));
         }
     }
 
-    /// Notices the window being minimised or brought back.
+    /// Notices the window going out of sight (minimised, or under a game) and coming back.
     fn look(&mut self) {
         let Some(window) = self.window.upgrade() else { return };
-        let visible = !window.window().is_minimized();
+        let visible = presence::in_sight(window.window());
         if visible != self.visible {
             journal::note(if visible { "app: the window is back in sight" } else { "app: the window is out of sight" });
             self.visible = visible;
             self.pace();
+            self.sync_artwork();
             if visible {
                 self.show_position();
             }

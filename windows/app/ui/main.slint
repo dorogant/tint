@@ -1,6 +1,8 @@
 // Tint for Windows: the first interface. Setting up Soloist, pairing, and what is
 // playing, over the live background. The library pages come after it.
 
+import { AboutSlint, Palette } from "std-widgets.slint";
+
 export enum Page { setup, connecting, pairing, player }
 
 // Icons as paths in a 24-point box, so they look the same on every Windows version
@@ -550,5 +552,38 @@ export component MainWindow inherits Window {
         width: self.min-width;
         text: "Sign out";
         pressed => { root.sign-out(); }
+    }
+
+    about-button := PillButton {
+        x: 20px;
+        y: 20px;
+        width: self.min-width;
+        text: "About Tint";
+        pressed => { about.show(); }
+    }
+
+    about := PopupWindow {
+        x: about-button.x;
+        y: about-button.y + about-button.height + 8px;
+        width: 300px;
+        height: 142px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: Palette.background;
+            border-radius: 12px;
+
+            VerticalLayout {
+                padding: 8px;
+                Text {
+                    text: "Tint for Windows";
+                    color: Palette.foreground;
+                    font-size: 16px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                AboutSlint {}
+            }
+        }
     }
 }

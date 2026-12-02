@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, PhysicalSize, PlatformError, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
+use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
 slint::include_modules!();
 
@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     surface.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
     surface.set_size(PhysicalSize::new(width, height));
     if let Some(path) = backdrop {
-        window.set_backdrop(picture(Path::new(&path))?);
+        window.set_backdrop(picture(std::io::BufReader::new(std::fs::File::open(Path::new(&path))?))?);
     }
     window.show()?;
 
@@ -87,19 +87,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     window.set_elapsed("1:24".into());
     window.set_duration("3:48".into());
     window.set_volume(0.6);
+    let cover = include_bytes!("../../../crates/artwork/tests/fixtures/encoded/vivid-100.png");
+    window.set_cover(picture(std::io::Cursor::new(cover))?);
+    window.set_has_cover(true);
     shoot("8-player-playing")?;
+
+    let position = LogicalPosition::new(60.0, 40.0);
+    let button = PointerEventButton::Left;
+    surface.dispatch_event(WindowEvent::PointerPressed { position, button });
+    surface.dispatch_event(WindowEvent::PointerReleased { position, button });
+    shoot("9-about")?;
     Ok(())
 }
 
 /// An 8-bit RGB or RGBA PNG as an image for the interface.
-fn picture(path: &Path) -> Result<slint::Image, Box<dyn std::error::Error>> {
-    let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path)?)).read_info()?;
+fn picture(source: impl std::io::BufRead + std::io::Seek) -> Result<slint::Image, Box<dyn std::error::Error>> {
+    let mut reader = png::Decoder::new(source).read_info()?;
     let mut bytes = vec![0; reader.output_buffer_size().ok_or("the picture is too large")?];
     let info = reader.next_frame(&mut bytes)?;
     let step = match (info.color_type, info.bit_depth) {
         (png::ColorType::Rgba, png::BitDepth::Eight) => 4,
         (png::ColorType::Rgb, png::BitDepth::Eight) => 3,
-        other => return Err(format!("{} is {other:?}, not 8-bit RGB or RGBA", path.display()).into()),
+        other => return Err(format!("unsupported PNG format: {other:?}, expected 8-bit RGB or RGBA").into()),
     };
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(info.width, info.height);
     for (pixel, source) in buffer.make_mut_slice().iter_mut().zip(bytes.chunks_exact(step)) {

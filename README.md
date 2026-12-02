@@ -28,6 +28,11 @@ Built with SwiftUI, Core Animation and Metal on top of
 - Media keys and the Control Center player
 - English and Ukrainian
 
+## What's new in 0.4.7
+
+- **A paused live background comes to rest** instead of freezing mid-movement. It keeps its light and loses its pace over a second or so: the ink, the rain and the traffic glide to a stop, the sand hops less and less and lies where it is, the beams swing in, and a flash fades out. Pressing play picks it up again at once.
+- **Less memory after switching kinds**: a live background gives back what it held when you choose another, 10 MB after Highway and 11 MB after Chladni in a large window.
+
 ## What's new in 0.4.6
 
 - **Chladni**: a live background of sand on a metal plate that the song shakes. The plate rings as a real one does, so a held note draws its figure in the sand, a sliding note bends the lines, and noise only makes the sand shiver. Kicks make it hop, a drop throws it off its lines, and louder music moves it faster. **Figure size** sets how large the figures are.

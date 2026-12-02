@@ -1,0 +1,19 @@
+[package]
+name = "tint-snapshot"
+version = "0.1.0"
+description = "Draws Tint's interface to pictures without opening a window"
+edition.workspace = true
+rust-version = "1.95"
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+png = "0.18"
+# The software renderer: no window and no GPU, so it runs anywhere, a developer's
+# Mac included. It draws no shadows and clips square, so these pictures are for
+# checking layout and text; how it really looks is the screenshot from Windows.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts", "software-renderer-path"] }
+
+[build-dependencies]
+slint-build = "1.19"

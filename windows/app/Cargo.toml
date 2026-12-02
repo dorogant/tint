@@ -16,6 +16,8 @@ path = "src/main.rs"
 # No OpenGL or software renderer: the interface is drawn with the same wgpu device as
 # the live background, so the two share one GPU context and one frame.
 slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-femtovg-wgpu", "unstable-wgpu-30", "accessibility", "compat-1-2"] }
+tint-backdrop = { path = "../crates/backdrop" }
+tint-signal = { path = "../crates/signal" }
 
 [build-dependencies]
 slint-build = "1.19"

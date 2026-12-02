@@ -1,0 +1,19 @@
+[package]
+name = "tint-backdrop"
+version = "0.1.0"
+description = "The live backgrounds: their motion, their shaders and a wgpu renderer for them"
+edition.workspace = true
+# wgpu 30 needs 1.87; the workspace says 1.85, and the app must use the same wgpu as this crate.
+rust-version = "1.87"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+pollster = "1.0.3"
+tint-signal = { path = "../signal" }
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12", "metal", "std", "wgsl"] }
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in", "hlsl-out"] }
+png = "0.18.1"

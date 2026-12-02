@@ -1,0 +1,9 @@
+# blur 2 (fully soft), 4 s of music, then 0.7 s into the wind-down after a pause (momentum 0.25) and 0.7 s into a crossfade from the navy palette to sunset.
+# FluidUniforms as BackgroundAnimator.fluidUniforms(width: 973, height: 616) gave them, and the FNV-1a hash of the
+# picture Metal drew from them (Apple M3, bgra8Unorm, rows top down, bytes B G R A; the PNG holds the same bytes as R G B A).
+colors 0.837055087 0.208269775 0.481352746 1 0.546574116 0.326794595 0.934169888 1 0.585957468 0.495631009 0.61676085 1 0.493849277 0.568403184 0.783509612 1 0.46825403 0.632033944 1 1
+motion 2.70420671 0.70512861 0.415778965 0.306682914
+size 973 616 0.405139923 0.525053144
+look 2 0 0 0
+blobs 1.1295954 0.835479617 16.7776451 0 0.84256494 0.369765997 23.1224709 0 0.365994215 0.12840417 44.0238686 0 1.41091776 0.527183712 19.9467068 0 0.22574085 0.879134417 18.2896347 0 1.065611 0.577956796 42.0443878 0
+fnv1a64 e0e84c4570589119

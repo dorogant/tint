@@ -38,14 +38,35 @@ jobs:
           key: windows-cargo-${{ hashFiles('windows/**/Cargo.toml', 'windows/**/Cargo.lock') }}
           restore-keys: windows-cargo-
 
-      - name: Crate tests
-        run: cargo test --workspace --exclude tint
-
       - name: Build Tint.exe
         run: cargo build --release -p tint
 
       - name: Run it and photograph the screen
         run: scripts/photograph.ps1 -Exe target/release/Tint.exe -Out run
+
+      # Fluid drawn with no window by Direct3D's software adapter (this machine has no
+      # GPU), and measured against the pictures the Mac's Metal renderer made.
+      - name: Draw Fluid without a window
+        if: always()
+        continue-on-error: true
+        run: cargo run --release -p tint-backdrop --example render_png -- run/backdrop
+
+      # One process plays a tone, the tap records that process. Exit code 2 means the
+      # machine has no sound device, which says nothing about the tap.
+      - name: Hear a tone through the tap
+        if: always()
+        continue-on-error: true
+        run: |
+          cargo build --release -p tint-audio --examples
+          $tone = Start-Process target/release/examples/tone.exe -ArgumentList 10 -PassThru -NoNewWindow -RedirectStandardOutput run/tone.txt
+          Start-Sleep -Seconds 2
+          target/release/examples/tap_probe.exe $tone.Id 3
+          "tap_probe at 44.1 kHz: exit code $LASTEXITCODE"
+          target/release/examples/tap_probe.exe $tone.Id 3 48000
+          "tap_probe at 48 kHz: exit code $LASTEXITCODE"
+          Wait-Process -Id $tone.Id -Timeout 15 -ErrorAction SilentlyContinue
+          Get-Content run/tone.txt
+          exit 0
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -62,3 +83,7 @@ jobs:
           name: Tint-windows
           path: windows/Tint-windows.zip
           retention-days: 14
+
+      # Last, so that a failing test doesn't cost the pictures above.
+      - name: Crate tests
+        run: cargo test --workspace --exclude tint

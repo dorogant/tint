@@ -1,0 +1,33 @@
+[package]
+name = "tint-soloist"
+version = "0.1.0"
+description = "Launches Spotify's headless client soloist and speaks its loopback WebSocket API"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Stands in for soloist in tests/backend.rs, which finds it through
+# CARGO_BIN_EXE_soloist-stub. It is never shipped: nothing depends on it.
+[[bin]]
+name = "soloist-stub"
+path = "stub/main.rs"
+test = false
+doc = false
+
+[dependencies]
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+log = "0.4.35"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["rt", "sync", "time", "process", "io-util", "net", "macros"] }
+tokio-tungstenite = "0.30.0"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "net"] }

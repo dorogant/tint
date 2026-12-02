@@ -18,9 +18,16 @@ import simd
 /// climbs. Sand is thrown about wherever the plate moves and comes to rest on
 /// those lines.
 enum ChladniPlate {
-    /// The pitch that goes with p² + q² = 1. The figures then run from four
-    /// lines across the window near 240 Hz to thirty near 7 kHz.
-    static let fundamental: Float = 30
+    /// The pitch that goes with p² + q² = 1, for a plate whose figures are
+    /// `size` times as large as designed. A plate rings lower the larger it is,
+    /// by the square: the same note on a plate half as wide draws a figure with
+    /// half the lines, twice the size. At 1 (50 Hz) a 1 kHz note draws 2 by 4
+    /// and the figures run from a single ring near 250 Hz to twenty-four lines
+    /// across the window near 7 kHz; at the finest (0.75, 28 Hz) the same note
+    /// draws 3 by 5, at the coarsest (2, 200 Hz) 1 by 2. Rendered side by side
+    /// under hip-hop loops (2026-12-02): at 30 Hz a full mix is a speckled cloud,
+    /// at 50 its cells read as shapes, from 130 up most of the plate lies empty.
+    static func fundamental(size: Float) -> Float { 50 * size * size }
     /// The most waves across the plate either way; the sand's shader keeps a
     /// cosine for each.
     static let finest = 15
@@ -33,20 +40,6 @@ enum ChladniPlate {
     /// does. At 40 a tone right on one figure still moved its neighbours by 3%
     /// of it, enough to slide the sand along its lines into heaps.
     static let quality: Float = 150
-
-    /// Every figure in range: p, q (p ≤ q), its pitch, and what brings its
-    /// shape to a mean square of 1 over the plate.
-    static let modes: [SIMD4<Float>] = {
-        var all: [SIMD4<Float>] = []
-        for q in 1...finest {
-            for p in 0...q {
-                let pitch = fundamental * Float(p * p + q * q)
-                guard pitch >= lowest, pitch <= highest else { continue }
-                all.append(SIMD4(Float(p), Float(q), pitch, p == 0 || p == q ? 1 : Float(2).squareRoot()))
-            }
-        }
-        return all
-    }()
 
     /// How the plate moves under one tone: the four figures that take most of
     /// it and how far each swings, the widest first. A figure pitched above
@@ -66,30 +59,38 @@ enum ChladniPlate {
         var steepness: Float = 0
     }
 
-    static func answer(to pitch: Float) -> Answer {
+    /// Every figure in range is tried (p ≤ q, 135 of them at most): there is no
+    /// table of them, since the plate's size is a setting.
+    static func answer(to pitch: Float, fundamental: Float) -> Answer {
         var answer = Answer()
-        guard pitch > 0 else { return answer }
+        guard pitch > 0, fundamental > 0 else { return answer }
         var size = SIMD4<Float>.zero
         var inStep = SIMD4<Float>.zero, behind = SIMD4<Float>.zero
-        for mode in modes {
-            // A driven resonator: 1 / (f₀² − f² + i·f·f₀/Q), in units of f².
-            let x = mode.z / pitch
-            let real = x * x - 1, lag = x / quality
-            // The driver is at the centre, where every shape here is at its largest: 2.
-            let reach = 2 * mode.w / (real * real + lag * lag)
-            let magnitude = reach * reach * (real * real + lag * lag)
-            guard magnitude > size[3] else { continue }
-            var slot = 3
-            while slot > 0, magnitude > size[slot - 1] {
-                size[slot] = size[slot - 1]
-                answer.p[slot] = answer.p[slot - 1]; answer.q[slot] = answer.q[slot - 1]
-                inStep[slot] = inStep[slot - 1]; behind[slot] = behind[slot - 1]
-                slot -= 1
+        for q in 1...finest {
+            for p in 0...q {
+                let own = fundamental * Float(p * p + q * q)
+                guard own >= lowest, own <= highest else { continue }
+                // What brings the shape to a mean square of 1 over the plate.
+                let norm: Float = p == 0 || p == q ? 1 : 1.41421356
+                // A driven resonator: 1 / (f₀² − f² + i·f·f₀/Q), in units of f².
+                let x = own / pitch
+                let real = x * x - 1, lag = x / quality
+                // The driver is at the centre, where every shape here is at its largest: 2.
+                let reach = 2 * norm / (real * real + lag * lag)
+                let magnitude = reach * reach * (real * real + lag * lag)
+                guard magnitude > size[3] else { continue }
+                var slot = 3
+                while slot > 0, magnitude > size[slot - 1] {
+                    size[slot] = size[slot - 1]
+                    answer.p[slot] = answer.p[slot - 1]; answer.q[slot] = answer.q[slot - 1]
+                    inStep[slot] = inStep[slot - 1]; behind[slot] = behind[slot - 1]
+                    slot -= 1
+                }
+                size[slot] = magnitude
+                answer.p[slot] = Float(p); answer.q[slot] = Float(q)
+                inStep[slot] = reach * real; behind[slot] = -reach * lag
+                if slot == 0 { answer.strength = magnitude.squareRoot() / (2 * norm * quality) }
             }
-            size[slot] = magnitude
-            answer.p[slot] = mode.x; answer.q[slot] = mode.y
-            inStep[slot] = reach * real; behind[slot] = -reach * lag
-            if slot == 0 { answer.strength = magnitude.squareRoot() / (2 * mode.w * quality) }
         }
         guard size[0] > 0 else { return Answer() }
         answer.swing = (inStep * inStep[0] + behind * behind[0]) / size[0].squareRoot()
@@ -147,14 +148,15 @@ struct PlateMotion {
     /// plate's sharpness, 43 dB here, and the one tone nearest a figure owns
     /// the plate; a floor under it keeps the plate answering a tune whose
     /// notes fall between its figures.
-    private static func weight(_ amplitude: Float, at pitch: Float) -> Float {
+    private static func weight(_ amplitude: Float, at pitch: Float, fundamental: Float) -> Float {
         guard pitch >= ChladniPlate.lowest * 0.9, pitch <= ChladniPlate.highest else { return 0 }
-        let strength = ChladniPlate.answer(to: pitch).strength
+        let strength = ChladniPlate.answer(to: pitch, fundamental: fundamental).strength
         return amplitude * amplitude * (0.03 + 0.97 * strength * strength)
     }
 
     mutating func receive(_ frame: SpectrumFrame, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
         let react = configuration.reactivity
+        let fundamental = ChladniPlate.fundamental(size: configuration.figureSize)
         let partials = frame.partials
         // From the level itself, not the bands' mean the other kinds go by: one held
         // note fills two bands of 48 and would count as silence. 0 below −48 dB, 1 at −12.
@@ -171,13 +173,13 @@ struct PlateMotion {
             }
             guard nearest >= 0 else { continue }
             free[nearest] = 0
-            heard[voice] = Self.weight(partials.amplitude[nearest], at: partials.frequency[nearest])
+            heard[voice] = Self.weight(partials.amplitude[nearest], at: partials.frequency[nearest], fundamental: fundamental)
             pitch[voice] += (partials.frequency[nearest] - pitch[voice]) * 0.7
         }
         // A new tone takes the faintest voice that has lost its own, once it is the louder.
         var unplaced: Float = 0
         for i in 0..<Partials.count where free[i] > 0 && partials.frequency[i] > 0 {
-            let weight = Self.weight(partials.amplitude[i], at: partials.frequency[i])
+            let weight = Self.weight(partials.amplitude[i], at: partials.frequency[i], fundamental: fundamental)
             var faintest = -1
             for voice in 0..<Self.voices where heard[voice] == 0 && (faintest < 0 || power[voice] < power[faintest]) { faintest = voice }
             if faintest >= 0, weight > power[faintest] * 1.5 {
@@ -191,8 +193,10 @@ struct PlateMotion {
             }
         }
         // Noise reaches the plate only where it has a figure to ring: each takes a band
-        // a hundred and fiftieth of its pitch wide, and they stand some 75 Hz apart, so
-        // about an eighth of what isn't a tone gets in, to all the figures alike.
+        // a hundred and fiftieth of its pitch wide, and on the finest plate they stand
+        // some 75 Hz apart, so about an eighth of what isn't a tone gets in, to all the
+        // figures alike. A coarser plate has fewer figures and would take less; it is
+        // given the same, the share its looks were chosen with.
         restHeard = partials.rest * partials.rest * 0.12 + unplaced
 
         if pulse.kick > 0 { hop = max(hop, min(1.2, pulse.kick * react) * configuration.punch) }
@@ -299,10 +303,11 @@ extension BackgroundAnimator {
         var steepness: Float = 0
         let shares = settling ? (voices: SIMD4<Float>(1, 0, 0, 0), rest: Float(0)) : plate.shares
         let pitches = settling ? SIMD4<Float>(1020, 0, 0, 0) : plate.pitch
+        let fundamental = ChladniPlate.fundamental(size: configuration.figureSize)
         withUnsafeMutableBytes(of: &modes) { raw in
             let slots = raw.bindMemory(to: SIMD4<Float>.self)
             for voice in 0..<PlateMotion.voices where shares.voices[voice] > 0 {
-                let answer = ChladniPlate.answer(to: pitches[voice])
+                let answer = ChladniPlate.answer(to: pitches[voice], fundamental: fundamental)
                 let share = shares.voices[voice].squareRoot()
                 for i in 0..<4 {
                     // The shader's shapes aren't scaled to a mean square of 1; the scale goes in here.

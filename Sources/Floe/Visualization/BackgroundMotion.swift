@@ -62,6 +62,8 @@ struct BackgroundConfiguration: Equatable {
     var strobe = false
     /// How soft the light is: 1 as designed, 0 the clearest, 2 a smooth wash.
     var blur: Float = 1
+    /// Chladni's plate: how large its figures are, 1 as designed (`ChladniPlate.fundamental`).
+    var figureSize: Float = 1
 }
 
 typealias Palette = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)

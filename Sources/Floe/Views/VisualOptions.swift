@@ -191,6 +191,9 @@ struct BackgroundTuning: View {
                        displayedValue: percent(settings.liveBlur))
         SettingsSlider("Bass punch", value: $settings.punch, range: VisualSettings.punchRange,
                        displayedValue: percent(settings.punch))
+        SettingsSlider("Figure size", value: $settings.figureSize, range: VisualSettings.figureSizeRange,
+                       displayedValue: percent(settings.figureSize))
+            .disabled(settings.backgroundKind != .chladni)
         SettingsStepper("Beam count", value: $settings.beamCount, range: VisualSettings.beamCountRange)
             .disabled(settings.backgroundKind != .beams)
         // One opt-in for the kinds that can light the whole frame at once.
@@ -219,7 +222,7 @@ private func percent(_ value: Double) -> Text { Text("\(Int((value * 100).rounde
 
 /// The toolbar's panel: the live background and nothing else. What a person
 /// changes from song to song is on top (on or off, which kind, which preset);
-/// the eight rows a preset sets wait under Fine-tune, which stays as it was
+/// the nine rows of finer adjustment wait under Fine-tune, which stays as it was
 /// left. With the cover and the visualizer it was nineteen rows, taller than a
 /// small window; those two now open from the cover they change (`CoverControls`).
 struct BackgroundControls: View {

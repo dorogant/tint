@@ -38,7 +38,7 @@ struct ReactiveBackground: NSViewRepresentable {
                                 reactivity: Float(settings.reactivity), speed: Float(settings.motionSpeed),
                                 glow: Float(settings.glow), punch: Float(settings.punch),
                                 vividness: Float(settings.vividness), beamCount: settings.beamCount,
-                                strobe: settings.strobe, blur: Float(settings.liveBlur))
+                                strobe: settings.strobe, blur: Float(settings.liveBlur), figureSize: Float(settings.figureSize))
     }
 
     static func dismantleNSView(_ view: BackgroundMetalView, coordinator: Coordinator) {

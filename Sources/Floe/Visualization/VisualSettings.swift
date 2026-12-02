@@ -15,6 +15,7 @@ final class VisualSettings {
     nonisolated static let vividnessRange = 0.5...1.5
     nonisolated static let beamCountRange = 4...8
     nonisolated static let liveBlurRange = 0.0...2.0
+    nonisolated static let figureSizeRange = 0.75...2.0
     var showVisualizer: Bool { didSet { defaults.set(showVisualizer, forKey: "showVisualizer") } }
     var style: Style { didSet { defaults.set(style.rawValue, forKey: "visualizerStyle") } }
     var shape: Shape { didSet { defaults.set(shape.rawValue, forKey: "visualizerShape") } }
@@ -38,6 +39,8 @@ final class VisualSettings {
     /// its clearest, 2 a smooth wash. A taste, like the strobe, so no preset
     /// sets it and moving it leaves the preset alone.
     var liveBlur: Double { didSet { defaults.set(liveBlur, forKey: "backgroundLiveBlur") } }
+    /// How large Chladni's figures are. A taste like the blur: no preset sets it.
+    var figureSize: Double { didSet { defaults.set(figureSize, forKey: "backgroundFigureSize") } }
     /// The still cover picture behind everything.
     var backgroundBlur: Double { didSet { defaults.set(backgroundBlur, forKey: "backgroundBlur") } }
     /// Not part of any preset: it's about the Mac, not the look.
@@ -90,6 +93,7 @@ final class VisualSettings {
         beamCount = clamped("backgroundBeamCount", Self.beamCountRange, fallback.beamCount)
         strobe = defaults.bool(forKey: "backgroundStrobe")
         liveBlur = clamped("backgroundLiveBlur", Self.liveBlurRange, 1)
+        figureSize = clamped("backgroundFigureSize", Self.figureSizeRange, 1)
         // Bloom, a third kind, was removed; its detail setting goes with it.
         defaults.removeObject(forKey: "bloomQuality")
         autoPreset = defaults.bool(forKey: "backgroundAutoPreset")

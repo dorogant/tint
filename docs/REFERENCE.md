@@ -302,8 +302,8 @@ default is a circular bar visualizer around the cover; **Normal** places it acro
 the bottom. Both styles support **Bars** and **Wave**. Sensitivity changes only the
 visual response. The **Live background** has the toolbar's panel (the waves icon)
 to itself: its switch, the five kinds as tiles, the preset menu and **Auto preset**.
-The sliders a preset sets, the beam count, the strobe and lightning wait under
-**Fine-tune**, which opens as it was left. Settings shows all of it in full. The live
+The sliders a preset sets, Blur, Chladni's figure size, the beam count, the strobe
+and lightning wait under **Fine-tune**, which opens as it was left. Settings shows all of it in full. The live
 background turns the backdrop into a light show
 that plays along in layers. **Beams**: bass lights, widens and punches the outer
 beams on each kick; hi-hats light the middle beams and glint in the haze; snares
@@ -342,8 +342,11 @@ preset uses Rain, and the auto preset picks Rainy for genres that name the mood
 ("sad", "slowcore", "melancholia"). **Chladni** is a square metal plate seen from
 above, with sand on it, and the song shaking it from the middle. The plate has the
 standing waves of a real one: figures of p by q half-waves, each ringing at a pitch
-of 30 Hz × (p² + q²), from 225 Hz to 7.2 kHz, and as sharp as steel rings (a Q of
-150). The analyzer finds the six strongest pitches in the music (within 3 Hz for a
+of 50 Hz × (p² + q²), from 225 Hz to 7.2 kHz, and as sharp as steel rings (a Q of
+150). **Figure size** (75% to 200%, under Fine-tune) is the plate's own size, and a
+plate rings lower the larger it is, by the square: a 1 kHz note draws 3 by 5 at
+75%, 2 by 4 as designed and 1 by 2 at 200%. Fine figures turn to a speckled cloud
+under a full mix; from about 160% up much of the plate lies empty. The analyzer finds the six strongest pitches in the music (within 3 Hz for a
 steady note); the plate follows four of them, and each shakes the figures tuned
 near it, harder the nearer, in step above its pitch and against it below, so the
 lines bend as a note slides and snap to a new figure as it crosses one. About
@@ -394,7 +397,7 @@ replaced: 0.45, 0.50, 0.24), and the snares missed in the full mix fall from 28%
 13%, the hats from 29% to 23%. Kicks are unchanged: a plucked bass note and a kick
 drum can't be told apart in a 46 ms window. Backing parts mixed near the centre
 still pass as leads. The analysis takes 20 µs a frame, up from 11. The Metal background draws at about one pixel per point
-on the display's refresh (Beams, Rain, Highway and Chladni 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame, Highway averages 0.58 ms and Chladni takes 0.74 ms with its sand moving), with the haze at quarter
+on the display's refresh (Beams, Rain, Highway and Chladni 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame, Highway averages 0.58 ms and Chladni takes 0.73 ms with its sand moving, at any figure size; a new plate's first frame settles its sand in about 36 ms, once), with the haze at quarter
 resolution, on a thread of its own so the interface can't hold up its frames. Both clocks stop on pause, when effects are disabled, or with app/system
 Reduce Motion. Hidden visualizers stop analysis unless the live background needs
 it. Self-tests temporarily bypass the foreground requirement.
@@ -629,8 +632,10 @@ that arrive during GPU work coalesce into the latest replacement frame. It also 
 synthetic songs (kicks, snares, hats, vocals, drops, silence) through the real
 analyzer and checks the layer mapping, motion limits, crisp edges and flash rate.
 For Chladni it plays pure tones and checks that the sand gathers on the nodal
-lines of the figure the plate's physics names for each (390 Hz on 2 by 3, 1020 Hz
-on 3 by 5, 2160 Hz on 6 by 6, 3180 Hz on 5 by 9: 5 to 14 times the light there),
+lines of the figure the plate's physics names for each (on the plate that rings
+from 30 Hz: 390 Hz on 2 by 3, 1020 Hz on 3 by 5, 2160 Hz on 6 by 6, 3180 Hz on 5 by
+9, with 5 to 14 times the light there; 1 kHz on 2 by 4 as designed and on 1 by 2
+at the coarsest),
 that louder moves it faster, that silence leaves it still and a kick makes it hop.
 `FLOE_CHLADNI_AUDIO=a.caf,b.caf` with `FLOE_BACKGROUND_PREVIEWS` writes strips of
 the plate under recorded music.

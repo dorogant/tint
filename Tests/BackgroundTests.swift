@@ -274,6 +274,13 @@ struct BackgroundTests {
         check(VisualSettings(defaults: tastes).liveBlur == 1.6, "the blur must persist")
         tastes.set(9.0, forKey: "backgroundLiveBlur")
         check(VisualSettings(defaults: tastes).liveBlur == VisualSettings.liveBlurRange.upperBound, "an out-of-range blur must clamp")
+        // The plate's figure size is another.
+        check(plain.figureSize == 1, "a fresh install must draw the plate's figures as designed")
+        plain.figureSize = 1.5
+        check(plain.backgroundPreset == .balanced, "moving the figure size must leave the preset alone")
+        check(VisualSettings(defaults: tastes).figureSize == 1.5, "the figure size must persist")
+        tastes.set(0.1, forKey: "backgroundFigureSize")
+        check(VisualSettings(defaults: tastes).figureSize == VisualSettings.figureSizeRange.lowerBound, "an out-of-range figure size must clamp")
 
         // The old Shake scaled Fluid's random jolt, which is gone: it's dropped, not carried into Punch.
         let old = TestDefaults.make()
@@ -820,9 +827,15 @@ struct BackgroundTests {
         return (still / max(stillCount, 1)) / max(swinging / max(swingingCount, 1), 1e-4)
     }
 
-    static func plate(_ colors: [RGB], reactivity: Float = 1, glow: Float = 1, punch: Float = 1, blur: Float = 1) -> BackgroundAnimator {
+    /// The size at which the plate rings from 30 Hz: its finest but for a hair,
+    /// and the plate the figures named in these checks belong to.
+    static let finestSize = Float(0.6).squareRoot()
+
+    static func plate(_ colors: [RGB], reactivity: Float = 1, glow: Float = 1, punch: Float = 1, blur: Float = 1,
+                      size: Float = finestSize) -> BackgroundAnimator {
         var animator = BackgroundAnimator()
-        animator.configure(BackgroundConfiguration(kind: .chladni, colors: colors, reactivity: reactivity, glow: glow, punch: punch, blur: blur),
+        animator.configure(BackgroundConfiguration(kind: .chladni, colors: colors, reactivity: reactivity, glow: glow, punch: punch, blur: blur,
+                                                   figureSize: size),
                            animated: false)
         return animator
     }
@@ -842,14 +855,28 @@ struct BackgroundTests {
         check(tones([(0, 0, 0.5)]).last!.partials.amplitude == .zero, "silence has no tones")
 
         // The plate itself: a tone on a figure's pitch rings that figure alone, one between two rings both, against each other.
-        let onFigure = ChladniPlate.answer(to: 30 * 34)
+        let onFigure = ChladniPlate.answer(to: 30 * 34, fundamental: 30)
         check(onFigure.p[0] == 3 && onFigure.q[0] == 5 && onFigure.strength > 0.99, "1020 Hz is the pitch of the figure 3, 5 (\(onFigure))")
         check(abs(onFigure.swing[0]) > 0.999, "which swings alone there (\(onFigure.swing))")
-        let between = ChladniPlate.answer(to: 30 * 35)
+        let between = ChladniPlate.answer(to: 30 * 35, fundamental: 30)
         check(Set([between.q[0], between.q[1]]) == [5, 6] && between.swing[0] * between.swing[1] < 0,
               "a tone between two figures rings both, pulling against each other (\(between))")
         check(between.strength < 0.5, "and moves the plate less than a tone on either's pitch (\(between.strength))")
-        check(ChladniPlate.modes.allSatisfy { Int($0.y) <= ChladniPlate.finest && $0.x <= $0.y }, "no figure is finer than the shader has waves for")
+        // The size setting is the plate's own size: as designed a 1 kHz note is the figure 2, 4, and
+        // on a plate twice as large in its figures the same note draws one with half the lines.
+        check(abs(ChladniPlate.fundamental(size: 1) - 50) < 0.001 && abs(ChladniPlate.fundamental(size: finestSize) - 30) < 0.001,
+              "the plate as designed rings from 50 Hz, the plate these checks were written on from 30")
+        let designed = ChladniPlate.answer(to: 1000, fundamental: ChladniPlate.fundamental(size: 1))
+        check(designed.p[0] == 2 && designed.q[0] == 4 && designed.strength > 0.99, "1 kHz draws 2, 4 on the plate as designed (\(designed))")
+        let coarse = ChladniPlate.answer(to: 1000, fundamental: ChladniPlate.fundamental(size: 2))
+        check(coarse.p[0] == 1 && coarse.q[0] == 2 && coarse.strength > 0.99, "and 1, 2 on the coarsest (\(coarse))")
+        for size in [Float(VisualSettings.figureSizeRange.lowerBound), 1, Float(VisualSettings.figureSizeRange.upperBound)] {
+            for pitch: Float in [230, 440, 1000, 3000, 7000] {
+                let answer = ChladniPlate.answer(to: pitch, fundamental: ChladniPlate.fundamental(size: size))
+                check(answer.strength > 0 && answer.q.max() <= Float(ChladniPlate.finest) && answer.swing[0] != 0,
+                      "a \(pitch) Hz tone must find a figure the shader can draw at size \(size) (\(answer))")
+            }
+        }
 
         // New sand, before any music: already a figure, and the same picture however often it is drawn.
         let first = renderer()
@@ -872,6 +899,18 @@ struct BackgroundTests {
             check(elsewhere < here * 0.8, "and on no other figure (\(elsewhere) against \(here))")
             check(frame.share(above: legibleLuma) == 0 && frame.meanLuma < 0.2, "sand must stay dark enough for text (mean \(frame.meanLuma))")
             print(String(format: "Chladni, %.0f Hz: %.1f times the light on the still lines of %d, %d; mean luma %.3f", pitch, here, p, q, frame.meanLuma))
+            rows.append([frame])
+        }
+        // The same sand on the plate as designed and on the coarsest: one note, three sizes of figure.
+        for (size, p, q, other) in [(Float(1), 2, 4, (3, 5)), (2, 1, 2, (2, 4))] {
+            let own = renderer()
+            var animator = plate(sunset, size: size)
+            shake(own, &animator, tones([(1000, 0.4, 3)]))
+            let frame = own.render(animator)
+            let here = gathered(frame, p: p, q: q), elsewhere = gathered(frame, p: other.0, q: other.1)
+            check(here > 3 && elsewhere < here * 0.8,
+                  "at size \(size) a 1 kHz tone must gather the sand on the figure \(p), \(q) (\(here) times the light, \(elsewhere) on another)")
+            print(String(format: "Chladni at size %.0f%%, 1000 Hz: %.1f times the light on the still lines of %d, %d", size * 100, here, p, q))
             rows.append([frame])
         }
         Previews.sheet(rows.map { $0 }, "chladni-tones", scale: 0.6)
@@ -969,7 +1008,7 @@ struct BackgroundTests {
         }
         for (name, frames) in sources {
             guard let renderer = try? OffscreenRenderer(device: device, width: 1088, height: 689) else { continue }
-            var animator = plate(colors)
+            var animator = plate(colors, size: 1)
             var cells: [(frame: RenderedFrame, label: String, mark: CGColor?)] = []
             var last: RenderedFrame?
             shake(renderer, &animator, frames) { animator, i, display in
@@ -1893,6 +1932,27 @@ struct BackgroundTests {
         }
         let perFrame = Date().timeIntervalSince(start) / Double(frames.count * 2 * 5) * 1_000_000
         print(String(format: "CPU per display frame (motion step + uniforms, Beams with 8 heads): %.1f µs%@", perFrame, sink.isNaN ? "!" : ""))
+        // The plate looks its figures up for every tone at each analysis frame and each display frame.
+        var plate = BackgroundAnimator()
+        plate.configure(BackgroundConfiguration(kind: .chladni, colors: Covers.palette(Covers.sunset)), animated: false)
+        let plateStart = Date()
+        for _ in 0..<5 {
+            for frame in frames {
+                plate.receive(frame)
+                for _ in 0..<2 {
+                    plate.step(by: 1 / 60)
+                    sink += plate.sandUniforms(width: 1600, height: 1000, dt: 1 / 60, grains: 90_000).state.y
+                }
+            }
+        }
+        print(String(format: "CPU per display frame (motion step + uniforms, Chladni): %.1f µs%@",
+                     Date().timeIntervalSince(plateStart) / Double(frames.count * 2 * 5) * 1_000_000, sink.isNaN ? "!" : ""))
+        // A new plate settles its sand before its first frame: once, when the kind is chosen.
+        if let renderer = try? OffscreenRenderer(device: device, width: 1539, height: 975) {
+            let settleStart = Date()
+            _ = renderer.render(plate)
+            print(String(format: "Chladni, first frame with its sand settling (1539x975): %.0f ms", Date().timeIntervalSince(settleStart) * 1000))
+        }
         frameAllocations(device: device, frames: frames)
     }
 

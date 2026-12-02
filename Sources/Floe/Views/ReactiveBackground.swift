@@ -370,8 +370,10 @@ final class BackgroundRenderer {
 
     /// How long a grain's light stays in the picture: a grain in flight draws a streak three frames long.
     private nonisolated static let sandTrail: Float = 0.047
-    /// Steps the plate rings one steady figure for before a new window's first frame, so it opens on a figure and not on spilt sand.
-    private nonisolated static let sandSettling = 150
+    /// Steps the plate rings one steady figure for before a new window's first frame, so it opens on a figure and not on spilt
+    /// sand: 2.5 seconds of it, in steps of a twentieth of a second (the longest a step may be). As 150 steps of a sixtieth
+    /// the first frame took 30.5 ms of GPU at 1539×975 on an M3, two frames lost on choosing the kind; these take 12.6.
+    private nonisolated static let sandSettling = 50
 
     /// Chladni moves its grains (when time has passed since it last did), adds
     /// their light to what is left of the last frames', and draws the plate
@@ -379,7 +381,7 @@ final class BackgroundRenderer {
     private nonisolated static func encodeSand(_ command: MTLCommandBuffer, pass: MTLRenderPassDescriptor, pipelines: Pipelines,
                                                targets: Targets, animator: BackgroundAnimator, width: Float, height: Float, scale: Float) -> Bool {
         guard let sand = targets.sand(width: Int(width), height: Int(height)) else { return false }
-        let count = BackgroundAnimator.grains(width: width, height: height, scale: scale)
+        let count = BackgroundAnimator.grains(width: width, height: height, scale: scale) 
         let fresh = sand.moved == nil
         let passed = sand.moved.map { Float(min(0.1, max(0, animator.elapsed - $0))) } ?? 0
         func move(_ uniforms: SandUniforms, steps: Int) -> Bool {
@@ -397,7 +399,7 @@ final class BackgroundRenderer {
             return true
         }
         if fresh {
-            guard move(animator.sandUniforms(width: width, height: height, dt: 1 / 60, grains: count, settling: true),
+            guard move(animator.sandUniforms(width: width, height: height, dt: 1 / 20, grains: count, settling: true),
                        steps: sandSettling) else { return false }
         } else if passed > 0 {
             guard move(animator.sandUniforms(width: width, height: height, dt: passed, grains: count), steps: 1) else { return false }

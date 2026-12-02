@@ -1949,9 +1949,16 @@ struct BackgroundTests {
                      Date().timeIntervalSince(plateStart) / Double(frames.count * 2 * 5) * 1_000_000, sink.isNaN ? "!" : ""))
         // A new plate settles its sand before its first frame: once, when the kind is chosen.
         if let renderer = try? OffscreenRenderer(device: device, width: 1539, height: 975) {
+            // With the device awake and the pipelines used, as when the kind is changed in a running app.
+            _ = renderer.gpuMilliseconds(rain, frames: 10)
             let settleStart = Date()
-            _ = renderer.render(plate)
-            print(String(format: "Chladni, first frame with its sand settling (1539x975): %.0f ms", Date().timeIntervalSince(settleStart) * 1000))
+            renderer.encodeOnly(plate, frames: 1)
+            print(String(format: "Chladni, first frame with its sand settling (1539x975): %.1f ms", Date().timeIntervalSince(settleStart) * 1000))
+        }
+        // What the render thread itself spends on a frame, apart from what every kind pays to show one.
+        for (name, animator) in [("Fluid", fluid), ("Beams", beams), ("Rain", rain), ("Highway", highway), ("Chladni", chladni)] {
+            guard let renderer = try? OffscreenRenderer(device: device, width: 1539, height: 975) else { continue }
+            print(String(format: "CPU to encode a playing frame, %@: %.0f µs", name, renderer.encodingMicroseconds(animator)))
         }
         frameAllocations(device: device, frames: frames)
     }

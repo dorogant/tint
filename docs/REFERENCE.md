@@ -397,7 +397,7 @@ replaced: 0.45, 0.50, 0.24), and the snares missed in the full mix fall from 28%
 13%, the hats from 29% to 23%. Kicks are unchanged: a plucked bass note and a kick
 drum can't be told apart in a 46 ms window. Backing parts mixed near the centre
 still pass as leads. The analysis takes 20 µs a frame, up from 11. The Metal background draws at about one pixel per point
-on the display's refresh (Beams, Rain, Highway and Chladni 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame, Highway averages 0.58 ms and Chladni takes 0.73 ms with its sand moving, at any figure size; a new plate's first frame settles its sand in about 36 ms, once), with the haze at quarter
+on the display's refresh (Beams, Rain, Highway and Chladni 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame, Highway averages 0.58 ms and Chladni takes 0.73 ms with its sand moving, at any figure size; a new plate's first frame settles its sand in about 12 ms, once; encoding a frame takes the render thread 36 µs, as Highway's does), with the haze at quarter
 resolution, on a thread of its own so the interface can't hold up its frames. Both clocks stop on pause, when effects are disabled, or with app/system
 Reduce Motion. Hidden visualizers stop analysis unless the live background needs
 it. Self-tests temporarily bypass the foreground requirement.

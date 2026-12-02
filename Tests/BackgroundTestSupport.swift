@@ -318,6 +318,38 @@ struct RenderedFrame {
         last?.waitUntilCompleted()
     }
 
+    /// What encoding and committing one playing frame costs the thread that does
+    /// it, in microseconds: the least of several runs, by the thread's own clock,
+    /// so neither the GPU nor another process is in it.
+    func encodingMicroseconds(_ animator: BackgroundAnimator, frames: Int = 200, runs: Int = 8) -> Double {
+        var animator = animator
+        func threadSeconds() -> Double {
+            var time = timespec()
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+            return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+        }
+        var best = Double.infinity
+        for _ in 0..<runs {
+            var last: MTLCommandBuffer?
+            let start = threadSeconds()
+            for _ in 0..<frames {
+                animator.step(by: 1 / 60)
+                let pass = MTLRenderPassDescriptor()
+                pass.colorAttachments[0].texture = texture
+                pass.colorAttachments[0].loadAction = .dontCare
+                pass.colorAttachments[0].storeAction = .store
+                guard let command = queue.makeCommandBuffer() else { return .nan }
+                BackgroundRenderer.encode(command, pass: pass, pipelines: pipelines, targets: targets, animator: animator,
+                                          width: Float(width), height: Float(height))
+                command.commit()
+                last = command
+            }
+            best = min(best, (threadSeconds() - start) / Double(frames) * 1_000_000)
+            last?.waitUntilCompleted()
+        }
+        return best
+    }
+
     /// GPU time per frame in milliseconds while drawing continuously: frames
     /// submitted back to back (as a running display does, so the GPU is at its
     /// working clock), from the first one's start to the last one's end.

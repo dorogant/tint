@@ -25,10 +25,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // stay off the GPU a game is using and not wake it on battery.
     graphics.power_preference = wgpu::PowerPreference::LowPower;
     graphics.device_memory_hints = wgpu::MemoryHints::MemoryUsage;
-    slint::BackendSelector::new()
-        .require_wgpu_30(WGPUConfiguration::Automatic(graphics))
-        .select()
-        .map_err(|error| format!("no graphics backend: {error}"))?;
+    let select = |graphics: &WGPUSettings| {
+        slint::BackendSelector::new().require_wgpu_30(WGPUConfiguration::Automatic(graphics.clone())).select()
+    };
+    if let Err(error) = select(&graphics) {
+        // A machine with no GPU at all (a virtual machine, GitHub's build machine):
+        // the interface toolkit refuses Windows' software adapter unless told to take
+        // it. Slow, but a window that opens beats one that doesn't.
+        journal::note(&format!("tint: {error}; taking the software adapter"));
+        // SAFETY: nothing else is running yet; this is the first thing the only thread does.
+        unsafe { std::env::set_var("SLINT_WGPU_CPU", "1") };
+        select(&graphics).map_err(|error| format!("no graphics backend: {error}"))?;
+    }
     journal::note("tint: graphics backend chosen");
 
     let window = MainWindow::new().map_err(|error| format!("the window could not be made: {error}"))?;

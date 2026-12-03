@@ -28,6 +28,10 @@ Built with SwiftUI, Core Animation and Metal on top of
 - Media keys and the Control Center player
 - English and Ukrainian
 
+## What's new in 0.4.9
+
+- **The visuals hear the right notes.** On most Macs the sound reaches Tint's analysis at 48 kHz, and Tint read it as 44.1 kHz, so every pitch came out 8% low (an A at 440 Hz as 404 Hz). Chladni now draws the figure of the note that is playing, and the visualizer's bands sit where they should.
+
 ## What's new in 0.4.8
 
 - **The live background no longer stays frozen** after Tint has been in the background for a while. In 0.4.7 it could stand still through every pause and play until Tint was restarted; now it starts again by itself within a couple of seconds.

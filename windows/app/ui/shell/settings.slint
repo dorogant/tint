@@ -11,6 +11,7 @@ import { ShellTokens } from "tokens.slint";
 import { ShellIcons } from "icons.slint";
 import { Shell, Panel, Visuals, BackgroundKind, BackgroundDial, Account, Setup, Preferences, SettingsSection } from "model.slint";
 import { PresetButton } from "visual-panels.slint";
+import { AboutSlint } from "std-widgets.slint";
 import { Switch, SliderRow, StepperRow, Segmented, TextButton, LinkButton, IconButton, Field, ScrollThumb } from "controls.slint";
 
 global Sections {
@@ -742,6 +743,14 @@ component AboutSection inherits VerticalLayout {
                     clicked => { Preferences.open-link("https://lrclib.net"); }
                 }
             }
+        }
+    }
+    // Slint's royalty-free licence asks for its attribution in the app's About.
+    Section {
+        HorizontalLayout {
+            padding: 12px;
+            alignment: center;
+            AboutSlint { }
         }
     }
 }

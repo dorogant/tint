@@ -1,0 +1,22 @@
+[package]
+name = "tint-web"
+version = "0.1.0"
+description = "Spotify's Web API for Tint: sign-in, tokens, a typed client and the library's logic, with no interface"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Nothing here compiles C or assembly for Windows: TLS is the system's (SChannel
+# through native-tls), and there is no async runtime, because the client blocks
+# and the models are driven by whoever owns them.
+[dependencies]
+base64 = "0.23.1"
+getrandom = "0.4.3"
+log = "0.4.35"
+serde = { version = "1.0.229", features = ["derive"] }
+# `raw_value` lets a list skip an entry it can't use without building a tree for it.
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+sha2 = "0.10.9"
+ureq = { version = "3.5.2", default-features = false, features = ["native-tls-no-default"] }
+url = "2.5.9"

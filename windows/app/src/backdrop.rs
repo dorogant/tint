@@ -96,8 +96,8 @@ impl Backdrop {
                         window.set_background_index(0);
                         window.set_chladni_available(false);
                     } else if matches!(kind, BackgroundKind::Beams | BackgroundKind::Rain | BackgroundKind::Highway)
-                        && let Err(error) = painter.renderer.prepare_scenes() {
-                        journal::note(&format!("backdrop: stage and weather scenes unavailable: {error}"));
+                        && let Err(error) = painter.renderer.prepare(kind) {
+                        journal::note(&format!("backdrop: {kind:?} unavailable: {error}"));
                         kind = BackgroundKind::Fluid;
                         shared.kind.set(kind);
                         window.set_background_index(0);
@@ -185,7 +185,14 @@ impl Backdrop {
     }
 
     pub fn set_kind(&self, kind: BackgroundKind) {
-        if self.state.kind.replace(kind) != kind {
+        let before = self.state.kind.replace(kind);
+        if before != kind {
+            // The kinds don't share a frame rate (Fluid 30, Beams 60): a clock
+            // that is running goes on at the new kind's.
+            if before.frame_rate() != kind.frame_rate() && self.state.clock.running() {
+                self.state.clock.stop();
+                self.pace();
+            }
             self.redraw();
         }
     }

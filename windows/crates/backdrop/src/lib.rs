@@ -16,16 +16,21 @@
 #![allow(clippy::manual_clamp)]
 
 pub mod animator;
+pub mod beams;
 pub mod beat;
 mod chladni;
 pub mod offscreen;
+pub mod rain;
 pub mod renderer;
 mod sand;
 pub mod shader;
+mod stages;
 
 pub use animator::{
     BackgroundAnimator, BackgroundConfiguration, BackgroundKind, FALLBACK_SHADES, FluidMotion, FluidUniforms, PALETTE_SIZE, Rgb,
 };
+pub use beams::{BeamRig, BeamUniforms, Pattern};
+pub use rain::{DefocusUniforms, HighwayMotion, HighwayScene, HighwayUniforms, RainMotion, RainPaneUniforms, RainUniforms};
 pub use beat::{BeatDetector, Pulse, Spring};
 pub use chladni::SandStep;
 pub use renderer::{Renderer, RendererError};

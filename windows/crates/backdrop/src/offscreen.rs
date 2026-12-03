@@ -3,7 +3,7 @@
 //! machine. The counterpart of `OffscreenRenderer` in Tests/BackgroundTestSupport.swift.
 //! The app has no use for this; it draws into its window's surface.
 
-use crate::animator::{BackgroundAnimator, FluidUniforms};
+use crate::animator::{BackgroundAnimator, BeamUniforms, FluidUniforms, HighwayScene, RainUniforms};
 use crate::renderer::Renderer;
 
 /// A device with no surface to present to.
@@ -112,6 +112,47 @@ impl Offscreen {
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         renderer.encode_fluid(&mut encoder, &self.view, uniforms);
         self.read(encoder)
+    }
+
+    /// Draws Beams from uniforms as given, at the size in them, and returns the picture.
+    pub fn render_beams(&mut self, renderer: &mut Renderer, uniforms: &BeamUniforms) -> &[u8] {
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode_beams(&mut encoder, &self.view, uniforms);
+        self.read(encoder)
+    }
+
+    /// Draws Rain from uniforms as given and returns the picture.
+    pub fn render_rain(&mut self, renderer: &mut Renderer, uniforms: &RainUniforms) -> &[u8] {
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode_rain(&mut encoder, &self.view, uniforms);
+        self.read(encoder)
+    }
+
+    /// Draws Highway's every pass from uniforms as given and returns the picture.
+    pub fn render_highway(&mut self, renderer: &mut Renderer, scene: &HighwayScene) -> &[u8] {
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.encode_highway(&mut encoder, &self.view, scene);
+        self.read(encoder)
+    }
+
+    /// Milliseconds a frame of the animator's kind while it plays: as
+    /// `milliseconds_per_frame`, but each frame is a sixtieth of a second after
+    /// the one before, as `gpuMilliseconds(_:playing:)` steps the Mac's. That
+    /// is what Highway costs in use, its street drawn at every other frame.
+    pub fn milliseconds_per_frame_playing(&mut self, renderer: &mut Renderer, animator: &BackgroundAnimator, frames: u32, runs: u32) -> f64 {
+        let mut animator = animator.clone();
+        let (width, height) = (self.width as f32, self.height as f32);
+        let mut run = |count: u32| {
+            let start = std::time::Instant::now();
+            for _ in 0..count {
+                animator.step(1.0 / 60.0);
+                renderer.draw(&self.view, &animator, width, height);
+            }
+            self.device.poll(wgpu::PollType::wait_indefinitely()).expect("the GPU must finish its frames");
+            start.elapsed().as_secs_f64() * 1000.0 / f64::from(count)
+        };
+        run(frames.min(30));
+        (0..runs.max(1)).map(|_| run(frames)).fold(f64::INFINITY, f64::min)
     }
 
     /// Milliseconds a frame while drawing continuously: `frames` submitted back

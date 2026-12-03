@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{REFERENCE_HEIGHT, REFERENCE_WIDTH, STATES, Stage, distance, gpu, state};
+use common::{REFERENCE_HEIGHT, REFERENCE_WIDTH, SCENES, STATES, Stage, distance, gpu, scene, state};
 use tint_backdrop::Renderer;
 use tint_backdrop::offscreen::Offscreen;
 
@@ -35,6 +35,122 @@ const APPLE: Limits = Limits { mean: 0.1, largest: 2, over_one: 0.0002 };
 /// slip in the fill, the alpha or the warp from rounding (see above: those gave
 /// bytes 5 to 14 off, or 0.18% two off), though no longer by the mean alone.
 const OTHER: Limits = Limits { mean: 0.6, largest: 6, over_one: 0.0001 };
+
+/// Beams, Rain and Highway on an Apple GPU, where again only `half` against
+/// `f32` is left. Measured on an M3 over four pictures of each (a soft pad; just
+/// after a kick; blur 0 with every setting up and the strobe or the lightning
+/// at its brightest; blur 2, a pause and a cover change under way):
+///
+/// - Beams: 2.4% to 4.3% of bytes one code value off (mean 0.024 to 0.043), none further.
+/// - Rain: 0.7% to 2.8% (mean 0.007 to 0.028), none further.
+/// - Highway: 0.8% to 2.2% (mean 0.008 to 0.022); in two of the four pictures
+///   2 bytes and 1 byte of 2.4 million are two off.
+///
+/// Highway's figure is for all seven of its passes: the street in 16-bit
+/// floats, each blur's two smaller copies made by `halve_fragment` where the
+/// Mac has Metal make them, and the pane. The limits are twice the worst mean,
+/// and 24 bytes of a picture two off. Tried against these pictures, a slip in
+/// the second digit of one number:
+///
+/// - a beam's cone 0.57 wide for 0.58: mean up to 0.21, 1.4% of bytes two off, some three. Caught.
+/// - a beam's core 0.18 wide for 0.17: 0.45% of bytes two off. Caught.
+/// - Rain's lamps spread by 0.076 for 0.075: mean 0.060 to 0.081 in three of the four. Caught, by the mean alone.
+/// - Rain's glint to the power 5.1 for 5: 77 bytes two off under lightning. Caught.
+/// - Highway's streaks 0.034 for 0.033: mean 0.085 to 0.13. Caught.
+/// - Highway's drops reading the street at size 1.3 for 1.2: bytes 34 off. Caught.
+/// - Highway's far blur fading from 0.56 of its radius for 0.55: mean 0.015 to
+///   0.028 and 4 bytes two off. Not told from rounding: the far blur is a
+///   sixteenth of the pixels, spread wide.
+const APPLE_BEAMS: Limits = Limits { mean: 0.09, largest: 2, over_one: 0.00001 };
+const APPLE_RAIN: Limits = Limits { mean: 0.056, largest: 2, over_one: 0.00001 };
+const APPLE_HIGHWAY: Limits = Limits { mean: 0.045, largest: 2, over_one: 0.00001 };
+
+/// Nobody has measured these three on any other GPU yet, so away from an Apple
+/// one this only tells a wrong picture from a right one: Highway without its
+/// far blur is 4.4 to 12.4 off in the mean. GitHub's Windows machine prints
+/// its own numbers here, and those are what to set these limits from, as
+/// Fluid's `OTHER` was. Expect single pixels far off in Highway on any GPU: a
+/// drop that looks at a lamp magnifies the last place of its own bend (see the
+/// sRGB test below, where two compilations of one shader differ by up to 10).
+const OTHER_SCENES: Limits = Limits { mean: 1.5, largest: 255, over_one: 1.0 };
+
+#[test]
+fn beams_rain_and_highway_draw_the_pictures_metal_drew() {
+    let mut stage = Stage::new(REFERENCE_WIDTH, REFERENCE_HEIGHT);
+    let info = &gpu().info;
+    let apple = info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple");
+    let mut failures = Vec::new();
+    for ((kind_name, kind), measured) in SCENES.into_iter().zip([APPLE_BEAMS, APPLE_RAIN, APPLE_HIGHWAY]) {
+        let limits = if apple { measured } else { OTHER_SCENES };
+        for name in STATES {
+            let scene = scene(kind_name, name);
+            let ours = scene.draw(kind, &mut stage.offscreen, &mut stage.renderer);
+            let d = distance(&ours, &scene.metal);
+            let two_off = ours.iter().zip(&scene.metal).filter(|(a, b)| a.abs_diff(**b) > 1).count();
+            println!("{kind:?} against Metal, {name}: {d} ({two_off} bytes)");
+            if d.mean > limits.mean || d.largest > limits.largest || d.over_one > limits.over_one {
+                let path = std::env::temp_dir().join(format!("tint-backdrop-{kind_name}-{name}.png"));
+                common::write_png(&path, &ours, REFERENCE_WIDTH, REFERENCE_HEIGHT);
+                failures.push(format!(
+                    "{}: {d}, over the limits of mean {}, largest {}, {}% more than one off (drawn picture at {})",
+                    scene.name,
+                    limits.mean,
+                    limits.largest,
+                    limits.over_one * 100.0,
+                    path.display()
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "wgpu's pictures on {} are not the Mac's:\n{}", info.name, failures.join("\n"));
+}
+
+/// The same for the three kinds' sRGB pipelines: every one decodes what the GPU will encode.
+#[test]
+fn an_srgb_target_holds_the_same_picture_of_every_kind() {
+    let gpu = gpu();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let mut plain = Stage::new(REFERENCE_WIDTH, REFERENCE_HEIGHT);
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, format).expect("the shaders must compile");
+    let mut offscreen = Offscreen::new(gpu, REFERENCE_WIDTH, REFERENCE_HEIGHT, format);
+    for (kind_name, kind) in SCENES {
+        let scene = scene(kind_name, "2-loud-sunset");
+        let expected = scene.draw(kind, &mut plain.offscreen, &mut plain.renderer);
+        let d = distance(&scene.draw(kind, &mut offscreen, &mut renderer), &expected);
+        println!("{kind:?} into an sRGB target against a plain one: {d}");
+        // As Fluid: a value decoded here and encoded again by the GPU comes back
+        // to within the GPU's accuracy. On an M3 5.5% to 10.8% of bytes are one off.
+        // Beams and Rain have none further off. Highway has 3 to 6 pixels of
+        // 599,368 that are, by up to 10: each is a drop looking at a lamp, where
+        // the street's light is hundreds of times white from one pixel of it to
+        // the next, and the two pipelines are two compilations of the pane that
+        // don't round the drop's bend the same way in its last place. (The plain
+        // one is the one held to Metal's picture above.)
+        assert!(d.mean < 0.2, "{kind:?}: {d}");
+        if kind == tint_backdrop::BackgroundKind::Highway {
+            assert!(d.over_one < 0.00002, "{kind:?}: {d}");
+        } else {
+            assert!(d.largest <= 1, "{kind:?}: {d}");
+        }
+    }
+}
+
+/// The same uniforms give the same bytes for the kinds with passes of their own
+/// too, with another kind and another moment drawn in between: nothing of an
+/// earlier frame is left in the smoke or in the street.
+#[test]
+fn the_same_uniforms_draw_the_same_bytes_of_every_kind() {
+    let mut stage = Stage::new(REFERENCE_WIDTH, REFERENCE_HEIGHT);
+    for (kind_name, kind) in SCENES {
+        let scene = scene(kind_name, "3-clear-neutral");
+        let first = scene.draw(kind, &mut stage.offscreen, &mut stage.renderer);
+        let (other_name, other_kind) = SCENES[(SCENES.iter().position(|(name, _)| *name == kind_name).unwrap() + 1) % SCENES.len()];
+        common::scene(other_name, "1-quiet-ocean").draw(other_kind, &mut stage.offscreen, &mut stage.renderer);
+        common::scene(kind_name, "1-quiet-ocean").draw(kind, &mut stage.offscreen, &mut stage.renderer);
+        let again = scene.draw(kind, &mut stage.offscreen, &mut stage.renderer);
+        assert!(first == again, "two frames of {kind:?} from the same uniforms differ");
+    }
+}
 
 #[test]
 fn fluid_draws_the_picture_metal_drew() {

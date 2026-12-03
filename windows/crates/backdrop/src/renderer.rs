@@ -14,9 +14,10 @@
 
 use std::fmt;
 
-use crate::animator::{BackgroundAnimator, BackgroundKind, FluidUniforms};
+use crate::animator::{BackgroundAnimator, BackgroundConfiguration, BackgroundKind, BeamUniforms, FluidUniforms, HighwayScene, RainUniforms};
 use crate::sand::Sand;
 use crate::shader;
+use crate::stages::{Beams, Highway, Rain};
 
 /// The GPU refused a shader or a pipeline. The Mac shows "live background
 /// unavailable" for this and goes on without one.
@@ -121,16 +122,29 @@ impl Pass {
     }
 }
 
-/// Pipelines built once for one target format. Chladni is compiled the first
-/// time it is selected, and allocates grain and light storage on selection or resize.
-/// Steady-state frames reuse that storage.
+/// A kind's pipelines once it has been chosen, or why the GPU refused them.
+type Stage<T> = Option<Result<T, RendererError>>;
+
+/// The moment and the settings of Highway's street as last drawn (`Targets.streetDrawn`).
+struct StreetDrawn {
+    elapsed: f64,
+    configuration: BackgroundConfiguration,
+}
+
+/// Fluid's pipeline is built with the renderer. Every other kind's are
+/// compiled the first time it is chosen (`prepare`), and kept. What a kind
+/// draws into on the way to the target is made when it is first drawn at a
+/// size and given back when another kind is drawn; a steady frame makes nothing.
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     fluid: Pass,
-    scenes: Option<Result<Pass, RendererError>>,
-    sand: Option<Result<Sand, RendererError>>,
+    beams: Stage<Beams>,
+    rain: Stage<Rain>,
+    highway: Stage<Highway>,
+    sand: Stage<Sand>,
+    street_drawn: Option<StreetDrawn>,
 }
 
 fn checked_pipeline<T>(device: &wgpu::Device, create: impl FnOnce() -> T) -> Result<T, RendererError> {
@@ -149,25 +163,49 @@ fn checked_pipeline<T>(device: &wgpu::Device, create: impl FnOnce() -> T) -> Res
     }
 }
 
+fn prepared<T>(stage: &Result<T, RendererError>) -> Result<(), &RendererError> {
+    stage.as_ref().map(|_| ())
+}
+
 impl Renderer {
-    /// Compiles Fluid for a target of `format` without requiring Chladni support.
+    /// Compiles Fluid for a target of `format`; the other kinds wait until they are chosen.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Result<Renderer, RendererError> {
         let fragment = if format.is_srgb() { shader::FLUID_FRAGMENT_SRGB } else { shader::FLUID_FRAGMENT };
         let fluid = checked_pipeline(device, || Pass::new(device, "fluid", &shader::fluid(), fragment, format, size_of::<FluidUniforms>() as u64))?;
-        Ok(Renderer { device: device.clone(), queue: queue.clone(), format, fluid, scenes: None, sand: None })
+        Ok(Renderer {
+            device: device.clone(),
+            queue: queue.clone(),
+            format,
+            fluid,
+            beams: None,
+            rain: None,
+            highway: None,
+            sand: None,
+            street_drawn: None,
+        })
+    }
+
+    /// Compiles a kind's pipelines the first time it is asked for, and
+    /// remembers a refusal for this device: a kind the driver won't compile is
+    /// drawn as Fluid from then on, and this says why.
+    ///
+    /// On an M3 through Metal the first call takes 4 ms for Beams, 3 ms for
+    /// Rain and 9 ms for Highway (`render_png` prints it); Direct3D's compiler
+    /// is slower, and only a Windows machine can say by how much.
+    pub fn prepare(&mut self, kind: BackgroundKind) -> Result<(), &RendererError> {
+        let (device, format) = (&self.device, self.format);
+        match kind {
+            BackgroundKind::Fluid => Ok(()),
+            BackgroundKind::Chladni => prepared(self.sand.get_or_insert_with(|| checked_pipeline(device, || Sand::new(device, format)))),
+            BackgroundKind::Beams => prepared(self.beams.get_or_insert_with(|| checked_pipeline(device, || Beams::new(device, format)))),
+            BackgroundKind::Rain => prepared(self.rain.get_or_insert_with(|| checked_pipeline(device, || Rain::new(device, format)))),
+            BackgroundKind::Highway => prepared(self.highway.get_or_insert_with(|| checked_pipeline(device, || Highway::new(device, format)))),
+        }
     }
 
     /// Compiles Chladni on first use; remember a driver failure for this device.
     pub fn prepare_chladni(&mut self) -> Result<(), &RendererError> {
-        self.sand.get_or_insert_with(|| checked_pipeline(&self.device, || Sand::new(&self.device, self.format)))
-            .as_ref().map(|_| ())
-    }
-
-    pub fn prepare_scenes(&mut self) -> Result<(), &RendererError> {
-        self.scenes.get_or_insert_with(|| checked_pipeline(&self.device, || {
-            let fragment = if self.format.is_srgb() { "scene_srgb" } else { "scene_fragment" };
-            Pass::new(&self.device, "scenes", &shader::scenes(), fragment, self.format, size_of::<[[f32; 4]; 7]>() as u64)
-        })).as_ref().map(|_| ())
+        self.prepare(BackgroundKind::Chladni)
     }
 
     /// The format the pipelines were built for; a target of another one needs another renderer.
@@ -175,34 +213,122 @@ impl Renderer {
         self.format
     }
 
+    /// Bytes of the pictures the kinds draw into on the way to the target:
+    /// Beams' smoke, Highway's street three times over, Chladni's light. None
+    /// under Fluid and Rain, which draw straight into the target.
+    pub fn texture_bytes(&self) -> u64 {
+        let beams = self.beams.as_ref().and_then(|stage| stage.as_ref().ok()).map_or(0, Beams::texture_bytes);
+        let highway = self.highway.as_ref().and_then(|stage| stage.as_ref().ok()).map_or(0, Highway::texture_bytes);
+        let sand = self.sand.as_ref().and_then(|stage| stage.as_ref().ok()).map_or(0, Sand::texture_bytes);
+        beams + highway + sand
+    }
+
+    /// Lets go of what the other kinds drew into (`Targets.keep(only:)`). A
+    /// plate come back to starts from fresh sand, a street is drawn afresh.
+    fn keep_only(&mut self, kind: BackgroundKind) {
+        if kind != BackgroundKind::Beams && let Some(Ok(beams)) = &mut self.beams {
+            beams.release();
+        }
+        if kind != BackgroundKind::Highway && let Some(Ok(highway)) = &mut self.highway {
+            highway.release();
+            self.street_drawn = None;
+        }
+        if kind != BackgroundKind::Chladni && let Some(Ok(sand)) = &mut self.sand {
+            sand.release();
+        }
+    }
+
+    /// Reuse the soft street on the next 60 Hz frame, while the pane keeps
+    /// moving. Still frames, rewinds and settings changes always draw afresh
+    /// (`Targets.streetIsCurrent`).
+    fn street_is_current(&self, animator: &BackgroundAnimator) -> bool {
+        let Some(drawn) = &self.street_drawn else { return false };
+        let later = animator.elapsed() - drawn.elapsed;
+        later > 0.0 && later < 0.025 && drawn.configuration == *animator.configuration()
+    }
+
     /// Encodes one frame of the animator's current state into `target`, which
-    /// is `width` by `height` pixels (`BackgroundRenderer.encode`).
+    /// is `width` by `height` pixels (`BackgroundRenderer.encode`). A kind the
+    /// GPU refused is drawn as Fluid.
     ///
     /// The uniforms reach the GPU with the next `Queue::submit`, so encode one
     /// frame, submit, then encode the next: two frames in one submission would
     /// both be drawn with the second one's uniforms.
     pub fn encode(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, animator: &BackgroundAnimator, width: f32, height: f32) {
-        let chladni = animator.configuration().kind == BackgroundKind::Chladni && self.prepare_chladni().is_ok();
-        if let Some(Ok(sand)) = &mut self.sand {
-            if chladni {
-                sand.encode(&self.device, &self.queue, encoder, target, animator, width, height);
-                return;
+        let wanted = animator.configuration().kind;
+        let kind = if self.prepare(wanted).is_ok() { wanted } else { BackgroundKind::Fluid };
+        self.keep_only(kind);
+        match kind {
+            BackgroundKind::Fluid => self.encode_fluid(encoder, target, &animator.fluid_uniforms(width, height)),
+            BackgroundKind::Chladni => {
+                if let Some(Ok(sand)) = &mut self.sand {
+                    sand.encode(&self.device, &self.queue, encoder, target, animator, width, height);
+                }
             }
-            sand.release();
+            BackgroundKind::Beams => self.encode_beams(encoder, target, &animator.beam_uniforms(width, height)),
+            BackgroundKind::Rain => self.encode_rain(encoder, target, &animator.rain_uniforms(width, height)),
+            BackgroundKind::Highway => {
+                let Some(Ok(highway)) = &mut self.highway else { return };
+                // New pictures have no street in them yet.
+                if highway.fit(&self.device, (width.max(1.0) as u32, height.max(1.0) as u32)) {
+                    self.street_drawn = None;
+                }
+                // The street at every other frame of 60 and the pane at every one:
+                // on the Mac that took a frame from 0.91 to 0.58 ms at 1088x689.
+                let redraw = !self.street_is_current(animator);
+                let Some(Ok(highway)) = &self.highway else { return };
+                if redraw {
+                    highway.encode_street(&self.queue, encoder, &animator.highway_scene(width, height));
+                }
+                highway.encode_pane(&self.queue, encoder, target, &animator.rain_pane_uniforms(width, height));
+                if redraw {
+                    // The settings are copied only when they have changed: a copy takes memory for the colours.
+                    match &mut self.street_drawn {
+                        Some(drawn) => {
+                            drawn.elapsed = animator.elapsed();
+                            if drawn.configuration != *animator.configuration() {
+                                drawn.configuration.clone_from(animator.configuration());
+                            }
+                        }
+                        None => self.street_drawn = Some(StreetDrawn { elapsed: animator.elapsed(), configuration: animator.configuration().clone() }),
+                    }
+                }
+            }
         }
-        if matches!(animator.configuration().kind, BackgroundKind::Beams | BackgroundKind::Rain | BackgroundKind::Highway)
-            && self.prepare_scenes().is_ok() && let Some(Ok(pass)) = &self.scenes {
-            self.queue.write_buffer(&pass.uniforms, 0, bytemuck::bytes_of(&animator.scene_uniforms(width, height)));
-            pass.encode(encoder, target, "scene");
-            return;
-        }
-        self.encode_fluid(encoder, target, &animator.fluid_uniforms(width, height));
     }
 
     /// One frame of Fluid from uniforms as given, for holding the picture to the Mac's.
     pub fn encode_fluid(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, uniforms: &FluidUniforms) {
         self.queue.write_buffer(&self.fluid.uniforms, 0, bytemuck::bytes_of(uniforms));
         self.fluid.encode(encoder, target, "fluid");
+    }
+
+    /// One frame of Beams from uniforms as given: the smoke, then the light.
+    /// The target's size is the one in the uniforms. Nothing is drawn if the GPU refused Beams.
+    pub fn encode_beams(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, uniforms: &BeamUniforms) {
+        if self.prepare(BackgroundKind::Beams).is_ok() && let Some(Ok(beams)) = &mut self.beams {
+            beams.encode(&self.device, &self.queue, encoder, target, uniforms);
+        }
+    }
+
+    /// One frame of Rain from uniforms as given.
+    pub fn encode_rain(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, uniforms: &RainUniforms) {
+        if self.prepare(BackgroundKind::Rain).is_ok() && let Some(Ok(rain)) = &self.rain {
+            rain.encode(&self.queue, encoder, target, uniforms);
+        }
+    }
+
+    /// One frame of Highway from uniforms as given, the street drawn afresh:
+    /// street, its smaller copies, near blur, its smaller copies, far blur, pane.
+    /// The target's size is the one in the pane's uniforms.
+    pub fn encode_highway(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, scene: &HighwayScene) {
+        if self.prepare(BackgroundKind::Highway).is_ok() && let Some(Ok(highway)) = &mut self.highway {
+            highway.fit(&self.device, (scene.pane.size[0].max(1.0) as u32, scene.pane.size[1].max(1.0) as u32));
+            highway.encode_street(&self.queue, encoder, scene);
+            highway.encode_pane(&self.queue, encoder, target, &scene.pane);
+            // This street belongs to no moment of an animator's.
+            self.street_drawn = None;
+        }
     }
 
     /// Encodes and submits one frame. The app presents its surface afterwards.

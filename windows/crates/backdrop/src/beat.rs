@@ -127,6 +127,14 @@ impl BeatDetector {
     }
 }
 
+/// Swift's `Float.pi`: 3.1415925, the float just under π, where Rust's `PI`
+/// is the one nearest it, 3.1415927. Swift rounds its constant toward zero so
+/// that an angle never lands in the wrong quadrant. With Rust's, a spring at
+/// 0.9 or 2.4 Hz came out a bit off Swift's in its last place at every step
+/// (12% of Beams' uniform floats over the recorded sequence, by up to 1.8e-6
+/// of the value); with this every one of them is Swift's to the bit.
+pub const SWIFT_PI: f32 = f32::from_bits(0x4049_0FDA);
+
 /// A damped spring: chases its target with inertia, so whatever rides on it
 /// swings, overshoots a little if underdamped, and never jumps.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -140,7 +148,7 @@ impl Spring {
     /// Sub-stepped, so a long frame after a stall can't blow it up.
     /// `maximum_speed` is `f32::INFINITY` where Swift leaves its default.
     pub fn step(&mut self, target: f32, frequency: f32, damping: f32, dt: f32, maximum_speed: f32) {
-        let omega = 2.0 * std::f32::consts::PI * frequency;
+        let omega = 2.0 * SWIFT_PI * frequency;
         let mut remaining = dt.max(0.0).min(0.25);
         while remaining > 0.0 {
             let h = remaining.min(1.0 / 240.0);

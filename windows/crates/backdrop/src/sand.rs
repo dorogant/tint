@@ -107,6 +107,11 @@ impl Sand {
         self.surface = None;
     }
 
+    /// The light buffer's bytes, for the renderer's count of what it holds.
+    pub(crate) fn texture_bytes(&self) -> u64 {
+        self.surface.as_ref().map_or(0, |surface| u64::from(surface.size.0) * u64::from(surface.size.1) * 4)
+    }
+
     fn prepare(&self, device: &wgpu::Device, size: (u32, u32), time: f64) -> Surface {
         let count = (size.0.saturating_mul(size.1) / 32).clamp(2_000, 28_000);
         let aspect = size.0 as f32 / size.1 as f32;

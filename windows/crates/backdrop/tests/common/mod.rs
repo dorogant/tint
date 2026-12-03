@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use tint_backdrop::offscreen::{Gpu, Offscreen};
-use tint_backdrop::{BackgroundAnimator, FluidUniforms, Renderer, Rgb};
+use tint_backdrop::{BackgroundAnimator, BackgroundKind, BeamUniforms, FluidUniforms, HighwayScene, RainUniforms, Renderer, Rgb};
 use tint_signal::{BANDS, SpectrumFrame};
 
 /// The Mac's layer format, so the bytes read back are in the order its tests read theirs.
@@ -99,6 +99,69 @@ pub fn state(name: &str) -> State {
     // The PNG went through ImageIO on the way out; this says it came back as Metal drew it.
     assert_eq!(fnv1a64(&metal), hash, "state-{name}.png is not the picture its uniforms were hashed with");
     State { name: name.to_owned(), uniforms: uniforms(&values), metal }
+}
+
+/// The three kinds whose fixtures are `scene-<name>-…` and `sequence-<name>.txt`.
+pub const SCENES: [(&str, BackgroundKind); 3] = [("beams", BackgroundKind::Beams), ("rain", BackgroundKind::Rain), ("highway", BackgroundKind::Highway)];
+
+/// Everything the renderer hands the shaders for the animator's kind and a
+/// drawable of this size, as the floats the fixtures hold: Fluid's block (56),
+/// Beams' (180), Rain's (128), or Highway's four (street at half the size,
+/// pane, near blur, far blur: 112).
+pub fn scene_uniforms(animator: &BackgroundAnimator, width: f32, height: f32) -> Vec<f32> {
+    fn floats<T: bytemuck::Pod>(block: &T) -> Vec<f32> {
+        bytemuck::cast_slice(bytemuck::bytes_of(block)).to_vec()
+    }
+    match animator.configuration().kind {
+        BackgroundKind::Fluid => floats(&animator.fluid_uniforms(width, height)),
+        BackgroundKind::Beams => floats(&animator.beam_uniforms(width, height)),
+        BackgroundKind::Rain => floats(&animator.rain_uniforms(width, height)),
+        BackgroundKind::Highway => floats(&animator.highway_scene(width, height)),
+        other => panic!("no fixtures for {other:?}"),
+    }
+}
+
+/// A block of uniforms from the floats a fixture holds.
+pub fn block<T: bytemuck::Pod>(values: &[f32]) -> T {
+    assert_eq!(values.len() * 4, size_of::<T>());
+    bytemuck::pod_read_unaligned(bytemuck::cast_slice(values))
+}
+
+/// A picture of Beams, Rain or Highway the Mac drew with Metal, and what it drew it from.
+pub struct Scene {
+    pub name: String,
+    pub uniforms: Vec<f32>,
+    /// B G R A, rows top down, as Metal's texture held them.
+    pub metal: Vec<u8>,
+}
+
+pub fn scene(kind: &str, name: &str) -> Scene {
+    let mut values = Vec::new();
+    let mut hash = 0u64;
+    for line in lines(&format!("scene-{kind}-{name}.txt")) {
+        let mut words = line.split(' ');
+        match words.next().unwrap() {
+            "fnv1a64" => hash = u64::from_str_radix(words.next().unwrap(), 16).unwrap(),
+            _ => values.extend(floats(words)),
+        }
+    }
+    let (width, height, mut metal) = read_png(&reference().join(format!("scene-{kind}-{name}.png")));
+    assert_eq!((width, height), (REFERENCE_WIDTH, REFERENCE_HEIGHT));
+    swap_red_and_blue(&mut metal);
+    assert_eq!(fnv1a64(&metal), hash, "scene-{kind}-{name}.png is not the picture its uniforms were hashed with");
+    Scene { name: format!("{kind} {name}"), uniforms: values, metal }
+}
+
+impl Scene {
+    /// Draws these uniforms with wgpu, whichever kind's they are.
+    pub fn draw(&self, kind: BackgroundKind, offscreen: &mut Offscreen, renderer: &mut Renderer) -> Vec<u8> {
+        match kind {
+            BackgroundKind::Beams => offscreen.render_beams(renderer, &block::<BeamUniforms>(&self.uniforms)).to_vec(),
+            BackgroundKind::Rain => offscreen.render_rain(renderer, &block::<RainUniforms>(&self.uniforms)).to_vec(),
+            BackgroundKind::Highway => offscreen.render_highway(renderer, &block::<HighwayScene>(&self.uniforms)).to_vec(),
+            other => panic!("no fixtures for {other:?}"),
+        }
+    }
 }
 
 pub fn fnv1a64(bytes: &[u8]) -> u64 {

@@ -37,6 +37,33 @@ pub fn chladni() -> String {
     [PRELUDE, include_str!("shaders/chladni.wgsl")].concat()
 }
 
-pub fn scenes() -> String {
-    [PRELUDE, include_str!("shaders/scenes.wgsl")].concat()
+/// The wet pane Rain and Highway share; it goes between the prelude and the kind's own source.
+pub const PANE: &str = include_str!("shaders/pane.wgsl");
+
+/// Beams' two passes: the smoke into a small texture, then the light over it.
+pub const HAZE_FRAGMENT: &str = "haze_fragment";
+pub const BEAMS_FRAGMENT: &str = "beams_fragment";
+pub const BEAMS_FRAGMENT_SRGB: &str = "beams_fragment_srgb";
+
+pub fn beams() -> String {
+    [PRELUDE, include_str!("shaders/beams.wgsl")].concat()
+}
+
+pub const RAIN_FRAGMENT: &str = "rain_fragment";
+pub const RAIN_FRAGMENT_SRGB: &str = "rain_fragment_srgb";
+
+pub fn rain() -> String {
+    [PRELUDE, PANE, include_str!("shaders/rain.wgsl")].concat()
+}
+
+/// Highway's passes: the street, a blur used twice, the step that halves a
+/// picture between them, and the pane over all of it.
+pub const HIGHWAY_FRAGMENT: &str = "highway_fragment";
+pub const DEFOCUS_FRAGMENT: &str = "defocus_fragment";
+pub const HALVE_FRAGMENT: &str = "halve_fragment";
+pub const HIGHWAY_PANE_FRAGMENT: &str = "highway_pane_fragment";
+pub const HIGHWAY_PANE_FRAGMENT_SRGB: &str = "highway_pane_fragment_srgb";
+
+pub fn highway() -> String {
+    [PRELUDE, PANE, include_str!("shaders/highway.wgsl")].concat()
 }

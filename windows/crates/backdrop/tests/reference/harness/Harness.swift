@@ -222,5 +222,180 @@ struct Harness {
         for i in 80..<110 { receive("hit", i); for _ in 0..<4 { step(1 / 120) } }
         write(script, "sequence.txt")
         print("Wrote \(script.split(separator: "\n").count) lines of sequence")
+
+        // MARK: Beams, Rain and Highway
+        let kinds: [(String, VisualSettings.BackgroundKind)] = [("beams", .beams), ("rain", .rain), ("highway", .highway)]
+        /// A block of uniforms as the floats it is made of, in its own order.
+        func raw<T>(_ value: T) -> [Float] {
+            precondition(MemoryLayout<T>.size == MemoryLayout<T>.stride && MemoryLayout<T>.size % 16 == 0, "uniforms are vectors of four floats, with no padding")
+            return withUnsafeBytes(of: value) { Array($0.bindMemory(to: Float.self)) }
+        }
+        /// Everything the renderer hands the shaders for a drawable of 973x616: Beams' block (180 floats), Rain's (128),
+        /// or Highway's four, as `encodeHighway` and `encodeStreet` build them: the street's at half the size (72), the
+        /// pane's (24), the near blur's and the far blur's (8 each).
+        func sceneUniforms(_ animator: BackgroundAnimator) -> [Float] {
+            let w = Float(width), h = Float(height)
+            switch animator.configuration.kind {
+            case .beams: return raw(animator.beamUniforms(width: w, height: h))
+            case .rain: return raw(animator.rainUniforms(width: w, height: h))
+            case .highway:
+                let aspect = w / max(h, 1)
+                let street = animator.highwayUniforms(width: Float(max(1, width / 2)), height: Float(max(1, height / 2)))
+                let near = DefocusUniforms(spread: SIMD4(animator.defocus, aspect, 32, min(1, 0.3 + 0.7 * animator.configuration.blur)), shape: .zero)
+                let far = DefocusUniforms(spread: SIMD4(0.085, aspect, 64, 2), shape: SIMD4(1, 0, 0, 0))
+                return raw(street) + raw(animator.rainPaneUniforms(width: w, height: h)) + raw(near) + raw(far)
+            default: fatalError("only the three kinds ported here")
+            }
+        }
+        /// The strobe's flash for Beams, the lightning for the two rainy kinds.
+        func flash(_ animator: BackgroundAnimator) -> Float {
+            animator.configuration.kind == .beams ? animator.beams.flash : animator.rain.flash
+        }
+        func summary(_ animator: BackgroundAnimator) -> String {
+            switch animator.configuration.kind {
+            case .beams:
+                let b = animator.beams
+                return String(format: "pattern %@, level %.3f, floor %.3f, haze fill %.3f, kick glow %.3f, flash %.3f, %d flashes",
+                              "\(b.pattern)", b.level, b.floorLevel, b.hazeFill, b.kickGlow, b.flash, b.flashes)
+            default:
+                let r = animator.rain, h = animator.highway
+                return String(format: "rain %.3f, jolt %.4f, thump %.3f, glint %.3f, lightning %.3f, %d strikes, newest drop aged %.2f s at %.2f; brake %.3f, lamps %.3f, beacon %.3f",
+                              r.amount, r.jolt.position, r.thump, r.glint, r.flash, r.strikes, r.kicks.0.x, r.kicks.0.z, h.brake, h.level, h.beacon)
+            }
+        }
+
+        for (kindName, kind) in kinds {
+            var states: [(String, String, BackgroundAnimator)] = []
+            do {
+                var animator = BackgroundAnimator()
+                animator.configure(BackgroundConfiguration(kind: kind, colors: palette("ocean")), animated: false)
+                play(&animator, quietFrames[...])
+                states.append(("1-quiet-ocean", "ocean palette, default settings, 3 s of a soft pad", animator))
+            }
+            do {
+                var animator = BackgroundAnimator()
+                animator.configure(BackgroundConfiguration(kind: kind, colors: palette("sunset")), animated: false)
+                var last = 0
+                for (i, frame) in loudFrames.enumerated() where frame.layers.kick > 0.3 && i < 170 { last = i }
+                play(&animator, loudFrames[...last])
+                animator.step(by: 1 / 60)
+                states.append(("2-loud-sunset", "sunset palette, default settings, \(last + 1) frames of the groove, just after a kick", animator))
+            }
+            do {
+                var animator = BackgroundAnimator()
+                animator.configure(BackgroundConfiguration(kind: kind, colors: neutral, neutral: true, reactivity: 1.5, speed: 2, glow: 2,
+                                                           punch: 2, vividness: 1.3, beamCount: 8, strobe: true, blur: 0), animated: false)
+                play(&animator, loudFrames[...])
+                play(&animator, coastFrames[...])
+                // On into the music until the strobe (or the lightning) is at its brightest.
+                var frames = 0
+                search: while frames < 1800 {
+                    animator.receive(loudFrames[frames % loudFrames.count])
+                    frames += 1
+                    for _ in 0..<2 {
+                        animator.step(by: 1 / 60)
+                        if flash(animator) > 0.6 { break search }
+                    }
+                }
+                precondition(flash(animator) > 0.6, "\(kindName) must flash within a minute of loud music")
+                states.append(("3-clear-neutral", "neutral palette, blur 0 (fully clear), reactivity 1.5, speed 2, glow 2, punch 2, vividness 1.3, 8 beams, strobe on; 10 s of loud music and \(frames) frames more of the groove, to a flash of \(f(flash(animator)))", animator))
+            }
+            do {
+                var animator = BackgroundAnimator()
+                animator.configure(BackgroundConfiguration(kind: kind, colors: palette("navy"), beamCount: 4, blur: 2), animated: false)
+                play(&animator, coastFrames[...])
+                animator.configure(BackgroundConfiguration(kind: kind, colors: palette("sunset"), beamCount: 4, blur: 2), animated: true)
+                for _ in 0..<42 { animator.coast(by: 1 / 60) }
+                precondition(animator.momentum > 0.05 && animator.momentum < 0.5 && !animator.isAtRest)
+                states.append(("4-winddown-navy", "blur 2 (fully soft), 4 beams, 4 s of music, then 0.7 s into the wind-down after a pause (momentum \(f(animator.momentum))) and 0.7 s into a crossfade from the navy palette to sunset", animator))
+            }
+            for (name, what, animator) in states {
+                let frame = renderer.render(animator)
+                let again = renderer.render(animator)
+                precondition(frame.bytes == again.bytes, "Metal must draw the same uniforms the same way twice")
+                savePNG(frame, "scene-\(kindName)-\(name).png")
+                var text = "# \(kindName): \(what).\n"
+                text += "# What BackgroundRenderer handed Metal for a 973x616 drawable, each block's floats in its own order (Beams' 180; Rain's 128;\n"
+                text += "# Highway's street at 486x308, pane, near blur and far blur, 112), and the FNV-1a hash of the picture Metal drew from them\n"
+                text += "# (\(device.name), bgra8Unorm, rows top down, bytes B G R A; the PNG holds the same bytes as R G B A).\n"
+                text += "uniforms \(floats(sceneUniforms(animator)))\n"
+                text += "fnv1a64 \(String(format: "%016llx", fnv(frame.bytes)))\n"
+                write(text, "scene-\(kindName)-\(name).txt")
+                print(String(format: "%@ %@: mean luma %.4f, peak %.4f, momentum %.3f; %@", kindName, name, frame.meanLuma, frame.maxLuma, animator.momentum, summary(animator)))
+            }
+            for (name, _, animator) in states {
+                print(String(format: "Metal GPU time, %@ %@ at %dx%d: %.3f ms a frame held still, %.3f ms playing", kindName, name, width, height,
+                             renderer.gpuMilliseconds(animator), renderer.gpuMilliseconds(animator, playing: true)))
+            }
+
+            // The animator over the same kind of sequence as Fluid's, and a longer stretch of music after it.
+            var script = "# The Mac's BackgroundAnimator playing \(kindName), over a scripted sequence, for the Rust port to follow op by op.\n"
+            script += "# configure <animated 0|1> <neutral 0|1> <reactivity> <speed> <glow> <punch> <vividness> <blur> <beam count> <strobe 0|1> <palette name>\n"
+            script += "# receive <track> <frame index>   (frames-<track>.txt)\n"
+            script += "# step <dt> | coast <dt> | settle <the value it must return, 0|1>\n"
+            script += "# expect <the uniforms for a 973x616 drawable, as in scene-\(kindName)-*.txt> <momentum> <elapsed> <isAtRest 0|1>\n"
+            var animator = BackgroundAnimator()
+            var expectations = 0
+            func expect() {
+                script += "expect \(floats(sceneUniforms(animator))) \(f(animator.momentum)) \(String(format: "%.17g", animator.elapsed)) \(animator.isAtRest ? 1 : 0)\n"
+                expectations += 1
+            }
+            func configure(_ name: String, animated: Bool, neutral: Bool = false, reactivity: Float = 1, speed: Float = 1, glow: Float = 1,
+                           punch: Float = 1, vividness: Float = 1, blur: Float = 1, beamCount: Int = 6, strobe: Bool = false) {
+                animator.configure(BackgroundConfiguration(kind: kind, colors: palette(name), neutral: neutral, reactivity: reactivity, speed: speed,
+                                                           glow: glow, punch: punch, vividness: vividness, beamCount: beamCount, strobe: strobe,
+                                                           blur: blur), animated: animated)
+                script += "configure \(animated ? 1 : 0) \(neutral ? 1 : 0) \(floats([reactivity, speed, glow, punch, vividness, blur])) \(beamCount) \(strobe ? 1 : 0) \(name)\n"
+                expect()
+            }
+            func receive(_ track: String, _ index: Int) {
+                animator.receive(tracks.first { $0.0 == track }!.2[index])
+                script += "receive \(track) \(index)\n"
+            }
+            // Every state is stepped through; the uniforms are written out for one in two or more, to keep the file a fair size.
+            func step(_ dt: Float, check: Bool = true) { animator.step(by: dt); script += "step \(f(dt))\n"; if check { expect() } }
+            func coast(_ dt: Float, check: Bool = true) { animator.coast(by: dt); script += "coast \(f(dt))\n"; if check { expect() } }
+            func settle() { script += "settle \(animator.settle() ? 1 : 0)\n"; expect() }
+
+            // The kind is set before anything else: a new animator is Fluid's.
+            configure("sunset", animated: false)
+            // Two seconds of the groove as a 60 Hz display sees it.
+            for i in 0..<60 { receive("loud", i); step(1 / 60, check: false); step(1 / 60) }
+            // A new cover while it plays: the palette crossfades over 1.6 s. More heads, and the strobe on.
+            configure("ocean", animated: true, beamCount: 8, strobe: true)
+            for i in 60..<114 { receive("loud", i); step(1 / 60, check: false); step(1 / 60) }
+            // Paused: the whole wind-down, and a little past it.
+            let steps = Int((BackgroundAnimator.windDown * 60).rounded(.up)) + 3
+            for i in 0..<steps { coast(1 / 60, check: i % 2 == 0 || i >= steps - 4) }
+            // The song goes on, on a 30 Hz display.
+            for i in 0..<30 { receive("coast", i); step(1 / 30) }
+            // Paused again before the drift is back, and on again.
+            coast(1); step(0.05); coast(1 / 60)
+            // Every setting off its default, a colour change cut short, and time steps that are clamped.
+            configure("neutral", animated: true, neutral: true, reactivity: 1.6, speed: 1.5, glow: 1.7, punch: 2, vividness: 1.3, blur: 0.3,
+                      beamCount: 4, strobe: true)
+            for i in 30..<60 { receive("coast", i); step(1 / 30) }
+            settle()
+            settle()
+            step(0.25); step(-1); coast(0.25)
+            configure("navy", animated: false, vividness: 0.5, blur: 2, beamCount: 5)
+            // The single kick after silence, at the display's 120 Hz.
+            for i in 80..<110 { receive("hit", i); for k in 0..<4 { step(1 / 120, check: k == 3) } }
+            // Eighteen seconds of the groove: long enough for the beams to change their figure at the
+            // end of a phrase, and for lightning to strike more than once.
+            configure("sunset", animated: true, reactivity: 1.3, blur: 1.6, beamCount: 7, strobe: true)
+            let pattern = animator.beams.pattern
+            var patterns = 0, before = pattern
+            for i in 0..<540 {
+                receive("loud", i % 180)
+                step(1 / 60, check: false)
+                step(1 / 60, check: i % 5 == 4)
+                if animator.beams.pattern != before { patterns += 1; before = animator.beams.pattern }
+            }
+            // And a pause from full flight, to rest.
+            for i in 0..<steps { coast(1 / 60, check: i % 6 == 0 || i >= steps - 2) }
+            write(script, "sequence-\(kindName).txt")
+            print("Wrote sequence-\(kindName).txt: \(expectations) states of \(sceneUniforms(animator).count) floats; \(summary(animator)); the beams changed figure \(patterns) times")
+        }
     }
 }

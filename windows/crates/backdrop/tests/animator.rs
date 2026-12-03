@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{flat, frames, palette, uniforms};
+use common::{SCENES, frames, palette, scene_uniforms};
 use tint_backdrop::{BackgroundAnimator, BackgroundConfiguration, BackgroundKind, BeatDetector, FALLBACK_SHADES};
 use tint_signal::SpectrumFrame;
 
@@ -22,13 +22,29 @@ fn the_fallback_palette_is_the_macs() {
 /// some hundreds of such steps up.
 const TOLERANCE: f32 = 2e-6;
 
-#[test]
-fn follows_the_macs_animator_through_the_sequence() {
-    let path = common::reference().join("sequence.txt");
+/// The same for Beams, Rain and Highway away from a Mac, and wider because
+/// nobody has measured it there yet: their sequences are 2,700 steps long
+/// where Fluid's is 600, and a car's place or a beam's angle is a sum over all
+/// of them. On a Mac the test asks for every bit; on Windows it prints the
+/// largest difference it found, which is the number to bring this down to.
+const TOLERANCE_ELSEWHERE: f32 = 1e-4;
+
+/// What following a sequence found.
+struct Followed {
+    states: usize,
+    floats: u64,
+    exact: u64,
+    largest: f32,
+}
+
+/// Plays tests/reference/<file> through the animator op by op and holds every
+/// state Swift wrote out to it.
+fn follow(file: &str, kind: BackgroundKind, tolerance: f32) -> Followed {
+    let path = common::reference().join(file);
     let script = std::fs::read_to_string(&path).unwrap();
     let tracks = [("loud", frames("loud")), ("coast", frames("coast")), ("hit", frames("hit"))];
     let mut animator = BackgroundAnimator::new();
-    let (mut expectations, mut largest, mut exact) = (0, 0.0f32, 0u64);
+    let mut found = Followed { states: 0, floats: 0, exact: 0, largest: 0.0 };
     for (number, line) in script.lines().enumerate().filter(|(_, line)| !line.starts_with('#')) {
         let mut words = line.split(' ');
         let op = words.next().unwrap();
@@ -37,9 +53,9 @@ fn follows_the_macs_animator_through_the_sequence() {
         match op {
             "configure" => {
                 let v: Vec<f32> = rest[2..8].iter().map(|word| word.parse().unwrap()).collect();
-                let configuration = BackgroundConfiguration {
-                    kind: BackgroundKind::Fluid,
-                    colors: palette(rest[8]),
+                let mut configuration = BackgroundConfiguration {
+                    kind,
+                    colors: palette(rest.last().unwrap()),
                     neutral: rest[1] == "1",
                     reactivity: v[0],
                     speed: v[1],
@@ -49,6 +65,11 @@ fn follows_the_macs_animator_through_the_sequence() {
                     blur: v[5],
                     ..Default::default()
                 };
+                // Fluid's sequence was written before these two were: it has neither.
+                if rest.len() == 11 {
+                    configuration.beam_count = rest[8].parse().unwrap();
+                    configuration.strobe = rest[9] == "1";
+                }
                 animator.configure(configuration, rest[0] == "1");
             }
             "receive" => {
@@ -57,32 +78,57 @@ fn follows_the_macs_animator_through_the_sequence() {
             }
             "step" => animator.step(rest[0].parse().unwrap()),
             "coast" => animator.coast(rest[0].parse().unwrap()),
-            "settle" => assert_eq!(animator.settle(), rest[0] == "1", "line {number}: settle"),
+            "settle" => assert_eq!(animator.settle(), rest[0] == "1", "{file} line {number}: settle"),
             "expect" => {
-                let values: Vec<f32> = rest[..56].iter().map(|word| word.parse().unwrap()).collect();
-                let theirs = uniforms(&values);
-                let ours = animator.fluid_uniforms(973.0, 616.0);
-                for (i, (a, b)) in flat(&ours).iter().zip(flat(&theirs)).enumerate() {
+                let ours = scene_uniforms(&animator, 973.0, 616.0);
+                let count = ours.len();
+                assert_eq!(rest.len(), count + 3, "{file} line {number}: {kind:?} has {count} floats");
+                for (i, (a, word)) in ours.iter().zip(&rest).enumerate() {
+                    let b: f32 = word.parse().unwrap();
                     let off = (a - b).abs() / b.abs().max(1.0);
-                    largest = largest.max(off);
-                    exact += u64::from(a.to_bits() == b.to_bits());
-                    assert!(off <= TOLERANCE, "line {number}: uniform float {i} is {a}, the Mac's is {b}");
+                    found.largest = found.largest.max(off);
+                    found.exact += u64::from(a.to_bits() == b.to_bits());
+                    assert!(off <= tolerance, "{file} line {number}: uniform float {i} is {a}, the Mac's is {b}");
                 }
-                let momentum: f32 = rest[56].parse().unwrap();
-                assert!((animator.momentum() - momentum).abs() <= TOLERANCE, "line {number}: momentum {} against {momentum}", animator.momentum());
-                let elapsed: f64 = rest[57].parse().unwrap();
-                assert!((animator.elapsed() - elapsed).abs() <= 1e-9, "line {number}: elapsed {} against {elapsed}", animator.elapsed());
-                assert_eq!(animator.is_at_rest(), rest[58] == "1", "line {number}: at rest");
-                expectations += 1;
+                let momentum: f32 = rest[count].parse().unwrap();
+                assert!((animator.momentum() - momentum).abs() <= TOLERANCE, "{file} line {number}: momentum {} against {momentum}", animator.momentum());
+                let elapsed: f64 = rest[count + 1].parse().unwrap();
+                assert!((animator.elapsed() - elapsed).abs() <= 1e-9, "{file} line {number}: elapsed {} against {elapsed}", animator.elapsed());
+                assert_eq!(animator.is_at_rest(), rest[count + 2] == "1", "{file} line {number}: at rest");
+                found.states += 1;
+                found.floats += count as u64;
             }
-            other => panic!("line {number}: unknown op {other}"),
+            other => panic!("{file} line {number}: unknown op {other}"),
         }
     }
     println!(
-        "Animator against Swift's: {expectations} states, {} uniform floats, {exact} the same to the bit, largest difference {largest:e} of the value",
-        expectations * 56
+        "{kind:?}'s animator against Swift's: {} states, {} uniform floats, {} the same to the bit, largest difference {:e} of the value",
+        found.states, found.floats, found.exact, found.largest
     );
-    assert!(expectations > 500, "the sequence must have been read ({expectations} states)");
+    found
+}
+
+#[test]
+fn follows_the_macs_animator_through_the_sequence() {
+    let found = follow("sequence.txt", BackgroundKind::Fluid, TOLERANCE);
+    assert!(found.states > 500, "the sequence must have been read ({} states)", found.states);
+}
+
+/// Beams, Rain and Highway through their own sequences: the groove, a cover
+/// change with the strobe coming on, a pause to rest, playing again, every
+/// setting off its default, one kick after silence, then eighteen seconds of
+/// music (the beams change figure, lightning strikes three times) and a last
+/// pause. Each is 420 states out of 2,700 steps.
+#[test]
+fn follows_the_macs_beams_rain_and_highway_through_their_sequences() {
+    for (name, kind) in SCENES {
+        let found = follow(&format!("sequence-{name}.txt"), kind, if cfg!(target_os = "macos") { TOLERANCE } else { TOLERANCE_ELSEWHERE });
+        assert!(found.states >= 420, "the sequence must have been read ({} states)", found.states);
+        // The same arithmetic in the same order with the same `sinf`, `expf` and `powf`.
+        if cfg!(target_os = "macos") {
+            assert_eq!(found.exact, found.floats, "on a Mac every float of {kind:?} is Swift's to the bit");
+        }
+    }
 }
 
 fn configuration(colors: &str) -> BackgroundConfiguration {
@@ -254,6 +300,25 @@ fn a_new_cover_crossfades_and_a_paused_one_snaps() {
     let mut navy = BackgroundAnimator::new();
     navy.configure(configuration("navy"), false);
     assert!(close(animator.colors(), navy.colors()), "a settled crossfade is on the new colours");
+}
+
+/// `BackgroundRenderer.pixelBudget`, `drawableSize` and `frameRate` for the
+/// kinds ported from them. The sizes are the Mac's own for a 1500x950 point
+/// window on a Retina display, which `scripts/test-background.sh` prints.
+#[test]
+fn each_kind_draws_within_the_macs_pixel_budget_at_the_macs_rate() {
+    for (kind, rate, budget, window) in [
+        (BackgroundKind::Beams, 60.0, 1_600_000.0, (1589, 1007)),
+        (BackgroundKind::Rain, 60.0, 1_000_000.0, (1257, 796)),
+        (BackgroundKind::Highway, 60.0, 750_000.0, (1088, 689)),
+    ] {
+        assert_eq!(kind.frame_rate(), rate, "{kind:?}");
+        assert_eq!(kind.pixel_budget(), budget, "{kind:?}");
+        assert_eq!(kind.drawable_size((1500.0, 950.0), 2.0), window, "{kind:?}");
+        // A small view on a Retina display is drawn at full scale, a huge one at half a pixel a point.
+        assert_eq!(kind.drawable_size((400.0, 300.0), 2.0), (800, 600), "{kind:?}");
+        assert_eq!(kind.drawable_size((4000.0, 2000.0), 1.0), (2000, 1000), "{kind:?}");
+    }
 }
 
 /// `BackgroundRenderer.drawableSize` and `frameRate` for Fluid.

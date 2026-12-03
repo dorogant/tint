@@ -3,7 +3,8 @@
 #[cfg(windows)]
 pub fn copy(text: &str) {
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-    use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock};
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
     const CF_UNICODETEXT: u32 = 13;
 
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();

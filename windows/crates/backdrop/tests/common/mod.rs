@@ -282,7 +282,7 @@ impl Stage {
     }
 
     pub fn render(&mut self, animator: &BackgroundAnimator) -> Picture {
-        let bytes = self.offscreen.render(&self.renderer, animator).to_vec();
+        let bytes = self.offscreen.render(&mut self.renderer, animator).to_vec();
         Picture { width: self.offscreen.width as usize, height: self.offscreen.height as usize, bytes }
     }
 }

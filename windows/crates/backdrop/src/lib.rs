@@ -17,12 +17,15 @@
 
 pub mod animator;
 pub mod beat;
+mod chladni;
 pub mod offscreen;
 pub mod renderer;
+mod sand;
 pub mod shader;
 
 pub use animator::{
     BackgroundAnimator, BackgroundConfiguration, BackgroundKind, FALLBACK_SHADES, FluidMotion, FluidUniforms, PALETTE_SIZE, Rgb,
 };
 pub use beat::{BeatDetector, Pulse, Spring};
+pub use chladni::SandStep;
 pub use renderer::{Renderer, RendererError};

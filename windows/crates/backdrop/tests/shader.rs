@@ -42,6 +42,27 @@ fn fluid_translates_to_hlsl() {
     }
 }
 
+#[test]
+fn chladni_translates_its_compute_and_render_passes_to_hlsl() {
+    let (module, info) = checked(&shader::chladni());
+    let options = naga::back::hlsl::Options { fake_missing_bindings: true, ..Default::default() };
+    let pipeline = naga::back::hlsl::PipelineOptions::default();
+    let mut hlsl = String::new();
+    naga::back::hlsl::Writer::new(&mut hlsl, &options, &pipeline).write(&module, &info, None).expect("naga must write Chladni as HLSL");
+    for name in [shader::VERTEX, "sand_step", "sand_vertex", "sand_grain", "sand_composite", "sand_composite_srgb"] {
+        assert!(hlsl.contains(name), "{name} is missing from the HLSL");
+    }
+}
+
+#[test]
+fn the_stage_and_weather_scenes_translate_to_direct3d() {
+    let (module, info) = checked(&shader::scenes());
+    let options = naga::back::hlsl::Options { fake_missing_bindings: true, ..Default::default() };
+    let mut hlsl = String::new();
+    naga::back::hlsl::Writer::new(&mut hlsl, &options, &Default::default()).write(&module, &info, None).unwrap();
+    assert!(hlsl.contains("scene_fragment") && hlsl.contains("scene_srgb"));
+}
+
 /// The uniform block is read by the shader at the offsets the Rust struct has.
 #[test]
 fn the_uniforms_are_laid_out_as_the_shader_reads_them() {

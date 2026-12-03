@@ -60,7 +60,7 @@ fn a_frame_allocates_nothing_in_the_animator() {
     // What wgpu itself allocates to encode and submit a frame, for the record:
     // the renderer adds no buffer, texture, bind group or collection of its own.
     let gpu = Gpu::request().expect("a GPU or the software adapter");
-    let renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT).expect("the shaders must compile");
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT).expect("the shaders must compile");
     let offscreen = Offscreen::new(&gpu, 256, 160, FORMAT);
     for _ in 0..10 {
         renderer.draw(offscreen.view(), &animator, 256.0, 160.0);

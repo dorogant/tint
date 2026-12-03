@@ -15,6 +15,7 @@
 use std::fmt;
 
 use crate::animator::{BackgroundAnimator, BackgroundKind, FluidUniforms};
+use crate::sand::Sand;
 use crate::shader;
 
 /// The GPU refused a shader or a pipeline. The Mac shows "live background
@@ -120,34 +121,53 @@ impl Pass {
     }
 }
 
-/// The pipelines for every kind of live background, built once for one target
-/// format. Drawing a frame makes no buffer, texture, pipeline or bind group and
-/// allocates nothing of its own; wgpu's command encoder is all a frame costs.
+/// Pipelines built once for one target format. Chladni is compiled the first
+/// time it is selected, and allocates grain and light storage on selection or resize.
+/// Steady-state frames reuse that storage.
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     fluid: Pass,
+    scenes: Option<Result<Pass, RendererError>>,
+    sand: Option<Result<Sand, RendererError>>,
+}
+
+fn checked_pipeline<T>(device: &wgpu::Device, create: impl FnOnce() -> T) -> Result<T, RendererError> {
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let pipeline = create();
+    let mut error = None;
+    for scope in [validation, memory, internal] {
+        let reported = pollster::block_on(scope.pop());
+        error = error.or(reported);
+    }
+    match error {
+        Some(error) => Err(RendererError(error.to_string())),
+        None => Ok(pipeline),
+    }
 }
 
 impl Renderer {
-    /// Compiles the shaders for a target of `format`. This is where a GPU or a
-    /// shader compiler that can't take them says so: on Direct3D the HLSL is
-    /// compiled here, not when the first frame is drawn.
+    /// Compiles Fluid for a target of `format` without requiring Chladni support.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Result<Renderer, RendererError> {
-        // Without a scope wgpu reports these through the device's handler, which panics.
-        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let fragment = if format.is_srgb() { shader::FLUID_FRAGMENT_SRGB } else { shader::FLUID_FRAGMENT };
-        let fluid = Pass::new(device, "fluid", &shader::fluid(), fragment, format, size_of::<FluidUniforms>() as u64);
-        // Innermost first. On a desktop these futures are ready at once.
-        for scope in [validation, memory, internal] {
-            if let Some(error) = pollster::block_on(scope.pop()) {
-                return Err(RendererError(error.to_string()));
-            }
-        }
-        Ok(Renderer { device: device.clone(), queue: queue.clone(), format, fluid })
+        let fluid = checked_pipeline(device, || Pass::new(device, "fluid", &shader::fluid(), fragment, format, size_of::<FluidUniforms>() as u64))?;
+        Ok(Renderer { device: device.clone(), queue: queue.clone(), format, fluid, scenes: None, sand: None })
+    }
+
+    /// Compiles Chladni on first use; remember a driver failure for this device.
+    pub fn prepare_chladni(&mut self) -> Result<(), &RendererError> {
+        self.sand.get_or_insert_with(|| checked_pipeline(&self.device, || Sand::new(&self.device, self.format)))
+            .as_ref().map(|_| ())
+    }
+
+    pub fn prepare_scenes(&mut self) -> Result<(), &RendererError> {
+        self.scenes.get_or_insert_with(|| checked_pipeline(&self.device, || {
+            let fragment = if self.format.is_srgb() { "scene_srgb" } else { "scene_fragment" };
+            Pass::new(&self.device, "scenes", &shader::scenes(), fragment, self.format, size_of::<[[f32; 4]; 7]>() as u64)
+        })).as_ref().map(|_| ())
     }
 
     /// The format the pipelines were built for; a target of another one needs another renderer.
@@ -161,10 +181,22 @@ impl Renderer {
     /// The uniforms reach the GPU with the next `Queue::submit`, so encode one
     /// frame, submit, then encode the next: two frames in one submission would
     /// both be drawn with the second one's uniforms.
-    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, animator: &BackgroundAnimator, width: f32, height: f32) {
-        match animator.configuration().kind {
-            BackgroundKind::Fluid => self.encode_fluid(encoder, target, &animator.fluid_uniforms(width, height)),
+    pub fn encode(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, animator: &BackgroundAnimator, width: f32, height: f32) {
+        let chladni = animator.configuration().kind == BackgroundKind::Chladni && self.prepare_chladni().is_ok();
+        if let Some(Ok(sand)) = &mut self.sand {
+            if chladni {
+                sand.encode(&self.device, &self.queue, encoder, target, animator, width, height);
+                return;
+            }
+            sand.release();
         }
+        if matches!(animator.configuration().kind, BackgroundKind::Beams | BackgroundKind::Rain | BackgroundKind::Highway)
+            && self.prepare_scenes().is_ok() && let Some(Ok(pass)) = &self.scenes {
+            self.queue.write_buffer(&pass.uniforms, 0, bytemuck::bytes_of(&animator.scene_uniforms(width, height)));
+            pass.encode(encoder, target, "scene");
+            return;
+        }
+        self.encode_fluid(encoder, target, &animator.fluid_uniforms(width, height));
     }
 
     /// One frame of Fluid from uniforms as given, for holding the picture to the Mac's.
@@ -174,7 +206,7 @@ impl Renderer {
     }
 
     /// Encodes and submits one frame. The app presents its surface afterwards.
-    pub fn draw(&self, target: &wgpu::TextureView, animator: &BackgroundAnimator, width: f32, height: f32) -> wgpu::SubmissionIndex {
+    pub fn draw(&mut self, target: &wgpu::TextureView, animator: &BackgroundAnimator, width: f32, height: f32) -> wgpu::SubmissionIndex {
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("live background") });
         self.encode(&mut encoder, target, animator, width, height);
         self.queue.submit([encoder.finish()])

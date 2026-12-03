@@ -18,7 +18,7 @@ mod common;
 use std::path::PathBuf;
 
 use common::{FORMAT, REFERENCE_HEIGHT, REFERENCE_WIDTH, STATES, distance, state, write_png};
-use tint_backdrop::Renderer;
+use tint_backdrop::{BackgroundAnimator, BackgroundConfiguration, BackgroundKind, Renderer};
 use tint_backdrop::offscreen::{Gpu, Offscreen};
 
 fn main() {
@@ -39,7 +39,7 @@ fn main() {
     };
     println!("Adapter: {}", gpu.description());
     let started = std::time::Instant::now();
-    let renderer = match Renderer::new(&gpu.device, &gpu.queue, FORMAT) {
+    let mut renderer = match Renderer::new(&gpu.device, &gpu.queue, FORMAT) {
         Ok(renderer) => renderer,
         Err(error) => {
             eprintln!("{error}");
@@ -64,5 +64,15 @@ fn main() {
             print!("; against Metal: {}", distance(&picture, &state.metal));
         }
         println!();
+    }
+    renderer.prepare_scenes().expect("the scene shaders must compile");
+    let music = common::frames("loud");
+    for (name, kind) in [("beams", BackgroundKind::Beams), ("rain", BackgroundKind::Rain), ("highway", BackgroundKind::Highway)] {
+        let mut animator = BackgroundAnimator::new();
+        animator.configure(BackgroundConfiguration { kind, colors: common::palette("sunset"), ..Default::default() }, false);
+        for frame in music.iter().take(90) { animator.advance(1.0 / 30.0, frame); }
+        let path = out.join(format!("{name}.png"));
+        write_png(&path, offscreen.render(&mut renderer, &animator), width, height);
+        println!("{}: {width}x{height}", path.display());
     }
 }

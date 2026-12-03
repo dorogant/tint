@@ -1,12 +1,11 @@
 //! Port of Sources/Floe/Visualization/BackgroundMotion.swift: one frame's state
 //! for the shaders. Names follow the Swift so the two can be read side by side.
-//! Only Fluid is here yet; Beams, Rain, Highway and Chladni each add a variant
-//! to `BackgroundKind`, a motion struct and a uniforms struct.
 
 use bytemuck::{Pod, Zeroable};
 use tint_signal::SpectrumFrame;
 
 pub use crate::beat::{BeatDetector, Pulse, Spring};
+use crate::chladni::{PlateMotion, SandStep};
 
 /// How many colours a live background plays with (`CoverColorExtractor.paletteSize`).
 pub const PALETTE_SIZE: usize = 5;
@@ -30,15 +29,16 @@ pub const FALLBACK_SHADES: [Rgb; PALETTE_SIZE] = [
 pub enum BackgroundKind {
     #[default]
     Fluid,
+    Chladni,
+    Beams,
+    Rain,
+    Highway,
 }
 
 impl BackgroundKind {
-    /// Frames a second while a song plays (`BackgroundRenderer.frameRate`): the
-    /// Mac draws Fluid at 30 and will draw the kinds still to come at 60.
+    /// The Windows frame clock is capped at 30 Hz for both backgrounds.
     pub fn frame_rate(self) -> f32 {
-        match self {
-            BackgroundKind::Fluid => 30.0,
-        }
+        30.0
     }
 
     /// Pixels per frame at most. Fluid has no hard edges anywhere, so it gets by
@@ -46,6 +46,8 @@ impl BackgroundKind {
     pub fn pixel_budget(self) -> f64 {
         match self {
             BackgroundKind::Fluid => 600_000.0,
+            BackgroundKind::Chladni => 1_000_000.0,
+            BackgroundKind::Beams | BackgroundKind::Rain | BackgroundKind::Highway => 600_000.0,
         }
     }
 
@@ -53,7 +55,8 @@ impl BackgroundKind {
     /// (`BackgroundRenderer.drawableSize`).
     pub fn drawable_size(self, points: (f64, f64), scale: f64) -> (u32, u32) {
         let area = (points.0 * points.1).max(1.0);
-        let s = scale.max(1.0).min((self.pixel_budget() / area).sqrt().max(0.5));
+        let minimum = if self == Self::Fluid { 0.5 } else { 0.0 };
+        let s = scale.max(1.0).min((self.pixel_budget() / area).sqrt().max(minimum));
         ((points.0 * s).round().max(1.0) as u32, (points.1 * s).round().max(1.0) as u32)
     }
 }
@@ -157,9 +160,11 @@ pub struct BackgroundAnimator {
     /// The palette as drawn now, eased between the old cover's colours and the new.
     colors: [Rgb; PALETTE_SIZE],
     fluid: FluidMotion,
+    plate: PlateMotion,
     /// Unscaled display time. f64 keeps it accurate after hours of playback.
     elapsed: f64,
     momentum: f32,
+    scene_time: f64,
     /// Seconds into coasting to rest, and the momentum it began with.
     coasted: Option<f32>,
     carried: f32,
@@ -176,8 +181,10 @@ impl Default for BackgroundAnimator {
             fade: 1.0,
             colors: [[0.0; 3]; PALETTE_SIZE],
             fluid: FluidMotion::default(),
+            plate: PlateMotion::default(),
             elapsed: 0.0,
             momentum: 1.0,
+            scene_time: 0.0,
             coasted: None,
             carried: 1.0,
         }
@@ -232,8 +239,14 @@ impl BackgroundAnimator {
     /// Running changes crossfade the palette; paused ones (and reduced motion) apply at once.
     pub fn configure(&mut self, configuration: BackgroundConfiguration, animated: bool) {
         let target = Self::prepare(&configuration.colors, configuration.vividness);
+        if self.configuration.kind != configuration.kind {
+            self.plate = PlateMotion::default();
+        }
         self.configuration = configuration;
         if target == self.to {
+            if !animated {
+                self.settle();
+            }
             return;
         }
         self.from = if animated { self.colors } else { target };
@@ -263,6 +276,8 @@ impl BackgroundAnimator {
         self.pulse = self.detector.update(frame, Self::ANALYSIS_INTERVAL);
         match self.configuration.kind {
             BackgroundKind::Fluid => self.fluid.receive(&self.pulse, &self.configuration),
+            BackgroundKind::Chladni => self.plate.receive(frame, self.pulse, &self.configuration),
+            _ => (),
         }
     }
 
@@ -306,7 +321,20 @@ impl BackgroundAnimator {
         }
         match self.configuration.kind {
             BackgroundKind::Fluid => self.fluid.step(dt, &self.pulse, &self.configuration, self.momentum),
+            BackgroundKind::Chladni if self.coasted.is_none() => self.plate.step(dt, self.configuration.reactivity),
+            BackgroundKind::Chladni => {}
+            _ => self.scene_time += f64::from(dt * self.configuration.speed * self.momentum * (0.65 + self.pulse.bass * self.configuration.reactivity)),
         }
+    }
+
+    pub(crate) fn scene_uniforms(&self, width: f32, height: f32) -> [[f32; 4]; 7] {
+        let mut data = [[0.0; 4]; 7];
+        data[..5].copy_from_slice(&self.colors.map(|[red, green, blue]| [red, green, blue, 1.0]));
+        let gain = self.configuration.reactivity;
+        data[5] = [self.scene_time as f32, self.pulse.bass * gain, self.pulse.mid * gain, self.pulse.high * gain];
+        data[6] = [width / height.max(1.0), self.configuration.glow, self.configuration.beam_count.clamp(2, 12) as f32,
+            match self.configuration.kind { BackgroundKind::Beams => 0.0, BackgroundKind::Rain => 1.0, _ => 2.0 }];
+        data
     }
 
     /// One analysis frame and `dt` of motion, as tests and a 30 Hz display see it.
@@ -339,6 +367,14 @@ impl BackgroundAnimator {
             look: [self.configuration.blur, 0.0, 0.0, 0.0],
             blobs: FluidUniforms::blobs(t, aspect),
         }
+    }
+
+    pub fn sand_step(&self, width: f32, height: f32, dt: f32, count: u32) -> SandStep {
+        self.plate.uniforms(&self.configuration, width / height.max(1.0), dt, count, self.momentum)
+    }
+
+    pub(crate) fn sand_light(&self) -> (f32, f32) {
+        (self.plate.energy, if self.coasted.is_none() { self.plate.glint } else { 0.0 })
     }
 
     /// Vividness pushes each colour away from (or toward) its own grey.

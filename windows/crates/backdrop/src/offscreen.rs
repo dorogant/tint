@@ -101,7 +101,7 @@ impl Offscreen {
     }
 
     /// Draws the animator's current state and returns the picture.
-    pub fn render(&mut self, renderer: &Renderer, animator: &BackgroundAnimator) -> &[u8] {
+    pub fn render(&mut self, renderer: &mut Renderer, animator: &BackgroundAnimator) -> &[u8] {
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         renderer.encode(&mut encoder, &self.view, animator, self.width as f32, self.height as f32);
         self.read(encoder)

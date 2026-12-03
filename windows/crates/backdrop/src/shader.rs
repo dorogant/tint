@@ -32,3 +32,11 @@ pub const FLUID_FRAGMENT_SRGB: &str = "fluid_fragment_srgb";
 pub fn fluid() -> String {
     [PRELUDE, FLUID].concat()
 }
+
+pub fn chladni() -> String {
+    [PRELUDE, include_str!("shaders/chladni.wgsl")].concat()
+}
+
+pub fn scenes() -> String {
+    [PRELUDE, include_str!("shaders/scenes.wgsl")].concat()
+}

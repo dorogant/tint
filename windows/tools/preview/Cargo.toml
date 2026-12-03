@@ -1,0 +1,17 @@
+[package]
+name = "tint-preview"
+version = "0.1.0"
+description = "Draws any .slint file to a picture without a window, with made-up data"
+edition.workspace = true
+rust-version = "1.95"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+png = "0.18"
+serde_json = "1"
+# The software renderer, as in tint-snapshot: no window, no GPU. It reads the
+# .slint file when it runs, so one component can be looked at while another file
+# of the interface doesn't compile.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts", "software-renderer-path", "image-default-formats"] }
+slint-interpreter = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }

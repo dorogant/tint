@@ -65,14 +65,18 @@ const APPLE_BEAMS: Limits = Limits { mean: 0.09, largest: 2, over_one: 0.00001 }
 const APPLE_RAIN: Limits = Limits { mean: 0.056, largest: 2, over_one: 0.00001 };
 const APPLE_HIGHWAY: Limits = Limits { mean: 0.045, largest: 2, over_one: 0.00001 };
 
-/// Nobody has measured these three on any other GPU yet, so away from an Apple
-/// one this only tells a wrong picture from a right one: Highway without its
-/// far blur is 4.4 to 12.4 off in the mean. GitHub's Windows machine prints
-/// its own numbers here, and those are what to set these limits from, as
-/// Fluid's `OTHER` was. Expect single pixels far off in Highway on any GPU: a
-/// drop that looks at a lamp magnifies the last place of its own bend (see the
-/// sRGB test below, where two compilations of one shader differ by up to 10).
-const OTHER_SCENES: Limits = Limits { mean: 1.5, largest: 255, over_one: 1.0 };
+/// Away from an Apple GPU, measured on GitHub's Windows machine (Direct3D's
+/// software adapter) over the four pictures. Beams: mean 0.024 to 0.042, never
+/// more than one off. Rain: mean 0.34 to 1.29, 3.4% to 11.1% of bytes more than
+/// one off. Highway: mean 0.18 to 2.96, 1.9% to 14.6%. Rain's and Highway's
+/// differences are all in the running drops: where one starts comes from
+/// `fract(sin(x) * 43758)` in the shader, and every GPU's `sin` has its own last
+/// place, which that turns into a drop somewhere else. The pane, the lamps and
+/// the still drops match. The limits are a little over what was measured, and
+/// below a wrong picture: Highway without its far blur is 4.4 to 12.4 off in the mean.
+const OTHER_BEAMS: Limits = Limits { mean: 0.2, largest: 4, over_one: 0.001 };
+const OTHER_RAIN: Limits = Limits { mean: 2.0, largest: 255, over_one: 0.17 };
+const OTHER_HIGHWAY: Limits = Limits { mean: 3.6, largest: 255, over_one: 0.22 };
 
 #[test]
 fn beams_rain_and_highway_draw_the_pictures_metal_drew() {
@@ -80,8 +84,8 @@ fn beams_rain_and_highway_draw_the_pictures_metal_drew() {
     let info = &gpu().info;
     let apple = info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple");
     let mut failures = Vec::new();
-    for ((kind_name, kind), measured) in SCENES.into_iter().zip([APPLE_BEAMS, APPLE_RAIN, APPLE_HIGHWAY]) {
-        let limits = if apple { measured } else { OTHER_SCENES };
+    let limits = if apple { [APPLE_BEAMS, APPLE_RAIN, APPLE_HIGHWAY] } else { [OTHER_BEAMS, OTHER_RAIN, OTHER_HIGHWAY] };
+    for ((kind_name, kind), limits) in SCENES.into_iter().zip(limits) {
         for name in STATES {
             let scene = scene(kind_name, name);
             let ours = scene.draw(kind, &mut stage.offscreen, &mut stage.renderer);

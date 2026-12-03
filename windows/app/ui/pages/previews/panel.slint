@@ -1,0 +1,33 @@
+// A stand-in for the window around a page: the content panel where the Mac has
+// it in its 1710 by 1000 point test window (measured from the Compact pictures:
+// x 256, y 52, to 8 from the right and 92 from the bottom, corners 18), in the
+// panel's colour over the test's backdrop. The real panel is another part of
+// the interface. Draw at `--size 1710x1000` to lay a preview beside the Mac's
+// picture, or at 1220x800 (the Mac's default window) and 940x600 (its smallest).
+import { Theme } from "../../theme.slint";
+
+export component Stage inherits Rectangle {
+    // The Mac's test pictures were drawn with the system's scroll bar taking 17
+    // points of the page's width, which a trackpad's doesn't and Tint's on
+    // Windows doesn't either. Setting this narrows the page the same, so a
+    // preview lines up with those pictures column for column.
+    in property <bool> as-mac-picture;
+    background: #131017;
+
+    Rectangle {
+        x: 256px;
+        y: 52px;
+        width: root.width - 256px - 8px;
+        height: root.height - 52px - 92px;
+        border-radius: Theme.corner;
+        background: #241c26;
+        border-width: 1px;
+        border-color: #ffffff14;
+        clip: true;
+        Rectangle {
+            x: 0px;
+            width: parent.width - (root.as-mac-picture ? 17px : 0px);
+            @children
+        }
+    }
+}

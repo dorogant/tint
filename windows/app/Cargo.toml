@@ -29,6 +29,7 @@ tint-backdrop = { path = "../crates/backdrop" }
 tint-player = { version = "0.1.0", path = "../crates/player" }
 tint-signal = { path = "../crates/signal" }
 tint-soloist = { version = "0.1.0", path = "../crates/soloist" }
+tint-web = { path = "../crates/web" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
 ureq = { version = "3.5.2", default-features = false, features = ["native-tls-no-default"] }
 
@@ -38,4 +39,4 @@ winresource = "0.1.34"
 
 [target."cfg(windows)".dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

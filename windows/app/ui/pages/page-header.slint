@@ -1,0 +1,244 @@
+// The block that opens a playlist, an album, an artist and Liked Songs
+// (Views/PageHeader.swift on the Mac): the cover on its tinted shadow, a kind
+// badge, the large title, an optional byline, description and detail line, then
+// the actions; and the quiet blocks that stand where it will land while it loads.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { Cover } from "../kit/cover.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { PageHead, Pages } from "model.slint";
+import { Badge, PlayPill, RoundButton, LinkText, Spinner } from "parts.slint";
+
+export enum HeadCover { picture, disc, liked }
+
+// Liked Songs has no picture: a star on violet running into the accent.
+export component LikedCover inherits Rectangle {
+    in property <length> size: 200px;
+    in property <length> radius: self.size > 60px ? 12px : 5px;
+    width: self.size;
+    height: self.size;
+    border-radius: self.radius;
+    clip: true;
+    background: @linear-gradient(135deg, #4533bf 0%, Theme.accent.with-alpha(0.85) 100%);
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 - root.size * 0.01;
+        glyph: PageIcons.star-fill;
+        size: root.size * 0.46;
+    }
+}
+
+export component PageHeader inherits Rectangle {
+    in property <string> badge;
+    in property <PageHead> head;
+    in property <HeadCover> cover: HeadCover.picture;
+    in property <bool> can-shuffle: true;
+    in property <bool> can-pin;
+    callback play();
+    callback shuffle();
+    callback pin();
+
+    // The Mac sets the title at 40 points and lets it shrink to half that to
+    // fit two lines. A hidden copy says how wide the title is at 40; from that
+    // comes the size at which it fits.
+    property <length> room: self.width - 224px;
+    property <float> fit: probe.preferred-width <= 1.85 * root.room ? 1 : max(0.5, 1.85 * root.room / probe.preferred-width);
+    property <color> glow: root.cover == HeadCover.liked ? #4533bf : root.head.glow;
+    property <bool> solid: root.cover == HeadCover.liked || root.head.has-cover || (root.cover == HeadCover.picture && root.head.mosaic.length >= 4);
+
+    min-height: 200px;
+    preferred-height: max(200px, column.preferred-height);
+
+    probe := Text {
+        visible: false;
+        x: 0px;
+        y: 0px;
+        text: root.head.title;
+        font-size: 40px;
+        font-weight: 800;
+        letter-spacing: -0.8px;
+    }
+
+    // The cover's two shadows: one in the cover's own colour, wide and soft,
+    // and a tighter dark one. Each is the shadow of a block behind the cover,
+    // so there is none behind a placeholder, which is see-through.
+    if root.solid && root.glow.alpha > 0: Rectangle {
+        x: 0px;
+        y: root.height - 200px;
+        width: 200px;
+        height: 200px;
+        border-radius: root.cover == HeadCover.disc ? 100px : 12px;
+        background: root.glow;
+        drop-shadow-color: root.glow.with-alpha(0.38);
+        drop-shadow-blur: 68px;
+        drop-shadow-offset-y: 14px;
+    }
+    if root.solid: Rectangle {
+        x: 0px;
+        y: root.height - 200px;
+        width: 200px;
+        height: 200px;
+        border-radius: root.cover == HeadCover.disc ? 100px : 12px;
+        background: #1c1c1c;
+        drop-shadow-color: #0000006b;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: root.height - 200px;
+        width: 200px;
+        height: 200px;
+        if root.cover == HeadCover.liked: LikedCover { }
+        if root.cover != HeadCover.liked && (root.head.has-cover || root.head.mosaic.length < 4): Cover {
+            size: 200px;
+            radius: root.cover == HeadCover.disc ? 100px : 12px;
+            picture: root.head.cover;
+            has-picture: root.head.has-cover;
+            name: root.head.title;
+        }
+        // A playlist without a picture of its own: its first four albums.
+        if root.cover == HeadCover.picture && !root.head.has-cover && root.head.mosaic.length >= 4: Rectangle {
+            border-radius: 12px;
+            clip: true;
+            for picture[at] in root.head.mosaic: Image {
+                x: Math.mod(at, 2) * 100px;
+                y: Math.floor(at / 2) * 100px;
+                width: 100px;
+                height: 100px;
+                source: picture;
+                image-fit: ImageFit.cover;
+                visible: at < 4;
+            }
+        }
+    }
+
+    column := VerticalLayout {
+        x: 224px;
+        width: root.room;
+        alignment: end;
+
+        HorizontalLayout {
+            alignment: start;
+            Badge {
+                text: root.badge;
+            }
+        }
+        VerticalLayout {
+            padding-top: 10px;
+            Text {
+                text: root.head.title;
+                color: white;
+                font-size: 40px * root.fit;
+                font-weight: 800;
+                letter-spacing: -0.8px * root.fit;
+                wrap: word-wrap;
+                overflow: elide;
+                max-lines: 2;
+                accessible-role: text;
+            }
+        }
+        if root.head.byline.length > 0: HorizontalLayout {
+            padding-top: 6px;
+            spacing: 4px;
+            Text {
+                horizontal-stretch: 0;
+                text: "By";
+                color: PageTheme.secondary;
+                font-size: 13px;
+                font-weight: 600;
+            }
+            for artist[at] in root.head.byline: HorizontalLayout {
+                horizontal-stretch: 0;
+                LinkText {
+                    text: artist.name + (at < root.head.byline.length - 1 ? "," : "");
+                    font-size: 13px;
+                    font-weight: 600;
+                    link: artist.id != "";
+                    clicked => { Pages.open-artist(artist.id); }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        if root.head.subtitle != "": VerticalLayout {
+            padding-top: 8px;
+            Text {
+                text: root.head.subtitle;
+                color: PageTheme.secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+                overflow: elide;
+                max-lines: 2;
+            }
+        }
+        if root.head.detail != "": VerticalLayout {
+            padding-top: root.head.subtitle == "" ? 8px : 4px;
+            Text {
+                text: root.head.detail;
+                color: #ffffff80;
+                font-size: 12px;
+                font-weight: 500;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            padding-top: 18px;
+            spacing: 10px;
+            alignment: start;
+            PlayPill {
+                clicked => { root.play(); }
+            }
+            if root.can-shuffle: VerticalLayout {
+                alignment: center;
+                RoundButton {
+                    glyph: PageIcons.shuffle;
+                    symbol: 16px;
+                    label: "Shuffle play";
+                    clicked => { root.shuffle(); }
+                }
+            }
+            if root.can-pin: VerticalLayout {
+                alignment: center;
+                RoundButton {
+                    glyph: root.head.pinned ? PageIcons.pin-fill : PageIcons.pin;
+                    glyph-size: 22px;
+                    active: root.head.pinned;
+                    label: root.head.pinned ? "Unpin" : "Pin to Sidebar";
+                    clicked => { root.pin(); }
+                }
+            }
+        }
+    }
+}
+
+// Where the header will land, while the page loads: quiet blocks for the
+// cover, the badge, the title, the detail and Play, fading in after a moment.
+export component PagePlaceholder inherits Rectangle {
+    in property <bool> disc;
+    property <bool> shown;
+    height: 200px;
+    init => { self.shown = true; }
+    opacity: self.shown ? 1 : 0;
+    animate opacity { delay: 120ms; duration: PageTheme.fade; easing: ease-out; }
+    accessible-role: progress-indicator;
+    accessible-label: "Loading";
+
+    Rectangle {
+        x: 0px;
+        width: 200px;
+        border-radius: root.disc ? 100px : 12px;
+        background: PageTheme.well;
+        Spinner {
+            opacity: 0.7;
+        }
+    }
+    // Stacked from the bottom, as the header's own lines are.
+    Rectangle { x: 224px; y: 200px - 36px; width: 92px; height: 36px; border-radius: 18px; background: PageTheme.well; }
+    Rectangle { x: 224px; y: 200px - 36px - 20px - 12px; width: 190px; height: 12px; border-radius: 4px; background: PageTheme.well; }
+    Rectangle { x: 224px; y: 200px - 36px - 20px - 12px - 12px - 36px; width: 300px; height: 36px; border-radius: 7px; background: PageTheme.well; }
+    Rectangle { x: 224px; y: 200px - 36px - 20px - 12px - 12px - 36px - 12px - 17px; width: 64px; height: 17px; border-radius: 8.5px; background: PageTheme.well; }
+}

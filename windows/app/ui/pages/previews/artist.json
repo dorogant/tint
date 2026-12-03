@@ -1,0 +1,218 @@
+{
+ "ArtistData.state": {
+  "@enum": "LoadState.ready"
+ },
+ "ArtistData.head": {
+  "title": "Tame Impala",
+  "detail": "Psychedelic Rock · Neo-Psychedelia",
+  "cover": {
+   "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+  },
+  "has-cover": true,
+  "glow": {
+   "@color": "#6a45b0"
+  }
+ },
+ "ArtistData.popular": [
+  {
+   "uri": "spotify:track:currents-let-it-happen",
+   "number": 0,
+   "title": "Let It Happen",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "7:47",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:deadbeat-loser",
+   "number": 0,
+   "title": "Loser",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Deadbeat",
+   "album-id": "deadbeat",
+   "duration": "3:43",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   }
+  },
+  {
+   "uri": "spotify:track:currents-new-person--same-old-mistakes",
+   "number": 0,
+   "title": "New Person, Same Old Mistakes",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "6:03",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-slow-rush-borderline",
+   "number": 0,
+   "title": "Borderline",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "The Slow Rush",
+   "album-id": "the-slow-rush",
+   "duration": "3:57",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-slow-rush-one-more-hour",
+   "number": 0,
+   "title": "One More Hour",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "The Slow Rush",
+   "album-id": "the-slow-rush",
+   "duration": "7:12",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  }
+ ],
+ "ArtistData.can-show-more": true,
+ "ArtistData.albums": [
+  {
+   "id": "deadbeat",
+   "uri": "spotify:album:deadbeat",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Deadbeat",
+   "subtitle": "2025 · Album",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "the-slow-rush",
+   "uri": "spotify:album:the-slow-rush",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "The Slow Rush",
+   "subtitle": "2020 · Album",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "currents",
+   "uri": "spotify:album:currents",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Currents",
+   "subtitle": "2015 · Album",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "lonerism",
+   "uri": "spotify:album:lonerism",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Lonerism",
+   "subtitle": "2012 · Album",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "innerspeaker",
+   "uri": "spotify:album:innerspeaker",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Innerspeaker",
+   "subtitle": "2010 · Album",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "live-versions",
+   "uri": "spotify:album:live-versions",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Live Versions",
+   "subtitle": "2014 · Album",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "lost-in-yesterday",
+   "uri": "spotify:album:lost-in-yesterday",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Lost in Yesterday",
+   "subtitle": "2020 · Single",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  }
+ ],
+ "as-mac-picture": true
+}

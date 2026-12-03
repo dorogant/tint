@@ -1,0 +1,752 @@
+// The small controls the frame's panels share: the Mac's own (IconButton in
+// Views/Components.swift) and flat stand-ins for the system controls its
+// popovers use (switch, checkbox, slider, segmented picker, menu button).
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { ShellTokens } from "tokens.slint";
+import { ShellIcons } from "icons.slint";
+
+// What a tooltip shows (`.help(…)` on the Mac): `Tooltip { Tip { text: …; } }`.
+export component Tip inherits Rectangle {
+    in property <string> text;
+    background: #2c2c2ef5;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: #ffffff1f;
+    width: label.preferred-width + 16px;
+    height: 24px;
+    label := Text {
+        text: root.text;
+        color: #ffffffe0;
+        font-family: Theme.font;
+        font-size: 11.5px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+// A round, quiet icon button: a soft well grows in under the pointer and the
+// icon brightens. `active` gives it the highlight colour and an accent well.
+export component IconButton inherits Rectangle {
+    in property <string> glyph;
+    // The Mac's symbol size in points; the button is 2.1 times it across.
+    in property <length> symbol: 15px;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <string> label;
+    out property <bool> has-hover: touch.has-hover;
+    callback clicked();
+
+    property <bool> lit: touch.has-hover && root.enabled;
+    width: Math.round(root.symbol * 2.1 / 1px) * 1px;
+    height: self.width;
+    opacity: root.enabled ? (touch.pressed ? 0.88 : 1) : 0.35;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: keys;
+
+    Rectangle {
+        width: root.width * (root.lit || ShellTokens.still ? 1 : 0.82);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.active ? Theme.accent.with-alpha(0.16) : #ffffff17;
+        opacity: root.lit ? 1 : 0;
+        animate opacity, width { duration: root.lit ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    if keys.has-focus: Rectangle {
+        border-radius: self.width / 2;
+        border-width: 1.5px;
+        border-color: ShellTokens.highlight.with-alpha(0.7);
+    }
+    Icon {
+        glyph: root.glyph;
+        size: root.symbol * 1.3 * (touch.pressed && !ShellTokens.still ? 0.94 : 1);
+        tint: root.active ? ShellTokens.highlight : white;
+        opacity: root.active || root.lit ? 1 : 0.62;
+        animate opacity { duration: root.lit ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+        animate size { duration: touch.pressed ? ShellTokens.press : ShellTokens.release; easing: ease-out; }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// A button with words on it. `prominent` is the Mac's accent-filled one
+// (Connect); otherwise the quiet grey of a bordered button.
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> prominent;
+    // The banner's buttons take the banner's orange.
+    in property <color> tint: white;
+    in property <bool> enabled: true;
+    in property <bool> small;
+    callback clicked();
+
+    height: root.small ? 20px : 24px;
+    width: label.preferred-width + (root.small ? 18px : 24px);
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    opacity: root.enabled ? 1 : 0.4;
+    background: root.prominent
+        ? (touch.pressed ? Theme.accent.darker(0.15) : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent)
+        : (touch.pressed ? root.tint.with-alpha(0.26) : touch.has-hover ? root.tint.with-alpha(0.2) : root.tint.with-alpha(0.14));
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: keys;
+    animate background { duration: ShellTokens.hover-in; easing: ease-out; }
+
+    if keys.has-focus: Rectangle {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+        border-radius: 8px;
+        border-width: 2px;
+        border-color: ShellTokens.highlight.with-alpha(0.6);
+    }
+    label := Text {
+        text: root.text;
+        color: root.prominent ? Theme.on-accent : root.tint;
+        font-family: Theme.font;
+        font-size: root.small ? 11px : 13px;
+        font-weight: root.prominent ? 600 : 500;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// Words that are a link: the highlight colour, underlined under the pointer.
+export component LinkButton inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: 12.5px;
+    callback clicked();
+
+    width: label.preferred-width;
+    height: label.preferred-height;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: keys;
+
+    label := Text {
+        text: root.text;
+        color: ShellTokens.highlight;
+        font-family: Theme.font;
+        font-size: root.font-size;
+    }
+    if touch.has-hover || keys.has-focus: Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: ShellTokens.highlight;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// The small switch in a panel's title row.
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    // The Mac's small switch, measured from its pictures: 44 by 20, the
+    // knob 26 by 16.
+    width: 44px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.on ? Theme.accent : #ffffff30;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checked: root.on;
+    accessible-checkable: true;
+    accessible-action-default => { if root.enabled { root.toggled(!root.on); } }
+    forward-focus: keys;
+    animate background { duration: ShellTokens.fade; easing: ease-out; }
+
+    Rectangle {
+        x: root.on ? root.width - self.width - 2px : 2px;
+        width: 26px;
+        height: 16px;
+        border-radius: 8px;
+        background: white;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000040;
+        animate x { duration: ShellTokens.still ? 0ms : ShellTokens.fade; easing: ease-out; }
+    }
+    if keys.has-focus: Rectangle {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+        border-radius: 12px;
+        border-width: 2px;
+        border-color: ShellTokens.highlight.with-alpha(0.6);
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.toggled(!root.on); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.toggled(!root.on);
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// A checkbox with its label, and an optional second line under the label.
+export component Checkbox inherits Rectangle {
+    in property <bool> checked;
+    in property <string> text;
+    in property <string> caption;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    height: root.caption != "" ? 16px + 2px + note.preferred-height : 16px;
+    min-width: 21px + label.preferred-width;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.checked;
+    accessible-checkable: true;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.toggled(!root.checked); } }
+    forward-focus: keys;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 16px;
+        height: 16px;
+        border-radius: 4.5px;
+        background: root.checked ? Theme.accent : #ffffff19;
+        border-width: keys.has-focus ? 1.5px : 0;
+        border-color: ShellTokens.highlight;
+        animate background { duration: ShellTokens.fade; easing: ease-out; }
+        if root.checked: Icon {
+            glyph: ShellIcons.check;
+            size: 12px;
+        }
+    }
+    label := Text {
+        x: 21px;
+        y: 0;
+        height: 16px;
+        width: parent.width - 21px;
+        text: root.text;
+        color: white;
+        font-family: Theme.font;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    note := Text {
+        x: 21px;
+        y: 18px;
+        width: parent.width - 21px;
+        visible: root.caption != "";
+        text: root.caption;
+        color: ShellTokens.secondary;
+        font-family: Theme.font;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.toggled(!root.checked); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// A slider as a panel has them: the name, the track, and the value written out.
+// It reports with every step of a drag; the app's value moves the knob.
+export component SliderRow inherits Rectangle {
+    in property <string> text;
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <bool> enabled: true;
+    // The label column, so stacked sliders start on one line.
+    in property <length> label-width: 92px;
+    in property <string> readout: Math.round(root.value * 100) + "%";
+    callback moved(float);
+
+    property <float> fraction: clamp((root.value - root.minimum) / max(root.maximum - root.minimum, 0.0001), 0, 1);
+    // The knob stays inside the track's ends.
+    property <length> travel: track.width - knob.width;
+    function at(x: length) -> float {
+        root.minimum + clamp((x - knob.width / 2) / root.travel, 0, 1) * (root.maximum - root.minimum)
+    }
+
+    height: 16px;
+    accessible-role: slider;
+    accessible-label: root.text;
+    accessible-value: root.readout;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-enabled: root.enabled;
+    accessible-action-increment => { root.moved(min(root.maximum, root.value + (root.maximum - root.minimum) / 20)); }
+    accessible-action-decrement => { root.moved(max(root.minimum, root.value - (root.maximum - root.minimum) / 20)); }
+    forward-focus: keys;
+
+    Text {
+        x: 0;
+        width: root.label-width;
+        text: root.text;
+        color: root.enabled ? white : ShellTokens.tertiary;
+        font-family: Theme.font;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    track := Rectangle {
+        x: root.label-width + 8px;
+        width: root.width - self.x - 58px;
+        opacity: root.enabled ? 1 : 0.45;
+
+        Rectangle {
+            height: 5px;
+            border-radius: 2.5px;
+            background: #ffffff3a;
+            Rectangle {
+                x: 0;
+                width: knob.x + knob.width / 2;
+                border-radius: 2.5px;
+                background: Theme.accent;
+            }
+        }
+        knob := Rectangle {
+            x: root.travel * root.fraction;
+            width: 20px;
+            height: 16px;
+            border-radius: 8px;
+            background: touch.pressed ? #d9d9d9 : #e6e6e6;
+            border-width: keys.has-focus ? 2px : 0;
+            border-color: ShellTokens.highlight;
+            drop-shadow-blur: 3px;
+            drop-shadow-offset-y: 1px;
+            drop-shadow-color: #00000059;
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                    root.moved(root.at(self.mouse-x));
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.moved(root.at(self.mouse-x));
+                }
+            }
+        }
+    }
+    Text {
+        x: root.width - 46px;
+        width: 46px;
+        text: root.readout;
+        color: root.enabled ? ShellTokens.secondary : ShellTokens.tertiary;
+        font-family: Theme.font;
+        font-size: 13px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.UpArrow {
+                root.moved(min(root.maximum, root.value + (root.maximum - root.minimum) / 20));
+                return accept;
+            }
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow {
+                root.moved(max(root.minimum, root.value - (root.maximum - root.minimum) / 20));
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// A segmented picker: a few words side by side, one of them chosen. Measured
+// from the Mac's: 24 tall, every segment as wide as the widest, a lighter
+// plate under the chosen one and hairlines between the others.
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected;
+    in property <bool> enabled: true;
+    in property <string> label;
+    // Each segment's width. Left at 0, the segments share the width given.
+    in property <length> cell-width;
+    callback chosen(int);
+
+    property <length> cell: root.cell-width > 0 ? root.cell-width : (root.width - 2px) / max(root.options.length, 1);
+    width: root.cell-width > 0 ? root.cell-width * root.options.length + 2px : 100px;
+    height: 24px;
+    horizontal-stretch: root.cell-width > 0 ? 0 : 1;
+    border-radius: 7px;
+    background: #ffffff13;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: tab-list;
+    accessible-label: root.label;
+
+    for option[index] in root.options: Rectangle {
+        x: 1px + root.cell * index - 0.5px;
+        y: 6px;
+        width: 1px;
+        height: root.height - 12px;
+        background: #ffffff50;
+        visible: index > 0 && index != root.selected && index - 1 != root.selected;
+    }
+    // One plate that slides to the chosen word.
+    Rectangle {
+        x: 1px + root.cell * root.selected;
+        y: 1px;
+        width: root.cell;
+        height: root.height - 2px;
+        border-radius: 6px;
+        background: #ffffff30;
+        animate x { duration: ShellTokens.still ? 0ms : ShellTokens.glide; easing: ease-out; }
+    }
+    for option[index] in root.options: Rectangle {
+        x: 1px + root.cell * index;
+        y: 1px;
+        width: root.cell;
+        height: root.height - 2px;
+        accessible-role: tab;
+        accessible-label: option;
+        accessible-item-selected: index == root.selected;
+        accessible-action-default => { if root.enabled { root.chosen(index); } }
+        Text {
+            text: option;
+            color: white;
+            opacity: index == root.selected || touch.has-hover ? 1 : 0.85;
+            font-family: Theme.font;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => { root.chosen(index); }
+        }
+    }
+}
+
+// A count with up and down, laid out like a slider row.
+export component StepperRow inherits Rectangle {
+    in property <string> text;
+    in property <int> value;
+    in property <int> minimum;
+    in property <int> maximum;
+    in property <bool> enabled: true;
+    callback changed-to(int);
+
+    height: 23px;
+    accessible-role: spinbox;
+    accessible-label: root.text;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-enabled: root.enabled;
+    accessible-action-increment => { if root.value < root.maximum { root.changed-to(root.value + 1); } }
+    accessible-action-decrement => { if root.value > root.minimum { root.changed-to(root.value - 1); } }
+
+    Text {
+        x: 0;
+        text: root.text;
+        color: root.enabled ? white : ShellTokens.tertiary;
+        font-family: Theme.font;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.width - 60px;
+        width: 32px;
+        text: root.value;
+        color: root.enabled ? ShellTokens.secondary : ShellTokens.tertiary;
+        font-family: Theme.font;
+        font-size: 13px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: root.width - 20px;
+        width: 20px;
+        height: 23px;
+        border-radius: 6px;
+        background: #ffffff1a;
+        opacity: root.enabled ? 1 : 0.45;
+        Rectangle {
+            y: 0;
+            height: 11.5px;
+            Icon {
+                glyph: ShellIcons.chevron-up;
+                size: 11px;
+                opacity: root.value < root.maximum ? (up.has-hover ? 1 : 0.85) : 0.35;
+            }
+            up := TouchArea {
+                enabled: root.enabled;
+                clicked => { if root.value < root.maximum { root.changed-to(root.value + 1); } }
+            }
+        }
+        Rectangle {
+            y: 11.5px;
+            height: 11.5px;
+            Icon {
+                glyph: ShellIcons.chevron-down;
+                size: 11px;
+                opacity: root.value > root.minimum ? (down.has-hover ? 1 : 0.85) : 0.35;
+            }
+            down := TouchArea {
+                enabled: root.enabled;
+                clicked => { if root.value > root.minimum { root.changed-to(root.value - 1); } }
+            }
+        }
+    }
+}
+
+// A text field with the rounded border of the Mac's.
+export component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <string> label;
+    // A key: shown as dots.
+    in property <bool> secret;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted(string);
+    callback edited(string);
+
+    height: 26px;
+    border-radius: 6px;
+    background: #0000003d;
+    border-width: 1px;
+    border-color: input.has-focus ? ShellTokens.highlight : #ffffff26;
+    opacity: root.enabled ? 1 : 0.5;
+    forward-focus: input;
+    animate border-color { duration: ShellTokens.fade; easing: ease-out; }
+
+    if input.text == "": Text {
+        x: 8px;
+        width: parent.width - 16px;
+        text: root.placeholder;
+        color: ShellTokens.tertiary;
+        font-family: Theme.font;
+        font-size: 12px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        x: 8px;
+        width: parent.width - 16px;
+        clip: true;
+        input := TextInput {
+            enabled: root.enabled;
+            color: white;
+            font-family: Theme.font;
+            font-size: 12px;
+            vertical-alignment: center;
+            input-type: root.secret ? InputType.password : InputType.text;
+            selection-background-color: ShellTokens.highlight.with-alpha(0.45);
+            selection-foreground-color: white;
+            accessible-label: root.label;
+            accessible-placeholder-text: root.placeholder;
+            accepted => { root.accepted(self.text); }
+            edited => { root.edited(self.text); }
+        }
+    }
+}
+
+// Work in progress, where the Mac shows the system's small spinner. It only
+// exists while something is being waited for, so nothing turns at rest.
+export component Spinner inherits Rectangle {
+    in property <length> size: 16px;
+    in property <color> tint: #ffffffb3;
+    width: root.size;
+    height: root.size;
+    accessible-role: progress-indicator;
+    accessible-label: "Loading";
+
+    Path {
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M8 1.6A6.4 6.4 0 1 1 1.6 8";
+        stroke: root.tint;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        transform-rotation: ShellTokens.still ? 0deg : animation-tick() / 900ms * 360deg;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+    }
+}
+
+// A thin thumb for a list that scrolls, shown while the pointer is over the
+// list and there is more than fits. It can be dragged.
+export component ScrollThumb inherits Rectangle {
+    in property <length> viewport-height;
+    in property <length> visible-height;
+    in-out property <length> viewport-y;
+    in property <bool> shown;
+
+    property <length> thumb-height: max(28px, root.height * root.visible-height / max(root.viewport-height, 1px));
+    property <length> range: max(root.viewport-height - root.visible-height, 1px);
+    property <length> pressed-at;
+    property <length> pressed-viewport-y;
+
+    width: 8px;
+    visible: root.viewport-height > root.visible-height + 1px;
+    opacity: root.shown || touch.pressed || touch.has-hover ? 1 : 0;
+    animate opacity { duration: ShellTokens.hover-out; easing: ease-out; }
+
+    Rectangle {
+        x: touch.has-hover || touch.pressed ? 1px : 3px;
+        y: (root.height - root.thumb-height) * clamp(-root.viewport-y / root.range, 0, 1);
+        width: touch.has-hover || touch.pressed ? 6px : 3px;
+        height: root.thumb-height;
+        border-radius: self.width / 2;
+        background: #ffffff59;
+        animate x, width { duration: ShellTokens.hover-in; easing: ease-out; }
+    }
+    touch := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.pressed-at = self.mouse-y;
+                root.pressed-viewport-y = root.viewport-y;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.viewport-y = -clamp(-root.pressed-viewport-y + (self.mouse-y - root.pressed-at) * root.range / max(root.height - root.thumb-height, 1px), 0px, root.range);
+            }
+        }
+    }
+}
+
+// One line of a menu (the Mac's are the system's menus).
+export component MenuRow inherits Rectangle {
+    in property <string> text;
+    // A tick at the left, for a toggle or the chosen one of several.
+    in property <bool> checked;
+    in property <bool> checkable;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 26px;
+    border-radius: 6px;
+    background: touch.has-hover && root.enabled ? Theme.accent.with-alpha(0.85) : transparent;
+    opacity: root.enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    if root.checked: Icon {
+        x: 7px;
+        glyph: ShellIcons.check;
+        size: 11px;
+        tint: touch.has-hover ? Theme.on-accent : white;
+    }
+    Text {
+        x: root.checkable ? 24px : 10px;
+        width: parent.width - self.x - 10px;
+        text: root.text;
+        color: touch.has-hover && root.enabled ? Theme.on-accent : white;
+        font-family: Theme.font;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MenuDivider inherits Rectangle {
+    height: 9px;
+    Rectangle {
+        x: 10px;
+        width: parent.width - 20px;
+        height: 1px;
+        background: #ffffff1f;
+    }
+}
+
+// A menu's small grey heading ("General", "Genres").
+export component MenuHeading inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    Text {
+        x: 10px;
+        text: root.text;
+        color: ShellTokens.tertiary;
+        font-family: Theme.font;
+        font-size: 11px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}

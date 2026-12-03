@@ -1,0 +1,100 @@
+// The visualizer: one Path, fed by one string.
+//
+// On the Mac it is a stack of Core Animation layers updated thirty times a
+// second (Views/VisualizerView.swift). Here the app writes the whole figure as
+// one SVG path into `Playing.visualizer` for each frame of analysis, and this
+// element strokes or fills it; nothing else in the interface changes with the
+// music. While nothing plays the app leaves the string alone (the path for 48
+// zero levels is the figure at rest) and nothing is redrawn.
+//
+// The path is written in a fixed box, which this element stretches over
+// itself, so the app never needs the visualizer's size:
+//
+//   round the cover (`circular`)   1000 x 1000, centre (500, 500); the outer
+//                                  edge at radius 500, the cover's edge at 333.3
+//   the strip                      1000 x 100
+//
+// previews/visualizer.py has each kind's geometry as a function from the 48
+// levels to that string, to port to Rust as it stands. In short, for levels
+// l[0…47] in 0…1 (already multiplied by the sensitivity setting):
+//
+//   rays, ring    168 lines. Line i: turn = (i + 0.5) / 168; level = l sampled
+//                 (linearly, between bands) at 2·turn below a half and
+//                 2·(1 − turn) above; angle = turn · 360° − 90°; from radius
+//                 359.2 to 359.2 + 138.3 · (0.04 + 0.96 · level).
+//   rays, strip   120 lines. Line i: across = (i + 0.5) / 120; level sampled at
+//                 |2 · across − 1|; x = 1000 · across; from y = 50 − h to 50 + h,
+//                 h = 46.7 · (0.03 + 0.97 · level).
+//   bars, ring    96 lines. Line i: level = l[i] for i < 48, else l[95 − i];
+//                 angle = (i + 0.5) / 96 · 360° − 90°; from radius 345 to
+//                 345 + 149.5 · (0.05 + 0.95 · level).
+//   bars, strip   96 lines. Line i: level = l[47 − i] for i < 48, else l[i − 48];
+//                 x = (i + 0.5) · 1000 / 96; from y = 96.5 up to
+//                 96.5 − 93 · (0.04 + 0.96 · level).
+//   wave, ring    three closed outlines of petals, for bass, mids and treble
+//                 ("halo" on the Mac), turning slowly with a clock of music time.
+//   wave, strip   a closed chain of twelve beads drifting sideways.
+//
+// What one path cannot do, and how it is matched:
+// - The Mac sorts rays into six layers by level and gives each layer its own
+//   brightness (about a third at rest, full when loud). One path has one
+//   brush, so the brush brightens with distance from the cover instead: a
+//   ray's tip is exactly as bright as the Mac draws the whole ray, and its
+//   foot is dimmer. At rest the faint rim is the same.
+// - The bars' soft glow (the same path stroked wider at 14%) and the beads'
+//   dimmer second chain would each be a second element; they are left out.
+// - The halo's three layers are separate tints on the Mac. Here they share a
+//   brush that pales toward the cover, and the outline round each still shows.
+import { Playing, VisualizerShape, VisualizerStyle } from "model.slint";
+import { PlayingTheme } from "tokens.slint";
+
+export component Visualizer inherits Rectangle {
+    // Round the cover; otherwise the strip along the bottom.
+    in property <bool> circular;
+
+    private property <VisualizerShape> shape: Playing.visualizer-shape;
+    private property <color> base: PlayingTheme.visualizer;
+    private property <color> pale: PlayingTheme.visualizer-pale;
+    // The base colour nearly opaque and the pale end a little less, as the Mac
+    // has them: a translucent pale over a dark backdrop reads as khaki.
+    private property <color> deep: root.base.with-alpha(0.95);
+    private property <color> light: root.pale.with-alpha(0.9);
+    // The cover's radius in pixels, for the widths the Mac ties to it.
+    private property <length> cover: min(root.width, root.height) / 3;
+
+    // A ray's brightness at the share `t` of its full length: the Mac's
+    // 0.28 + 0.72 · level, with the root so that a long ray is bright along
+    // most of itself.
+    pure function ray(t: float) -> color {
+        root.base.mix(root.pale, 1 - t).with-alpha((0.95 - 0.05 * t) * (0.28 + 0.72 * sqrt(t)))
+    }
+
+    Path {
+        commands: Playing.visualizer;
+        viewbox-width: 1000;
+        viewbox-height: root.circular ? 1000 : 100;
+        fit: root.circular ? ImageFit.contain : ImageFit.fill;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+
+        // A circular gradient here spans the element's half diagonal, so for
+        // the square ring the cover's edge is at 47.1% and the outer edge at 70.7%.
+        stroke: root.shape == VisualizerShape.rays
+            ? (root.circular
+                ? @radial-gradient(circle, root.ray(0) 50.8%, root.ray(0.04) 51.6%, root.ray(0.1) 52.8%, root.ray(0.25) 55.7%, root.ray(0.5) 60.6%, root.ray(1) 70.4%)
+                : @linear-gradient(180deg, root.ray(1) 3%, root.ray(0.5) 26.5%, root.ray(0.25) 38.3%, root.ray(0.1) 45.3%, root.ray(0.03) 48.6%, root.ray(0) 50%, root.ray(0.03) 51.4%, root.ray(0.1) 54.7%, root.ray(0.25) 61.7%, root.ray(0.5) 73.5%, root.ray(1) 97%))
+            : root.shape == VisualizerShape.bars
+                ? @linear-gradient(180deg, root.light 0%, root.deep 100%)
+                : root.base.with-alpha(root.circular ? 0.6 : 0.85);
+        stroke-width: root.shape == VisualizerShape.rays
+            ? (root.circular ? max(1px, 6.283 * root.cover * 1.07 / 168 * 0.38) : max(1.2px, root.width / 120 * 0.38))
+            : root.shape == VisualizerShape.bars
+                ? (root.circular ? max(1.5px, 6.283 * (root.cover + 3px) / 96 * 0.5) : max(2px, root.width / 96 * 0.5))
+                : 1.2px;
+        fill: root.shape != VisualizerShape.wave ? transparent
+            : root.circular
+                // Treble nearest the cover and palest, then mids, then the bass petals.
+                ? @radial-gradient(circle, root.pale.with-alpha(0.8) 47.1%, root.pale.with-alpha(0.8) 52%, root.base.mix(root.pale, 0.5).with-alpha(0.55) 58%, root.base.with-alpha(0.42) 63%, root.base.with-alpha(0.42) 70.7%)
+                : @linear-gradient(180deg, root.deep 0%, root.pale.with-alpha(0.88) 50%, root.deep 100%);
+    }
+}

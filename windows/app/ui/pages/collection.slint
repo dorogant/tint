@@ -1,0 +1,165 @@
+// A playlist, an album and Liked Songs (Views/CollectionPages.swift on the
+// Mac): the header, then the songs, in one scroll view so the header scrolls
+// away with the list. Each shows its loading, empty and error states as the
+// Mac does.
+import { Theme } from "../theme.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { LoadState, PlaylistData, AlbumData, SongsData } from "model.slint";
+import { Scroller, Message, Loading, PlayPill } from "parts.slint";
+import { PageHeader, PagePlaceholder, HeadCover } from "page-header.slint";
+import { ListTools } from "list-tools.slint";
+import { TrackList } from "track-list.slint";
+
+export component PlaylistPage inherits Rectangle {
+    // How far down the page is scrolled, 0 or less; previews set it.
+    in-out property <length> content-y <=> scroll.content-y;
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: 24px;
+
+            if PlaylistData.state == LoadState.ready: PageHeader {
+                badge: "PLAYLIST";
+                head: PlaylistData.head;
+                can-pin: true;
+                play => { PlaylistData.play-all(); }
+                shuffle => { PlaylistData.shuffle-all(); }
+                pin => { PlaylistData.toggle-pin(); }
+            }
+            // Spotify's Development Mode lists the songs only of playlists the
+            // listener owns or collaborates on.
+            if PlaylistData.state == LoadState.ready && !PlaylistData.can-list: Message {
+                glyph: PageIcons.lock;
+                message: "Spotify only lets developer apps list the songs of playlists you own or collaborate on. Play still works.";
+            }
+            if PlaylistData.state == LoadState.loading: PagePlaceholder { }
+            if PlaylistData.error != "": Message {
+                glyph: PageIcons.warning;
+                tint: PageTheme.warning;
+                message: PlaylistData.error;
+                action: PlaylistData.state == LoadState.failed && PlaylistData.retryable ? "Try Again" : "";
+                acted => { PlaylistData.retry(); }
+            }
+            // A playlist that can't be shown can still be played.
+            if PlaylistData.state == LoadState.failed: HorizontalLayout {
+                alignment: center;
+                PlayPill {
+                    clicked => { PlaylistData.play-all(); }
+                }
+            }
+            if PlaylistData.has-songs: ListTools {
+                filter <=> PlaylistData.filter;
+                sort: PlaylistData.sort;
+                find(text) => { PlaylistData.find(text); }
+                sort-by(order) => { PlaylistData.sort-by(order); }
+            }
+            if PlaylistData.has-songs: TrackList {
+                rows: PlaylistData.rows;
+                port-y: scroll.port-y;
+                port-height: scroll.port-height;
+                has-more: PlaylistData.has-more;
+                play(index) => { PlaylistData.play(index); }
+                near-end => { PlaylistData.more(); }
+                in-view(first, last) => { PlaylistData.rows-in-view(first, last); }
+            }
+            if PlaylistData.state == LoadState.ready && PlaylistData.can-list && !PlaylistData.has-songs
+                && !PlaylistData.has-more && !PlaylistData.loading-more && PlaylistData.error == "": Message {
+                glyph: PageIcons.song-list;
+                message: "This playlist is empty.";
+            }
+            if PlaylistData.loading-more: Loading { }
+        }
+    }
+}
+
+export component AlbumPage inherits Rectangle {
+    in-out property <length> content-y <=> scroll.content-y;
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: 24px;
+
+            if AlbumData.state == LoadState.ready: PageHeader {
+                badge: AlbumData.head.single ? "SINGLE" : "ALBUM";
+                head: AlbumData.head;
+                play => { AlbumData.play-all(); }
+                shuffle => { AlbumData.shuffle-all(); }
+            }
+            if AlbumData.state == LoadState.ready: TrackList {
+                rows: AlbumData.rows;
+                show-cover: false;
+                show-album: false;
+                port-y: scroll.port-y;
+                port-height: scroll.port-height;
+                play(index) => { AlbumData.play(index); }
+            }
+            if AlbumData.state == LoadState.failed: Message {
+                glyph: PageIcons.warning;
+                tint: PageTheme.warning;
+                message: AlbumData.error;
+                action: "Try Again";
+                acted => { AlbumData.retry(); }
+            }
+            if AlbumData.state == LoadState.loading: PagePlaceholder { }
+        }
+    }
+}
+
+export component SongsPage inherits Rectangle {
+    in-out property <length> content-y <=> scroll.content-y;
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: 24px;
+
+            PageHeader {
+                badge: "PLAYLIST";
+                // The count's line keeps its room before the count is known.
+                head: { title: "Liked Songs", detail: SongsData.detail == "" ? " " : SongsData.detail };
+                cover: HeadCover.liked;
+                play => { SongsData.play-all(); }
+                shuffle => { SongsData.shuffle-all(); }
+            }
+            if SongsData.error != "": Message {
+                glyph: PageIcons.warning;
+                tint: PageTheme.warning;
+                message: SongsData.error;
+                action: "Try Again";
+                acted => { SongsData.retry(); }
+            }
+            if SongsData.has-songs: ListTools {
+                prompt: "Find in Liked Songs";
+                filter <=> SongsData.filter;
+                sort: SongsData.sort;
+                find(text) => { SongsData.find(text); }
+                sort-by(order) => { SongsData.sort-by(order); }
+            }
+            if SongsData.has-songs: TrackList {
+                rows: SongsData.rows;
+                port-y: scroll.port-y;
+                port-height: scroll.port-height;
+                has-more: SongsData.has-more;
+                play(index) => { SongsData.play(index); }
+                near-end => { SongsData.more(); }
+                in-view(first, last) => { SongsData.rows-in-view(first, last); }
+            }
+            if SongsData.loading-more: Loading { }
+        }
+    }
+}

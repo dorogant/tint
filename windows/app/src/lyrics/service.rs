@@ -106,14 +106,10 @@ impl Record {
         let lines = self.synced_lyrics.as_deref().map_or_else(Vec::new, lrc::parse);
         let plain = self.plain_lyrics.as_deref().unwrap_or_default().trim();
         let plain = &plain[..plain.floor_char_boundary(MAX_PLAIN_BYTES)];
+        // Timed lines are all the window shows when there are any: the untimed
+        // text beside them would only be held.
         if lines.iter().any(|line| !line.text.is_empty()) {
-            let full = if plain.is_empty() {
-                let joined = lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n");
-                joined[..joined.floor_char_boundary(MAX_PLAIN_BYTES)].to_owned()
-            } else {
-                plain.to_owned()
-            };
-            Content::Synced { lines, full }
+            Content::Synced { lines }
         } else if !plain.is_empty() {
             Content::Plain(plain.to_owned())
         } else {
@@ -172,7 +168,7 @@ mod tests {
         let record: Record = serde_json::from_str(r#"{"syncedLyrics":"[00:01]", "plainLyrics":"Untimed", "lyricsfile":"ignored"}"#).unwrap();
         assert!(matches!(record.content(), Content::Plain(text) if text == "Untimed"));
         let record: Record = serde_json::from_str(r#"{"syncedLyrics":"[00:01]Sung\n[00:04]Again"}"#).unwrap();
-        assert!(matches!(record.content(), Content::Synced { full, .. } if full == "Sung\nAgain"));
+        assert!(matches!(record.content(), Content::Synced { lines } if lines.len() == 2 && lines[1].text == "Again"));
         assert!(matches!(Record { instrumental: true, ..Default::default() }.content(), Content::Instrumental));
     }
 
@@ -188,7 +184,7 @@ mod tests {
             record("One Song", "The Band", 220.0, "Extended"),
             record("One Song", "The Band", 203.0, "Correct"),
         ];
-        assert!(matches!(best_match(records, &signature), Some(Content::Synced { full, .. }) if full == "Correct"));
+        assert!(matches!(best_match(records, &signature), Some(Content::Synced { lines }) if lines[0].text == "Correct"));
         assert_eq!(clean_title("One Song - Live"), "One Song - Live");
     }
 

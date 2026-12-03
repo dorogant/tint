@@ -1,0 +1,57 @@
+// What is playing and which part of the window is showing: the state more than
+// one part of the interface reads. The app keeps these up to date and listens to
+// the callbacks; nothing in the interface writes an `in` property.
+//
+// Shared: add to it, never rename or change what is here.
+
+// The three faces of the window, as the switch in the toolbar has them.
+export enum Surface { library, now-playing, lyrics }
+
+export enum Repeat { off, all, one }
+
+export global Playback {
+    // False until something has been played: the Mac then shows empty states.
+    in property <bool> has-track;
+    in property <string> title;
+    in property <string> artists;
+    in property <string> album;
+    in property <bool> explicit;
+    in property <image> cover;
+    in property <bool> has-cover;
+    in property <bool> playing;
+    // The engine is fetching the song: controls stay, the cover may show it.
+    in property <bool> loading;
+    // 0…1 through the song, moved four times a second while it plays in sight.
+    in property <float> progress;
+    in property <string> elapsed: "0:00";
+    // As the Mac writes it: time left, with a minus sign.
+    in property <string> remaining: "-0:00";
+    in property <duration> length;
+    in property <float> volume: 0.7;
+    in property <bool> shuffle;
+    in property <Repeat> repeat: Repeat.off;
+    // In Liked Songs.
+    in property <bool> liked;
+
+    callback toggle();
+    callback next();
+    callback previous();
+    // 0…1, on letting go of the progress track.
+    callback seek(float);
+    // 0…1, with every step of a drag.
+    callback set-volume(float);
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback toggle-liked();
+    // The artist line and the album line of what is playing are links.
+    callback open-artist();
+    callback open-album();
+}
+
+export global Window {
+    in-out property <Surface> surface: Surface.library;
+    callback show(Surface);
+    // The toolbar's back button; `can-go-back` greys it.
+    in property <bool> can-go-back;
+    callback go-back();
+}

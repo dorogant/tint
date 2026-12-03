@@ -10,10 +10,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Timer, TimerMode};
-use tint_backdrop::{BackgroundConfiguration, BackgroundKind};
+use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
+use tint_backdrop::BackgroundConfiguration;
 use tint_player::{Changes, DEFAULT_VOLUME, Player, Session};
-use tint_soloist::{CoreEvent, Events, SoloistBackend, SoloistConfig};
+use tint_soloist::{CoreEvent, Events, RepeatMode, SoloistBackend, SoloistConfig};
 use tokio::runtime::Runtime;
 
 use crate::artwork::{Artwork, Cover};
@@ -21,12 +21,19 @@ use crate::backdrop::Backdrop;
 use crate::lyrics::{Content, Failure, Lyrics, Signature};
 use crate::sound::Sound;
 use crate::vault::{Settings, Vault};
-use crate::{LyricState, MainWindow, Page, journal, links, presence};
-use crate::Library;
-mod library;
-use library::Browser;
+use crate::{
+    Account, Banner, LyricLine, LyricsState, MainWindow, Playback, Playing, Repeat, Setup, SetupStage, Shell, Surface, Surfaces, journal, links, presence,
+};
 
-const BACKGROUNDS: [(&str, BackgroundKind); 5] = [("fluid", BackgroundKind::Fluid), ("beams", BackgroundKind::Beams), ("rain", BackgroundKind::Rain), ("highway", BackgroundKind::Highway), ("chladni", BackgroundKind::Chladni)];
+mod covers;
+mod library;
+mod pages;
+mod panels;
+mod visuals;
+
+use library::Browser;
+pub use panels::FramePrefs;
+pub use visuals::VisualPrefs;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -63,6 +70,9 @@ pub struct App {
     has_key: bool,
     /// The window can be seen: not minimised, and not wholly under another.
     visible: bool,
+    /// Tint's window is the one in front, as the Mac's `isActive`: the live
+    /// background and the visualizer only run then.
+    in_front: bool,
     /// Fires at the player's next deadline (a reconnect after a dropped session).
     deadline: Timer,
     /// Moves the progress bar, four times a second, while a song plays in sight.
@@ -74,6 +84,11 @@ pub struct App {
     always_looking: bool,
     /// Saves the volume a moment after the slider stops.
     saving: Timer,
+    /// Puts the controls away again 2.5 s after the pointer last moved, while
+    /// Now Playing shows with its controls hidden.
+    drowsy: Timer,
+    visualizer: visuals::VisualizerState,
+    panels: panels::Panels,
     // Last, so Soloist's tasks outlive everything that talks to them.
     runtime: Runtime,
 }
@@ -88,17 +103,10 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         .map_err(|error| format!("no runtime for Soloist: {error}"))?;
     let settings = vault.settings();
     let sound = Rc::new(Sound::new());
-    let backdrop = Backdrop::attach(window, sound.clone())
-        .map_err(|error| format!("the backdrop could not be attached: {error:?}"))?;
-    let style = settings.background.as_deref().unwrap_or(if settings.chladni { "chladni" } else { "fluid" });
-    let index = BACKGROUNDS.iter().position(|(name, _)| *name == style).unwrap_or(0);
-    window.set_background_index(index as i32);
-    backdrop.set_kind(BACKGROUNDS[index].1);
+    let backdrop = Backdrop::attach(window, sound.clone()).map_err(|error| format!("the backdrop could not be attached: {error:?}"))?;
     let volume = settings.volume.unwrap_or(DEFAULT_VOLUME);
     let player = engine(&runtime, &settings, volume, 0);
-    let covers = std::env::var_os("LOCALAPPDATA")
-        .map(|local| PathBuf::from(local).join("Tint").join("covers"))
-        .or_else(|| vault.path("covers"));
+    let covers = std::env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("Tint").join("covers")).or_else(|| vault.path("covers"));
     let mut app = App {
         window: window.as_weak(),
         player,
@@ -112,15 +120,21 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         settings,
         has_key: false,
         visible: true,
+        in_front: true,
         deadline: Timer::default(),
         progress: Timer::default(),
         presence: Timer::default(),
         always_looking: std::env::var_os("TINT_WATCH").is_some(),
         saving: Timer::default(),
+        drowsy: Timer::default(),
+        visualizer: Default::default(),
+        panels: Default::default(),
         runtime,
     };
     app.connect(window);
+    app.bind_visuals(window);
     app.bind_library(window);
+    app.bind_panels(window);
     let key = app.vault.api_key();
     app.has_key = key.is_some();
     journal::note(&format!(
@@ -134,9 +148,14 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// The window is on screen and has its real scale: the interface size can be laid over it.
+pub fn shown() {
+    with(|app| app.apply_interface_size());
+}
+
 /// Stops Soloist and lets go of everything. Call when the window has closed.
 pub fn close() {
-    if let Some(app) = APP.take() {
+    if let Some(mut app) = APP.take() {
         app.browser.cancel_login();
         let App { player, runtime, sound, backdrop, lyrics, .. } = app;
         lyrics.suspend();
@@ -170,7 +189,8 @@ async fn forward(mut events: Events, generation: u64) {
 impl App {
     /// Wires what the listener does in the window to the player.
     fn connect(&self, window: &MainWindow) {
-        window.on_connect(|key| {
+        let setup = window.global::<Setup>();
+        setup.on_connect(|key| {
             with(|app| {
                 let key = key.trim();
                 app.vault.set_api_key(Some(key));
@@ -179,16 +199,9 @@ impl App {
                 app.show(changes | Changes::SESSION);
             });
         });
-        window.on_retry(|| with(|app| app.change(|player| player.log_in(Instant::now()))));
-        window.on_sign_out(|| {
-            with(|app| {
-                app.forget_library();
-                app.vault.set_api_key(None);
-                app.has_key = false;
-                app.change(|player| player.log_out());
-            });
-        });
-        window.on_choose_soloist(|| {
+        setup.on_retry(|| with(|app| app.change(|player| player.log_in(Instant::now()))));
+        setup.on_cancel(|| with(|app| app.log_out()));
+        setup.on_choose_soloist(|| {
             // The dialog runs the event loop while it is open, so it must not be
             // opened from inside `with`.
             let chosen = rfd::FileDialog::new().set_title("Choose soloist.exe").add_filter("Soloist", &["exe"]).pick_file();
@@ -196,43 +209,63 @@ impl App {
                 with(|app| app.use_soloist(path));
             }
         });
-        window.on_open_downloads(|| links::open(links::SOLOIST_DOWNLOADS));
-        window.on_open_dashboard(|| links::open(links::SPOTIFY_DASHBOARD));
-        window.on_toggle(|| with(|app| app.change(|player| player.toggle_play_pause(Instant::now()))));
-        window.on_next(|| with(|app| app.change(|player| player.next())));
-        window.on_previous(|| with(|app| app.change(|player| player.previous(Instant::now()))));
-        window.on_seek(|part| {
+        setup.on_open_downloads(|| links::open(links::SOLOIST_DOWNLOADS));
+        setup.on_get_key(|| links::open(links::SPOTIFY_DASHBOARD));
+        window.global::<Account>().on_log_out(|| with(|app| app.log_out()));
+
+        let playback = window.global::<Playback>();
+        playback.on_toggle(|| with(|app| app.change(|player| player.toggle_play_pause(Instant::now()))));
+        playback.on_next(|| with(|app| app.change(|player| player.next())));
+        playback.on_previous(|| with(|app| app.change(|player| player.previous(Instant::now()))));
+        playback.on_seek(|part| {
             with(|app| {
                 let Some(length) = app.player.state().display_track().map(|track| track.duration_ms) else { return };
                 app.change(|player| player.seek(f64::from(part.clamp(0.0, 1.0)) * length, Instant::now()));
             });
         });
-        window.on_set_volume(|volume| with(|app| app.change(|player| player.set_volume(f64::from(volume)))));
-        window.on_show_lyrics(|open| with(|app| {
-            let Some(window) = app.window.upgrade() else { return };
-            window.set_lyrics_open(open);
-            if open {
-                app.look();
-            }
-            app.sync_lyrics(&window);
-            app.pace();
+        playback.on_set_volume(|volume| with(|app| app.change(|player| player.set_volume(f64::from(volume)))));
+        playback.on_toggle_shuffle(|| with(|app| app.change(|player| player.toggle_shuffle())));
+        playback.on_cycle_repeat(|| with(|app| app.change(|player| player.cycle_repeat())));
+        playback.on_toggle_liked(|| with(|app| app.toggle_playing_liked()));
+        playback.on_open_artist(|| with(|app| app.open_playing(false)));
+        playback.on_open_album(|| with(|app| app.open_playing(true)));
+
+        let surfaces = window.global::<Surfaces>();
+        surfaces.on_show(|surface| with(|app| app.show_surface(surface)));
+        surfaces.on_go_back(|| with(|app| app.go_back()));
+
+        let shell = window.global::<Shell>();
+        shell.on_reconnect(|| with(|app| app.change(|player| player.reconnect_playback(Instant::now()))));
+        shell.on_sign_in_again(|| with(|app| app.change(|player| player.log_in(Instant::now()))));
+        shell.on_skip_unplayable(|| with(|app| {
+            app.change(|player| player.next());
+            app.change(|player| player.dismiss_error());
         }));
-        window.on_retry_lyrics(|| with(|app| {
-            let Some(window) = app.window.upgrade() else { return };
+        shell.on_dismiss_banner(|| with(|app| app.change(|player| player.dismiss_error())));
+        shell.on_copy_song_link(|| with(|app| {
+            if let Some(track) = app.player.state().display_track() {
+                library::copy_song_link(&track.uri);
+            }
+        }));
+        shell.on_pointer_stirred(|| with(|app| app.stir()));
+
+        let playing = window.global::<Playing>();
+        playing.on_seek_to_line(|index| with(|app| {
+            // The Mac seeks 50 ms into the line, so it is the one that lights.
+            if let Some(&(ms, _)) = app.lyrics.lines().get(index.max(0) as usize) {
+                app.change(|player| player.seek(ms as f64 + 50.0, Instant::now()));
+            }
+        }));
+        playing.on_retry_lyrics(|| with(|app| {
             app.lyrics.retry();
-            app.sync_lyrics(&window);
+            app.sync_lyrics();
         }));
-        let weak = window.as_weak();
-        window.on_choose_background(move |index| with(|app| {
-            let Some(&(name, kind)) = BACKGROUNDS.get(index as usize) else { return };
-            app.settings.background = Some(name.into());
-            app.settings.chladni = kind == BackgroundKind::Chladni;
-            app.backdrop.set_kind(kind);
-            app.vault.save(&app.settings);
-            if let Some(window) = weak.upgrade() {
-                window.set_background_index(index);
-            }
-        }));
+    }
+
+    fn log_out(&mut self) {
+        self.vault.set_api_key(None);
+        self.has_key = false;
+        self.change(|player| player.log_out());
     }
 
     fn change(&mut self, action: impl FnOnce(&mut Player<SoloistBackend>) -> Changes) {
@@ -259,57 +292,126 @@ impl App {
         self.show(Changes::ALL | changes);
     }
 
+    /// Shows the Library, Now Playing or Lyrics.
+    fn show_surface(&mut self, surface: Surface) {
+        let Some(window) = self.window.upgrade() else { return };
+        let surfaces = window.global::<Surfaces>();
+        if surfaces.get_surface() == surface {
+            return;
+        }
+        surfaces.set_surface(surface);
+        surfaces.set_can_go_back(surface != Surface::Library || !self.browser.history.is_empty());
+        self.sync_artwork();
+        self.sync_lyrics();
+        self.pace();
+        self.show_position();
+    }
+
+    fn surface(&self) -> Surface {
+        self.window.upgrade().map_or(Surface::Library, |window| window.global::<Surfaces>().get_surface())
+    }
+
+    /// The artist or album line of what is playing was clicked. Soloist names
+    /// the song only, so the Web API is asked for its artist and album first.
+    fn open_playing(&mut self, album: bool) {
+        let Some(track) = self.player.state().display_track() else { return };
+        let Some(id) = tint_web::uri::id(&track.uri, tint_web::uri::Kind::Track).map(str::to_owned) else { return };
+        if !album && let Some(artist) = track.artists.first().and_then(|artist| artist.uri.as_deref()).and_then(|uri| tint_web::uri::id(uri, tint_web::uri::Kind::Artist)) {
+            let route = library::Route::Artist(artist.to_owned());
+            self.go(route);
+            return;
+        }
+        library::ask(self, move |client| client.track(&id), move |app, found| {
+            let Ok(found) = found else { return };
+            let route = if album {
+                found.album.map(|album| library::Route::Album(album.id))
+            } else {
+                found.artists.into_iter().find_map(|artist| artist.id).map(library::Route::Artist)
+            };
+            if let Some(route) = route {
+                app.go(route);
+            }
+        });
+    }
+
     /// Brings the window, the background and the listening up to date with what
     /// changed in the player.
     fn show(&mut self, changes: Changes) {
         let Some(window) = self.window.upgrade() else { return };
         let state = self.player.state();
+        let playback = window.global::<Playback>();
+        // Asked once `state` is let go: asking needs the app mutably.
+        let mut liked_wanted = None;
         if changes.contains(Changes::SESSION) {
             journal::note(&format!("app: session {}", describe(&state.session)));
             let config = self.player.engine().config();
             let found = config.find_binary();
-            window.set_soloist_found(found.is_some());
-            window.set_soloist_path(found.map(|path| path.display().to_string()).unwrap_or_default().into());
-            window.set_soloist_expired(state.session == Session::SoloistExpired);
-            let (page, notice) = match &state.session {
-                Session::LoggedOut | Session::SoloistExpired => (Page::Setup, String::new()),
-                Session::Failed(why) => (Page::Setup, why.clone()),
-                // A session that dropped is being brought back: the player stays up.
-                Session::Connecting if state.has_connected => (Page::Player, String::new()),
-                Session::Connecting => (Page::Connecting, String::new()),
+            let setup = window.global::<Setup>();
+            setup.set_soloist_found(found.is_some());
+            setup.set_soloist_path(found.map(|path| path.display().to_string()).unwrap_or_default().into());
+            setup.set_soloist_expired(state.session == Session::SoloistExpired);
+            let (stage, notice) = match &state.session {
+                Session::LoggedOut | Session::SoloistExpired => (SetupStage::Setup, String::new()),
+                Session::Failed(why) if !state.has_connected => (SetupStage::Setup, why.clone()),
+                // A session that dropped is being brought back: the window stays up,
+                // with the banner saying so.
+                Session::Failed(_) | Session::Connecting if state.has_connected => (SetupStage::Ready, String::new()),
+                Session::Connecting => (SetupStage::Connecting, String::new()),
                 Session::AwaitingPairing { device_name } => {
-                    window.set_device_name(device_name.as_str().into());
-                    (Page::Pairing, String::new())
+                    setup.set_device_name(device_name.as_str().into());
+                    (SetupStage::Pairing, String::new())
                 }
-                Session::Connected { .. } => (Page::Player, String::new()),
+                Session::Connected { .. } => (self.after_playback(), String::new()),
+                Session::Failed(why) => (SetupStage::Setup, why.clone()),
             };
-            window.set_page(page);
-            if page != Page::Player {
-                window.set_lyrics_open(false);
-                window.global::<Library>().set_opened(false);
-                self.browser.cancel_login();
-            }
-            window.set_notice(notice.into());
-            window.set_can_retry(self.has_key && matches!(state.session, Session::Failed(_)));
+            setup.set_stage(stage);
+            setup.set_notice(notice.into());
+            setup.set_can_retry(self.has_key && matches!(state.session, Session::Failed(_)));
+            window.global::<Account>().set_connected(state.is_connected());
             // Soloist is another process each time it starts.
             self.sound.set_source(self.player.engine().process_id());
         }
+        if changes.intersects(Changes::SESSION | Changes::ERROR) {
+            let shell = window.global::<Shell>();
+            let (banner, text) = match (&state.session, state.last_error) {
+                (Session::Connecting, _) if state.has_connected => (Banner::Lost, String::new()),
+                (Session::Failed(why), _) if state.has_connected => (Banner::Failed, why.clone()),
+                (Session::AwaitingPairing { device_name }, _) if state.has_connected => (Banner::Pairing, device_name.clone()),
+                (_, Some(tint_player::PlayerError::CouldntStartPlayback)) => (Banner::Error, "Couldn't start playback. Is Tint connected?".into()),
+                (_, Some(tint_player::PlayerError::CouldntAddToQueue)) => (Banner::Error, "Couldn't add this song to the queue.".into()),
+                _ => (Banner::None, String::new()),
+            };
+            shell.set_banner(banner);
+            shell.set_banner_text(text.into());
+        }
         if changes.contains(Changes::TRACK) {
             let track = state.display_track();
-            window.set_track_title(track.map(|track| track.name.as_str()).unwrap_or_default().into());
-            window.set_track_artists(track.map(|track| track.artist_line()).unwrap_or_default().into());
-            window.set_duration(clock(track.map_or(0.0, |track| track.duration_ms)).into());
+            playback.set_has_track(track.is_some());
+            playback.set_title(track.map(|track| track.name.as_str()).unwrap_or_default().into());
+            playback.set_artists(track.map(|track| track.artist_line()).unwrap_or_default().into());
+            playback.set_album(track.and_then(|track| track.album.as_deref()).unwrap_or_default().into());
+            playback.set_explicit(track.is_some_and(|track| track.explicit));
+            playback.set_length(Duration::from_millis(track.map_or(0.0, |track| track.duration_ms) as u64).as_millis() as i64);
+            let uri = track.map(|track| track.uri.clone()).unwrap_or_default();
+            window.global::<Playing>().set_song(uri.as_str().into());
+            playback.set_liked(self.browser.library.is_liked(&uri).unwrap_or(false));
+            if !uri.is_empty() {
+                liked_wanted = Some(uri.clone());
+            }
             let url = track.and_then(|track| track.cover_url.as_deref()).filter(|url| !url.is_empty());
             if self.artwork.select(url) {
-                window.set_has_cover(false);
-                window.set_cover(slint::Image::default());
+                playback.set_has_cover(false);
+                playback.set_cover(slint::Image::default());
+                let playing = window.global::<Playing>();
+                playing.set_has_cover_reflection(false);
+                playing.set_cover_reflection(slint::Image::default());
                 if url.is_none() {
                     self.backdrop.set_palette(BackgroundConfiguration::default(), self.visible && state.is_playing);
                 }
             }
         }
         if changes.contains(Changes::VOLUME) {
-            window.set_volume(state.volume as f32);
+            playback.set_volume(state.volume as f32);
             self.settings.volume = Some(state.volume);
             // Once the slider has been still for a second, not at each step of a drag.
             self.saving.start(TimerMode::SingleShot, Duration::from_secs(1), || {
@@ -317,7 +419,24 @@ impl App {
             });
         }
         if changes.contains(Changes::PLAYING) {
-            window.set_playing(state.is_playing);
+            playback.set_playing(state.is_playing);
+        }
+        if changes.contains(Changes::LOADING) {
+            playback.set_loading(state.is_loading);
+        }
+        if changes.contains(Changes::SHUFFLE) {
+            playback.set_shuffle(state.shuffle);
+        }
+        if changes.contains(Changes::REPEAT) {
+            playback.set_repeat(match state.repeat_mode {
+                RepeatMode::Off => Repeat::Off,
+                RepeatMode::Context => Repeat::All,
+                RepeatMode::Track => Repeat::One,
+            });
+        }
+        if changes.intersects(Changes::TRACK | Changes::CONTEXT | Changes::PLAYING) {
+            self.show_playing_marks();
+            self.show_sidebar_playing();
         }
         if changes.intersects(Changes::PLAYING | Changes::SESSION) {
             self.pace();
@@ -325,8 +444,11 @@ impl App {
         if changes.contains(Changes::TRACK) {
             self.sync_artwork();
         }
+        if let Some(uri) = liked_wanted {
+            self.want_liked([uri.as_str()]);
+        }
         if changes.intersects(Changes::TRACK | Changes::SESSION) {
-            self.sync_lyrics(&window);
+            self.sync_lyrics();
         }
         if changes.intersects(Changes::POSITION | Changes::TRACK | Changes::PLAYING) {
             self.show_position();
@@ -349,65 +471,85 @@ impl App {
         let state = self.player.state();
         let position = state.position_ms(Instant::now());
         let length = state.display_track().map_or(0.0, |track| track.duration_ms);
-        window.set_progress(if length > 0.0 { (position / length) as f32 } else { 0.0 });
-        window.set_elapsed(clock(position).into());
-        self.show_lyric_cue(&window, position);
+        let playback = window.global::<Playback>();
+        playback.set_progress(if length > 0.0 { (position / length).clamp(0.0, 1.0) as f32 } else { 0.0 });
+        playback.set_elapsed(clock(position).into());
+        playback.set_remaining(format!("-{}", clock((length - position).max(0.0))).into());
+        self.show_lyric_line(position);
     }
 
-    fn sync_lyrics(&mut self, window: &MainWindow) {
-        let open = window.get_lyrics_open();
+    /// Whether the lyrics can be seen: the Lyrics surface, or the column beside
+    /// the cover in Now Playing.
+    fn lyrics_shown(&self) -> bool {
+        let Some(window) = self.window.upgrade() else { return false };
+        match self.surface() {
+            Surface::Lyrics => true,
+            Surface::NowPlaying => window.global::<Playing>().get_lyrics_beside(),
+            Surface::Library => false,
+        }
+    }
+
+    fn sync_lyrics(&mut self) {
+        let Some(window) = self.window.upgrade() else { return };
+        let shown = self.lyrics_shown();
         let state = self.player.state();
-        let track = if open && state.is_connected() && state.pending_track.is_none() { state.track.as_ref() } else { None };
+        let track = if state.is_connected() && state.pending_track.is_none() { state.track.as_ref() } else { None };
         let now = Instant::now();
-        if self.lyrics.select(track.and_then(Signature::from_track), now) {
-            window.set_lyrics_reading(false);
-        }
-        if !open || !self.visible || window.window().is_minimized() {
+        let changed = self.lyrics.select(track.and_then(Signature::from_track), now);
+        if !shown || !self.visible || window.window().is_minimized() {
             self.lyrics.suspend();
-            return;
-        }
-        if let Some(job) = self.lyrics.begin(now) {
+            if !changed {
+                return;
+            }
+        } else if let Some(job) = self.lyrics.begin(now) {
             self.runtime.spawn_blocking(move || {
                 let (signature, result) = job.run();
                 let _ = slint::invoke_from_event_loop(move || with(|app| {
                     app.lyrics.complete(signature, result, Instant::now());
-                    if let Some(window) = app.window.upgrade() {
-                        app.sync_lyrics(&window);
-                    }
+                    app.sync_lyrics();
                 }));
             });
         }
-        let (status, full) = match self.lyrics.loaded() {
-            Some(Ok(Content::Synced { full, .. })) => (LyricState::Synced, full.as_str()),
-            Some(Ok(Content::Plain(full))) => (LyricState::Plain, full.as_str()),
-            Some(Ok(Content::Instrumental)) => (LyricState::Instrumental, ""),
-            Some(Ok(Content::Missing)) => (LyricState::Missing, ""),
-            Some(Err(Failure::Busy(_))) => (LyricState::Busy, ""),
-            Some(Err(_)) => (LyricState::Unavailable, ""),
-            None if self.lyrics.is_selected() => (LyricState::Loading, ""),
-            None if state.pending_track.is_some() => (LyricState::Loading, ""),
-            None if state.display_track().is_some() && state.is_connected() => (LyricState::Missing, ""),
-            None => (LyricState::Idle, ""),
+        let playing = window.global::<Playing>();
+        let (status, failure, lines): (LyricsState, &str, Vec<LyricLine>) = match self.lyrics.loaded() {
+            Some(Ok(Content::Synced { .. })) => (LyricsState::Synced, "", Vec::new()),
+            Some(Ok(Content::Plain(full))) => {
+                (LyricsState::Plain, "", full.lines().map(|line| LyricLine { text: line.trim().into(), seconds: 0 }).collect())
+            }
+            Some(Ok(Content::Instrumental)) => (LyricsState::Instrumental, "", Vec::new()),
+            Some(Ok(Content::Missing)) => (LyricsState::Missing, "", Vec::new()),
+            Some(Err(Failure::Busy(_))) => (LyricsState::Failed, "The lyrics service is busy. Try again in a minute.", Vec::new()),
+            Some(Err(_)) => (LyricsState::Failed, "Lyrics couldn't be loaded.", Vec::new()),
+            None if self.lyrics.is_selected() || state.pending_track.is_some() => (LyricsState::Loading, "", Vec::new()),
+            None if state.display_track().is_some() && state.is_connected() => (LyricsState::Missing, "", Vec::new()),
+            None => (LyricsState::Idle, "", Vec::new()),
         };
-        window.set_lyrics_state(status);
-        window.set_lyrics_full(full.into());
-        self.show_lyric_cue(window, state.position_ms(now));
+        let lines = if status == LyricsState::Synced {
+            self.lyrics.lines().into_iter().map(|(ms, text)| LyricLine { text: text.into(), seconds: (ms / 1000) as i32 }).collect()
+        } else {
+            lines
+        };
+        if playing.get_lyrics_state() != status || changed || status == LyricsState::Synced {
+            playing.set_lyrics_lines(ModelRc::new(VecModel::from(lines)));
+            playing.set_current_line(-1);
+        }
+        playing.set_lyrics_state(status);
+        playing.set_lyrics_failure(failure.into());
+        self.show_lyric_line(state.position_ms(now));
     }
 
-    fn show_lyric_cue(&mut self, window: &MainWindow, position: f64) {
-        if !self.visible || !window.get_lyrics_open() {
+    fn show_lyric_line(&mut self, position: f64) {
+        if !self.visible || !self.lyrics_shown() {
             return;
         }
-        if let Some(cue) = self.lyrics.cue(position) {
-            window.set_lyrics_previous(cue.previous.into());
-            window.set_lyrics_current(cue.current.into());
-            window.set_lyrics_next(cue.next.into());
-            window.set_lyrics_started(cue.started);
+        let Some(window) = self.window.upgrade() else { return };
+        if let Some(index) = self.lyrics.line_change(position) {
+            window.global::<Playing>().set_current_line(index.map_or(-1, |index| index as i32));
         }
     }
 
     fn sync_artwork(&mut self) {
-        if self.visible && !self.library_open() {
+        if self.visible {
             self.artwork.load(|generation, cover| {
                 let _ = slint::invoke_from_event_loop(move || with(|app| app.show_cover(generation, cover)));
             });
@@ -421,9 +563,14 @@ impl App {
             return;
         }
         let Some(window) = self.window.upgrade() else { return };
+        let playback = window.global::<Playback>();
+        let playing = window.global::<Playing>();
+        self.cover_accent(cover.as_ref().map(|cover| cover.accent.clone()));
         let palette = if let Some(cover) = cover {
-            window.set_cover(slint::Image::from_rgba8_premultiplied(cover.pixels.clone()));
-            window.set_has_cover(true);
+            playback.set_cover(slint::Image::from_rgba8_premultiplied(cover.pixels.clone()));
+            playback.set_has_cover(true);
+            playing.set_cover_reflection(slint::Image::from_rgba8_premultiplied(cover.reflection.clone()));
+            playing.set_has_cover_reflection(true);
             cover.palette.clone()
         } else {
             BackgroundConfiguration::default()
@@ -432,18 +579,21 @@ impl App {
         self.backdrop.set_palette(palette, state.is_playing && state.is_connected());
     }
 
-    /// Runs what costs something exactly while it is of use: the listening and the
-    /// moving background while a song plays in a window that can be seen, the
-    /// progress bar likewise, and the look at the window only while a song plays.
+    /// Runs what costs something exactly while it is of use: the listening, the
+    /// moving background and the visualizer while a song plays in a window that
+    /// is in front and can be seen (the Mac's rule), the progress bar while a
+    /// song plays in sight, and the look at the window only while a song plays.
     fn pace(&mut self) {
-        let playing = self.player.state().is_playing && self.player.state().is_connected();
-        let player_visible = self.visible && !self.library_open();
-        let shown = playing && player_visible;
-        let animated = presence::animations_enabled();
+        let state = self.player.state();
+        let playing = state.is_playing && state.is_connected();
+        let shown = playing && self.visible;
+        let animated = !self.reduced_motion();
+        let live = shown && self.in_front && animated;
         self.backdrop.set_motion_enabled(animated);
-        self.backdrop.set_visible(player_visible);
-        self.backdrop.set_playing(playing);
-        self.sound.set_running(shown && animated);
+        self.backdrop.set_visible(self.visible);
+        self.backdrop.set_playing(playing && self.in_front);
+        self.sound.set_running(live && (self.settings.live_background() || self.visualizer_shown()));
+        self.pace_visualizer(live);
         if !shown {
             self.progress.stop();
         } else if !self.progress.running() {
@@ -457,22 +607,49 @@ impl App {
         }
     }
 
-    /// Notices the window going out of sight (minimised, or under a game) and coming back.
+    /// Notices the window going out of sight (minimised, or under a game),
+    /// another window coming to the front, and both coming back.
     fn look(&mut self) {
         let Some(window) = self.window.upgrade() else { return };
         let visible = presence::in_sight(window.window());
+        let in_front = presence::in_front(window.window());
+        // Windows sets its own scale again when the window moves to another screen.
+        self.apply_interface_size();
+        if in_front != self.in_front {
+            self.in_front = in_front;
+            self.pace();
+        }
         if visible != self.visible {
             journal::note(if visible { "app: the window is back in sight" } else { "app: the window is out of sight" });
             self.visible = visible;
             self.pace();
             self.sync_artwork();
-            self.sync_lyrics(&window);
+            self.sync_lyrics();
             if visible {
                 self.show_position();
+            } else {
+                self.browser.thumbs.trim();
             }
         } else {
             self.pace();
         }
+    }
+
+    /// The pointer moved over the window. With the controls put away, they
+    /// show again for 2.5 s, as on the Mac.
+    fn stir(&mut self) {
+        let Some(window) = self.window.upgrade() else { return };
+        if !window.global::<Playing>().get_controls_hidden() {
+            return;
+        }
+        window.global::<Shell>().set_controls_awake(true);
+        window.global::<Playing>().set_controls_awake(true);
+        self.drowsy.start(TimerMode::SingleShot, Duration::from_millis(2500), || with(|app| {
+            if let Some(window) = app.window.upgrade() {
+                window.global::<Shell>().set_controls_awake(false);
+                window.global::<Playing>().set_controls_awake(false);
+            }
+        }));
     }
 }
 

@@ -93,4 +93,4 @@ jobs:
 
       # Last, so that a failing test doesn't cost the pictures above.
       - name: Offline tests
-        run: cargo test --locked --workspace --exclude tint-snapshot
+        run: cargo test --locked --workspace

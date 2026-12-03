@@ -1,0 +1,74 @@
+// What the window's frame needs beyond ui/theme.slint, taken from the Mac
+// (Views/Components.swift `Theme` and `glassPanel`, Views/Motion.swift
+// `FloeMotion`, Views/RootView.swift). To be folded into `Theme`.
+import { Theme } from "../theme.slint";
+
+export global ShellTokens {
+    // Settings > Appearance > Glass intensity on the Mac: 0.2…0.9, 0.62 as shipped.
+    in property <float> glass: 0.62;
+    // What icons and words take on the dark panels when they are "on": the
+    // accent lifted to read there (CoverPalette.highlight). The app sets it
+    // with `Theme.accent`.
+    in property <color> highlight: #52a6ff;
+    // Settings' Reduce motion: things still fade, nothing slides or scales.
+    in property <bool> still;
+
+    // A panel is a dark tint over the backdrop, not a blur: Color(white: 0.11)
+    // at the glass intensity, with a hairline edge. Dark enough at 0.62 for
+    // white text to read over the loudest background (checked against
+    // backdrop's state-2-loud-sunset reference).
+    out property <color> panel: rgba(28, 28, 28, root.glass);
+    out property <color> edge: #ffffff14;
+    // A popover stands over panels and pages, so it is nearly opaque. The Mac's
+    // is the system's popover material, #292929 where nothing shows through
+    // (measured from its offscreen pictures).
+    out property <color> popover: #292929f7;
+    out property <color> popover-edge: #ffffff24;
+    // Where the Mac puts Liquid Glass on a small control (`glassControl`).
+    out property <color> control: #ffffff1a;
+    // The toolbar's capsules, which are glass on the Mac and stand straight on
+    // the backdrop: the panel's tint, lifted a little as glass lifts it.
+    out property <color> capsule: rgba(44, 44, 46, root.glass + 0.04);
+    out property <color> capsule-edge: #ffffff1c;
+
+    out property <color> hover: #ffffff0f;
+    out property <color> selection: #ffffff1a;
+    out property <color> well: #ffffff0f;
+    out property <color> secondary: #ffffff9e;
+    out property <color> tertiary: #ffffff66;
+    // The system's dark-mode orange, red and green, which the Mac's banners,
+    // errors and ticks use.
+    out property <color> orange: #ff9f0a;
+    out property <color> red: #ff6961;
+    out property <color> green: #30d158;
+
+    out property <length> toolbar-height: 52px;
+    // Every control in the toolbar is this tall (the Mac toolbar's platter).
+    out property <length> toolbar-control: 36px;
+    out property <length> sidebar-width: 240px;
+    out property <length> bar-height: 76px;
+    // A banner: 12 of padding round a line of text and the system's regular
+    // buttons; 50 in the Mac's status-banner picture.
+    out property <length> banner-height: 50px;
+    // The window's guides (RootView): the margin round everything below the
+    // toolbar, which is also the gap between panels.
+    out property <length> bar-room: root.bar-height + Theme.margin;
+    // The Mac's default and smallest windows.
+    out property <length> default-width: 1220px;
+    out property <length> default-height: 800px;
+    out property <length> minimum-width: 940px;
+    out property <length> minimum-height: 600px;
+
+    // FloeMotion. Slint has no springs; a spring without bounce is close to
+    // ease-out over the same time, and the two with a little bounce get a
+    // curve that overshoots by about as much.
+    out property <duration> hover-in: 160ms;
+    out property <duration> hover-out: 240ms;
+    out property <duration> press: 140ms;
+    out property <duration> release: 300ms;
+    out property <duration> glide: 300ms;
+    out property <duration> surface: 320ms;
+    out property <duration> enter: 400ms;
+    out property <duration> exit: 220ms;
+    out property <duration> fade: 180ms;
+}

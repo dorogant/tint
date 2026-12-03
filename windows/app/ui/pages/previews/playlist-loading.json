@@ -1,0 +1,5 @@
+{
+ "PlaylistData.state": {
+  "@enum": "LoadState.loading"
+ }
+}

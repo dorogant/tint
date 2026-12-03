@@ -1,0 +1,27 @@
+// The toolbar, the banner and the bottom bar on their own, over a backdrop.
+import { Theme } from "../../theme.slint";
+import { Playback, Window as WindowState, Surface } from "../../state.slint";
+import { ShellTokens } from "../tokens.slint";
+import { Shell, Banner } from "../model.slint";
+import { Toolbar } from "../toolbar.slint";
+import { StatusBanner } from "../banner.slint";
+import { BottomBar } from "../bar.slint";
+export { Theme, ShellTokens, Shell, Playback, WindowState as Window }
+
+export component PartsPreview inherits Window {
+    in property <image> backdrop;
+    in property <Banner> banner: Banner.lost;
+    in property <string> banner-text;
+    preferred-width: 1710px;
+    preferred-height: 260px;
+    background: #101014;
+    default-font-family: Theme.font;
+    Image { source: root.backdrop; width: 100%; height: 100%; image-fit: cover; }
+    Toolbar { y: 0; height: ShellTokens.toolbar-height; }
+    StatusBanner { x: 8px; y: 60px; width: parent.width - 16px; kind: root.banner; text: root.banner-text; }
+    Rectangle {
+        x: 8px; y: 130px; width: parent.width - 16px; height: ShellTokens.bar-height;
+        border-radius: Theme.corner; background: ShellTokens.panel; border-width: 1px; border-color: ShellTokens.edge;
+        BottomBar { }
+    }
+}

@@ -1,0 +1,90 @@
+// What the playing surfaces need from the app beyond `Playback`
+// (../state.slint), and what the listener does on them. The app sets every
+// `in` property and listens to every callback; the views write none of them.
+
+// VisualSettings.Cover: a plain disc, or a card over its reflection.
+export enum CoverShape { disc, card }
+// VisualSettings.Shape. "Rays" is where a new install starts.
+export enum VisualizerShape { rays, bars, wave }
+// VisualSettings.Style: round the cover, or a strip along the bottom (the
+// Mac calls the strip "normal").
+export enum VisualizerStyle { circular, strip }
+
+// LyricsModel.State with LyricsService.Content folded in.
+export enum LyricsState {
+    // Nothing is playing: "Pick a song to see its lyrics."
+    idle,
+    loading,
+    // `Playing.lyrics-failure` says why; "Try Again" calls `retry-lyrics`.
+    failed,
+    // The service knows the song has no words.
+    instrumental,
+    // "No lyrics found for this song."
+    missing,
+    // Words without times: `lyrics-lines` holds them, a row a line, to read.
+    plain,
+    // Timed lines: `lyrics-lines` and `current-line`.
+    synced,
+}
+
+export struct LyricLine {
+    // Empty for an instrumental gap in synced lyrics (drawn as "…") and for a
+    // blank line in plain ones.
+    text: string,
+    // Where the line starts, in whole seconds; shown under the pointer as the
+    // time a click seeks to. Unused for plain lyrics.
+    seconds: int,
+}
+
+export global Playing {
+    // Changes whenever another song becomes the one shown (its URI will do).
+    // The views watch it to know a new song from the same song's details
+    // arriving: lyrics go back to following, the title rises in afresh.
+    in property <string> song;
+
+    // ---- Now Playing ----
+    in property <CoverShape> cover-shape: CoverShape.disc;
+    // The card stands on its reflection: the cover turned upside down and
+    // already faded (a third as bright at the top, gone at the bottom), which a
+    // view cannot do to a picture here. Without it the card has no reflection.
+    in property <image> cover-reflection;
+    in property <bool> has-cover-reflection;
+    // The lyrics column beside the cover (the Mac's "nowPlayingLyrics", kept
+    // between launches). The Lyrics button at the top right asks to turn it.
+    in property <bool> lyrics-beside: true;
+    callback toggle-lyrics-beside();
+    // Navigator.controlsHidden: the controls and buttons put away, leaving the
+    // cover, the lyrics and the background. The display button asks to turn it;
+    // while it is on, bringing them back is the window's job (the Mac shows a
+    // "Show controls" button when the pointer moves, and takes Escape).
+    in property <bool> controls-hidden;
+    callback toggle-controls();
+    // While the controls are put away: true for the 2.5 s after the pointer
+    // last moved over the window, when "Show controls" shows in the corner.
+    // The app keeps the time; it is the same value as `Shell.controls-awake`.
+    in property <bool> controls-awake;
+    // A click on the cover: the Mac opens "Cover and visualizer" beside it.
+    callback open-cover-options();
+
+    // ---- Visualizer ----
+    in property <bool> visualizer-shown: true;
+    in property <VisualizerShape> visualizer-shape: VisualizerShape.rays;
+    in property <VisualizerStyle> visualizer-style: VisualizerStyle.circular;
+    // The whole visualizer as one SVG path, rebuilt by the app for each frame
+    // of analysis and left alone while nothing plays. visualizer.slint says how
+    // it is drawn; previews/visualizer.py is the geometry to port.
+    in property <string> visualizer;
+
+    // ---- Lyrics ----
+    in property <LyricsState> lyrics-state: LyricsState.idle;
+    in property <string> lyrics-failure;
+    in property <[LyricLine]> lyrics-lines;
+    // The line being sung, or -1 before the first one. The Mac moves to a line
+    // 0.15 s before its time so the glide lands with the voice.
+    in property <int> current-line: -1;
+    // A click on line `index` of synced lyrics. The Mac seeks to the line's
+    // time plus 50 ms. The list does not go back to following by itself after
+    // a click (nor on the Mac): only "Follow lyrics" or a new song does that.
+    callback seek-to-line(int);
+    callback retry-lyrics();
+}

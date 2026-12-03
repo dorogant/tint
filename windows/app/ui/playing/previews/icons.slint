@@ -1,0 +1,37 @@
+// Every icon of the playing surfaces, large and at the sizes they are used.
+import { Icon } from "../../kit/icon.slint";
+import { PlayingIcons } from "../icons.slint";
+
+component Cell inherits Rectangle {
+    in property <string> glyph;
+    in property <string> name;
+    width: 110px;
+    height: 104px;
+    Rectangle { y: 8px; width: 48px; height: 48px; background: #ffffff10; Icon { glyph: root.glyph; size: 48px; } }
+    Icon { x: 78px; y: 12px; glyph: root.glyph; size: 20px; }
+    Icon { x: 80px; y: 40px; glyph: root.glyph; size: 14px; }
+    Text { y: 64px; text: root.name; color: #ffffffa0; font-size: 11px; horizontal-alignment: center; width: 100%; }
+}
+
+export component IconsPreview inherits Window {
+    background: #241d24;
+    property <[{glyph: string, name: string}]> all: [
+        { glyph: PlayingIcons.shuffle, name: "shuffle" }, { glyph: PlayingIcons.previous, name: "previous" },
+        { glyph: PlayingIcons.next, name: "next" }, { glyph: PlayingIcons.repeat, name: "repeat" },
+        { glyph: PlayingIcons.repeat-one, name: "repeat-one" }, { glyph: PlayingIcons.speaker, name: "speaker" },
+        { glyph: PlayingIcons.wave-1 + PlayingIcons.wave-2 + PlayingIcons.wave-3, name: "wave-1 2 3" },
+        { glyph: PlayingIcons.speaker-muted, name: "speaker-muted" }, { glyph: PlayingIcons.star, name: "star" },
+        { glyph: PlayingIcons.star-filled, name: "star-filled" }, { glyph: PlayingIcons.chevron-down, name: "chevron-down" },
+        { glyph: PlayingIcons.display, name: "display" }, { glyph: PlayingIcons.lyrics, name: "lyrics" },
+        { glyph: PlayingIcons.lyrics-filled, name: "lyrics-filled" }, { glyph: PlayingIcons.options, name: "options" },
+        { glyph: PlayingIcons.note, name: "note" }, { glyph: PlayingIcons.ellipsis, name: "ellipsis" },
+        { glyph: PlayingIcons.lines, name: "lines" }, { glyph: PlayingIcons.piano, name: "piano" },
+        { glyph: PlayingIcons.no-signal, name: "no-signal" }, { glyph: PlayingIcons.follow, name: "follow" },
+    ];
+    for item[i] in root.all: Cell {
+        x: 10px + mod(i, 7) * 112px;
+        y: 10px + floor(i / 7) * 108px;
+        glyph: item.glyph;
+        name: item.name;
+    }
+}

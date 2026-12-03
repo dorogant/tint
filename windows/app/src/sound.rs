@@ -27,6 +27,21 @@ struct Shared {
     quit: AtomicBool,
     /// The newest frame, and whether anyone has taken it yet.
     latest: Mutex<(SpectrumFrame, bool)>,
+    /// The newest frame's levels and loudness for the visualizer, and how many
+    /// frames there have been: read, never taken, since the background takes
+    /// the frames themselves.
+    levels: Mutex<Levels>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Levels {
+    pub serial: u64,
+    pub levels: [f32; tint_signal::BANDS],
+    pub rms: f32,
+}
+
+impl Levels {
+    const QUIET: Levels = Levels { serial: 0, levels: [0.0; tint_signal::BANDS], rms: 0.0 };
 }
 
 impl Sound {
@@ -36,6 +51,7 @@ impl Sound {
             running: AtomicBool::new(false),
             quit: AtomicBool::new(false),
             latest: Mutex::new((SpectrumFrame::QUIET, false)),
+            levels: Mutex::new(Levels::QUIET),
         });
         let worker = {
             let shared = shared.clone();
@@ -79,6 +95,11 @@ impl Sound {
         }
         latest.1 = false;
         Some(latest.0)
+    }
+
+    /// The newest levels, for the visualizer.
+    pub fn levels(&self) -> Levels {
+        self.shared.levels.lock().map_or(Levels::QUIET, |levels| *levels)
     }
 
     /// Makes the tap match what is wanted now: one on the source while running,
@@ -136,6 +157,9 @@ fn analyse(shared: &Shared) {
                 latest.0 = if latest.1 { frame.folding(&latest.0) } else { frame };
                 latest.1 = true;
             }
+            if let Ok(mut levels) = shared.levels.lock() {
+                *levels = Levels { serial: levels.serial + 1, levels: frame.levels, rms: frame.rms };
+            }
             ticks += 1;
             let due = started + Pump::INTERVAL * ticks;
             // A park can end early; only the clock or a stop ends the wait.
@@ -150,6 +174,9 @@ fn analyse(shared: &Shared) {
         // Nothing left over for the next song to start with.
         if let Ok(mut latest) = shared.latest.lock() {
             *latest = (SpectrumFrame::QUIET, false);
+        }
+        if let Ok(mut levels) = shared.levels.lock() {
+            *levels = Levels { serial: levels.serial + 1, ..Levels::QUIET };
         }
     }
 }

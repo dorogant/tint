@@ -1,0 +1,386 @@
+// The toolbar (Views/RootView.swift `toolbarContent`, `SurfaceSwitcher`,
+// `ToolbarSymbol`; Views/SearchView.swift `ToolbarSearch`): Back, the Library /
+// Now Playing / Lyrics switch, the five buttons, and the search field.
+//
+// On the Mac these are a system toolbar's glass capsules. Here each is a flat
+// tinted capsule of the same size in the same place: the switch on the window's
+// centre line, the search field at the right (as wide as there is room for, up
+// to 325), and the five buttons midway between the two.
+import { Theme } from "../theme.slint";
+import { Window as WindowState, Surface } from "../state.slint";
+import { Icon } from "../kit/icon.slint";
+import { ShellTokens } from "tokens.slint";
+import { ShellIcons } from "icons.slint";
+import { Shell, Panel } from "model.slint";
+import { Tip } from "controls.slint";
+
+component Capsule inherits Rectangle {
+    height: ShellTokens.toolbar-control;
+    border-radius: self.height / 2;
+    background: ShellTokens.capsule;
+    border-width: 1px;
+    border-color: ShellTokens.capsule-edge;
+}
+
+component Segment inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+
+    width: label.preferred-width + 32px;
+    height: 28px;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: ShellTokens.hover;
+        opacity: touch.has-hover && !root.selected ? 1 : 0;
+        animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    label := Text {
+        text: root.text;
+        color: white;
+        // Dimmed by opacity, as the Mac does it: a colour that animates redraws the text.
+        opacity: root.selected ? 1 : touch.has-hover ? 0.88 : 0.6;
+        font-family: Theme.font;
+        font-size: 12.5px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Library, Now Playing and Lyrics as one control: a pill glides to the chosen
+// face and the others brighten under the pointer.
+component SurfaceSwitcher inherits Capsule {
+    property <length> inset: 4px;
+    width: library.width + playing.width + lyrics.width + 2 * root.inset;
+    accessible-role: tab-list;
+    accessible-label: "View";
+    forward-focus: keys;
+
+    function choose(surface: Surface) {
+        WindowState.surface = surface;
+        WindowState.show(surface);
+    }
+
+    pill := Rectangle {
+        x: WindowState.surface == Surface.library ? library.x : WindowState.surface == Surface.now-playing ? playing.x : lyrics.x;
+        y: root.inset;
+        width: WindowState.surface == Surface.library ? library.width : WindowState.surface == Surface.now-playing ? playing.width : lyrics.width;
+        height: 28px;
+        border-radius: 14px;
+        background: #ffffff26;
+        border-width: 1px;
+        border-color: #ffffff1a;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #0000002e;
+        animate x, width { duration: ShellTokens.still ? 0ms : ShellTokens.surface; easing: ease-out; }
+    }
+    library := Segment {
+        x: root.inset;
+        text: "Library";
+        selected: WindowState.surface == Surface.library;
+        clicked => { root.choose(Surface.library); }
+    }
+    playing := Segment {
+        x: library.x + library.width;
+        text: "Now Playing";
+        selected: WindowState.surface == Surface.now-playing;
+        clicked => { root.choose(Surface.now-playing); }
+    }
+    lyrics := Segment {
+        x: playing.x + playing.width;
+        text: "Lyrics";
+        selected: WindowState.surface == Surface.lyrics;
+        clicked => { root.choose(Surface.lyrics); }
+    }
+    if keys.has-focus: Rectangle {
+        border-radius: root.height / 2;
+        border-width: 2px;
+        border-color: ShellTokens.highlight.with-alpha(0.6);
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow {
+                root.choose(WindowState.surface == Surface.library ? Surface.now-playing : Surface.lyrics);
+                return accept;
+            }
+            if event.text == Key.LeftArrow {
+                root.choose(WindowState.surface == Surface.lyrics ? Surface.now-playing : Surface.library);
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+// One of the five. It takes the highlight colour while its panel is up.
+component ToolbarIcon inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> open;
+    in property <length> icon-size: 20px;
+    callback clicked();
+
+    width: 36.6px;
+    height: ShellTokens.toolbar-control;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: keys;
+
+    Rectangle {
+        width: 30px;
+        height: 30px;
+        border-radius: 15px;
+        background: #ffffff17;
+        opacity: touch.has-hover || keys.has-focus ? 1 : 0;
+        animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    Icon {
+        glyph: root.glyph;
+        size: root.icon-size * (touch.pressed && !ShellTokens.still ? 0.93 : 1);
+        tint: root.open ? ShellTokens.highlight : #ffffffe0;
+        animate size { duration: touch.pressed ? ShellTokens.press : ShellTokens.release; easing: ease-out; }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    Tooltip { Tip { text: root.label; } }
+}
+
+component SearchField inherits Capsule {
+    // Only the magnifier, in a circle, when the window is too narrow for the
+    // field: a click opens the field over the toolbar's buttons.
+    in property <bool> collapsed;
+    // Being typed in, or holding words: the collapsed field stays open.
+    out property <bool> active: input.has-focus || input.text != "";
+
+    public function focus-field() {
+        input.focus();
+        input.select-all();
+    }
+    function clear() {
+        input.text = "";
+        Shell.search-text = "";
+        Shell.search-cleared();
+    }
+
+    accessible-role: AccessibleRole.search;
+    accessible-label: "Search";
+    forward-focus: input;
+
+    // The system's focus ring, in the accent.
+    Rectangle {
+        border-radius: root.height / 2;
+        border-width: 2.5px;
+        border-color: Theme.accent.with-alpha(0.85);
+        opacity: input.has-focus ? 1 : 0;
+        animate opacity { duration: ShellTokens.fade; easing: ease-out; }
+    }
+    Icon {
+        x: root.collapsed && !root.active ? (root.width - self.width) / 2 : 16px - self.width / 2;
+        glyph: ShellIcons.search;
+        size: 15px;
+        tint: #ffffffb3;
+    }
+    if input.text == "" && !(root.collapsed && !root.active): Text {
+        x: 32px;
+        width: root.width - 44px;
+        text: "Search";
+        // As bright as the Mac's pictures show it.
+        color: #ffffffe6;
+        font-family: Theme.font;
+        font-size: 13px;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        x: 32px;
+        width: max(0px, root.width - 32px - (clear.visible ? 30px : 14px));
+        clip: true;
+        input := TextInput {
+            text <=> Shell.search-text;
+            color: white;
+            font-family: Theme.font;
+            font-size: 13px;
+            vertical-alignment: center;
+            selection-background-color: Theme.accent.with-alpha(0.5);
+            selection-foreground-color: white;
+            accessible-label: "Search";
+            accessible-placeholder-text: "Search";
+            edited => { Shell.search-edited(self.text); }
+            accepted => { Shell.search-accepted(self.text); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.clear();
+                    self.clear-focus();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+    }
+    if root.collapsed && !root.active: TouchArea {
+        clicked => { root.focus-field(); }
+    }
+    clear := Rectangle {
+        x: root.width - 28px;
+        width: 20px;
+        height: 20px;
+        visible: input.text != "" || input.has-focus;
+        accessible-role: button;
+        accessible-label: "Clear";
+        accessible-action-default => { root.clear(); }
+        Icon {
+            glyph: ShellIcons.clear;
+            size: 15px;
+            opacity: cross.has-hover ? 0.9 : 0.5;
+            animate opacity { duration: ShellTokens.hover-in; easing: ease-out; }
+        }
+        cross := TouchArea {
+            clicked => { root.clear(); }
+        }
+    }
+}
+
+export component Toolbar inherits Rectangle {
+    // The centres of the buttons panels hang from, in the toolbar's own space.
+    out property <length> background-anchor: icons.x + 1.5px + 36.6px * 0.5;
+    out property <length> queue-anchor: icons.x + 1.5px + 36.6px * 1.5;
+    out property <length> devices-anchor: icons.x + 1.5px + 36.6px * 2.5;
+    out property <length> appearance-anchor: icons.x + 1.5px + 36.6px * 3.5;
+    out property <length> settings-anchor: icons.x + 1.5px + 36.6px * 4.5;
+
+    // Ctrl+F: the field takes the keyboard and selects what is in it.
+    public function focus-search() {
+        search.focus-field();
+    }
+    function toggle(panel: Panel) {
+        Shell.panel = Shell.panel == panel ? Panel.none : panel;
+    }
+
+    height: ShellTokens.toolbar-height;
+    property <length> top: (root.height - ShellTokens.toolbar-control) / 2;
+    property <length> gap: 8px;
+    // What is left for the field right of the buttons, up to 325. Below 160
+    // the Mac's toolbar folds the field into a round button.
+    property <length> room: root.width - Theme.margin - (switcher.x + switcher.width + 2 * root.gap + icons.width);
+    property <bool> folded: root.room < 160px;
+    property <bool> unfolded: root.folded && search.active;
+    property <length> search-width: !root.folded ? min(root.room, 325px)
+        : root.unfolded ? min(325px, root.width - Theme.margin - (switcher.x + switcher.width + root.gap))
+        : ShellTokens.toolbar-control;
+
+    back := Capsule {
+        x: Theme.margin;
+        y: root.top;
+        width: self.height;
+        opacity: WindowState.can-go-back ? 1 : 0.45;
+        accessible-role: button;
+        accessible-label: "Back";
+        accessible-enabled: WindowState.can-go-back;
+        accessible-action-default => { if WindowState.can-go-back { WindowState.go-back(); } }
+        Rectangle {
+            border-radius: self.height / 2;
+            background: #ffffff14;
+            opacity: back-touch.has-hover && WindowState.can-go-back ? 1 : 0;
+            animate opacity { duration: back-touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+        }
+        Icon {
+            x: (parent.width - self.width) / 2 - 1px;
+            glyph: ShellIcons.chevron-left;
+            size: 17px;
+            tint: #ffffffd9;
+        }
+        back-touch := TouchArea {
+            enabled: WindowState.can-go-back;
+            clicked => { WindowState.go-back(); }
+        }
+        Tooltip { Tip { text: "Back"; } }
+    }
+
+    switcher := SurfaceSwitcher {
+        x: Math.round((root.width - self.width) / 2 / 1px) * 1px;
+        y: root.top;
+    }
+
+    icons := Capsule {
+        // Midway between the switcher and the field (or its folded button).
+        x: Math.round((switcher.x + switcher.width + root.width - Theme.margin - (root.folded ? ShellTokens.toolbar-control : min(root.room, 325px)) - self.width) / 2 / 1px) * 1px;
+        y: root.top;
+        // The open field stands over them while it is typed in.
+        opacity: root.unfolded ? 0 : 1;
+        visible: self.opacity > 0;
+        animate opacity { duration: ShellTokens.fade; easing: ease-out; }
+        width: 5 * 36.6px + 3px;
+        ToolbarIcon {
+            x: 1.5px;
+            glyph: ShellIcons.waves;
+            label: "Live background";
+            open: Shell.panel == Panel.background;
+            clicked => { root.toggle(Panel.background); }
+        }
+        ToolbarIcon {
+            x: 1.5px + 36.6px;
+            glyph: ShellIcons.list;
+            label: "Queue";
+            open: Shell.panel == Panel.queue;
+            clicked => { root.toggle(Panel.queue); }
+        }
+        ToolbarIcon {
+            x: 1.5px + 2 * 36.6px;
+            glyph: ShellIcons.speaker;
+            label: "Devices";
+            open: Shell.panel == Panel.devices;
+            clicked => { root.toggle(Panel.devices); }
+        }
+        ToolbarIcon {
+            x: 1.5px + 3 * 36.6px;
+            glyph: ShellIcons.palette;
+            label: "Appearance";
+            open: Shell.panel == Panel.appearance;
+            clicked => { root.toggle(Panel.appearance); }
+        }
+        ToolbarIcon {
+            x: 1.5px + 4 * 36.6px;
+            glyph: ShellIcons.gear;
+            label: "Settings";
+            open: Shell.panel == Panel.settings;
+            clicked => {
+                root.toggle(Panel.settings);
+                Shell.open-settings();
+            }
+        }
+    }
+
+    search := SearchField {
+        x: root.width - Theme.margin - self.width;
+        y: root.top;
+        width: root.search-width;
+        collapsed: root.folded;
+    }
+}

@@ -1,0 +1,625 @@
+{
+ "PlaylistData.state": {
+  "@enum": "LoadState.ready"
+ },
+ "PlaylistData.head": {
+  "title": "Френдлі Технік Хайпо-Мадафака Бітз",
+  "subtitle": "Все, що грає на кухні після другої ночі. Без пропусків.",
+  "detail": "тохідзе · 211 songs · 1 hr 44 min",
+  "cover": {
+   "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+  },
+  "has-cover": true,
+  "glow": {
+   "@color": "#b9624e"
+  }
+ },
+ "PlaylistData.rows": [
+  {
+   "uri": "spotify:track:cyberpunk-2077--radio--vol--2--original-soundtrack-on-my-way-to-hell",
+   "number": 0,
+   "title": "On My Way to Hell",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "połoz",
+     "name": "Połoz"
+    },
+    {
+     "id": "tinnitus",
+     "name": "Tinnitus"
+    }
+   ],
+   "artist-line": "Połoz, Tinnitus",
+   "album": "Cyberpunk 2077: Radio, Vol. 2 (Original Soundtrack)",
+   "album-id": "cyberpunk-2077--radio--vol--2--original-soundtrack",
+   "duration": "2:30",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   }
+  },
+  {
+   "uri": "spotify:track:limitless--original-motion-picture-soundtrack-limitless",
+   "number": 0,
+   "title": "Limitless",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "paul-leonard-morgan",
+     "name": "Paul Leonard-Morgan"
+    }
+   ],
+   "artist-line": "Paul Leonard-Morgan",
+   "album": "Limitless (Original Motion Picture Soundtrack)",
+   "album-id": "limitless--original-motion-picture-soundtrack",
+   "duration": "2:37",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   }
+  },
+  {
+   "uri": "spotify:track:основа-сік",
+   "number": 0,
+   "title": "Сік",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "kunteynir",
+     "name": "Kunteynir"
+    }
+   ],
+   "artist-line": "Kunteynir",
+   "album": "Основа",
+   "album-id": "основа",
+   "duration": "2:45",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   }
+  },
+  {
+   "uri": "spotify:track:морфін-морфін",
+   "number": 0,
+   "title": "Морфін",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "fortuna-812",
+     "name": "FORTUNA 812"
+    }
+   ],
+   "artist-line": "FORTUNA 812",
+   "album": "Морфін",
+   "album-id": "морфін",
+   "duration": "2:53",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:born-to-trap-narcotic",
+   "number": 0,
+   "title": "Narcotic",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "kizaru",
+     "name": "kizaru"
+    }
+   ],
+   "artist-line": "kizaru",
+   "album": "Born to Trap",
+   "album-id": "born-to-trap",
+   "duration": "3:01",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:ice-cold-hits-vol--1-rari",
+   "number": 0,
+   "title": "Rari",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "friendly-thug-52-ngg",
+     "name": "FRIENDLY THUG 52 NGG"
+    }
+   ],
+   "artist-line": "FRIENDLY THUG 52 NGG",
+   "album": "Ice Cold Hits Vol. 1",
+   "album-id": "ice-cold-hits-vol--1",
+   "duration": "3:09",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   }
+  },
+  {
+   "uri": "spotify:track:glory-to-the-heroes-glory-to-the-heroes--слава-героям----extended-folk-version",
+   "number": 0,
+   "title": "Glory to the Heroes (Слава героям) — Extended Folk Version",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "brothers-ivan",
+     "name": "Brothers Ivan"
+    }
+   ],
+   "artist-line": "Brothers Ivan",
+   "album": "Glory to the Heroes",
+   "album-id": "glory-to-the-heroes",
+   "duration": "3:17",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-social-network--soundtrack-from-the-motion-picture-in-motion",
+   "number": 0,
+   "title": "In Motion",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "trent-reznor-and-atticus-ross",
+     "name": "Trent Reznor and Atticus Ross"
+    }
+   ],
+   "artist-line": "Trent Reznor and Atticus Ross",
+   "album": "The Social Network (Soundtrack from the Motion Picture)",
+   "album-id": "the-social-network--soundtrack-from-the-motion-picture",
+   "duration": "3:25",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:currents-let-it-happen",
+   "number": 0,
+   "title": "Let It Happen",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "3:33",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:d-e-a-t-h-m-e-t-a-l-laputa",
+   "number": 0,
+   "title": "Laputa",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "panchiko",
+     "name": "Panchiko"
+    }
+   ],
+   "artist-line": "Panchiko",
+   "album": "D>E>A>T>H>M>E>T>A>L",
+   "album-id": "d-e-a-t-h-m-e-t-a-l",
+   "duration": "3:41",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-slow-rush-borderline",
+   "number": 0,
+   "title": "Borderline",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "The Slow Rush",
+   "album-id": "the-slow-rush",
+   "duration": "3:49",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-social-network--soundtrack-from-the-motion-picture-intriguing-possibilities",
+   "number": 0,
+   "title": "Intriguing Possibilities",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "trent-reznor-and-atticus-ross",
+     "name": "Trent Reznor and Atticus Ross"
+    }
+   ],
+   "artist-line": "Trent Reznor and Atticus Ross",
+   "album": "The Social Network (Soundtrack from the Motion Picture)",
+   "album-id": "the-social-network--soundtrack-from-the-motion-picture",
+   "duration": "3:57",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:cyberpunk-2077--radio--vol--2--original-soundtrack-night-city-blues",
+   "number": 0,
+   "title": "Night City Blues",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "połoz",
+     "name": "Połoz"
+    },
+    {
+     "id": "tinnitus",
+     "name": "Tinnitus"
+    }
+   ],
+   "artist-line": "Połoz, Tinnitus",
+   "album": "Cyberpunk 2077: Radio, Vol. 2 (Original Soundtrack)",
+   "album-id": "cyberpunk-2077--radio--vol--2--original-soundtrack",
+   "duration": "4:05",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   }
+  },
+  {
+   "uri": "spotify:track:currents-eventually",
+   "number": 0,
+   "title": "Eventually",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "4:12",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:cyberpunk-2077--radio--vol--2--original-soundtrack-on-my-way-to-hell",
+   "number": 0,
+   "title": "On My Way to Hell",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "połoz",
+     "name": "Połoz"
+    },
+    {
+     "id": "tinnitus",
+     "name": "Tinnitus"
+    }
+   ],
+   "artist-line": "Połoz, Tinnitus",
+   "album": "Cyberpunk 2077: Radio, Vol. 2 (Original Soundtrack)",
+   "album-id": "cyberpunk-2077--radio--vol--2--original-soundtrack",
+   "duration": "4:20",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   }
+  },
+  {
+   "uri": "spotify:track:limitless--original-motion-picture-soundtrack-limitless",
+   "number": 0,
+   "title": "Limitless",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "paul-leonard-morgan",
+     "name": "Paul Leonard-Morgan"
+    }
+   ],
+   "artist-line": "Paul Leonard-Morgan",
+   "album": "Limitless (Original Motion Picture Soundtrack)",
+   "album-id": "limitless--original-motion-picture-soundtrack",
+   "duration": "4:28",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   }
+  },
+  {
+   "uri": "spotify:track:основа-сік",
+   "number": 0,
+   "title": "Сік",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "kunteynir",
+     "name": "Kunteynir"
+    }
+   ],
+   "artist-line": "Kunteynir",
+   "album": "Основа",
+   "album-id": "основа",
+   "duration": "4:36",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   }
+  },
+  {
+   "uri": "spotify:track:морфін-морфін",
+   "number": 0,
+   "title": "Морфін",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "fortuna-812",
+     "name": "FORTUNA 812"
+    }
+   ],
+   "artist-line": "FORTUNA 812",
+   "album": "Морфін",
+   "album-id": "морфін",
+   "duration": "4:44",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:born-to-trap-narcotic",
+   "number": 0,
+   "title": "Narcotic",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "kizaru",
+     "name": "kizaru"
+    }
+   ],
+   "artist-line": "kizaru",
+   "album": "Born to Trap",
+   "album-id": "born-to-trap",
+   "duration": "4:52",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:ice-cold-hits-vol--1-rari",
+   "number": 0,
+   "title": "Rari",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "friendly-thug-52-ngg",
+     "name": "FRIENDLY THUG 52 NGG"
+    }
+   ],
+   "artist-line": "FRIENDLY THUG 52 NGG",
+   "album": "Ice Cold Hits Vol. 1",
+   "album-id": "ice-cold-hits-vol--1",
+   "duration": "5:00",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   }
+  },
+  {
+   "uri": "spotify:track:glory-to-the-heroes-glory-to-the-heroes--слава-героям----extended-folk-version",
+   "number": 0,
+   "title": "Glory to the Heroes (Слава героям) — Extended Folk Version",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "brothers-ivan",
+     "name": "Brothers Ivan"
+    }
+   ],
+   "artist-line": "Brothers Ivan",
+   "album": "Glory to the Heroes",
+   "album-id": "glory-to-the-heroes",
+   "duration": "5:08",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-social-network--soundtrack-from-the-motion-picture-in-motion",
+   "number": 0,
+   "title": "In Motion",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "trent-reznor-and-atticus-ross",
+     "name": "Trent Reznor and Atticus Ross"
+    }
+   ],
+   "artist-line": "Trent Reznor and Atticus Ross",
+   "album": "The Social Network (Soundtrack from the Motion Picture)",
+   "album-id": "the-social-network--soundtrack-from-the-motion-picture",
+   "duration": "5:16",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:currents-let-it-happen",
+   "number": 0,
+   "title": "Let It Happen",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "5:24",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:d-e-a-t-h-m-e-t-a-l-laputa",
+   "number": 0,
+   "title": "Laputa",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "panchiko",
+     "name": "Panchiko"
+    }
+   ],
+   "artist-line": "Panchiko",
+   "album": "D>E>A>T>H>M>E>T>A>L",
+   "album-id": "d-e-a-t-h-m-e-t-a-l",
+   "duration": "2:32",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-slow-rush-borderline",
+   "number": 0,
+   "title": "Borderline",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "The Slow Rush",
+   "album-id": "the-slow-rush",
+   "duration": "2:40",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-social-network--soundtrack-from-the-motion-picture-intriguing-possibilities",
+   "number": 0,
+   "title": "Intriguing Possibilities",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "trent-reznor-and-atticus-ross",
+     "name": "Trent Reznor and Atticus Ross"
+    }
+   ],
+   "artist-line": "Trent Reznor and Atticus Ross",
+   "album": "The Social Network (Soundtrack from the Motion Picture)",
+   "album-id": "the-social-network--soundtrack-from-the-motion-picture",
+   "duration": "2:47",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:cyberpunk-2077--radio--vol--2--original-soundtrack-night-city-blues",
+   "number": 0,
+   "title": "Night City Blues",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "połoz",
+     "name": "Połoz"
+    },
+    {
+     "id": "tinnitus",
+     "name": "Tinnitus"
+    }
+   ],
+   "artist-line": "Połoz, Tinnitus",
+   "album": "Cyberpunk 2077: Radio, Vol. 2 (Original Soundtrack)",
+   "album-id": "cyberpunk-2077--radio--vol--2--original-soundtrack",
+   "duration": "2:55",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   }
+  },
+  {
+   "uri": "spotify:track:currents-eventually",
+   "number": 0,
+   "title": "Eventually",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "3:03",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  }
+ ],
+ "PlaylistData.has-songs": true,
+ "as-mac-picture": true
+}

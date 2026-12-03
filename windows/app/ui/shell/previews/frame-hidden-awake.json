@@ -1,0 +1,272 @@
+{
+ "Shell.backdrop": {
+  "@image": "../../../../crates/backdrop/tests/reference/state-4-winddown-navy.png"
+ },
+ "Account.name": "Mira Okafor",
+ "Account.connected": true,
+ "Account.library-connected": true,
+ "Sidebar.section": {
+  "@enum": "SidebarSection.home"
+ },
+ "Sidebar.playlists": [
+  {
+   "id": "p0",
+   "name": "{#}",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p1",
+   "name": "House",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": true,
+   "pinned": false
+  },
+  {
+   "id": "p2",
+   "name": "Ambient",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": true
+  },
+  {
+   "id": "p3",
+   "name": "Brazil",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": false,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p4",
+   "name": "Late Night Drives Through Arizona",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p5",
+   "name": "Lo-fi Focus",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": true
+  },
+  {
+   "id": "p6",
+   "name": "Gym",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p7",
+   "name": "Deep Work",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p8",
+   "name": "Sunday Kitchen",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p9",
+   "name": "Road Trip 2024",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p10",
+   "name": "Piano Only",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p11",
+   "name": "Ninety-Six",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/white-black-type.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  }
+ ],
+ "Playback.has-track": true,
+ "Playback.title": "Paper Lanterns",
+ "Playback.artists": "Mira Solen, The Low Tides",
+ "Playback.album": "Harbour Lights",
+ "Playback.cover": {
+  "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+ },
+ "Playback.has-cover": true,
+ "Playback.playing": false,
+ "Playback.progress": 0.18,
+ "Playback.elapsed": "1:04",
+ "Playback.remaining": "-4:59",
+ "Playback.volume": 0.7,
+ "Window.can-go-back": true,
+ "Shell.song-artists": [
+  "Mira Solen",
+  "The Low Tides"
+ ],
+ "Connect.has-current": true,
+ "Connect.current": {
+  "id": "t0",
+  "title": "Paper Lanterns",
+  "artists": "Mira Solen, The Low Tides",
+  "length": "6:03",
+  "cover": {
+   "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+  },
+  "has-cover": true
+ },
+ "Connect.queue": [
+  {
+   "id": "t1",
+   "title": "Glass Harbour",
+   "artists": "Mira Solen",
+   "length": "3:41",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "t2",
+   "title": "Low Tide Lullaby",
+   "artists": "The Low Tides",
+   "length": "4:12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "t3",
+   "title": "Signal Fires",
+   "artists": "Orrin Vale",
+   "length": "2:58",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "t4",
+   "title": "Northbound",
+   "artists": "Kesh & the Field",
+   "length": "5:20",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "t5",
+   "title": "Copper Sky",
+   "artists": "Mira Solen",
+   "length": "3:05",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  }
+ ],
+ "Connect.devices": [
+  {
+   "id": "d0",
+   "name": "Tint",
+   "kind": {
+    "@enum": "DeviceKind.computer"
+   },
+   "active": true,
+   "restricted": false,
+   "pending": false
+  },
+  {
+   "id": "d1",
+   "name": "Living Room Speaker",
+   "kind": {
+    "@enum": "DeviceKind.speaker"
+   },
+   "active": false,
+   "restricted": false,
+   "pending": false
+  },
+  {
+   "id": "d2",
+   "name": "Mira's Phone",
+   "kind": {
+    "@enum": "DeviceKind.phone"
+   },
+   "active": false,
+   "restricted": false,
+   "pending": false
+  },
+  {
+   "id": "d3",
+   "name": "Bedroom TV",
+   "kind": {
+    "@enum": "DeviceKind.tv"
+   },
+   "active": false,
+   "restricted": true,
+   "pending": false
+  }
+ ],
+ "Visuals.live": true,
+ "Visuals.kind": {
+  "@enum": "BackgroundKind.beams"
+ },
+ "Visuals.preset": {
+  "@enum": "BackgroundPreset.club"
+ },
+ "Visuals.auto-preset": true,
+ "Visuals.auto-status": "Club · from genre: ukrainian electronic",
+ "Visuals.sensitivity": 1.2,
+ "Visuals.cover-motion": true,
+ "Window.surface": {
+  "@enum": "Surface.now-playing"
+ },
+ "Playing.controls-hidden": true,
+ "Shell.controls-awake": true
+}

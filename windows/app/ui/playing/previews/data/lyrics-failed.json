@@ -1,0 +1,11 @@
+{
+ "Playing.song": "track:harbour",
+ "Playback.has-track": true,
+ "Playback.title": "Harbour Lights",
+ "Playback.artists": "Mira Vale",
+ "Playback.album": "Low Tide Hours",
+ "Playing.lyrics-state": {
+  "@enum": "LyricsState.failed"
+ },
+ "Playing.lyrics-failure": "Couldn't load lyrics. Try again later."
+}

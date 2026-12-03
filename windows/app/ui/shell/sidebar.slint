@@ -1,0 +1,490 @@
+// The sidebar (Views/Sidebar.swift): the five places, the pinned and all
+// playlists, and the account at the foot.
+//
+// Its guides, in the Mac's words: plates sit a plate's inset (8) in from the
+// panel's edges and round to the panel's radius less that (10), so their
+// corners nest in the panel's. Inside, every icon, cover and avatar shares one
+// 28-point column and every title starts on the same line after it.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { Cover } from "../kit/cover.slint";
+import { ShellTokens } from "tokens.slint";
+import { ShellIcons } from "icons.slint";
+import { Shell, Panel, Sidebar, SidebarSection, SidebarPlaylist, Account } from "model.slint";
+import { ScrollThumb, Tip } from "controls.slint";
+
+global Guides {
+    out property <length> inset: Theme.plate;
+    out property <length> padding: 4px;
+    out property <length> column: 28px;
+    out property <length> spacing: 8px;
+    out property <length> radius: Theme.corner - self.inset;
+    out property <length> cover-radius: self.radius - self.padding;
+    out property <length> nav-height: 32px;
+    out property <length> row-gap: 2px;
+    // A playlist row: the cover and 4 above and below it, and the gap.
+    out property <length> pitch: self.column + 2 * self.padding + self.row-gap;
+    // A heading: 20 above its 13-point line and 4 below.
+    out property <length> heading: 37px;
+}
+
+// The selected row's backdrop: a soft accent wash with a hairline edge.
+component SelectionPlate inherits Rectangle {
+    border-radius: Guides.radius;
+    background: ShellTokens.selection;
+    Rectangle {
+        border-radius: Guides.radius;
+        background: @linear-gradient(90deg, Theme.accent.with-alpha(0.2) 0%, Theme.accent.with-alpha(0.03) 100%);
+    }
+    Rectangle {
+        border-radius: Guides.radius;
+        border-width: 1px;
+        border-color: #ffffff0f;
+    }
+}
+
+component NavRow inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    in property <bool> selected;
+    callback clicked();
+
+    property <bool> lit: root.selected || touch.has-hover;
+    height: Guides.nav-height;
+    accessible-role: list-item;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: keys;
+
+    Rectangle {
+        border-radius: Guides.radius;
+        background: ShellTokens.hover;
+        opacity: (touch.has-hover || keys.has-focus) && !root.selected ? 1 : 0;
+        animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    Icon {
+        x: Guides.padding + (Guides.column - self.width) / 2;
+        glyph: root.glyph;
+        size: 20px;
+        tint: root.selected ? ShellTokens.highlight : white;
+        opacity: root.lit ? 1 : 0.62;
+        animate opacity { duration: root.lit ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    Text {
+        x: Guides.padding + Guides.column + Guides.spacing;
+        width: parent.width - self.x - Guides.padding;
+        text: root.text;
+        color: white;
+        opacity: root.lit ? 1 : 0.62;
+        font-family: Theme.font;
+        font-size: 13px;
+        font-weight: root.selected ? 600 : 500;
+        vertical-alignment: center;
+        overflow: elide;
+        animate opacity { duration: root.lit ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+component Heading inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    height: Guides.heading;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    Icon {
+        x: Guides.padding + (Guides.column - self.width) / 2;
+        y: 20px + (13px - self.height) / 2;
+        glyph: root.glyph;
+        size: 13px;
+        tint: ShellTokens.tertiary;
+    }
+    Text {
+        x: Guides.padding + Guides.column + Guides.spacing;
+        y: 20px;
+        height: 13px;
+        text: root.text;
+        color: ShellTokens.tertiary;
+        font-family: Theme.font;
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.5px;
+        vertical-alignment: center;
+    }
+}
+
+component PlaylistRow inherits Rectangle {
+    in property <SidebarPlaylist> playlist;
+    // Its own plate, when the gliding one doesn't know where this row is.
+    in property <bool> own-plate;
+    // Under Pinned Playlists: the menu says Unpin.
+    in property <bool> in-pinned;
+
+    property <bool> selected: Sidebar.section == SidebarSection.playlist && root.playlist.id == Sidebar.selected-playlist;
+    property <bool> lit: root.playlist.playing || root.selected || touch.has-hover;
+    height: Guides.column + 2 * Guides.padding;
+    accessible-role: list-item;
+    accessible-label: root.playlist.name;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { Sidebar.open-playlist(root.playlist.id); }
+
+    // The row's menu is the frame's (Panel.playlist-menu), drawn like the
+    // Mac's own menus rather than in the system style of Windows.
+    Rectangle {
+        Rectangle {
+            border-radius: Guides.radius;
+            background: ShellTokens.hover;
+            opacity: touch.has-hover && !(root.selected && root.own-plate) ? 1 : 0;
+            animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+        }
+        if root.selected && root.own-plate: SelectionPlate { }
+        Cover {
+            x: Guides.padding;
+            picture: root.playlist.cover;
+            has-picture: root.playlist.has-cover;
+            name: root.playlist.name;
+            size: Guides.column;
+            radius: Guides.cover-radius;
+            // The Mac lifts the cover off the plate with a shadow only while
+            // the row is lit: rows at rest carry none.
+            drop-shadow-blur: touch.has-hover || root.selected ? 4px : 0;
+            drop-shadow-offset-y: touch.has-hover || root.selected ? 2px : 0;
+            drop-shadow-color: #00000059;
+        }
+        Text {
+            x: Guides.padding + Guides.column + Guides.spacing;
+            width: parent.width - self.x - Guides.padding - (root.playlist.playing ? 18px : 0px);
+            text: root.playlist.name;
+            color: root.playlist.playing ? ShellTokens.highlight : white;
+            opacity: root.lit ? 1 : 0.62;
+            font-family: Theme.font;
+            font-size: 12.5px;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            animate opacity { duration: root.lit ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+        }
+        // The Mac's bars dance while the playlist plays; here they stand
+        // still, so a row costs nothing while it is only looked at.
+        if root.playlist.playing: Icon {
+            x: parent.width - self.width - 2 * Guides.padding;
+            glyph: ShellIcons.bars;
+            size: 11px;
+            tint: ShellTokens.highlight;
+        }
+        touch := TouchArea {
+            clicked => { Sidebar.open-playlist(root.playlist.id); }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                    Shell.menu-x = self.absolute-position.x + self.mouse-x;
+                    Shell.menu-y = self.absolute-position.y + self.mouse-y;
+                    Shell.menu-id = root.playlist.id;
+                    Shell.menu-pinned = root.in-pinned || root.playlist.pinned;
+                    Shell.panel = Panel.playlist-menu;
+                }
+            }
+        }
+    }
+}
+
+// One group of playlist rows that only makes the rows in sight: as many
+// slots as fit the list's height and one more, each showing the playlist that
+// has scrolled into its place. A slot keeps its playlist while that stays in
+// sight, so scrolling by a row changes one slot, not all of them.
+component PlaylistRows inherits Rectangle {
+    in property <[SidebarPlaylist]> model;
+    // How far the list has scrolled past this group's top, and how much shows.
+    in property <length> scrolled;
+    in property <length> window;
+    in property <bool> in-pinned;
+    in property <bool> own-plates;
+
+    property <int> slots: min(root.model.length, Math.ceil(root.window / Guides.pitch) + 1);
+    property <int> first: clamp(Math.floor(root.scrolled / Guides.pitch), 0, max(root.model.length - root.slots, 0));
+    height: max(root.model.length * Guides.pitch - Guides.row-gap, 0px);
+
+    for slot in root.slots: PlaylistRow {
+        property <int> index: root.first + Math.mod(Math.mod(slot - root.first, root.slots) + root.slots, root.slots);
+        y: self.index * Guides.pitch;
+        playlist: root.model[self.index];
+        in-pinned: root.in-pinned;
+        own-plate: root.own-plates;
+    }
+}
+
+component AccountRow inherits Rectangle {
+    // The menu opens from the button: the frame hangs it from this point.
+    function toggle-menu() {
+        Shell.menu-x = menu.absolute-position.x;
+        Shell.menu-y = menu.absolute-position.y;
+        Shell.panel = Shell.panel == Panel.account ? Panel.none : Panel.account;
+    }
+    height: 53px;
+    accessible-role: groupbox;
+    accessible-label: Account.name;
+
+    Cover {
+        x: Guides.inset + Guides.padding;
+        picture: Account.avatar;
+        has-picture: Account.has-avatar;
+        name: Account.name;
+        size: Guides.column;
+        radius: Guides.column / 2;
+    }
+    // Connection status sits on the avatar, like a presence dot.
+    Rectangle {
+        x: Guides.inset + Guides.padding + Guides.column - self.width + 2px;
+        y: (parent.height + Guides.column) / 2 - self.height + 2px;
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: Account.connected ? Theme.accent : ShellTokens.orange;
+        border-width: 2px;
+        border-color: #1f1f1f;
+        animate background { duration: ShellTokens.release; easing: ease-out; }
+    }
+    VerticalLayout {
+        x: Guides.inset + Guides.padding + Guides.column + Guides.spacing;
+        width: parent.width - self.x - 44px;
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: Account.name;
+            color: white;
+            font-family: Theme.font;
+            font-size: 12.5px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: Account.connected ? "Connected" : "Reconnecting…";
+            color: ShellTokens.secondary;
+            font-family: Theme.font;
+            font-size: 11px;
+            overflow: elide;
+        }
+    }
+    menu := Rectangle {
+        x: parent.width - self.width - Guides.inset - Guides.padding;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: Shell.panel == Panel.account ? ShellTokens.selection : more.has-hover ? ShellTokens.hover : transparent;
+        accessible-role: button;
+        accessible-label: "Account";
+        accessible-action-default => { root.toggle-menu(); }
+        animate background { duration: ShellTokens.hover-in; easing: ease-out; }
+        Icon {
+            glyph: ShellIcons.more-circle;
+            size: 17px;
+            opacity: more.has-hover || Shell.panel == Panel.account ? 1 : 0.8;
+        }
+        more := TouchArea {
+            clicked => { root.toggle-menu(); }
+        }
+        Tooltip { Tip { text: "Account"; } }
+    }
+}
+
+// Shown above the account while a newer Tint is out.
+component UpdateRow inherits Rectangle {
+    height: Guides.nav-height;
+    accessible-role: button;
+    accessible-label: "Update to " + Shell.update-version;
+    accessible-action-default => { Shell.open-update(); }
+
+    Rectangle {
+        border-radius: Guides.radius;
+        background: ShellTokens.hover;
+        opacity: touch.has-hover ? 1 : 0.6;
+        animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    Icon {
+        x: Guides.padding + (Guides.column - self.width) / 2;
+        glyph: ShellIcons.update;
+        size: 17px;
+        tint: ShellTokens.highlight;
+    }
+    Text {
+        x: Guides.padding + Guides.column + Guides.spacing;
+        width: parent.width - self.x - Guides.padding;
+        text: "Update to " + Shell.update-version;
+        color: white;
+        opacity: touch.has-hover ? 1 : 0.8;
+        font-family: Theme.font;
+        font-size: 12.5px;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => { Shell.open-update(); }
+    }
+}
+
+export component SidebarView inherits Rectangle {
+    property <bool> has-update: Shell.update-version != "";
+    property <length> foot: 54px + (root.has-update ? Guides.nav-height + Guides.inset : 0px);
+    property <length> row-width: root.width - 2 * Guides.inset;
+    // Where each group starts in the list.
+    property <length> nav-bottom: Guides.inset + 5 * (Guides.nav-height + Guides.row-gap);
+    property <bool> has-pinned: Sidebar.pinned.length > 0;
+    property <length> pinned-top: root.nav-bottom + Guides.heading + Guides.row-gap;
+    property <length> all-heading: root.has-pinned ? root.pinned-top + pinned.height + Guides.row-gap : root.nav-bottom;
+    property <length> all-top: root.all-heading + Guides.heading + Guides.row-gap;
+    property <int> nav-index: Sidebar.section == SidebarSection.home ? 0 : Sidebar.section == SidebarSection.songs ? 1
+        : Sidebar.section == SidebarSection.albums ? 2 : Sidebar.section == SidebarSection.mix ? 3
+        : Sidebar.section == SidebarSection.stats ? 4 : -1;
+    // The plate glides when the app says which row a selected playlist is.
+    property <bool> glides: Sidebar.section != SidebarSection.playlist || Sidebar.selected-row >= 0;
+    property <length> plate-y: root.nav-index >= 0 ? Guides.inset + root.nav-index * (Guides.nav-height + Guides.row-gap)
+        : (Sidebar.selected-is-pinned ? root.pinned-top : root.all-top) + max(Sidebar.selected-row, 0) * Guides.pitch;
+
+    accessible-role: AccessibleRole.list;
+    accessible-label: "Library";
+
+    // The rows scroll under the account's hairline, not over it.
+    Rectangle {
+    y: 0;
+    height: root.height - root.foot;
+    clip: true;
+    list := Flickable {
+        content-width: self.width;
+        content-height: root.all-top + all.height + Guides.inset;
+
+        // One selection plate for every row, so it glides between them.
+        if Sidebar.section != SidebarSection.none && root.glides: SelectionPlate {
+            x: Guides.inset;
+            y: root.plate-y;
+            width: root.row-width;
+            height: root.nav-index >= 0 ? Guides.nav-height : Guides.pitch - Guides.row-gap;
+            animate y, height { duration: ShellTokens.still ? 0ms : ShellTokens.glide; easing: cubic-bezier(0.25, 1.15, 0.5, 1); }
+        }
+
+        NavRow {
+            x: Guides.inset;
+            y: Guides.inset;
+            width: root.row-width;
+            text: "Home";
+            glyph: ShellIcons.home;
+            selected: Sidebar.section == SidebarSection.home;
+            clicked => { Sidebar.open(SidebarSection.home); }
+        }
+        NavRow {
+            x: Guides.inset;
+            y: Guides.inset + 1 * (Guides.nav-height + Guides.row-gap);
+            width: root.row-width;
+            text: "Songs";
+            glyph: ShellIcons.star-filled;
+            selected: Sidebar.section == SidebarSection.songs;
+            clicked => { Sidebar.open(SidebarSection.songs); }
+        }
+        NavRow {
+            x: Guides.inset;
+            y: Guides.inset + 2 * (Guides.nav-height + Guides.row-gap);
+            width: root.row-width;
+            text: "Albums";
+            glyph: ShellIcons.stack;
+            selected: Sidebar.section == SidebarSection.albums;
+            clicked => { Sidebar.open(SidebarSection.albums); }
+        }
+        NavRow {
+            x: Guides.inset;
+            y: Guides.inset + 3 * (Guides.nav-height + Guides.row-gap);
+            width: root.row-width;
+            text: "Mix";
+            glyph: ShellIcons.sparkles;
+            selected: Sidebar.section == SidebarSection.mix;
+            clicked => { Sidebar.open(SidebarSection.mix); }
+        }
+        NavRow {
+            x: Guides.inset;
+            y: Guides.inset + 4 * (Guides.nav-height + Guides.row-gap);
+            width: root.row-width;
+            text: "Stats";
+            glyph: ShellIcons.chart;
+            selected: Sidebar.section == SidebarSection.stats;
+            clicked => { Sidebar.open(SidebarSection.stats); }
+        }
+
+        if root.has-pinned: Heading {
+            x: Guides.inset;
+            y: root.nav-bottom;
+            width: root.row-width;
+            text: "PINNED PLAYLISTS";
+            glyph: ShellIcons.pin;
+        }
+        pinned := PlaylistRows {
+            x: Guides.inset;
+            y: root.pinned-top;
+            width: root.row-width;
+            model: Sidebar.pinned;
+            scrolled: -list.content-y - self.y;
+            window: list.height;
+            in-pinned: true;
+            own-plates: !root.glides;
+        }
+        Heading {
+            x: Guides.inset;
+            y: root.all-heading;
+            width: root.row-width;
+            text: "ALL PLAYLISTS";
+            glyph: ShellIcons.playlist;
+        }
+        all := PlaylistRows {
+            x: Guides.inset;
+            y: root.all-top;
+            width: root.row-width;
+            model: Sidebar.playlists;
+            scrolled: -list.content-y - self.y;
+            window: list.height;
+            // A pinned playlist is listed twice; only its pinned row carries the plate.
+            own-plates: !root.glides && !Sidebar.selected-is-pinned;
+        }
+    }
+    }
+    hover := TouchArea {
+        // Only watches for the pointer, to show the scroll thumb: the rows
+        // under it take the clicks.
+        x: root.width - 12px;
+        width: 12px;
+        height: list.height;
+    }
+    ScrollThumb {
+        x: root.width - self.width - 1px;
+        y: list.y + 6px;
+        height: list.height - 12px;
+        viewport-height: list.content-height;
+        visible-height: list.height;
+        viewport-y <=> list.content-y;
+        shown: hover.has-hover;
+    }
+
+    if root.has-update: UpdateRow {
+        x: Guides.inset;
+        y: root.height - 54px - Guides.inset - self.height;
+        width: root.row-width;
+    }
+    Rectangle {
+        y: root.height - 54px;
+        height: 1px;
+        background: ShellTokens.edge;
+    }
+    AccountRow {
+        y: root.height - 53px;
+    }
+}

@@ -57,10 +57,12 @@ struct Options {
     data: Option<PathBuf>,
     clicks: Vec<(f32, f32)>,
     time: u64,
+    /// Times this many whole redraws and says what one costs.
+    bench: u32,
 }
 
 fn options() -> Result<Options, String> {
-    const USAGE: &str = "usage: tint-preview FILE.slint OUT.png [--component Name] [--size WxH] [--scale S] [--data FILE.json] [--click X,Y]... [--time MS]";
+    const USAGE: &str = "usage: tint-preview FILE.slint OUT.png [--component Name] [--size WxH] [--scale S] [--data FILE.json] [--click X,Y]... [--time MS] [--bench FRAMES]";
     let mut plain = Vec::new();
     let mut options = Options {
         file: PathBuf::new(),
@@ -71,6 +73,7 @@ fn options() -> Result<Options, String> {
         data: None,
         clicks: Vec::new(),
         time: 0,
+        bench: 0,
     };
     let pair = |text: &str, separator: char| -> Option<(f32, f32)> {
         let (a, b) = text.split_once(separator)?;
@@ -86,6 +89,7 @@ fn options() -> Result<Options, String> {
             "--data" => options.data = Some(PathBuf::from(value()?)),
             "--click" => options.clicks.push(pair(&value()?, ',').ok_or("--click is X,Y")?),
             "--time" => options.time = value()?.parse().map_err(|_| "--time is milliseconds")?,
+            "--bench" => options.bench = value()?.parse().map_err(|_| "--bench is a number of frames")?,
             _ => plain.push(argument),
         }
     }
@@ -199,6 +203,19 @@ fn run() -> Result<(), String> {
         }
     }
     draw(&mut pixels);
+    if options.bench > 0 {
+        // Every frame drawn whole, as a window over a moving background is: an
+        // upper bound for the CPU, which rasterizes here what a GPU would.
+        let mut times: Vec<f64> = (0..options.bench)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                draw(&mut pixels);
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!("whole redraw: median {:.2} ms, best {:.2} ms over {} frames", times[times.len() / 2], times[0], times.len());
+    }
 
     let file = std::fs::File::create(&options.out).map_err(|error| format!("{}: {error}", options.out.display()))?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);

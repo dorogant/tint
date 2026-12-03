@@ -1,0 +1,12 @@
+{
+ "Shell.backdrop": {
+  "@image": "../../../../crates/backdrop/tests/reference/state-4-winddown-navy.png"
+ },
+ "Setup.device-name": "Tint",
+ "Setup.stage": {
+  "@enum": "SetupStage.library"
+ },
+ "Setup.library-connected": false,
+ "Setup.client-id": "0123456789abcdef",
+ "Setup.copied": true
+}

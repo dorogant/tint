@@ -1,0 +1,76 @@
+// The results of the search field (Views/SearchView.swift on the Mac): songs as
+// a list, then artists, albums and playlists as shelves. Before anything is
+// typed it says what can be searched for; while the first answer is on its way,
+// the spinner. A section with nothing in it is left out, so a search that finds
+// nothing leaves the page empty, as on the Mac.
+import { Theme } from "../theme.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { Pages, SearchData, SearchState } from "model.slint";
+import { Scroller, Message, Loading, ShowMoreHeader } from "parts.slint";
+import { Shelf } from "cards.slint";
+import { TrackList } from "track-list.slint";
+
+export component SearchPage inherits Rectangle {
+    // How far down the page is scrolled, 0 or less; previews set it.
+    in-out property <length> content-y <=> scroll.content-y;
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: Theme.section-gap;
+
+            if SearchData.error != "": Message {
+                glyph: PageIcons.warning;
+                tint: PageTheme.warning;
+                message: SearchData.error;
+            }
+            if SearchData.state == SearchState.results && SearchData.songs.length > 0: VerticalLayout {
+                spacing: Theme.header-gap;
+                ShowMoreHeader {
+                    title: "Songs";
+                    can-show-more: SearchData.can-show-more;
+                    busy: SearchData.loading-more;
+                    show-more => { SearchData.show-more(); }
+                }
+                TrackList {
+                    rows: SearchData.songs;
+                    port-y: scroll.port-y;
+                    port-height: scroll.port-height;
+                    play(index) => { SearchData.play(index); }
+                    in-view(first, last) => { SearchData.rows-in-view(first, last); }
+                }
+            }
+            if SearchData.state == SearchState.results && SearchData.artists.length > 0: Shelf {
+                title: "Artists";
+                cards: SearchData.artists;
+                size: 128px;
+                disc: true;
+                open(card) => { Pages.open(card.kind, card.id); }
+                play(card) => { Pages.play-context(card.uri); }
+            }
+            if SearchData.state == SearchState.results && SearchData.albums.length > 0: Shelf {
+                title: "Albums";
+                cards: SearchData.albums;
+                open(card) => { Pages.open(card.kind, card.id); }
+                play(card) => { Pages.play-context(card.uri); }
+            }
+            if SearchData.state == SearchState.results && SearchData.playlists.length > 0: Shelf {
+                title: "Playlists";
+                cards: SearchData.playlists;
+                open(card) => { Pages.open(card.kind, card.id); }
+                play(card) => { Pages.play-context(card.uri); }
+            }
+            if SearchData.state == SearchState.searching: Loading { }
+            if SearchData.state == SearchState.idle: Message {
+                glyph: PageIcons.search;
+                message: "Search for songs, artists, albums and playlists.";
+                lower: 96px;
+            }
+        }
+    }
+}

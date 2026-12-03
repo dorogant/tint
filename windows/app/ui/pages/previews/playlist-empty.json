@@ -1,0 +1,18 @@
+{
+ "PlaylistData.state": {
+  "@enum": "LoadState.ready"
+ },
+ "PlaylistData.head": {
+  "title": "таг",
+  "subtitle": "",
+  "detail": "тохідзе · 0 songs",
+  "cover": {
+   "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+  },
+  "has-cover": true,
+  "glow": {
+   "@color": "#b9624e"
+  },
+  "pinned": true
+ }
+}

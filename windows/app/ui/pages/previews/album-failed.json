@@ -1,0 +1,6 @@
+{
+ "AlbumData.state": {
+  "@enum": "LoadState.failed"
+ },
+ "AlbumData.error": "The Internet connection appears to be offline."
+}

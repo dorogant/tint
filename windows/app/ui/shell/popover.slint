@@ -1,0 +1,166 @@
+// What the frame's panels stand on. A popover (the Mac's NSPopover: the live
+// background, Queue, Devices, the cover's panel) points at what opened it; a
+// menu (the Mac's system menus: Appearance, the account, the song, a
+// playlist) is a plain rounded list. Both are a flat, nearly opaque tint
+// where the Mac has its popover material, with one soft shadow each.
+//
+// They size to what they hold (a VerticalLayout inside), so whoever places
+// one gives it `width` and leaves `height` to `preferred-height`.
+import { Theme } from "../theme.slint";
+import { ShellTokens } from "tokens.slint";
+
+// Which side the arrow stands on: over the top for what hangs from the
+// toolbar, at the left for the cover's panel beside the cover.
+export enum ArrowEdge { top, left, none }
+
+export component Popover inherits Rectangle {
+    in property <ArrowEdge> arrow-edge: ArrowEdge.top;
+    // Where the arrow's tip is: from the left edge for a top arrow, from the
+    // top for a left one.
+    in property <length> arrow-x: self.width / 2;
+    in property <length> arrow-y: 40px;
+    in property <length> inset: 20px;
+    in property <length> spacing: 14px;
+    // What a screen reader calls it.
+    in property <string> label;
+
+    // The arrow stands this far out of the body.
+    property <length> reach: root.arrow-edge == ArrowEdge.none ? 0px : 8px;
+    property <length> top: root.arrow-edge == ArrowEdge.top ? root.reach : 0px;
+    property <length> left: root.arrow-edge == ArrowEdge.left ? root.reach : 0px;
+
+    // Fades in and settles the last few points toward what opened it, as the
+    // Mac's does (it also grows from the arrow; a fade and a short move read
+    // the same at this size). Nothing moves once it is up.
+    property <bool> shown;
+    property <length> settle: root.shown || ShellTokens.still ? 0px : -4px;
+    init => { self.shown = true; }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: ShellTokens.fade; easing: ease-out; }
+
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    // Said outright: left to the children, the body's height (which follows
+    // the root's) loops back into it and the body comes out empty.
+    preferred-height: content.preferred-height + root.top;
+
+    body := Rectangle {
+        x: root.left + (root.arrow-edge == ArrowEdge.left ? -root.settle : 0px);
+        y: root.top + (root.arrow-edge == ArrowEdge.top ? root.settle : 0px);
+        width: root.width - root.left;
+        height: root.height - root.top;
+        border-radius: 14px;
+        background: ShellTokens.popover;
+        border-width: 1px;
+        border-color: ShellTokens.popover-edge;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000066;
+        animate x, y { duration: ShellTokens.surface; easing: ease-out; }
+    }
+    // Drawn over the body's edge so the hairline stops where the arrow
+    // starts; its two sides carry the hairline on.
+    if root.arrow-edge == ArrowEdge.top: Rectangle {
+        x: clamp(root.arrow-x, 24px, root.width - 24px) - 10px;
+        y: body.y - root.reach;
+        width: 20px;
+        height: root.reach + 1px;
+        Path {
+            viewbox-width: 20;
+            viewbox-height: 9;
+            commands: "M0 9 C4 9 6.6 7.4 8.4 4.4 L9.1 3.1 A1 1 0 0 1 10.9 3.1 L11.6 4.4 C13.4 7.4 16 9 20 9 Z";
+            fill: ShellTokens.popover;
+        }
+        Path {
+            viewbox-width: 20;
+            viewbox-height: 9;
+            commands: "M0 9 C4 9 6.6 7.4 8.4 4.4 L9.1 3.1 A1 1 0 0 1 10.9 3.1 L11.6 4.4 C13.4 7.4 16 9 20 9";
+            stroke: ShellTokens.popover-edge;
+            stroke-width: 1px;
+        }
+    }
+    if root.arrow-edge == ArrowEdge.left: Rectangle {
+        x: body.x - root.reach;
+        y: clamp(root.arrow-y, 24px, root.height - 24px) - 10px;
+        width: root.reach + 1px;
+        height: 20px;
+        Path {
+            viewbox-width: 9;
+            viewbox-height: 20;
+            commands: "M9 0 C9 4 7.4 6.6 4.4 8.4 L3.1 9.1 A1 1 0 0 0 3.1 10.9 L4.4 11.6 C7.4 13.4 9 16 9 20 Z";
+            fill: ShellTokens.popover;
+        }
+        Path {
+            viewbox-width: 9;
+            viewbox-height: 20;
+            commands: "M9 0 C9 4 7.4 6.6 4.4 8.4 L3.1 9.1 A1 1 0 0 0 3.1 10.9 L4.4 11.6 C7.4 13.4 9 16 9 20";
+            stroke: ShellTokens.popover-edge;
+            stroke-width: 1px;
+        }
+    }
+
+    // Clicks that land on the popover between its controls stop here rather
+    // than reaching the catcher behind it, which would close it.
+    TouchArea { }
+
+    content := VerticalLayout {
+        x: body.x;
+        y: body.y;
+        width: body.width;
+        height: body.height;
+        padding: root.inset;
+        spacing: root.spacing;
+        @children
+    }
+}
+
+// A menu: rows of MenuRow, MenuDivider and MenuHeading (controls.slint).
+export component MenuPanel inherits Rectangle {
+    in property <string> label;
+
+    property <bool> shown;
+    init => { self.shown = true; }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 120ms; easing: ease-out; }
+
+    border-radius: 10px;
+    background: ShellTokens.popover;
+    border-width: 1px;
+    border-color: ShellTokens.popover-edge;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: #00000066;
+    accessible-role: AccessibleRole.list;
+    accessible-label: root.label;
+
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 5px;
+        @children
+    }
+}
+
+// A popover's title row: the title, and what sits at its right end.
+export component PanelTitle inherits Rectangle {
+    in property <string> text;
+    height: max(20px, title.preferred-height);
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    title := Text {
+        x: 0;
+        text: root.text;
+        color: white;
+        font-family: Theme.font;
+        // .title3.bold on the Mac: 15 in the Compact pictures.
+        font-size: 15px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 8px;
+        @children
+    }
+}

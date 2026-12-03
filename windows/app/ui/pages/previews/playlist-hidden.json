@@ -1,0 +1,7 @@
+{
+ "PlaylistData.state": {
+  "@enum": "LoadState.failed"
+ },
+ "PlaylistData.error": "Spotify doesn't share this playlist with developer apps, but you can play it.",
+ "PlaylistData.retryable": false
+}

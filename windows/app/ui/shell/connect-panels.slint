@@ -1,0 +1,416 @@
+// Queue and Devices, the toolbar's two Spotify Connect panels
+// (Views/ConnectViews.swift `ConnectPanel`): one popover 390 wide, a bold
+// title with Refresh, then the upcoming songs or the devices to play on.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { Cover } from "../kit/cover.slint";
+import { VolumeSlider } from "../playing/progress.slint";
+import { ShellTokens } from "tokens.slint";
+import { ShellIcons } from "icons.slint";
+import { Connect, QueueTrack, Device, DeviceKind } from "model.slint";
+import { Popover } from "popover.slint";
+import { IconButton, TextButton, Spinner, ScrollThumb, Tip } from "controls.slint";
+
+// "NOW PLAYING", "UP NEXT": small grey capitals, 8 in from the rows' edge.
+component Caption inherits Text {
+    color: ShellTokens.tertiary;
+    font-family: Theme.font;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    accessible-role: AccessibleRole.text;
+}
+
+component CaptionRow inherits HorizontalLayout {
+    in property <string> text;
+    padding-left: 8px;
+    Caption { text: root.text; }
+}
+
+// The panel's title row: the title, a spinner while loading, Refresh.
+component ConnectTitle inherits HorizontalLayout {
+    in property <string> text;
+    callback refresh();
+    spacing: 6px;
+    height: 28px;
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        color: white;
+        font-family: Theme.font;
+        font-size: 18px;
+        font-weight: 700;
+        vertical-alignment: center;
+        accessible-role: AccessibleRole.text;
+    }
+    if Connect.loading: VerticalLayout {
+        alignment: center;
+        Spinner { size: 14px; }
+    }
+    IconButton {
+        glyph: ShellIcons.refresh;
+        symbol: 13px;
+        label: "Refresh";
+        enabled: !Connect.loading;
+        clicked => { root.refresh(); }
+    }
+}
+
+// The icon in a tinted well, the words beside it.
+component Notice inherits HorizontalLayout {
+    in property <string> glyph;
+    in property <color> tint;
+    in property <string> text;
+    spacing: 10px;
+    alignment: start;
+
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: root.tint.with-alpha(0.14);
+            Icon {
+                glyph: root.glyph;
+                size: 15px;
+                tint: root.tint;
+            }
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        color: ShellTokens.secondary;
+        font-family: Theme.font;
+        font-size: 12px;
+        wrap: word-wrap;
+        vertical-alignment: center;
+    }
+}
+
+// What both panels show above their contents when the Web API login is
+// short of a permission or the last call failed.
+component Troubles inherits VerticalLayout {
+    spacing: 16px;
+    if Connect.needs-permission: Notice {
+        glyph: ShellIcons.lock-open;
+        tint: ShellTokens.highlight;
+        text: "Connect Queue and Devices to read your upcoming songs and switch Spotify Connect devices.";
+    }
+    if Connect.needs-permission: HorizontalLayout {
+        alignment: start;
+        TextButton {
+            text: "Connect Queue and Devices";
+            prominent: true;
+            enabled: !Connect.loading;
+            clicked => { Connect.connect(); }
+        }
+    }
+    if Connect.error != "": Notice {
+        glyph: ShellIcons.warning;
+        tint: ShellTokens.orange;
+        text: Connect.error;
+    }
+    if Connect.error != "": HorizontalLayout {
+        alignment: start;
+        TextButton {
+            text: "Reconnect Queue and Devices";
+            enabled: !Connect.loading;
+            clicked => { Connect.connect(); }
+        }
+    }
+}
+
+// A song in the queue; the playing one carries an accent wash.
+component QueueRow inherits Rectangle {
+    in property <QueueTrack> track;
+    in property <bool> current;
+
+    height: 46px;
+    accessible-role: list-item;
+    accessible-label: root.track.title + ", " + root.track.artists + ", " + root.track.length;
+
+    Rectangle {
+        border-radius: 8px;
+        background: root.current ? Theme.accent.with-alpha(touch.has-hover ? 0.18 : 0.12) : ShellTokens.hover;
+        opacity: root.current || touch.has-hover ? 1 : 0;
+        animate opacity, background { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    Cover {
+        x: 8px;
+        picture: root.track.cover;
+        has-picture: root.track.has-cover;
+        name: root.track.title;
+        size: 36px;
+        radius: 5px;
+    }
+    Text {
+        x: 54px;
+        y: 7px;
+        width: parent.width - self.x - 58px;
+        text: root.track.title;
+        color: root.current ? ShellTokens.highlight : white;
+        font-family: Theme.font;
+        font-size: 12px;
+        font-weight: 600;
+        overflow: elide;
+    }
+    Text {
+        x: 54px;
+        y: 25px;
+        width: parent.width - self.x - 58px;
+        text: root.track.artists;
+        color: ShellTokens.secondary;
+        font-family: Theme.font;
+        font-size: 11px;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 8px - 44px;
+        width: 44px;
+        text: root.track.length;
+        color: ShellTokens.secondary;
+        font-family: Theme.font;
+        font-size: 10px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { }
+}
+
+export component QueuePanel inherits Popover {
+    label: "Queue";
+    width: 390px;
+    spacing: 16px;
+
+    // Spotify's queue call answers with at most 20 songs, so every row is
+    // made; the list scrolls past 340 as the Mac's does.
+    property <length> pitch: 48px;
+    property <length> list-height: Connect.queue.length * root.pitch - 2px;
+
+    ConnectTitle {
+        text: "Queue";
+        refresh => { Connect.refresh-queue(); }
+    }
+    if Connect.needs-permission || Connect.error != "": Troubles { }
+    if !Connect.needs-permission: VerticalLayout {
+        spacing: 8px;
+        if Connect.has-current: CaptionRow { text: "NOW PLAYING"; }
+        if Connect.has-current: QueueRow {
+            track: Connect.current;
+            current: true;
+        }
+        CaptionRow {
+            padding-top: Connect.has-current ? 6px : 0px;
+            text: "UP NEXT";
+        }
+        if Connect.queue.length == 0 && !Connect.loading: HorizontalLayout {
+            padding-left: 8px;
+            spacing: 10px;
+            alignment: start;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 6px;
+                background: ShellTokens.well;
+                Icon {
+                    glyph: ShellIcons.queue-add;
+                    size: 17px;
+                    tint: ShellTokens.tertiary;
+                }
+            }
+            Text {
+                text: "No queued songs.";
+                color: ShellTokens.secondary;
+                font-family: Theme.font;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+        if Connect.queue.length > 0: Rectangle {
+            height: min(root.list-height, 340px);
+            list := Flickable {
+                content-height: root.list-height;
+                for track[index] in Connect.queue: QueueRow {
+                    y: index * root.pitch;
+                    width: list.width;
+                    track: track;
+                }
+            }
+            hover := TouchArea {
+                x: parent.width - 12px;
+                width: 12px;
+            }
+            ScrollThumb {
+                x: parent.width - self.width + 4px;
+                height: parent.height;
+                viewport-height: list.content-height;
+                visible-height: list.height;
+                viewport-y <=> list.content-y;
+                shown: hover.has-hover;
+            }
+        }
+        Text {
+            text: "Only songs are shown.";
+            color: ShellTokens.tertiary;
+            font-family: Theme.font;
+            font-size: 10px;
+        }
+    }
+}
+
+// A Spotify Connect device. The active one sits on an accent wash.
+component DeviceRow inherits Rectangle {
+    in property <Device> device;
+
+    property <bool> usable: !root.device.restricted && !root.device.pending && !root.device.active;
+    property <string> glyph: root.device.kind == DeviceKind.computer ? ShellIcons.computer
+        : root.device.kind == DeviceKind.phone ? ShellIcons.phone
+        : root.device.kind == DeviceKind.tablet ? ShellIcons.tablet
+        : root.device.kind == DeviceKind.tv ? ShellIcons.tv
+        : root.device.kind == DeviceKind.car ? ShellIcons.car
+        : root.device.kind == DeviceKind.console ? ShellIcons.gamepad
+        : ShellIcons.speaker;
+
+    height: 44px;
+    opacity: root.device.restricted ? 0.5 : (touch.pressed ? 0.88 : 1);
+    accessible-role: button;
+    accessible-label: root.device.name;
+    accessible-item-selected: root.device.active;
+    accessible-enabled: root.usable;
+    accessible-action-default => { if root.usable { Connect.transfer(root.device.id); } }
+
+    Rectangle {
+        border-radius: 10px;
+        background: ShellTokens.hover;
+        opacity: touch.has-hover && !root.device.active ? 1 : 0;
+        animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    if root.device.active: Rectangle {
+        border-radius: 10px;
+        background: Theme.accent.with-alpha(0.12);
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.28);
+    }
+    Rectangle {
+        x: 8px;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: root.device.active ? Theme.accent.with-alpha(0.2) : #ffffff12;
+        Icon {
+            glyph: root.glyph;
+            size: 17px;
+            tint: root.device.active ? ShellTokens.highlight : touch.has-hover ? white : ShellTokens.secondary;
+        }
+    }
+    Text {
+        x: 52px;
+        width: parent.width - self.x - (root.device.active ? 118px : 36px);
+        text: root.device.name;
+        color: white;
+        font-family: Theme.font;
+        font-size: 13px;
+        font-weight: root.device.active ? 600 : 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.device.pending: Spinner {
+        x: parent.width - 8px - self.width;
+        size: 14px;
+    }
+    // Trailing, so rows keep their layout and only the colour changes hands.
+    if root.device.active && !root.device.pending: HorizontalLayout {
+        x: parent.width - 8px - self.width;
+        width: self.preferred-width;
+        spacing: 6px;
+        Text {
+            text: "Active device";
+            color: ShellTokens.highlight;
+            font-family: Theme.font;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: ShellIcons.check-circle;
+                size: 15px;
+                tint: ShellTokens.highlight;
+            }
+        }
+    }
+    if root.device.restricted && !root.device.active: Icon {
+        x: parent.width - 8px - self.width;
+        glyph: ShellIcons.lock;
+        size: 13px;
+        tint: ShellTokens.tertiary;
+    }
+    touch := TouchArea {
+        enabled: root.usable;
+        clicked => { Connect.transfer(root.device.id); }
+    }
+    Tooltip {
+        Tip { text: root.device.restricted ? "This device does not accept remote control." : "Switch playback to this device"; }
+    }
+}
+
+export component DevicesPanel inherits Popover {
+    label: "Devices";
+    width: 390px;
+    spacing: 16px;
+
+    ConnectTitle {
+        text: "Devices";
+        refresh => { Connect.refresh-devices(); }
+    }
+    if Connect.needs-permission || Connect.error != "": Troubles { }
+    if !Connect.needs-permission: VerticalLayout {
+        spacing: 10px;
+        // A handful of devices at most: every row is made.
+        VerticalLayout {
+            spacing: 2px;
+            for device in Connect.devices: DeviceRow { device: device; }
+        }
+        if Connect.devices.length == 0 && !Connect.loading: HorizontalLayout {
+            padding-left: 8px;
+            Text {
+                text: "No devices found.";
+                color: ShellTokens.secondary;
+                font-family: Theme.font;
+                font-size: 13px;
+            }
+        }
+        Rectangle {
+            height: 9px;
+            Rectangle {
+                height: 1px;
+                background: #ffffff19;
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            TextButton {
+                text: "Play on Tint";
+                enabled: Connect.can-play-here;
+                clicked => { Connect.play-here(); }
+            }
+        }
+        CaptionRow { text: "TINT VOLUME"; }
+        HorizontalLayout {
+            padding-left: 8px;
+            alignment: start;
+            VolumeSlider { }
+        }
+        Text {
+            text: "To change your PC's audio output, use the sound settings of Windows.";
+            color: ShellTokens.secondary;
+            font-family: Theme.font;
+            font-size: 10px;
+            wrap: word-wrap;
+        }
+    }
+}

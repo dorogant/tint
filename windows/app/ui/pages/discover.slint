@@ -1,0 +1,193 @@
+// Home and an artist's page (Views/DiscoverPages.swift on the Mac).
+//
+// Home is built from the listener's own library, from most to least immediate:
+// tiles to jump back into, recent songs, top artists, then saved albums (or
+// their playlists, while they have no saved albums). An artist's page is its
+// header, the popular songs and the discography.
+import { Theme } from "../theme.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { Card, CardKind, LoadState, Pages, HomeData, ArtistData } from "model.slint";
+import { Scroller, Message, SectionHeader, ShowMoreHeader, PageTitle } from "parts.slint";
+import { ShortcutTile, SongTile, Shelf } from "cards.slint";
+import { PageHeader, PagePlaceholder, HeadCover } from "page-header.slint";
+import { TrackList } from "track-list.slint";
+
+// The tiles: two rows of shortcuts, as many columns as the page has room for.
+// At most eight exist, so all are built.
+component ShortcutGrid inherits Rectangle {
+    in property <int> columns;
+    property <int> shown: min(HomeData.shortcuts.length, root.columns * 2);
+    property <length> tile-width: (root.width - (root.columns - 1) * 12px) / root.columns;
+
+    height: root.shown == 0 ? 0px : Math.ceil(root.shown / root.columns) * (56px + 12px) - 12px;
+    accessible-role: list;
+
+    for card[at] in HomeData.shortcuts: ShortcutTile {
+        visible: at < root.shown;
+        x: Math.mod(at, root.columns) * (root.tile-width + 12px);
+        y: Math.floor(at / root.columns) * (56px + 12px);
+        width: root.tile-width;
+        card: card;
+        open => { Pages.open(card.kind, card.id); }
+        play => { Pages.play-context(card.uri); }
+    }
+}
+
+// Up to three whole rows of recent songs in the tiles' columns, so their
+// covers line up. A ragged last row reads as unfinished and is left out,
+// unless the history is shorter than one row. At most twelve exist.
+component RecentGrid inherits Rectangle {
+    in property <int> columns;
+    property <int> count: min(HomeData.recent.length, root.columns * 3);
+    out property <int> shown: root.count < root.columns ? root.count : root.count - Math.mod(root.count, root.columns);
+    property <length> tile-width: (root.width - (root.columns - 1) * 12px) / root.columns;
+
+    height: root.shown == 0 ? 0px : Math.ceil(root.shown / root.columns) * (40px + 16px) - 16px;
+    accessible-role: list;
+
+    for song[at] in HomeData.recent: SongTile {
+        visible: at < root.shown;
+        x: Math.mod(at, root.columns) * (root.tile-width + 12px);
+        y: Math.floor(at / root.columns) * (40px + 16px);
+        width: root.tile-width;
+        song: song;
+        play => { HomeData.play-recent(at); }
+    }
+}
+
+export component HomePage inherits Rectangle {
+    // How far down the page is scrolled, 0 or less; previews set it.
+    in-out property <length> content-y <=> scroll.content-y;
+
+    // Four across a wide window, three at the default size, two at the
+    // smallest, from the width the tiles have (in Compact points).
+    property <length> room: (root.width - 2 * Theme.gutter) / Theme.factor;
+    property <int> columns: root.room >= 1000px ? 4 : root.room >= 640px ? 3 : 2;
+    // The app leaves out of `recent` the songs whose album is already a tile,
+    // and how many tiles show depends on this.
+    changed columns => {
+        HomeData.columns = self.columns;
+        HomeData.columns-changed(self.columns);
+    }
+    init => { HomeData.columns = self.columns; }
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: Theme.section-gap;
+
+            VerticalLayout {
+                spacing: 20px;
+                PageTitle {
+                    text: HomeData.greeting;
+                }
+                if HomeData.shortcuts.length > 0: ShortcutGrid {
+                    columns: root.columns;
+                }
+            }
+            if HomeData.error != "": Message {
+                glyph: PageIcons.warning;
+                tint: PageTheme.warning;
+                message: HomeData.error;
+                action: "Try Again";
+                acted => { HomeData.retry(); }
+            }
+            if HomeData.recent.length > 0: VerticalLayout {
+                spacing: Theme.header-gap;
+                SectionHeader {
+                    title: "Recently played";
+                }
+                RecentGrid {
+                    columns: root.columns;
+                }
+            }
+            if HomeData.top-artists.length > 0: Shelf {
+                title: "Your top artists";
+                cards: HomeData.top-artists;
+                size: 128px;
+                disc: true;
+                extra: "Hide from Top Artists";
+                open(card) => { Pages.open(card.kind, card.id); }
+                play(card) => { Pages.play-context(card.uri); }
+                extra-chosen(card) => { HomeData.hide-artist(card.id); }
+            }
+            if HomeData.saved-albums.length > 0: Shelf {
+                title: "Saved albums";
+                cards: HomeData.saved-albums;
+                has-all: true;
+                open(card) => { Pages.open(card.kind, card.id); }
+                play(card) => { Pages.play-context(card.uri); }
+                all => { HomeData.show-all-albums(); }
+            }
+            if HomeData.saved-albums.length == 0 && HomeData.playlists.length > 0: Shelf {
+                title: "Your playlists";
+                cards: HomeData.playlists;
+                open(card) => { Pages.open(card.kind, card.id); }
+                play(card) => { Pages.play-context(card.uri); }
+            }
+        }
+    }
+}
+
+// Spotify's Development Mode refuses an artist's top tracks, so the app fills
+// Popular with what search ranks first for the artist; Play still hands
+// Spotify the artist, which starts with the real ones. The page shows once
+// those songs are in too, so Discography never appears and then moves down.
+export component ArtistPage inherits Rectangle {
+    in-out property <length> content-y <=> scroll.content-y;
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: Theme.section-gap;
+
+            if ArtistData.state == LoadState.ready: PageHeader {
+                badge: "ARTIST";
+                head: ArtistData.head;
+                cover: HeadCover.disc;
+                can-shuffle: false;
+                play => { ArtistData.play-all(); }
+            }
+            if ArtistData.state == LoadState.ready && ArtistData.popular.length > 0: VerticalLayout {
+                spacing: Theme.header-gap;
+                ShowMoreHeader {
+                    title: "Popular";
+                    can-show-more: ArtistData.can-show-more;
+                    busy: ArtistData.loading-more;
+                    show-more => { ArtistData.show-more(); }
+                }
+                TrackList {
+                    rows: ArtistData.popular;
+                    port-y: scroll.port-y;
+                    port-height: scroll.port-height;
+                    play(index) => { ArtistData.play(index); }
+                }
+            }
+            if ArtistData.state == LoadState.ready && ArtistData.albums.length > 0: Shelf {
+                title: "Discography";
+                cards: ArtistData.albums;
+                open(card) => { Pages.open(card.kind, card.id); }
+                play(card) => { Pages.play-context(card.uri); }
+            }
+            if ArtistData.state == LoadState.failed: Message {
+                glyph: PageIcons.warning;
+                tint: PageTheme.warning;
+                message: ArtistData.error;
+                action: "Try Again";
+                acted => { ArtistData.retry(); }
+            }
+            if ArtistData.state == LoadState.loading: PagePlaceholder {
+                disc: true;
+            }
+        }
+    }
+}

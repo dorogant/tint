@@ -1,0 +1,6 @@
+{
+ "SearchData.state": {
+  "@enum": "SearchState.idle"
+ },
+ "SearchData.error": "The Internet connection appears to be offline."
+}

@@ -1,0 +1,498 @@
+// The small pieces every page is made of (Views/Components.swift on the Mac):
+// the press target, the badge, the Play pill, round icon buttons, the quiet
+// capsules, section headers, the empty and error message, the spinner, links,
+// and the page's scroll view.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { Icons } from "../kit/icons.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+
+// Something that is pressed. It answers the pointer, Tab, Return and Space, and
+// tells a screen reader its name. Clicking never takes the keyboard away from
+// where it was, as on the Mac, so `focused` is only ever true after Tab: that
+// is when a control draws its ring.
+export component Tap inherits TouchArea {
+    in property <string> label;
+    // Rows of a long list stay out of the Tab order: there are thousands.
+    in property <bool> tab-stop: true;
+    out property <bool> lit: self.has-hover && self.enabled;
+    out property <bool> focused: scope.has-focus;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+
+    scope := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-on-tab-navigation: root.tab-stop;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    @children
+}
+
+// The ring a control wears while the keyboard is on it.
+export component FocusRing inherits Rectangle {
+    in property <bool> shown;
+    border-width: 2px;
+    border-color: root.shown ? Theme.accent : transparent;
+}
+
+// Small capitals in a capsule: "PLAYLIST".
+export component Badge inherits Rectangle {
+    in property <string> text;
+    width: label.preferred-width + 16px;
+    height: 20px;
+    border-radius: self.height / 2;
+    background: #ffffff1a;
+    border-width: 1px;
+    border-color: #ffffff0f;
+    label := Text {
+        text: root.text;
+        color: PageTheme.secondary;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.9px;
+        vertical-alignment: center;
+    }
+}
+
+// The accent Play pill. Its glow deepens under the pointer.
+export component PlayPill inherits Rectangle {
+    in property <string> title: "Play";
+    callback clicked();
+
+    width: 41.5px + label.preferred-width + 20px;
+    height: 35px;
+    transform-scale: tap.pressed ? 0.97 : tap.lit ? 1.03 : 1;
+    animate transform-scale { duration: tap.pressed ? PageTheme.press : PageTheme.release; easing: ease-out; }
+
+    Rectangle {
+        border-radius: root.height / 2;
+        background: Theme.accent;
+        opacity: tap.pressed ? 0.88 : 1;
+        drop-shadow-color: Theme.accent.with-alpha(tap.lit ? 0.42 : 0.18);
+        drop-shadow-blur: tap.lit ? 28px : 16px;
+        drop-shadow-offset-y: tap.lit ? 5px : 3px;
+        animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y, opacity {
+            duration: tap.lit ? PageTheme.hover-in : PageTheme.hover-out;
+            easing: ease-out;
+        }
+    }
+    Icon {
+        x: 15.5px;
+        y: (root.height - self.height) / 2;
+        glyph: Icons.play;
+        tint: Theme.on-accent;
+        size: 17px;
+    }
+    label := Text {
+        x: 41.5px;
+        text: root.title;
+        color: Theme.on-accent;
+        font-size: 14px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    FocusRing {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: self.height / 2;
+        shown: tap.focused;
+    }
+    tap := Tap {
+        label: root.title;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A round, quiet icon button: a soft well grows in under the pointer. `active`
+// tints it (a pinned playlist's pin).
+export component RoundButton inherits Rectangle {
+    in property <string> glyph;
+    // The Mac's symbol size in points; the button is 2.1 times it across.
+    in property <length> symbol: 15px;
+    in property <length> glyph-size: self.symbol * 1.45;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback clicked();
+
+    width: self.symbol * 2.1;
+    height: self.width;
+    opacity: root.enabled ? 1 : 0.35;
+    transform-scale: tap.pressed ? 0.97 : tap.lit ? 1.03 : 1;
+    animate transform-scale { duration: tap.pressed ? PageTheme.press : PageTheme.release; easing: ease-out; }
+
+    Rectangle {
+        border-radius: self.width / 2;
+        background: root.active ? Theme.accent.with-alpha(0.16) : #ffffff17;
+        opacity: tap.lit ? 1 : 0;
+        transform-scale: tap.lit ? 1 : 0.82;
+        animate opacity, transform-scale {
+            duration: tap.lit ? PageTheme.hover-in : PageTheme.hover-out;
+            easing: ease-out;
+        }
+    }
+    Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        glyph: root.glyph;
+        size: root.glyph-size;
+        tint: root.active ? PageTheme.highlight : white;
+        opacity: root.active || tap.lit ? 1 : 0.62;
+        animate opacity { duration: tap.lit ? PageTheme.hover-in : PageTheme.hover-out; }
+    }
+    FocusRing {
+        border-radius: self.width / 2;
+        shown: tap.focused;
+    }
+    tap := Tap {
+        label: root.label;
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// "Show all", "Show more", "Try Again": a quiet capsule that brightens under
+// the pointer. `busy` dims it while what it asked for is on its way.
+export component Capsule inherits Rectangle {
+    in property <string> text;
+    in property <length> pad-x: 12px;
+    in property <length> pad-y: 6px;
+    in property <length> font-size: 12px;
+    in property <bool> busy;
+    // The message's action sits on a brighter plate, the Mac's glass there.
+    in property <color> rest: #ffffff12;
+    in property <color> over: #ffffff1f;
+    in property <float> dim: 0.62;
+    callback clicked();
+
+    width: label.preferred-width + 2 * root.pad-x;
+    height: label.preferred-height + 2 * root.pad-y;
+    border-radius: self.height / 2;
+    background: tap.lit ? root.over : root.rest;
+    opacity: root.busy ? 0.5 : tap.pressed ? 0.88 : 1;
+    transform-scale: tap.pressed ? 0.97 : tap.lit ? 1.03 : 1;
+    animate background { duration: tap.lit ? PageTheme.hover-in : PageTheme.hover-out; }
+    animate transform-scale { duration: tap.pressed ? PageTheme.press : PageTheme.release; easing: ease-out; }
+
+    label := Text {
+        text: root.text;
+        color: white;
+        opacity: tap.lit ? 1 : root.dim;
+        font-size: root.font-size;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        animate opacity { duration: tap.lit ? PageTheme.hover-in : PageTheme.hover-out; }
+    }
+    FocusRing {
+        border-radius: self.height / 2;
+        shown: tap.focused;
+    }
+    tap := Tap {
+        label: root.text;
+        enabled: !root.busy;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A section's title, with whatever belongs at its other end (a capsule, a
+// shelf's arrows) centred on the title's capitals.
+export component SectionHeader inherits Rectangle {
+    in property <string> title;
+    height: 24px;
+    Text {
+        x: 0px;
+        text: root.title;
+        color: white;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.3px;
+        vertical-alignment: center;
+        accessible-role: text;
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        // The line box is 24 points and the capitals' middle is 1 above its own.
+        padding-bottom: 2px;
+        @children
+    }
+}
+
+// The Mac's small spinner: eight spokes, the brightest going round once a
+// second. It moves only while it shows, which is only while something loads.
+export component Spinner inherits Rectangle {
+    in property <length> size: 16px;
+    in property <color> tint: #ffffff;
+    property <int> step: Math.mod(Math.floor(animation-tick() / 125ms), 8);
+    property <[string]> spokes: [
+        "M12 3.5 L12 8", "M18 6 L14.8 9.2", "M20.5 12 L16 12", "M18 18 L14.8 14.8",
+        "M12 20.5 L12 16", "M6 18 L9.2 14.8", "M3.5 12 L8 12", "M6 6 L9.2 9.2",
+    ];
+    width: root.size;
+    height: root.size;
+    accessible-role: progress-indicator;
+    accessible-label: "Loading";
+    for spoke[index] in root.spokes: Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: spoke;
+        stroke: root.tint;
+        stroke-width: root.size / 9;
+        stroke-line-cap: round;
+        // The spoke the turn has just reached is the brightest; the rest trail off behind it.
+        opacity: 0.25 + 0.6 * (1 - Math.mod(root.step - index + 8, 8) / 8);
+    }
+}
+
+// A load whose shape isn't known: the spinner, after a moment, so a quick load
+// doesn't flash one.
+export component Loading inherits Rectangle {
+    property <bool> shown;
+    min-height: 120px;
+    init => { self.shown = true; }
+    Spinner {
+        opacity: root.shown ? 0.7 : 0;
+        animate opacity { delay: 180ms; duration: PageTheme.fade; easing: ease-out; }
+    }
+}
+
+// Empty, error and hint states: a symbol in a soft well, an optional title, the
+// message, and an optional action such as Try Again.
+export component Message inherits Rectangle {
+    in property <string> glyph;
+    in property <string> title;
+    in property <string> message;
+    // Orange for errors.
+    in property <color> tint: transparent;
+    in property <string> action;
+    // Room above, where a page wants the message lower (Search's hint).
+    in property <length> lower;
+    callback acted();
+
+    property <bool> tinted: root.tint.alpha > 0;
+    property <bool> shown;
+    init => { self.shown = true; }
+    opacity: self.shown ? 1 : 0;
+    animate opacity { duration: 320ms; easing: ease-out; }
+    min-height: column.preferred-height;
+
+    column := VerticalLayout {
+        alignment: center;
+        padding: 16px;
+        padding-top: 16px + root.lower;
+        // The Mac gives the block at least 160 points and centres what is in it.
+        min-height: 192px + root.lower;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 26px;
+                background: root.tinted ? root.tint.with-alpha(0.1) : #ffffff1a;
+                border-width: 1px;
+                border-color: #ffffff12;
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    glyph: root.glyph;
+                    size: 26px;
+                    tint: root.tinted ? root.tint : PageTheme.secondary;
+                }
+            }
+        }
+        if root.title != "": VerticalLayout {
+            padding-top: 14px;
+            Text {
+                text: root.title;
+                color: white;
+                font-size: 15px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: root.title == "" ? 14px : 6px;
+            Text {
+                max-width: 380px;
+                text: root.message;
+                color: PageTheme.secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+        if root.action != "": HorizontalLayout {
+            alignment: center;
+            padding-top: 14px;
+            Capsule {
+                text: root.action;
+                pad-x: 14px;
+                font-size: 12.5px;
+                rest: #ffffff1a;
+                over: #ffffff29;
+                dim: 1;
+                clicked => { root.acted(); }
+            }
+        }
+    }
+}
+
+// Secondary text that is a link: it brightens and underlines under the pointer.
+// `lit` is its row being hovered. With `link` false it is plain text that
+// answers nothing (the album of a local file).
+export component LinkText inherits Rectangle {
+    in property <string> text;
+    in property <bool> lit;
+    in property <bool> link: true;
+    in property <length> font-size: 12px;
+    in property <int> font-weight: 400;
+    callback clicked();
+
+    property <bool> over: tap.has-hover && root.link;
+    min-width: 0px;
+    preferred-width: label.preferred-width;
+    height: label.preferred-height;
+    horizontal-stretch: 0;
+
+    label := Text {
+        width: root.width;
+        text: root.text;
+        color: white;
+        opacity: root.over ? 1 : root.lit ? 0.82 : 0.62;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        overflow: elide;
+        animate opacity { duration: root.lit || root.over ? PageTheme.hover-in : PageTheme.hover-out; }
+    }
+    if root.over: Rectangle {
+        x: 0px;
+        y: label.font-metrics.ascent + 1.5px;
+        width: min(root.width, label.preferred-width);
+        height: 1px;
+        background: white;
+    }
+    tap := Tap {
+        width: min(root.width, label.preferred-width);
+        x: 0px;
+        enabled: root.link;
+        tab-stop: false;
+        label: root.text;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A page's scroll view. The wheel and a touch move it; a mouse drag doesn't, so
+// a press goes straight to what is under it. Its thumb is a thin line at the
+// panel's edge that widens under the pointer and can be dragged.
+export component Scroller inherits Rectangle {
+    // How far down the page is, for previews to set (0 or less).
+    in-out property <length> content-y <=> flick.content-y;
+    // Where the visible part starts in the window, and its height: what a long
+    // list inside needs to know which of its rows are in view.
+    out property <length> port-y: self.absolute-position.y;
+    out property <length> port-height: self.height;
+
+    property <length> overflow: max(0px, flick.content-height - flick.height);
+    property <length> track-height: self.height - 20px;
+    property <length> thumb-length: max(32px, root.track-height * flick.height / max(flick.height, flick.content-height));
+
+    clip: true;
+
+    flick := Flickable {
+        mouse-drag-pan-enabled: false;
+        @children
+    }
+
+    if root.overflow > 0: Rectangle {
+        x: root.width - self.width - 2px;
+        y: 10px;
+        width: 10px;
+        height: root.track-height;
+        Rectangle {
+            x: parent.width - self.width - 1px;
+            y: (root.track-height - root.thumb-length) * (-flick.content-y / root.overflow);
+            width: grip.has-hover || grip.pressed ? 6px : 3px;
+            height: root.thumb-length;
+            border-radius: self.width / 2;
+            background: grip.has-hover || grip.pressed ? #ffffff59 : #ffffff29;
+            animate width, background { duration: PageTheme.hover-in; }
+        }
+        grip := TouchArea {
+            property <length> from;
+            property <length> at;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    self.from = flick.content-y;
+                    self.at = self.mouse-y;
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    flick.content-y = -clamp(-self.from + (self.mouse-y - self.at) * root.overflow / max(1px, root.track-height - root.thumb-length), 0px, root.overflow);
+                }
+            }
+        }
+    }
+}
+
+// A song list's section title with "Show more" at its end (Search's Songs, an
+// artist's Popular). The Mac sets the capsule on the title's baseline rather
+// than centring it, so it sits a point lower than the title's line box and
+// hangs 4 points below it; the section is measured to the capsule's foot.
+export component ShowMoreHeader inherits Rectangle {
+    in property <string> title;
+    in property <bool> can-show-more;
+    in property <bool> busy;
+    callback show-more();
+
+    height: root.can-show-more ? 28px : 24px;
+    Text {
+        x: 0px;
+        y: 0px;
+        height: 24px;
+        text: root.title;
+        color: white;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.3px;
+        vertical-alignment: center;
+        accessible-role: text;
+    }
+    if root.can-show-more: Capsule {
+        x: root.width - self.width;
+        y: 1px;
+        text: "Show more";
+        busy: root.busy;
+        clicked => { root.show-more(); }
+    }
+}
+
+// The large title that opens Home and Albums: 32 points, heavy, drawn tight.
+export component PageTitle inherits Text {
+    // San Francisco's line at 32 points; Inter's is 0.7 taller, which put
+    // everything under the title a point low.
+    height: 38px;
+    color: white;
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: -0.6px;
+    accessible-role: text;
+}

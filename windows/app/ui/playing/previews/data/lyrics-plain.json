@@ -1,0 +1,72 @@
+{
+ "Playing.song": "track:harbour",
+ "Playback.has-track": true,
+ "Playback.title": "Harbour Lights",
+ "Playback.artists": "Mira Vale",
+ "Playback.album": "Low Tide Hours",
+ "Playing.lyrics-state": {
+  "@enum": "LyricsState.plain"
+ },
+ "Playing.lyrics-lines": [
+  {
+   "text": "The evening settles on the rooftops",
+   "seconds": 0
+  },
+  {
+   "text": "Every window holds a little light",
+   "seconds": 0
+  },
+  {
+   "text": "We walk the long way past the harbour",
+   "seconds": 0
+  },
+  {
+   "text": "And count the boats that never leave",
+   "seconds": 0
+  },
+  {
+   "text": "Somewhere a radio is playing",
+   "seconds": 0
+  },
+  {
+   "text": "A song that neither of us knows",
+   "seconds": 0
+  },
+  {
+   "text": "The streetlamps hum along beside us, slow and patient, as the tide comes in",
+   "seconds": 0
+  },
+  {
+   "text": "And all the ordinary things",
+   "seconds": 0
+  },
+  {
+   "text": "Are shining for a while",
+   "seconds": 0
+  },
+  {
+   "text": "Hold on to the quiet",
+   "seconds": 0
+  },
+  {
+   "text": "Hold on to the light",
+   "seconds": 0
+  },
+  {
+   "text": "The morning finds us where it left us",
+   "seconds": 0
+  },
+  {
+   "text": "Still talking at the water's edge",
+   "seconds": 0
+  },
+  {
+   "text": "The gulls come back to claim the pier",
+   "seconds": 0
+  },
+  {
+   "text": "And nothing needs to change",
+   "seconds": 0
+  }
+ ]
+}

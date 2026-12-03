@@ -1,0 +1,17 @@
+// The transport at both sizes, on the panel's colour.
+import { Theme } from "../../theme.slint";
+import { Playback } from "../../state.slint";
+import { Transport } from "../transport.slint";
+import { PlayingTheme } from "../tokens.slint";
+export { Playback, Theme, PlayingTheme }
+
+export component TransportPreview inherits Window {
+    default-font-family: Theme.font;
+    background: #241d24;
+    VerticalLayout {
+        alignment: center;
+        spacing: 24px;
+        HorizontalLayout { alignment: center; Transport { } }
+        HorizontalLayout { alignment: center; Transport { compact: true; } }
+    }
+}

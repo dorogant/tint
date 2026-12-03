@@ -1,0 +1,16 @@
+// One icon, drawn from a path in a 24-point box, so it looks the same on every
+// Windows version and needs no icon font. The paths are in icons.slint.
+export component Icon inherits Rectangle {
+    in property <string> glyph;
+    in property <brush> tint: white;
+    in property <length> size: 18px;
+    width: root.size;
+    height: root.size;
+
+    Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.glyph;
+        fill: root.tint;
+    }
+}

@@ -1,0 +1,260 @@
+{
+ "AlbumData.state": {
+  "@enum": "LoadState.ready"
+ },
+ "AlbumData.head": {
+  "title": "Currents",
+  "detail": "2015 · 13 songs · 55 min",
+  "byline": [
+   {
+    "id": "tame-impala",
+    "name": "Tame Impala"
+   }
+  ],
+  "cover": {
+   "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+  },
+  "has-cover": true,
+  "glow": {
+   "@color": "#a04a9a"
+  }
+ },
+ "AlbumData.rows": [
+  {
+   "uri": "spotify:track:currents-let-it-happen",
+   "number": 1,
+   "title": "Let It Happen",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "3:00",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-nangs",
+   "number": 2,
+   "title": "Nangs",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "3:13",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-the-moment",
+   "number": 3,
+   "title": "The Moment",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "3:26",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-yes-i-m-changing",
+   "number": 4,
+   "title": "Yes I'm Changing",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "3:39",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-eventually",
+   "number": 5,
+   "title": "Eventually",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "3:52",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-gossip",
+   "number": 6,
+   "title": "Gossip",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "4:05",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-the-less-i-know-the-better",
+   "number": 7,
+   "title": "The Less I Know the Better",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "4:18",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-past-life",
+   "number": 8,
+   "title": "Past Life",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "4:31",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-disciples",
+   "number": 9,
+   "title": "Disciples",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "4:44",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents--cause-i-m-a-man",
+   "number": 10,
+   "title": "'Cause I'm a Man",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "4:57",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-reality-in-motion",
+   "number": 11,
+   "title": "Reality in Motion",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "5:10",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-love-paranoia",
+   "number": 12,
+   "title": "Love/Paranoia",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "5:23",
+   "liked": false,
+   "has-cover": false
+  },
+  {
+   "uri": "spotify:track:currents-new-person--same-old-mistakes",
+   "number": 13,
+   "title": "New Person, Same Old Mistakes",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "5:36",
+   "liked": false,
+   "has-cover": false
+  }
+ ],
+ "Pages.playing-uri": "spotify:track:currents-new-person--same-old-mistakes",
+ "as-mac-picture": true
+}

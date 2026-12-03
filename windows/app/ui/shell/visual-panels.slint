@@ -1,0 +1,474 @@
+// The toolbar's live background panel and the panel a click on the Now
+// Playing cover opens (Views/VisualOptions.swift `BackgroundControls`,
+// `CoverControls`), laid out as the Mac lays them out: the same rows, the same
+// 14 and 9 between them, one 92-point label column for the sliders.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { Playing, CoverShape, VisualizerShape, VisualizerStyle } from "../playing/model.slint";
+import { ShellTokens } from "tokens.slint";
+import { ShellIcons } from "icons.slint";
+import { Visuals, BackgroundKind, BackgroundPreset, BackgroundDial } from "model.slint";
+import { Popover, PanelTitle, MenuPanel } from "popover.slint";
+import { Switch, Checkbox, SliderRow, StepperRow, Segmented, MenuRow, MenuDivider, MenuHeading, Tip } from "controls.slint";
+
+global Names {
+    public pure function preset(preset: BackgroundPreset) -> string {
+        if preset == BackgroundPreset.subtle { return "Subtle"; }
+        if preset == BackgroundPreset.balanced { return "Balanced"; }
+        if preset == BackgroundPreset.intense { return "Intense"; }
+        if preset == BackgroundPreset.club { return "Club"; }
+        if preset == BackgroundPreset.hip-hop { return "Hip-hop"; }
+        if preset == BackgroundPreset.rock { return "Rock"; }
+        if preset == BackgroundPreset.chill { return "Chill"; }
+        if preset == BackgroundPreset.acoustic { return "Acoustic"; }
+        if preset == BackgroundPreset.rainy { return "Rainy"; }
+        return "Custom";
+    }
+}
+
+// The kinds as tiles, a picture and a name each: five names don't fit a
+// segmented control at the panel's width.
+component KindTile inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    // A kind this PC's graphics can't draw is dimmed and can't be chosen.
+    in property <bool> available: true;
+    callback clicked();
+
+    property <bool> usable: root.enabled && root.available;
+    height: 54px;
+    border-radius: 8px;
+    background: root.selected ? Theme.accent : touch.has-hover && root.usable ? #ffffff24 : #ffffff19;
+    opacity: root.usable ? (touch.pressed ? 0.88 : 1) : 0.5;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-enabled: root.usable;
+    accessible-action-default => { if root.usable { root.clicked(); } }
+    animate background { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+
+    Icon {
+        y: 8px;
+        glyph: root.glyph;
+        size: 20px;
+        tint: root.selected ? white : ShellTokens.secondary;
+    }
+    Text {
+        y: 8px + 20px + 5px;
+        height: 13px;
+        width: parent.width - 4px;
+        text: root.text;
+        color: root.selected ? white : ShellTokens.secondary;
+        font-family: Theme.font;
+        font-size: 10px;
+        font-weight: root.selected ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        enabled: root.usable;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component KindTiles inherits Rectangle {
+    in property <bool> enabled: true;
+    property <length> tile: (root.width - 4 * 6px) / 5;
+    height: 54px;
+    accessible-role: groupbox;
+    accessible-label: "Kind";
+
+    KindTile {
+        x: 0;
+        width: root.tile;
+        text: "Fluid";
+        glyph: ShellIcons.drop;
+        selected: Visuals.kind == BackgroundKind.fluid;
+        enabled: root.enabled;
+        clicked => { Visuals.choose-kind(BackgroundKind.fluid); }
+    }
+    KindTile {
+        x: 1 * (root.tile + 6px);
+        width: root.tile;
+        text: "Beams";
+        glyph: ShellIcons.rays;
+        selected: Visuals.kind == BackgroundKind.beams;
+        enabled: root.enabled;
+        available: Visuals.scenes-available;
+        clicked => { Visuals.choose-kind(BackgroundKind.beams); }
+    }
+    KindTile {
+        x: 2 * (root.tile + 6px);
+        width: root.tile;
+        text: "Rain";
+        glyph: ShellIcons.rain;
+        selected: Visuals.kind == BackgroundKind.rain;
+        enabled: root.enabled;
+        available: Visuals.scenes-available;
+        clicked => { Visuals.choose-kind(BackgroundKind.rain); }
+    }
+    KindTile {
+        x: 3 * (root.tile + 6px);
+        width: root.tile;
+        text: "Highway";
+        glyph: ShellIcons.road;
+        selected: Visuals.kind == BackgroundKind.highway;
+        enabled: root.enabled;
+        available: Visuals.scenes-available;
+        clicked => { Visuals.choose-kind(BackgroundKind.highway); }
+    }
+    KindTile {
+        x: 4 * (root.tile + 6px);
+        width: root.tile;
+        text: "Chladni";
+        glyph: ShellIcons.chladni;
+        selected: Visuals.kind == BackgroundKind.chladni;
+        enabled: root.enabled;
+        available: Visuals.chladni-available;
+        clicked => { Visuals.choose-kind(BackgroundKind.chladni); }
+    }
+}
+
+// The Mac's pop-up button: the chosen preset and the up-down chevrons; a
+// click opens the list under it, grouped as the Mac groups it.
+export component PresetButton inherits Rectangle {
+    in property <bool> enabled: true;
+    width: 104px;
+    height: 24px;
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    background: touch.pressed ? #ffffff24 : touch.has-hover && root.enabled ? #ffffff1c : #ffffff13;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: combobox;
+    accessible-label: "Preset";
+    accessible-value: Names.preset(Visuals.preset);
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { menu.show(); } }
+    animate background { duration: ShellTokens.hover-in; easing: ease-out; }
+
+    Text {
+        x: 12px;
+        width: parent.width - 36px;
+        text: Names.preset(Visuals.preset);
+        color: white;
+        font-family: Theme.font;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Icon {
+        x: parent.width - 22px;
+        glyph: ShellIcons.up-down;
+        size: 12px;
+        tint: #ffffffcc;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { menu.show(); }
+    }
+
+    menu := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: 150px;
+        MenuPanel {
+            label: "Preset";
+            MenuHeading { text: "General"; }
+            for preset in [BackgroundPreset.subtle, BackgroundPreset.balanced, BackgroundPreset.intense]: MenuRow {
+                text: Names.preset(preset);
+                checkable: true;
+                checked: Visuals.preset == preset;
+                clicked => {
+                    Visuals.choose-preset(preset);
+                    menu.close();
+                }
+            }
+            MenuHeading { text: "Genres"; }
+            for preset in [BackgroundPreset.club, BackgroundPreset.hip-hop, BackgroundPreset.rock, BackgroundPreset.chill, BackgroundPreset.acoustic, BackgroundPreset.rainy]: MenuRow {
+                text: Names.preset(preset);
+                checkable: true;
+                checked: Visuals.preset == preset;
+                clicked => {
+                    Visuals.choose-preset(preset);
+                    menu.close();
+                }
+            }
+            MenuDivider { }
+            MenuRow {
+                text: "Custom";
+                checkable: true;
+                checked: Visuals.preset == BackgroundPreset.custom;
+                clicked => {
+                    Visuals.choose-preset(BackgroundPreset.custom);
+                    menu.close();
+                }
+            }
+        }
+    }
+}
+
+// What the Fine-tune group holds. Rows that don't apply to the kind stay in
+// place, dimmed, so switching kinds doesn't make the panel jump.
+export component Tuning inherits VerticalLayout {
+    in property <bool> enabled: true;
+    spacing: 9px;
+
+    SliderRow {
+        text: "Reactivity";
+        value: Visuals.reactivity;
+        maximum: 2;
+        enabled: root.enabled;
+        moved(value) => { Visuals.set-dial(BackgroundDial.reactivity, value); }
+    }
+    SliderRow {
+        text: "Speed";
+        value: Visuals.speed;
+        minimum: 0.25;
+        maximum: 2;
+        enabled: root.enabled;
+        moved(value) => { Visuals.set-dial(BackgroundDial.speed, value); }
+    }
+    SliderRow {
+        text: "Glow";
+        value: Visuals.glow;
+        maximum: 2;
+        enabled: root.enabled;
+        moved(value) => { Visuals.set-dial(BackgroundDial.glow, value); }
+    }
+    SliderRow {
+        text: "Vividness";
+        value: Visuals.vividness;
+        minimum: 0.5;
+        maximum: 1.5;
+        enabled: root.enabled;
+        moved(value) => { Visuals.set-dial(BackgroundDial.vividness, value); }
+    }
+    SliderRow {
+        text: "Blur";
+        value: Visuals.blur;
+        maximum: 2;
+        enabled: root.enabled;
+        moved(value) => { Visuals.set-dial(BackgroundDial.blur, value); }
+    }
+    SliderRow {
+        text: "Bass punch";
+        value: Visuals.punch;
+        maximum: 2;
+        enabled: root.enabled;
+        moved(value) => { Visuals.set-dial(BackgroundDial.punch, value); }
+    }
+    SliderRow {
+        text: "Figure size";
+        value: Visuals.figure-size;
+        minimum: 0.75;
+        maximum: 2;
+        enabled: root.enabled && Visuals.kind == BackgroundKind.chladni;
+        moved(value) => { Visuals.set-dial(BackgroundDial.figure-size, value); }
+    }
+    StepperRow {
+        text: "Beam count";
+        value: Visuals.beam-count;
+        minimum: 4;
+        maximum: 8;
+        enabled: root.enabled && Visuals.kind == BackgroundKind.beams;
+        changed-to(count) => { Visuals.set-beam-count(count); }
+    }
+    // One opt-in for the kinds that can light the whole frame at once.
+    Checkbox {
+        text: Visuals.kind == BackgroundKind.rain || Visuals.kind == BackgroundKind.highway ? "Lightning" : "Strobe on the beat";
+        checked: Visuals.flashes;
+        enabled: root.enabled && (Visuals.kind == BackgroundKind.beams || Visuals.kind == BackgroundKind.rain || Visuals.kind == BackgroundKind.highway);
+        toggled(on) => { Visuals.set-flashes(on); }
+    }
+}
+
+// "Fine-tune": a chevron that turns and the words.
+component Disclosure inherits Rectangle {
+    in property <string> text;
+    in property <bool> open;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    height: 24px;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.toggled(); }
+
+    Icon {
+        x: -2px;
+        glyph: root.open ? ShellIcons.chevron-down : ShellIcons.chevron-right;
+        size: 12px;
+        tint: touch.has-hover ? white : #ffffffcc;
+    }
+    Text {
+        x: 12px;
+        text: root.text;
+        color: white;
+        font-family: Theme.font;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    // The Mac's disclosure triangle answers wherever its row is clicked.
+    touch := TouchArea {
+        clicked => { root.toggled(); }
+    }
+}
+
+export component BackgroundPanel inherits Popover {
+    label: "Live background";
+    width: 340px;
+
+    PanelTitle {
+        text: "Live background";
+        Switch {
+            label: "Live background";
+            on: Visuals.live;
+            toggled(on) => { Visuals.set-live(on); }
+        }
+    }
+    KindTiles {
+        enabled: Visuals.live;
+    }
+    VerticalLayout {
+        spacing: 9px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: "Preset";
+                color: Visuals.live ? white : ShellTokens.tertiary;
+                font-family: Theme.font;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            PresetButton {
+                enabled: Visuals.live;
+            }
+        }
+        Checkbox {
+            text: "Auto preset";
+            caption: Visuals.auto-preset ? Visuals.auto-status : "";
+            checked: Visuals.auto-preset;
+            enabled: Visuals.live;
+            toggled(on) => { Visuals.set-auto-preset(on); }
+            Tooltip {
+                Tip { text: "Picks a preset for each song from its genre on Spotify, or from how it sounds. Choosing a preset or moving a slider turns it off."; }
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 9px;
+        Disclosure {
+            text: "Fine-tune";
+            open: Visuals.fine-tune;
+            enabled: Visuals.live;
+            toggled => { Visuals.fine-tune = !Visuals.fine-tune; }
+        }
+        if Visuals.fine-tune: Tuning {
+            enabled: Visuals.live;
+        }
+        if Visuals.fine-tune: Text {
+            text: "Motion stops when playback pauses or Tint is in the background. Reduce Motion keeps the effects still. Live backgrounds use extra energy.";
+            color: ShellTokens.secondary;
+            font-family: Theme.font;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+    if Visuals.live && Visuals.failure != "": Text {
+        text: Visuals.failure;
+        color: ShellTokens.orange;
+        font-family: Theme.font;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}
+
+// A picker with its label before it, as the Mac's segmented pickers stand.
+component PickerRow inherits HorizontalLayout {
+    in property <string> text;
+    in property <[string]> options;
+    in property <int> selected;
+    in property <length> cell-width;
+    in property <bool> enabled: true;
+    callback chosen(int);
+    spacing: 8px;
+    alignment: start;
+
+    Text {
+        text: root.text;
+        color: root.enabled ? white : ShellTokens.tertiary;
+        font-family: Theme.font;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    Segmented {
+        label: root.text;
+        options: root.options;
+        selected: root.selected;
+        cell-width: root.cell-width;
+        enabled: root.enabled;
+        chosen(index) => { root.chosen(index); }
+    }
+}
+
+export component CoverPanel inherits Popover {
+    label: "Cover and visualizer";
+    width: 320px;
+
+    PanelTitle { text: "Cover and visualizer"; }
+    PickerRow {
+        text: "Cover";
+        options: ["Disc", "Card"];
+        cell-width: 53px;
+        selected: Playing.cover-shape == CoverShape.card ? 1 : 0;
+        chosen(index) => { Visuals.choose-cover(index == 1 ? CoverShape.card : CoverShape.disc); }
+    }
+    // Only the card moves.
+    Checkbox {
+        text: "Cover motion";
+        checked: Visuals.cover-motion;
+        enabled: Playing.cover-shape == CoverShape.card;
+        toggled(on) => { Visuals.set-cover-motion(on); }
+    }
+    Rectangle {
+        height: 1px;
+        background: #ffffff19;
+    }
+    Checkbox {
+        text: "Show visualizer";
+        checked: Playing.visualizer-shown;
+        toggled(on) => { Visuals.set-show-visualizer(on); }
+    }
+    // The card stands on its reflection, so nothing can ring it.
+    PickerRow {
+        text: "Style";
+        options: ["Normal", "Circular"];
+        cell-width: 71px;
+        selected: Playing.visualizer-style == VisualizerStyle.circular ? 1 : 0;
+        enabled: Playing.visualizer-shown && Playing.cover-shape != CoverShape.card;
+        chosen(index) => { Visuals.choose-style(index == 1 ? VisualizerStyle.circular : VisualizerStyle.strip); }
+    }
+    PickerRow {
+        text: "Shape";
+        options: ["Rays", "Bars", "Wave"];
+        cell-width: 57px;
+        selected: Playing.visualizer-shape == VisualizerShape.wave ? 2 : Playing.visualizer-shape == VisualizerShape.bars ? 1 : 0;
+        enabled: Playing.visualizer-shown;
+        chosen(index) => { Visuals.choose-shape(index == 2 ? VisualizerShape.wave : index == 1 ? VisualizerShape.bars : VisualizerShape.rays); }
+    }
+    SliderRow {
+        text: "Sensitivity";
+        value: Visuals.sensitivity;
+        minimum: 0.25;
+        maximum: 3;
+        enabled: Playing.visualizer-shown;
+        moved(value) => { Visuals.set-sensitivity(value); }
+    }
+}

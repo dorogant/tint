@@ -1,0 +1,21 @@
+// The sidebar alone, on a panel, over a backdrop.
+import { Theme } from "../../theme.slint";
+import { ShellTokens } from "../tokens.slint";
+import { SidebarView } from "../sidebar.slint";
+export { Shell, Sidebar, Account } from "../model.slint";
+export { Theme, ShellTokens }
+
+export component SidebarPreview inherits Window {
+    in property <image> backdrop;
+    background: #0b0d0f;
+    default-font-family: Theme.font;
+    Image { width: 100%; height: 100%; source: root.backdrop; image-fit: fill; }
+    Rectangle {
+        x: 8px; y: 8px; width: 240px; height: root.height - 16px;
+        border-radius: Theme.corner;
+        background: ShellTokens.panel;
+        border-width: 1px;
+        border-color: ShellTokens.edge;
+        SidebarView { }
+    }
+}

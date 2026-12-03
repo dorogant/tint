@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 png = "0.18"
 serde_json = "1"
-# The software renderer, as in tint-snapshot: no window, no GPU. It reads the
+# The software renderer: no window, no GPU. It reads the
 # .slint file when it runs, so one component can be looked at while another file
 # of the interface doesn't compile.
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts", "software-renderer-path", "image-default-formats"] }

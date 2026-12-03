@@ -1,0 +1,20 @@
+// The playlist page in the stand-in panel. `scroll` draws it that far down.
+import { Theme } from "../../theme.slint";
+import { Playback } from "../../state.slint";
+import { Pages, PlaylistData } from "../model.slint";
+import { PlaylistPage } from "../collection.slint";
+import { Stage } from "panel.slint";
+
+export { Theme, Playback, Pages, PlaylistData }
+
+export component Preview inherits Window {
+    in property <length> scroll;
+    in property <bool> as-mac-picture;
+    default-font-family: Theme.font;
+    Stage {
+        as-mac-picture: root.as-mac-picture;
+        PlaylistPage {
+            content-y: -root.scroll;
+        }
+    }
+}

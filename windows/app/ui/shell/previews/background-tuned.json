@@ -1,0 +1,14 @@
+{
+  "Visuals.live": true,
+  "Visuals.kind": {"@enum": "BackgroundKind.chladni"},
+  "Visuals.preset": {"@enum": "BackgroundPreset.custom"},
+  "Visuals.fine-tune": true,
+  "Visuals.reactivity": 1.4,
+  "Visuals.speed": 1.3,
+  "Visuals.glow": 1.86,
+  "Visuals.vividness": 1.25,
+  "Visuals.blur": 1.0,
+  "Visuals.punch": 1.8,
+  "Visuals.figure-size": 1.0,
+  "Visuals.beam-count": 8
+}

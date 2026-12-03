@@ -10,21 +10,21 @@ Tint for Windows - test build (x64)
 3. Paste your key into Tint and select "Connect". In the Spotify app on your
    phone or computer, start a track and choose Tint in the device picker.
 
-What to try: play, pause, skip, and change volume. Use Background on Now Playing
-to switch between Fluid, Beams, Rain, Highway and Chladni. Let a clear sustained note play and watch
-the Chladni grains gather into lines. Skip a track and check that the cover and
-colors change without switching the background. Open Lyrics, seek forward or
-back, and try Read all to see the full text when lyrics are available. Then
-minimize Tint or bring a game over the entire window: music should keep playing
-while the visualization stops, and the visualization should return when you
-uncover Tint.
-
-Optional library and search: open Library. In the Spotify developer dashboard,
+Then the library, the setup's second step (or "Not now" and later from the
+account menu at the bottom of the sidebar): in the Spotify developer dashboard,
 register http://127.0.0.1:8898/callback for your Web API app and allow the
-Spotify account you want to use. Enter its public Client ID in Tint and approve
-access in your browser. Never paste a client secret. Browse a playlist you own,
-try a search, play a result, and return using Now Playing. Disconnect library
-forgets the library login without disconnecting the Soloist player.
+Spotify account you want to use. Paste its public Client ID into Tint and
+approve access in your browser. Never paste a client secret.
+
+What to try: play, pause, skip, and change volume. Browse Home, Liked Songs,
+Albums, a playlist and an artist; search and play a result. Switch between
+Library, Now Playing and Lyrics at the top. The waves button chooses the live
+background (Fluid, Beams, Rain, Highway, Chladni) and its preset; the palette
+button chooses the cover and the visualizer. Skip a track and check that the
+cover and colours change. Open Queue and Devices (the list and speaker buttons;
+they ask for one more consent). Then minimize Tint, click another window, or
+bring a game over Tint: music keeps playing while the background stops, and it
+comes back when Tint is in front again.
 
 If something goes wrong, note your Windows version, what you did, and what
 happened. The app log is at %APPDATA%\Tint\tint.log. Review it for anything

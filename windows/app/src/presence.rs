@@ -41,6 +41,50 @@ pub fn in_sight(window: &slint::Window) -> bool {
     !window.is_minimized()
 }
 
+/// Tint's window is the one in front, as the Mac's `NSApp.isActive`.
+#[cfg(windows)]
+pub fn in_front(window: &slint::Window) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor, GetForegroundWindow};
+    let Some(handle) = native::handle(window) else { return true };
+    // SAFETY: plain handle queries; a stale handle only makes them return null.
+    unsafe {
+        let front = GetForegroundWindow();
+        // A menu or a file dialog of Tint's own counts as Tint.
+        !front.is_null() && (front == handle || GetAncestor(front, GA_ROOTOWNER) == handle)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn in_front(_window: &slint::Window) -> bool {
+    true
+}
+
+/// The largest interface size, over the system's `scale`, at which the
+/// window's smallest size (940 x 600 and a title bar) still fits the screen
+/// it is on: Large on a laptop at 150% would not.
+#[cfg(windows)]
+pub fn largest_scale(window: &slint::Window, scale: f32) -> f32 {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    let Some(handle) = native::handle(window) else { return f32::MAX };
+    // SAFETY: the monitor's handle comes from the window's; the info is sized as asked.
+    let work = unsafe {
+        let monitor = MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return f32::MAX;
+        }
+        (info.rcWork.right - info.rcWork.left, info.rcWork.bottom - info.rcWork.top)
+    };
+    let title = 32.0 * scale;
+    ((work.0 as f32) / (940.0 * scale)).min((work.1 as f32 - title) / (600.0 * scale))
+}
+
+#[cfg(not(windows))]
+pub fn largest_scale(_window: &slint::Window, _scale: f32) -> f32 {
+    f32::MAX
+}
+
 #[cfg(windows)]
 pub fn animations_enabled() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};

@@ -17,7 +17,8 @@ use slint::{ComponentHandle, GraphicsAPI, RenderingState, Timer, TimerMode};
 use tint_backdrop::{BackgroundAnimator, BackgroundConfiguration, BackgroundKind, Renderer};
 
 use crate::sound::Sound;
-use crate::{MainWindow, journal};
+use crate::app::VisualPrefs;
+use crate::{MainWindow, Shell, Visuals, journal};
 
 pub struct Backdrop {
     state: Rc<State>,
@@ -35,7 +36,10 @@ struct State {
     /// The clock ticked since the last draw.
     due: Cell<bool>,
     kind: Cell<BackgroundKind>,
+    /// The cover's colours.
     palette: RefCell<BackgroundConfiguration>,
+    /// Everything else, from the settings.
+    look: RefCell<BackgroundConfiguration>,
     palette_changed: Cell<bool>,
     fade_palette: Cell<bool>,
 }
@@ -53,6 +57,7 @@ impl Backdrop {
             due: Cell::new(true),
             kind: Cell::new(BackgroundKind::default()),
             palette: RefCell::new(BackgroundConfiguration::default()),
+            look: RefCell::new(BackgroundConfiguration::default()),
             palette_changed: Cell::new(true),
             fade_palette: Cell::new(false),
         });
@@ -93,25 +98,28 @@ impl Backdrop {
                         journal::note(&format!("backdrop: Chladni unavailable: {error}"));
                         kind = BackgroundKind::Fluid;
                         shared.kind.set(kind);
-                        window.set_background_index(0);
-                        window.set_chladni_available(false);
+                        let visuals = window.global::<Visuals>();
+                        visuals.set_kind(crate::BackgroundKind::Fluid);
+                        visuals.set_chladni_available(false);
                     } else if matches!(kind, BackgroundKind::Beams | BackgroundKind::Rain | BackgroundKind::Highway)
                         && let Err(error) = painter.renderer.prepare(kind) {
                         journal::note(&format!("backdrop: {kind:?} unavailable: {error}"));
                         kind = BackgroundKind::Fluid;
                         shared.kind.set(kind);
-                        window.set_background_index(0);
-                        window.set_scenes_available(false);
+                        let visuals = window.global::<Visuals>();
+                        visuals.set_kind(crate::BackgroundKind::Fluid);
+                        visuals.set_scenes_available(false);
                     }
                     let switched = painter.animator.configuration().kind != kind;
                     if shared.palette_changed.take() || switched {
-                        let palette = BackgroundConfiguration { kind, ..shared.palette.borrow().clone() };
+                        let colours = shared.palette.borrow();
+                        let palette = BackgroundConfiguration { kind, colors: colours.colors.clone(), neutral: colours.neutral, ..shared.look.borrow().clone() };
                         let fade = !switched && shared.fade_palette.get() && shared.playing.get() && shared.animated.get();
                         painter.animator.configure(palette, fade);
                         stale = true;
                     }
                     if let Some(image) = painter.fit(size.width, size.height, scale) {
-                        window.set_backdrop(image);
+                        window.global::<Shell>().set_backdrop(image);
                         stale = true;
                     }
                     if !stale {
@@ -184,17 +192,25 @@ impl Backdrop {
         }
     }
 
-    pub fn set_kind(&self, kind: BackgroundKind) {
-        let before = self.state.kind.replace(kind);
-        if before != kind {
-            // The kinds don't share a frame rate (Fluid 30, Beams 60): a clock
-            // that is running goes on at the new kind's.
-            if before.frame_rate() != kind.frame_rate() && self.state.clock.running() {
-                self.state.clock.stop();
-                self.pace();
-            }
-            self.redraw();
+    /// The kind and its dials, as the settings have them.
+    pub fn set_settings(&self, prefs: &VisualPrefs) {
+        let mut look = BackgroundConfiguration::default();
+        prefs.configure(&mut look);
+        if *self.state.look.borrow() == look {
+            return;
         }
+        let kind = look.kind;
+        self.state.look.replace(look);
+        self.state.palette_changed.set(true);
+        self.state.fade_palette.set(false);
+        let before = self.state.kind.replace(kind);
+        // The kinds don't share a frame rate (Fluid 30, Beams 60): a clock
+        // that is running goes on at the new kind's.
+        if before.frame_rate() != kind.frame_rate() && self.state.clock.running() {
+            self.state.clock.stop();
+            self.pace();
+        }
+        self.redraw();
     }
 
     /// The colours to draw with, `faded` in over a moment or at once.

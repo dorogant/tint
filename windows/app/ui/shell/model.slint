@@ -1,0 +1,396 @@
+// Everything the window's frame shows that the app must supply, and everything
+// the listener can do in it. The app sets the `in` properties and listens to the
+// callbacks; `in-out` ones are also written by the interface (which panel is
+// open, what is typed) and the app may set them too.
+//
+// Ids are whatever the app uses (a Spotify id or URI); the interface only hands
+// them back.
+
+// The cover's panel changes what the playing surfaces own.
+import { CoverShape, VisualizerShape, VisualizerStyle } from "../playing/model.slint";
+
+// ---------------------------------------------------------------- the chrome
+
+// What opens from the toolbar, the sidebar and the bottom bar. One at a time.
+export enum Panel {
+    none,
+    // The toolbar's five: the live background's panel, Queue, Devices, the
+    // Appearance menu, and Settings.
+    background, queue, devices, appearance, settings,
+    // The menu on the account row.
+    account,
+    // "Cover and visualizer", which a click on the Now Playing cover opens.
+    cover,
+    // The playing song's menu (the bar's "…" and a right click on the bar).
+    track-menu,
+    // A right click on a playlist in the sidebar.
+    playlist-menu,
+}
+
+// The strip over the panels when playback is in trouble (PlaybackStatusView).
+export enum Banner {
+    none,
+    // "Playback connection lost. Tint will try to reconnect."
+    lost,
+    // "Select "<banner-text>" in Spotify's Devices menu to pair playback."
+    pairing,
+    // `banner-text`, or when it is empty "Spotify didn't accept the saved login. …"
+    failed,
+    // A song that could not be played: `banner-text`, Next song, dismiss.
+    error,
+}
+
+export global Shell {
+    // The live background, drawn by the app into a texture the size of the
+    // window; it shows through around and under the panels. Until the first
+    // frame arrives the window is its dark base colour.
+    in property <image> backdrop;
+
+    // Open a panel by setting this; a click outside or Escape sets it to none.
+    in-out property <Panel> panel: Panel.none;
+    // Where the cover's panel opens, in the window (its left edge and its
+    // middle): whoever sets `panel` to `cover` may set these first. Left at 0,
+    // it opens in the middle of the window.
+    in-out property <length> cover-anchor-x;
+    in-out property <length> cover-anchor-y;
+    // Where a menu opened by a right click appears, and what it is about.
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    in-out property <string> menu-id;
+    in-out property <bool> menu-pinned;
+    // The song's menu from the bar's "…" holds only the song's own items; a
+    // right click on the bar also offers Now Playing and the lyrics.
+    in-out property <bool> menu-short;
+
+    // Now Playing and Lyrics with everything else put away is the playing
+    // surfaces' state (`Playing.controls-hidden`, `Playing.toggle-controls`).
+    // While it is on: true for the 2.5 s after the pointer last moved, when the
+    // button that brings the controls back shows. The app keeps the time (no
+    // timers in the interface) and is told of every move the frame sees.
+    in property <bool> controls-awake;
+    callback pointer-stirred();
+
+    in property <Banner> banner: Banner.none;
+    in property <string> banner-text;
+    // The lost-connection banner's two buttons.
+    callback reconnect();
+    callback sign-in-again();
+    // The error banner's "Next song" (skip, then dismiss) and its cross.
+    callback skip-unplayable();
+    callback dismiss-banner();
+
+    // The toolbar's search field. `search-edited` fires on every change of the
+    // text (the app waits for a pause, then searches and shows the results);
+    // `search-accepted` on Return; `search-cleared` when the cross or Escape
+    // empties it, which on the Mac goes back to the page search was opened from.
+    in-out property <string> search-text;
+    callback search-edited(string);
+    callback search-accepted(string);
+    callback search-cleared();
+
+    // The toolbar's Appearance menu.
+    in property <bool> accent-from-cover;
+    in property <bool> reduce-motion;
+    callback set-accent-from-cover(bool);
+    callback set-reduce-motion(bool);
+
+    // The gear. With no settings panel of the app's own, the frame opens its
+    // own (`Panel.settings`) and this is only a notice.
+    callback open-settings();
+
+    // The playing song's menu: "Go to Album" is `Playback.open-album`. With one
+    // artist "Go to Artist" is `Playback.open-artist`; with more, the menu
+    // lists them by these names and hands back the index of the one chosen.
+    in property <[string]> song-artists;
+    callback open-song-artist(int);
+    // "Copy Song Link"; the app leaves it out of the menu for what isn't a
+    // Spotify song (`can-copy-link` false).
+    in property <bool> can-copy-link: true;
+    callback copy-song-link();
+
+    // Windows shows a newer Tint above the account, as the Mac does: empty for none.
+    in property <string> update-version;
+    callback open-update();
+}
+
+// --------------------------------------------------------------- the sidebar
+
+export enum SidebarSection { none, home, songs, albums, mix, stats, playlist }
+
+export struct SidebarPlaylist {
+    id: string,
+    name: string,
+    cover: image,
+    // False until the cover has arrived; the row shows its tint and initials.
+    has-cover: bool,
+    // This playlist is what is playing, and it is not paused.
+    playing: bool,
+    // It is also under Pinned Playlists: its menu offers to unpin it.
+    pinned: bool,
+}
+
+export global Sidebar {
+    // Which row carries the selection. For a playlist also its id and, so the
+    // plate can glide to it, its row: the index in `pinned` if it is pinned,
+    // else in `playlists`. With `selected-row` left at -1 the selected row
+    // simply lights up in place.
+    in property <SidebarSection> section: SidebarSection.home;
+    in property <string> selected-playlist;
+    in property <int> selected-row: -1;
+    in property <bool> selected-is-pinned;
+
+    // Pinned playlists are listed under their own heading and again in the
+    // full list, as on the Mac. Either model may be replaced or grow at any time.
+    in property <[SidebarPlaylist]> pinned;
+    in property <[SidebarPlaylist]> playlists;
+
+    callback open(SidebarSection);
+    callback open-playlist(string);
+    // A row's menu (right click): Play, and Pin to Sidebar or Unpin.
+    callback play-playlist(string);
+    callback toggle-pin(string);
+}
+
+export global Account {
+    in property <string> name;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    // Playback is connected: "Connected" with the accent dot, else
+    // "Reconnecting…" with an orange one.
+    in property <bool> connected: true;
+    // The library is connected (Windows can play without it): the menu offers
+    // to disconnect it, or to connect it.
+    in property <bool> library-connected: true;
+
+    callback reload-library();
+    callback disconnect-library();
+    // "Connect Library…" when it isn't: the app shows `SetupStage.library`.
+    callback connect-library();
+    // "Log Out of Spotify": forget the Soloist key and go back to setup.
+    callback log-out();
+}
+
+// --------------------------------------------------------- queue and devices
+
+export struct QueueTrack {
+    id: string,
+    title: string,
+    artists: string,
+    // Written out: "3:42".
+    length: string,
+    cover: image,
+    has-cover: bool,
+}
+
+export enum DeviceKind { speaker, computer, phone, tablet, tv, car, console }
+
+export struct Device {
+    id: string,
+    name: string,
+    kind: DeviceKind,
+    active: bool,
+    // Spotify says it can't be controlled from elsewhere: dimmed, with a lock.
+    restricted: bool,
+    // A transfer to it was asked for and the list hasn't confirmed it yet.
+    pending: bool,
+}
+
+export global Connect {
+    in property <bool> loading;
+    // The Web API login lacks the permission for these two: the panels offer it.
+    in property <bool> needs-permission;
+    // Shown in orange with "Reconnect Queue and Devices"; empty for none.
+    in property <string> error;
+
+    in property <bool> has-current;
+    in property <QueueTrack> current;
+    in property <[QueueTrack]> queue;
+    in property <[Device]> devices;
+    // Playback is connected, so "Play on Tint" can bring the music here.
+    in property <bool> can-play-here: true;
+
+    // The panel opened, or its Refresh was pressed.
+    callback refresh-queue();
+    callback refresh-devices();
+    // "Connect Queue and Devices" and "Reconnect Queue and Devices".
+    callback connect();
+    callback transfer(string);
+    callback play-here();
+}
+
+// ------------------------------------------------- live background and cover
+
+export enum BackgroundKind { fluid, beams, rain, highway, chladni }
+
+// VisualSettings.BackgroundPreset: three general ones, six by genre, and the
+// listener's own values.
+export enum BackgroundPreset { custom, subtle, balanced, intense, club, hip-hop, rock, chill, acoustic, rainy }
+
+// The sliders under Fine-tune, with the Mac's ranges in the comment.
+export enum BackgroundDial {
+    reactivity,     // 0…2
+    speed,          // 0.25…2
+    glow,           // 0…2
+    vividness,      // 0.5…1.5
+    blur,           // 0…2
+    punch,          // 0…2, "Bass punch"
+    figure-size,    // 0.75…2, Chladni only
+}
+
+export global Visuals {
+    in property <bool> live: true;
+    in property <BackgroundKind> kind: BackgroundKind.fluid;
+    // What this PC's graphics can draw: a kind that can't be drawn is dimmed.
+    in property <bool> scenes-available: true;
+    in property <bool> chladni-available: true;
+    in property <BackgroundPreset> preset: BackgroundPreset.balanced;
+    in property <bool> auto-preset;
+    // Under "Auto preset" while it is on, as the Mac words it: "Choosing a
+    // preset for this song…", "Club · from genre: techno", "Chill · from the
+    // sound", "Balanced · no genre found". Empty for nothing.
+    in property <string> auto-status;
+    // Whether Fine-tune is open; kept by the app so it stays as it was left.
+    in-out property <bool> fine-tune;
+    in property <float> reactivity: 1;
+    in property <float> speed: 1;
+    in property <float> glow: 1;
+    in property <float> vividness: 1;
+    in property <float> blur: 1;
+    in property <float> punch: 1;
+    in property <float> figure-size: 1;
+    // 4…8, Beams only.
+    in property <int> beam-count: 6;
+    // "Strobe on the beat" for Beams, "Lightning" for Rain and Highway.
+    in property <bool> flashes;
+    // Why there is no live background, when this PC can't draw one; empty for none.
+    in property <string> failure;
+
+    callback set-live(bool);
+    callback choose-kind(BackgroundKind);
+    callback choose-preset(BackgroundPreset);
+    callback set-auto-preset(bool);
+    // With every step of a drag, in the dial's own range.
+    callback set-dial(BackgroundDial, float);
+    callback set-beam-count(int);
+    callback set-flashes(bool);
+
+    // The panel a click on the Now Playing cover opens. What it shows is the
+    // playing surfaces' own state (`Playing.cover-shape`, `visualizer-shown`,
+    // `visualizer-style`, `visualizer-shape`); these two are not there.
+    // Only the card moves.
+    in property <bool> cover-motion: true;
+    // 0.25…3.
+    in property <float> sensitivity: 1;
+
+    callback choose-cover(CoverShape);
+    callback set-cover-motion(bool);
+    callback set-show-visualizer(bool);
+    callback choose-style(VisualizerStyle);
+    callback choose-shape(VisualizerShape);
+    callback set-sensitivity(float);
+}
+
+// ------------------------------------------------------------------ first run
+
+// main.slint's `Page`, under the Mac onboarding's name for it.
+export enum SetupStage {
+    // Point Tint at soloist.exe and paste the key.
+    setup,
+    // Soloist is starting.
+    connecting,
+    // Waiting for the listener to pick the device in Spotify.
+    pairing,
+    // Playback works; step 2, the library, which Windows can go without
+    // ("Not now"). The account menu brings it back later.
+    library,
+    // The window proper.
+    ready,
+}
+
+export global Setup {
+    in property <SetupStage> stage: SetupStage.ready;
+    // Connecting with a key saved from before: nobody is setting anything up,
+    // so the window shows only "Connecting to Spotify…".
+    in property <bool> resuming;
+
+    in property <bool> soloist-found;
+    // The installed build is past the 90 days Spotify lets one run.
+    in property <bool> soloist-expired;
+    in property <string> soloist-path;
+    // A key is in use and didn't get through: it can be tried again as it is.
+    in property <bool> can-retry;
+    // What went wrong, in red under the step it belongs to; empty for nothing.
+    in property <string> notice;
+    in property <string> device-name: "Tint";
+
+    // The key as typed, handed over on Connect or Return.
+    callback connect(string);
+    callback retry();
+    callback choose-soloist();
+    callback open-downloads();
+    // "Get a key": Spotify's developer dashboard, for the Soloist API key.
+    callback get-key();
+    // "Cancel" while connecting or pairing: forget the key, back to setup.
+    callback cancel();
+
+    // The library, which Windows can do without: connected with the
+    // listener's own Spotify Client ID.
+    in property <bool> library-connected: true;
+    in property <bool> library-busy;
+    in property <string> library-notice;
+    in-out property <string> client-id;
+    in property <string> redirect-address: "http://127.0.0.1:8898/callback";
+
+    callback connect-library(string);
+    // "Cancel" while the browser has the sign-in.
+    callback cancel-library();
+    callback open-developer-dashboard();
+    // The Copy button beside the redirect address: put this on the clipboard,
+    // then set `copied` for about 1.5 s (the button says "Copied").
+    callback copy(string);
+    in property <bool> copied;
+    // "Not now" on the library step: go to the window without it.
+    callback skip-library();
+}
+
+// ------------------------------------------------------------------ settings
+
+// The Mac's Settings window, as a sheet in the window: the sections that mean
+// something on Windows (no language, no librespot, no equalizer).
+export enum SettingsSection { visualizer, background, playback, downloads, appearance, account, about }
+
+export global Preferences {
+    // Which section shows; kept by the app between launches if it likes.
+    in-out property <SettingsSection> section: SettingsSection.visualizer;
+
+    // Appearance. The accent from the cover is `Shell.accent-from-cover`,
+    // Reduce motion `Shell.reduce-motion`.
+    // 0 Green, 1 Blue, 2 Violet, 3 Amber.
+    in property <int> fixed-accent: 1;
+    callback set-fixed-accent(int);
+    // 0 Compact, 1 Standard, 2 Large: the app sets `Theme.factor` to 1, 1.12, 1.25.
+    in property <int> interface-size;
+    callback set-interface-size(int);
+    // 0.2…0.9; the app also sets `ShellTokens.glass`.
+    in property <float> glass: 0.62;
+    callback set-glass(float);
+
+    // Background > Cover backdrop: the blur of the still cover behind
+    // everything when the live background is off, 0…18.
+    in property <float> backdrop-blur: 8;
+    callback set-backdrop-blur(float);
+
+    // Account. The Client ID the library signs in through, shown as it is
+    // (it isn't a secret); empty while there is none.
+    in property <string> client-id;
+    // A Client ID typed under "Another Client ID": the app checks it (32 hex
+    // digits), switches to it and disconnects the library.
+    callback use-client-id(string);
+
+    // About.
+    in property <string> version;
+    in property <bool> check-updates: true;
+    callback set-check-updates(bool);
+    callback open-release-notes();
+    callback open-link(string);
+}

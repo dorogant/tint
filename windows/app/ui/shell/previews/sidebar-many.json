@@ -1,0 +1,3039 @@
+{
+ "backdrop": {
+  "@image": "../../../../crates/backdrop/tests/reference/state-2-loud-sunset.png"
+ },
+ "Account.name": "Mira Okafor",
+ "Account.connected": false,
+ "Account.has-avatar": false,
+ "Sidebar.playlists": [
+  {
+   "id": "p0",
+   "name": "{#}",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p1",
+   "name": "House",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p2",
+   "name": "Ambient",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": true
+  },
+  {
+   "id": "p3",
+   "name": "Brazil",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p4",
+   "name": "Late Night Drives Through Arizona",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p5",
+   "name": "Lo-fi Focus",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": true
+  },
+  {
+   "id": "p6",
+   "name": "Gym",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p7",
+   "name": "Deep Work",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p8",
+   "name": "Sunday Kitchen",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p9",
+   "name": "Road Trip 2024",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p10",
+   "name": "Piano Only",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p11",
+   "name": "Ninety-Six",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p12",
+   "name": "Slow Mornings",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p13",
+   "name": "Garage Days",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p14",
+   "name": "Running 170",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p15",
+   "name": "Winter Light",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p16",
+   "name": "Sketches",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p17",
+   "name": "Field Notes",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p18",
+   "name": "{#} 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p19",
+   "name": "House 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p20",
+   "name": "Ambient 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p21",
+   "name": "Brazil 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p22",
+   "name": "Late Night Drives Through Arizona 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p23",
+   "name": "Lo-fi Focus 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p24",
+   "name": "Gym 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p25",
+   "name": "Deep Work 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p26",
+   "name": "Sunday Kitchen 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p27",
+   "name": "Road Trip 2024 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p28",
+   "name": "Piano Only 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p29",
+   "name": "Ninety-Six 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p30",
+   "name": "Slow Mornings 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p31",
+   "name": "Garage Days 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p32",
+   "name": "Running 170 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p33",
+   "name": "Winter Light 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p34",
+   "name": "Sketches 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p35",
+   "name": "Field Notes 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p36",
+   "name": "{#} 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p37",
+   "name": "House 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p38",
+   "name": "Ambient 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p39",
+   "name": "Brazil 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p40",
+   "name": "Late Night Drives Through Arizona 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p41",
+   "name": "Lo-fi Focus 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p42",
+   "name": "Gym 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p43",
+   "name": "Deep Work 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p44",
+   "name": "Sunday Kitchen 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p45",
+   "name": "Road Trip 2024 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p46",
+   "name": "Piano Only 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p47",
+   "name": "Ninety-Six 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p48",
+   "name": "Slow Mornings 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p49",
+   "name": "Garage Days 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p50",
+   "name": "Running 170 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p51",
+   "name": "Winter Light 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p52",
+   "name": "Sketches 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p53",
+   "name": "Field Notes 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p54",
+   "name": "{#} 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p55",
+   "name": "House 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p56",
+   "name": "Ambient 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p57",
+   "name": "Brazil 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p58",
+   "name": "Late Night Drives Through Arizona 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p59",
+   "name": "Lo-fi Focus 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p60",
+   "name": "Gym 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p61",
+   "name": "Deep Work 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p62",
+   "name": "Sunday Kitchen 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p63",
+   "name": "Road Trip 2024 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p64",
+   "name": "Piano Only 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p65",
+   "name": "Ninety-Six 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p66",
+   "name": "Slow Mornings 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p67",
+   "name": "Garage Days 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p68",
+   "name": "Running 170 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p69",
+   "name": "Winter Light 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p70",
+   "name": "Sketches 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p71",
+   "name": "Field Notes 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p72",
+   "name": "{#} 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p73",
+   "name": "House 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p74",
+   "name": "Ambient 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p75",
+   "name": "Brazil 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p76",
+   "name": "Late Night Drives Through Arizona 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p77",
+   "name": "Lo-fi Focus 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p78",
+   "name": "Gym 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p79",
+   "name": "Deep Work 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p80",
+   "name": "Sunday Kitchen 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p81",
+   "name": "Road Trip 2024 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p82",
+   "name": "Piano Only 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p83",
+   "name": "Ninety-Six 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p84",
+   "name": "Slow Mornings 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p85",
+   "name": "Garage Days 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p86",
+   "name": "Running 170 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p87",
+   "name": "Winter Light 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p88",
+   "name": "Sketches 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p89",
+   "name": "Field Notes 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p90",
+   "name": "{#} 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p91",
+   "name": "House 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p92",
+   "name": "Ambient 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p93",
+   "name": "Brazil 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p94",
+   "name": "Late Night Drives Through Arizona 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p95",
+   "name": "Lo-fi Focus 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p96",
+   "name": "Gym 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p97",
+   "name": "Deep Work 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p98",
+   "name": "Sunday Kitchen 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p99",
+   "name": "Road Trip 2024 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p100",
+   "name": "Piano Only 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p101",
+   "name": "Ninety-Six 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p102",
+   "name": "Slow Mornings 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p103",
+   "name": "Garage Days 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p104",
+   "name": "Running 170 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p105",
+   "name": "Winter Light 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p106",
+   "name": "Sketches 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p107",
+   "name": "Field Notes 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p108",
+   "name": "{#} 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p109",
+   "name": "House 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p110",
+   "name": "Ambient 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p111",
+   "name": "Brazil 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p112",
+   "name": "Late Night Drives Through Arizona 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p113",
+   "name": "Lo-fi Focus 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p114",
+   "name": "Gym 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p115",
+   "name": "Deep Work 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p116",
+   "name": "Sunday Kitchen 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p117",
+   "name": "Road Trip 2024 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p118",
+   "name": "Piano Only 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p119",
+   "name": "Ninety-Six 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p120",
+   "name": "Slow Mornings 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p121",
+   "name": "Garage Days 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p122",
+   "name": "Running 170 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p123",
+   "name": "Winter Light 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p124",
+   "name": "Sketches 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p125",
+   "name": "Field Notes 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p126",
+   "name": "{#} 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p127",
+   "name": "House 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p128",
+   "name": "Ambient 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p129",
+   "name": "Brazil 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p130",
+   "name": "Late Night Drives Through Arizona 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p131",
+   "name": "Lo-fi Focus 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p132",
+   "name": "Gym 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p133",
+   "name": "Deep Work 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p134",
+   "name": "Sunday Kitchen 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p135",
+   "name": "Road Trip 2024 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p136",
+   "name": "Piano Only 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p137",
+   "name": "Ninety-Six 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p138",
+   "name": "Slow Mornings 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p139",
+   "name": "Garage Days 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p140",
+   "name": "Running 170 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p141",
+   "name": "Winter Light 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p142",
+   "name": "Sketches 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p143",
+   "name": "Field Notes 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p144",
+   "name": "{#} 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p145",
+   "name": "House 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p146",
+   "name": "Ambient 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p147",
+   "name": "Brazil 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p148",
+   "name": "Late Night Drives Through Arizona 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p149",
+   "name": "Lo-fi Focus 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p150",
+   "name": "Gym 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p151",
+   "name": "Deep Work 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p152",
+   "name": "Sunday Kitchen 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p153",
+   "name": "Road Trip 2024 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p154",
+   "name": "Piano Only 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p155",
+   "name": "Ninety-Six 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p156",
+   "name": "Slow Mornings 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p157",
+   "name": "Garage Days 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p158",
+   "name": "Running 170 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p159",
+   "name": "Winter Light 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p160",
+   "name": "Sketches 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p161",
+   "name": "Field Notes 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p162",
+   "name": "{#} 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p163",
+   "name": "House 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p164",
+   "name": "Ambient 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p165",
+   "name": "Brazil 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p166",
+   "name": "Late Night Drives Through Arizona 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p167",
+   "name": "Lo-fi Focus 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p168",
+   "name": "Gym 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p169",
+   "name": "Deep Work 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p170",
+   "name": "Sunday Kitchen 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p171",
+   "name": "Road Trip 2024 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p172",
+   "name": "Piano Only 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p173",
+   "name": "Ninety-Six 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p174",
+   "name": "Slow Mornings 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p175",
+   "name": "Garage Days 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p176",
+   "name": "Running 170 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p177",
+   "name": "Winter Light 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p178",
+   "name": "Sketches 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p179",
+   "name": "Field Notes 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p180",
+   "name": "{#} 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p181",
+   "name": "House 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p182",
+   "name": "Ambient 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p183",
+   "name": "Brazil 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p184",
+   "name": "Late Night Drives Through Arizona 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p185",
+   "name": "Lo-fi Focus 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p186",
+   "name": "Gym 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p187",
+   "name": "Deep Work 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p188",
+   "name": "Sunday Kitchen 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p189",
+   "name": "Road Trip 2024 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p190",
+   "name": "Piano Only 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p191",
+   "name": "Ninety-Six 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p192",
+   "name": "Slow Mornings 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p193",
+   "name": "Garage Days 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p194",
+   "name": "Running 170 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p195",
+   "name": "Winter Light 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p196",
+   "name": "Sketches 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p197",
+   "name": "Field Notes 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p198",
+   "name": "{#} 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p199",
+   "name": "House 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p200",
+   "name": "Ambient 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p201",
+   "name": "Brazil 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p202",
+   "name": "Late Night Drives Through Arizona 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p203",
+   "name": "Lo-fi Focus 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p204",
+   "name": "Gym 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p205",
+   "name": "Deep Work 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p206",
+   "name": "Sunday Kitchen 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p207",
+   "name": "Road Trip 2024 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p208",
+   "name": "Piano Only 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p209",
+   "name": "Ninety-Six 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p210",
+   "name": "Slow Mornings 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p211",
+   "name": "Garage Days 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p212",
+   "name": "Running 170 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p213",
+   "name": "Winter Light 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p214",
+   "name": "Sketches 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p215",
+   "name": "Field Notes 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p216",
+   "name": "{#} 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p217",
+   "name": "House 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p218",
+   "name": "Ambient 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p219",
+   "name": "Brazil 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p220",
+   "name": "Late Night Drives Through Arizona 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p221",
+   "name": "Lo-fi Focus 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p222",
+   "name": "Gym 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p223",
+   "name": "Deep Work 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p224",
+   "name": "Sunday Kitchen 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p225",
+   "name": "Road Trip 2024 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p226",
+   "name": "Piano Only 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p227",
+   "name": "Ninety-Six 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p228",
+   "name": "Slow Mornings 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p229",
+   "name": "Garage Days 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p230",
+   "name": "Running 170 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p231",
+   "name": "Winter Light 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p232",
+   "name": "Sketches 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p233",
+   "name": "Field Notes 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p234",
+   "name": "{#} 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p235",
+   "name": "House 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p236",
+   "name": "Ambient 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p237",
+   "name": "Brazil 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p238",
+   "name": "Late Night Drives Through Arizona 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p239",
+   "name": "Lo-fi Focus 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p240",
+   "name": "Gym 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p241",
+   "name": "Deep Work 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p242",
+   "name": "Sunday Kitchen 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p243",
+   "name": "Road Trip 2024 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p244",
+   "name": "Piano Only 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p245",
+   "name": "Ninety-Six 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p246",
+   "name": "Slow Mornings 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p247",
+   "name": "Garage Days 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p248",
+   "name": "Running 170 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p249",
+   "name": "Winter Light 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p250",
+   "name": "Sketches 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p251",
+   "name": "Field Notes 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p252",
+   "name": "{#} 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p253",
+   "name": "House 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p254",
+   "name": "Ambient 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p255",
+   "name": "Brazil 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p256",
+   "name": "Late Night Drives Through Arizona 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p257",
+   "name": "Lo-fi Focus 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p258",
+   "name": "Gym 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p259",
+   "name": "Deep Work 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p260",
+   "name": "Sunday Kitchen 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p261",
+   "name": "Road Trip 2024 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p262",
+   "name": "Piano Only 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p263",
+   "name": "Ninety-Six 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p264",
+   "name": "Slow Mornings 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p265",
+   "name": "Garage Days 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p266",
+   "name": "Running 170 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p267",
+   "name": "Winter Light 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p268",
+   "name": "Sketches 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p269",
+   "name": "Field Notes 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p270",
+   "name": "{#} 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p271",
+   "name": "House 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p272",
+   "name": "Ambient 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p273",
+   "name": "Brazil 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p274",
+   "name": "Late Night Drives Through Arizona 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p275",
+   "name": "Lo-fi Focus 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p276",
+   "name": "Gym 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p277",
+   "name": "Deep Work 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p278",
+   "name": "Sunday Kitchen 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p279",
+   "name": "Road Trip 2024 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p280",
+   "name": "Piano Only 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p281",
+   "name": "Ninety-Six 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p282",
+   "name": "Slow Mornings 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p283",
+   "name": "Garage Days 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p284",
+   "name": "Running 170 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p285",
+   "name": "Winter Light 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p286",
+   "name": "Sketches 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p287",
+   "name": "Field Notes 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p288",
+   "name": "{#} 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p289",
+   "name": "House 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p290",
+   "name": "Ambient 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p291",
+   "name": "Brazil 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p292",
+   "name": "Late Night Drives Through Arizona 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p293",
+   "name": "Lo-fi Focus 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p294",
+   "name": "Gym 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p295",
+   "name": "Deep Work 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p296",
+   "name": "Sunday Kitchen 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p297",
+   "name": "Road Trip 2024 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p298",
+   "name": "Piano Only 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  },
+  {
+   "id": "p299",
+   "name": "Ninety-Six 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false
+  }
+ ],
+ "Sidebar.section": {
+  "@enum": "SidebarSection.playlist"
+ },
+ "Sidebar.pinned": [
+  {
+   "id": "p2",
+   "name": "Ambient",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": true
+  },
+  {
+   "id": "p5",
+   "name": "Lo-fi Focus",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": true,
+   "pinned": true
+  }
+ ],
+ "Sidebar.selected-playlist": "p5",
+ "Sidebar.selected-row": 1,
+ "Sidebar.selected-is-pinned": true,
+ "Shell.update-version": "0.5.0"
+}

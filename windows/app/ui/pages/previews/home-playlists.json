@@ -1,0 +1,631 @@
+{
+ "HomeData.greeting": "Good evening, тохідзе",
+ "HomeData.shortcuts": [
+  {
+   "id": "cyberpunk-2077--radio--vol--2--original-soundtrack",
+   "uri": "spotify:album:cyberpunk-2077--radio--vol--2--original-soundtrack",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Cyberpunk 2077: Radio, Vol. 2 (Original Soundtrack)",
+   "subtitle": "Połoz, Tinnitus",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "som1callsomebody",
+   "uri": "spotify:album:som1callsomebody",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "som1callsomebody",
+   "subtitle": "saraunh0ly",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "d-e-a-t-h-m-e-t-a-l",
+   "uri": "spotify:album:d-e-a-t-h-m-e-t-a-l",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "D>E>A>T>H>M>E>T>A>L",
+   "subtitle": "Panchiko",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "френдлі-технік-хайпо-мадафака-бітз",
+   "uri": "spotify:playlist:френдлі-технік-хайпо-мадафака-бітз",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "Френдлі Технік Хайпо-Мадафака Бітз",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "limitless--original-motion-picture-soundtrack",
+   "uri": "spotify:album:limitless--original-motion-picture-soundtrack",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Limitless (Original Motion Picture Soundtrack)",
+   "subtitle": "Paul Leonard-Morgan",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "ambient",
+   "uri": "spotify:playlist:ambient",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "Ambient",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "the-social-network--soundtrack-from-the-motion-picture",
+   "uri": "spotify:album:the-social-network--soundtrack-from-the-motion-picture",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "The Social Network (Soundtrack from the Motion Picture)",
+   "subtitle": "Trent Reznor and Atticus Ross",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "currents",
+   "uri": "spotify:album:currents",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Currents",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  }
+ ],
+ "HomeData.recent": [
+  {
+   "uri": "spotify:track:основа-сік",
+   "number": 0,
+   "title": "Сік",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "kunteynir",
+     "name": "Kunteynir"
+    }
+   ],
+   "artist-line": "Kunteynir",
+   "album": "Основа",
+   "album-id": "основа",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   }
+  },
+  {
+   "uri": "spotify:track:морфін-морфін",
+   "number": 0,
+   "title": "Морфін",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "fortuna-812",
+     "name": "FORTUNA 812"
+    }
+   ],
+   "artist-line": "FORTUNA 812",
+   "album": "Морфін",
+   "album-id": "морфін",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:glory-to-the-heroes-glory-to-the-heroes",
+   "number": 0,
+   "title": "Glory to the Heroes",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "brothers-ivan",
+     "name": "Brothers Ivan"
+    }
+   ],
+   "artist-line": "Brothers Ivan",
+   "album": "Glory to the Heroes",
+   "album-id": "glory-to-the-heroes",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   }
+  },
+  {
+   "uri": "spotify:track:born-to-trap-narcotic",
+   "number": 0,
+   "title": "Narcotic",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "kizaru",
+     "name": "kizaru"
+    }
+   ],
+   "artist-line": "kizaru",
+   "album": "Born to Trap",
+   "album-id": "born-to-trap",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:ice-cold-hits-vol--1-rari",
+   "number": 0,
+   "title": "Rari",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "friendly-thug-52-ngg",
+     "name": "FRIENDLY THUG 52 NGG"
+    }
+   ],
+   "artist-line": "FRIENDLY THUG 52 NGG",
+   "album": "Ice Cold Hits Vol. 1",
+   "album-id": "ice-cold-hits-vol--1",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-slow-rush-borderline",
+   "number": 0,
+   "title": "Borderline",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "The Slow Rush",
+   "album-id": "the-slow-rush",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:lonerism-слава-героям",
+   "number": 0,
+   "title": "Слава героям",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Lonerism",
+   "album-id": "lonerism",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   }
+  },
+  {
+   "uri": "spotify:track:ice-cold-hits-vol--1-нічне-місто",
+   "number": 0,
+   "title": "Нічне місто",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "friendly-thug-52-ngg",
+     "name": "FRIENDLY THUG 52 NGG"
+    }
+   ],
+   "artist-line": "FRIENDLY THUG 52 NGG",
+   "album": "Ice Cold Hits Vol. 1",
+   "album-id": "ice-cold-hits-vol--1",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   }
+  },
+  {
+   "uri": "spotify:track:основа-blue-light",
+   "number": 0,
+   "title": "Blue Light",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "kunteynir",
+     "name": "Kunteynir"
+    }
+   ],
+   "artist-line": "Kunteynir",
+   "album": "Основа",
+   "album-id": "основа",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   }
+  },
+  {
+   "uri": "spotify:track:glory-to-the-heroes-late-bloomer",
+   "number": 0,
+   "title": "Late Bloomer",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "brothers-ivan",
+     "name": "Brothers Ivan"
+    }
+   ],
+   "artist-line": "Brothers Ivan",
+   "album": "Glory to the Heroes",
+   "album-id": "glory-to-the-heroes",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-slow-rush-parade",
+   "number": 0,
+   "title": "Parade",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "The Slow Rush",
+   "album-id": "the-slow-rush",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:морфін-zhovtyi",
+   "number": 0,
+   "title": "Zhovtyi",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "fortuna-812",
+     "name": "FORTUNA 812"
+    }
+   ],
+   "artist-line": "FORTUNA 812",
+   "album": "Морфін",
+   "album-id": "морфін",
+   "duration": "3:34",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  }
+ ],
+ "HomeData.top-artists": [
+  {
+   "id": "paul-leonard-morgan",
+   "uri": "spotify:artist:paul-leonard-morgan",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Paul Leonard-Morgan",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "puresnow",
+   "uri": "spotify:artist:puresnow",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "PureSnow",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "friendly-thug-52-ngg",
+   "uri": "spotify:artist:friendly-thug-52-ngg",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "FRIENDLY THUG 52 NGG",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "kunteynir",
+   "uri": "spotify:artist:kunteynir",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Kunteynir",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "fortuna-812",
+   "uri": "spotify:artist:fortuna-812",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "FORTUNA 812",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "villian",
+   "uri": "spotify:artist:villian",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "VILLIAN",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "brothers-ivan",
+   "uri": "spotify:artist:brothers-ivan",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Brothers Ivan",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "kizaru",
+   "uri": "spotify:artist:kizaru",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "kizaru",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "tame-impala",
+   "uri": "spotify:artist:tame-impala",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Tame Impala",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "trent-reznor-and-atticus-ross",
+   "uri": "spotify:artist:trent-reznor-and-atticus-ross",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Trent Reznor and Atticus Ross",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "panchiko",
+   "uri": "spotify:artist:panchiko",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Panchiko",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "френдлі-технік-хайпо",
+   "uri": "spotify:artist:френдлі-технік-хайпо",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Френдлі Технік Хайпо",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  }
+ ],
+ "HomeData.saved-albums": [],
+ "Pages.playing-context": "spotify:playlist:френдлі-технік-хайпо-мадафака-бітз",
+ "Playback.playing": true,
+ "HomeData.playlists": [
+  {
+   "id": "",
+   "uri": "spotify:playlist:",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "{#}",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "house",
+   "uri": "spotify:playlist:house",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "House",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "ambient",
+   "uri": "spotify:playlist:ambient",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "Ambient",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "brazil",
+   "uri": "spotify:playlist:brazil",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "Brazil",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "таг",
+   "uri": "spotify:playlist:таг",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "таг",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "андер-ґопаца",
+   "uri": "spotify:playlist:андер-ґопаца",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "андер ґопаца",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "late-night-drives-through-an-empty-city",
+   "uri": "spotify:playlist:late-night-drives-through-an-empty-city",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "Late Night Drives Through An Empty City",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "gym",
+   "uri": "spotify:playlist:gym",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "Gym",
+   "subtitle": "тохідзе",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  }
+ ],
+ "HomeData.error": "The Internet connection appears to be offline."
+}

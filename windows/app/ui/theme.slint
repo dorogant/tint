@@ -1,0 +1,51 @@
+// The numbers and colours every part of the interface shares, taken from the Mac
+// app so the two look alike. Sizes are the Mac's "Compact" points
+// (Sources/Floe/Support/InterfaceScale.swift); a length in a view is written as
+// it is on the Mac and multiplied by `Theme.factor` where the interface size
+// should move it.
+//
+// Shared by everyone working on the interface: add to it, never rename or change
+// what is here.
+
+// The Mac draws its text in San Francisco, which may not be shipped with a
+// Windows program. Inter is the nearest face that may (SIL Open Font License,
+// fonts/LICENSE.txt).
+import "fonts/Inter-Regular.ttf";
+import "fonts/Inter-Medium.ttf";
+import "fonts/Inter-SemiBold.ttf";
+import "fonts/Inter-Bold.ttf";
+
+export global Theme {
+    // Settings > Appearance on the Mac: Compact 1, Standard 1.12, Large 1.25.
+    in property <float> factor: 1;
+
+    // The guides every page shares (InterfaceScale.compact).
+    out property <length> margin: 8px * root.factor;
+    out property <length> gutter: 28px * root.factor;
+    out property <length> plate: 8px * root.factor;
+    out property <length> section-gap: 32px * root.factor;
+    out property <length> header-gap: 12px * root.factor;
+    out property <length> corner: 18px * root.factor;
+
+    out property <string> font: "Inter";
+
+    // The colour taken from the playing song's cover (CoverPalette on the Mac);
+    // the app sets it. This blue is what shows with nothing playing.
+    in property <color> accent: #4a9eff;
+    // What is written on the accent.
+    in property <color> on-accent: #0b1220;
+
+    out property <color> text: #ffffff;
+    out property <color> text-secondary: #ffffffa6;
+    out property <color> text-tertiary: #ffffff66;
+    // A panel over the live background, a plate under a hovered or chosen row,
+    // and a hairline between rows.
+    out property <color> panel: #ffffff0d;
+    out property <color> plate-hover: #ffffff14;
+    out property <color> plate-selected: #ffffff24;
+    out property <color> hairline: #ffffff14;
+
+    // Motion (Sources/Floe/Views/Motion.swift has the Mac's; add what you port).
+    out property <duration> quick: 120ms;
+    out property <duration> settle: 240ms;
+}

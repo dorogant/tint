@@ -1,0 +1,99 @@
+// The strip over the panels when playback is in trouble
+// (Views/PlaybackStatusView.swift): it rounds like the panels below it and its
+// buttons sit 12 in, so the corners nest.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { ShellTokens } from "tokens.slint";
+import { ShellIcons } from "icons.slint";
+import { Shell, Banner } from "model.slint";
+import { TextButton, Tip } from "controls.slint";
+
+export component StatusBanner inherits Rectangle {
+    // What to show; the frame keeps the last banner while it fades away.
+    in property <Banner> kind;
+    in property <string> text;
+
+    property <string> message: root.kind == Banner.lost ? "Playback connection lost. Tint will try to reconnect."
+        : root.kind == Banner.pairing ? "Select \"" + root.text + "\" in Spotify's Devices menu to pair playback."
+        : root.kind == Banner.failed ? (root.text == "" ? "Spotify didn't accept the saved login. Sign in again to keep playing." : root.text)
+        : root.text;
+
+    height: ShellTokens.banner-height;
+    border-radius: Theme.corner;
+    background: ShellTokens.panel;
+    border-width: 1px;
+    border-color: ShellTokens.edge;
+    accessible-role: AccessibleRole.banner;
+    accessible-label: root.message;
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: root.kind == Banner.error ? ShellIcons.warning : ShellIcons.wifi-off;
+                size: 17px;
+                tint: ShellTokens.orange;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.message;
+            color: ShellTokens.orange;
+            font-family: Theme.font;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.kind != Banner.error: VerticalLayout {
+            alignment: center;
+            TextButton {
+                text: "Reconnect now";
+                tint: ShellTokens.orange;
+                small: true;
+                clicked => { Shell.reconnect(); }
+            }
+        }
+        if root.kind != Banner.error: VerticalLayout {
+            alignment: center;
+            TextButton {
+                text: "Sign in again";
+                tint: ShellTokens.orange;
+                small: true;
+                clicked => { Shell.sign-in-again(); }
+            }
+        }
+        if root.kind == Banner.error: VerticalLayout {
+            alignment: center;
+            TextButton {
+                text: "Next song";
+                tint: ShellTokens.orange;
+                small: true;
+                clicked => { Shell.skip-unplayable(); }
+            }
+        }
+        if root.kind == Banner.error: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 20px;
+                border-radius: 6px;
+                background: dismiss.pressed ? ShellTokens.orange.with-alpha(0.26) : dismiss.has-hover ? ShellTokens.orange.with-alpha(0.2) : ShellTokens.orange.with-alpha(0.14);
+                accessible-role: button;
+                accessible-label: "Dismiss";
+                accessible-action-default => { Shell.dismiss-banner(); }
+                animate background { duration: ShellTokens.hover-in; easing: ease-out; }
+                Icon {
+                    glyph: ShellIcons.close;
+                    size: 11px;
+                    tint: ShellTokens.orange;
+                }
+                dismiss := TouchArea {
+                    clicked => { Shell.dismiss-banner(); }
+                }
+                Tooltip { Tip { text: "Dismiss"; } }
+            }
+        }
+    }
+}

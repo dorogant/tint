@@ -1,0 +1,15 @@
+{
+  "backdrop": {"@image": "../../../../crates/backdrop/tests/reference/state-2-loud-sunset.png"},
+  "Playback.has-track": true,
+  "Playback.title": "Paper Lanterns",
+  "Playback.artists": "Mira Solen, The Low Tides",
+  "Playback.album": "Harbour Lights",
+  "Playback.cover": {"@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"},
+  "Playback.has-cover": true,
+  "Playback.playing": true,
+  "Playback.progress": 0.37,
+  "Playback.elapsed": "1:22",
+  "Playback.remaining": "-2:20",
+  "Playback.liked": true,
+  "Window.can-go-back": true
+}

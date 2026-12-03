@@ -1,0 +1,19 @@
+// The progress track at both sizes and the volume slider, on the panel's colour.
+import { Theme } from "../../theme.slint";
+import { Playback } from "../../state.slint";
+import { ProgressTrack, VolumeSlider } from "../progress.slint";
+import { PlayingTheme } from "../tokens.slint";
+export { Playback, Theme, PlayingTheme }
+
+export component ProgressPreview inherits Window {
+    default-font-family: Theme.font;
+    background: #241d24;
+    VerticalLayout {
+        alignment: center;
+        spacing: 36px;
+        padding: 40px;
+        HorizontalLayout { alignment: center; ProgressTrack { width: 480px; } }
+        HorizontalLayout { alignment: center; ProgressTrack { compact: true; width: 500px; } }
+        HorizontalLayout { alignment: center; VolumeSlider { } }
+    }
+}

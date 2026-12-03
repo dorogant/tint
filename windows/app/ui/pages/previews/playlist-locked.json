@@ -1,0 +1,18 @@
+{
+ "PlaylistData.state": {
+  "@enum": "LoadState.ready"
+ },
+ "PlaylistData.head": {
+  "title": "Lo-fi Focus",
+  "subtitle": "",
+  "detail": "Marta K. · 140 songs",
+  "cover": {
+   "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+  },
+  "has-cover": true,
+  "glow": {
+   "@color": "#b9624e"
+  }
+ },
+ "PlaylistData.can-list": false
+}

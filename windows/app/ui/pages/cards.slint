@@ -1,0 +1,490 @@
+// Covers with a line or two (Views/Cards.swift and Home's tiles in
+// Views/DiscoverPages.swift on the Mac): the card of a shelf or a grid, Home's
+// shortcut tile and song tile, the Play button that rises into them under the
+// pointer, and the shelf, a strip of cards that pages sideways.
+import { Theme } from "../theme.slint";
+import { Playback } from "../state.slint";
+import { Icon } from "../kit/icon.slint";
+import { Icons } from "../kit/icons.slint";
+import { Cover } from "../kit/cover.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { Card, CardKind, TrackRow, Pages } from "model.slint";
+import { Tap, FocusRing, RoundButton, Capsule } from "parts.slint";
+import { LikedCover } from "page-header.slint";
+import { TrackMenu } from "track-list.slint";
+
+// The accent Play button of a card or tile. It exists only while the pointer is
+// on its card, and rises in from just below, a little small.
+export component HoverPlayButton inherits Rectangle {
+    in property <length> diameter: 40px;
+    callback clicked();
+
+    property <bool> shown;
+    init => { self.shown = true; }
+
+    width: root.diameter;
+    height: root.diameter;
+    opacity: self.shown ? 1 : 0;
+    transform-scale: tap.pressed ? 0.97 : !self.shown ? 0.95 : tap.lit ? 1.03 : 1;
+    animate opacity { duration: PageTheme.hover-in; easing: ease-out; }
+    animate transform-scale { duration: PageTheme.hover-in; easing: ease-out; }
+
+    Rectangle {
+        y: root.shown ? 0px : 6px;
+        border-radius: root.diameter / 2;
+        background: Theme.accent;
+        drop-shadow-color: #00000059;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 4px;
+        animate y { duration: PageTheme.hover-in; easing: ease-out; }
+        Icon {
+            // The triangle's optical centre is right of its box's.
+            x: (parent.width - self.width) / 2 + root.diameter * 0.03;
+            y: (parent.height - self.height) / 2;
+            glyph: Icons.play;
+            tint: Theme.on-accent;
+            size: root.diameter * 0.46;
+        }
+    }
+    tap := Tap {
+        label: "Play";
+        tab-stop: false;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A cover with its name under it, and a second line where there is one. Under
+// the pointer a plate fills in around it, the cover rises a little on a deeper
+// shadow and Play appears in its corner; a press dips the whole card.
+export component CardView inherits Rectangle {
+    in property <Card> card;
+    // The cover's side; the card is a plate's reach (8) wider all round.
+    in property <length> size: 156px;
+    // Artists: a round cover and centred text.
+    in property <bool> disc;
+    // One more entry for its menu ("Hide from Top Artists"), if any.
+    in property <string> extra;
+    callback open();
+    callback play();
+    callback extra-chosen();
+
+    property <bool> lit: tap.lit || tap.focused;
+    property <duration> pace: root.lit ? PageTheme.hover-in : PageTheme.hover-out;
+    property <length> lift: root.lit ? -3px : 0px;
+    animate lift { duration: root.pace; easing: ease-out; }
+
+    width: root.size + 16px;
+    height: 8px + root.size + 8px + 16px + (root.card.subtitle != "" ? 17px : 0px) + 8px;
+    transform-scale: tap.pressed ? 0.97 : 1;
+    animate transform-scale { duration: tap.pressed ? PageTheme.press : PageTheme.release; easing: ease-out; }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Play";
+                activated => { root.play(); }
+            }
+            if root.extra != "": MenuSeparator { }
+            if root.extra != "": MenuItem {
+                title: root.extra;
+                activated => { root.extra-chosen(); }
+            }
+        }
+
+        tap := Tap {
+            label: root.card.subtitle == "" ? root.card.title : root.card.title + ", " + root.card.subtitle;
+            clicked => { root.open(); }
+
+            Rectangle {
+                border-radius: PageTheme.card-radius + 8px;
+                background: PageTheme.hover;
+                opacity: root.lit ? 1 : 0;
+                animate opacity { duration: root.pace; easing: ease-out; }
+            }
+            FocusRing {
+                border-radius: PageTheme.card-radius + 8px;
+                shown: tap.focused;
+            }
+            // The shadow is that of a block behind the cover, and there is none
+            // behind a placeholder, which is see-through.
+            if root.card.has-cover: Rectangle {
+                x: 8px;
+                y: 8px + root.lift;
+                width: root.size;
+                height: root.size;
+                border-radius: root.disc ? root.size / 2 : PageTheme.card-radius;
+                background: #1c1c1c;
+                drop-shadow-color: root.lit ? #00000080 : #0000004d;
+                drop-shadow-blur: root.lit ? 32px : 18px;
+                drop-shadow-offset-y: root.lit ? 11px : 5px;
+                animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y { duration: root.pace; easing: ease-out; }
+            }
+            Cover {
+                x: 8px;
+                y: 8px + root.lift;
+                size: root.size;
+                radius: root.disc ? root.size / 2 : PageTheme.card-radius;
+                picture: root.card.cover;
+                has-picture: root.card.has-cover;
+                name: root.card.title;
+            }
+            // The cover brightens a touch under the pointer.
+            Rectangle {
+                x: 8px;
+                y: 8px + root.lift;
+                width: root.size;
+                height: root.size;
+                border-radius: root.disc ? root.size / 2 : PageTheme.card-radius;
+                background: #ffffff0a;
+                opacity: root.lit ? 1 : 0;
+                animate opacity { duration: root.pace; }
+            }
+            Text {
+                x: 8px;
+                y: 8px + root.size + 8px;
+                width: root.size;
+                height: 16px;
+                text: root.card.title;
+                color: white;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-alignment: root.disc ? center : left;
+                vertical-alignment: center;
+            }
+            if root.card.subtitle != "": Text {
+                x: 8px;
+                y: 8px + root.size + 8px + 18px;
+                width: root.size;
+                height: 15px;
+                text: root.card.subtitle;
+                color: PageTheme.secondary;
+                font-size: 12px;
+                overflow: elide;
+                horizontal-alignment: root.disc ? center : left;
+                vertical-alignment: center;
+            }
+            if tap.lit: HoverPlayButton {
+                diameter: min(max(root.size * 0.26, 34px), 44px);
+                x: 8px + root.size - 8px - self.width;
+                y: 8px + root.size - 8px - self.height + root.lift;
+                clicked => { root.play(); }
+            }
+        }
+    }
+}
+
+// Somewhere to jump back into: the cover flush to the tile's leading edge, the
+// name beside it on up to two lines. Under the pointer it brightens and Play
+// rises in at its end; while what it stands for plays, its name takes the
+// accent and the playing bars show there.
+export component ShortcutTile inherits Rectangle {
+    in property <Card> card;
+    callback open();
+    callback play();
+
+    property <bool> playing: root.card.uri != "" && root.card.uri == Pages.playing-context && Playback.playing;
+    property <bool> lit: tap.lit || tap.focused;
+    property <duration> pace: root.lit ? PageTheme.hover-in : PageTheme.hover-out;
+
+    height: 56px;
+    transform-scale: tap.pressed ? 0.98 : 1;
+    animate transform-scale { duration: tap.pressed ? PageTheme.press : PageTheme.release; easing: ease-out; }
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Play";
+                activated => { root.play(); }
+            }
+        }
+
+        tap := Tap {
+            label: root.card.title;
+            clicked => { root.open(); }
+
+            Rectangle {
+                border-radius: PageTheme.card-radius;
+                clip: true;
+                background: root.lit ? #ffffff1f : #ffffff12;
+                animate background { duration: root.pace; }
+
+                if root.card.kind == CardKind.liked-songs: LikedCover {
+                    x: 0px;
+                    size: 56px;
+                    radius: 0px;
+                }
+                // An artist keeps the round portrait, inset like an avatar.
+                if root.card.kind == CardKind.artist: Cover {
+                    x: 6px;
+                    y: 6px;
+                    size: 44px;
+                    radius: 22px;
+                    picture: root.card.cover;
+                    has-picture: root.card.has-cover;
+                    name: root.card.title;
+                }
+                if root.card.kind == CardKind.album || root.card.kind == CardKind.playlist: Cover {
+                    x: 0px;
+                    size: 56px;
+                    radius: 0px;
+                    picture: root.card.cover;
+                    has-picture: root.card.has-cover;
+                    name: root.card.title;
+                }
+                Text {
+                    x: 68px;
+                    // Room for the Play button, so the name never runs under it.
+                    width: root.width - 68px - 52px;
+                    text: root.card.title;
+                    color: root.playing ? PageTheme.highlight : white;
+                    font-size: 13px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    max-lines: 2;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                border-radius: PageTheme.card-radius;
+                border-width: 1px;
+                border-color: tap.focused ? Theme.accent : root.lit ? #ffffff14 : #ffffff0a;
+            }
+            if root.playing && !tap.lit: Icon {
+                x: root.width - 12px - 16px - self.width / 2;
+                y: (root.height - self.height) / 2;
+                glyph: PageIcons.playing;
+                tint: PageTheme.highlight;
+                size: 14px;
+            }
+            if tap.lit: HoverPlayButton {
+                diameter: 32px;
+                x: root.width - 12px - self.width;
+                y: (root.height - self.height) / 2;
+                clicked => { root.play(); }
+            }
+        }
+    }
+}
+
+// A recently played song: cover, title, artists. A click plays it; under the
+// pointer a plate grows in around it and the cover shows Play.
+export component SongTile inherits Rectangle {
+    in property <TrackRow> song;
+    callback play();
+
+    property <bool> current: root.song.uri != "" && root.song.uri == Pages.playing-uri;
+    property <bool> lit: tap.lit || tap.focused;
+    property <duration> pace: root.lit ? PageTheme.hover-in : PageTheme.hover-out;
+
+    height: 40px;
+
+    TrackMenu {
+        song: root.song;
+
+        tap := Tap {
+            label: root.song.title + ", " + root.song.artist-line;
+            clicked => { root.play(); }
+
+            // The plate reaches past the column, so the covers stay on the grid.
+            Rectangle {
+                x: -8px;
+                y: -8px;
+                width: root.width + 16px;
+                height: root.height + 16px;
+                border-radius: 14px;
+                background: PageTheme.hover;
+                border-width: tap.focused ? 2px : 0px;
+                border-color: Theme.accent;
+                opacity: root.lit ? 1 : 0;
+                animate opacity { duration: root.pace; easing: ease-out; }
+            }
+            Cover {
+                x: 0px;
+                size: 40px;
+                radius: 6px;
+                picture: root.song.cover;
+                has-picture: root.song.has-cover;
+                name: root.song.album;
+            }
+            Rectangle {
+                x: 0px;
+                width: 40px;
+                height: 40px;
+                border-radius: 6px;
+                background: #00000066;
+                opacity: root.lit ? 1 : 0;
+                animate opacity { duration: root.pace; }
+                Icon {
+                    x: (parent.width - self.width) / 2 + 0.5px;
+                    y: (parent.height - self.height) / 2;
+                    glyph: Icons.play;
+                    size: 16px;
+                }
+            }
+            Text {
+                x: 52px;
+                y: 3px;
+                width: root.width - 52px;
+                height: 16px;
+                text: root.song.title;
+                color: root.current ? PageTheme.highlight : white;
+                font-size: 13px;
+                font-weight: 500;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 52px;
+                y: 21px;
+                width: root.width - 52px;
+                height: 15px;
+                text: root.song.artist-line;
+                color: PageTheme.secondary;
+                font-size: 12px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// A titled strip of cards that scrolls sideways. The strip runs under the
+// panel's edges while the first cover rests on the page's gutter; when there
+// are more cards than fit, arrows in the header page through them. Only the
+// cards in view exist, as in a long list.
+export component Shelf inherits Rectangle {
+    in property <string> title;
+    in property <[Card]> cards;
+    in property <length> size: 156px;
+    in property <bool> disc;
+    // "Show all" beside the arrows, for a shelf that has a page of its own.
+    in property <bool> has-all;
+    in property <string> extra;
+    // How far the strip runs past the section on each side: the page's gutter.
+    in property <length> bleed: Theme.gutter;
+    callback open(card: Card);
+    callback play(card: Card);
+    callback all();
+    callback extra-chosen(card: Card);
+
+    property <length> card-width: root.size + 16px;
+    property <length> card-height: 8px + root.size + 8px + 16px + (root.disc ? 0px : 17px) + 8px;
+    // Cards bring their own plate, so the strip starts that much before the gutter.
+    property <length> margin: root.bleed - 8px;
+    property <length> strip-width: root.width + 2 * root.bleed;
+    property <length> reach: max(0px, 2 * root.margin + root.cards.length * root.card-width - root.strip-width);
+    property <length> offset;
+    // True only while an arrow's page turn glides; the wheel moves the strip at once.
+    property <bool> gliding;
+    property <bool> back: root.offset > 1px;
+    property <bool> forward: root.offset < root.reach - 1px;
+
+    // Which cards are in view, from where the strip is drawn right now.
+    property <int> pool: min(root.cards.length, Math.ceil(root.strip-width / root.card-width) + 1);
+    property <int> first: max(0, min(Math.floor((-strip.x - root.margin) / root.card-width), root.cards.length - root.pool));
+
+    // The cards' plates overhang the section below: the gap is measured to the text.
+    height: 24px + 4px + root.card-height - 8px;
+
+    // By a screenful less one card, so the card at the edge stays in view, and
+    // onto a card's cover resting on the gutter.
+    function page(direction: int) {
+        root.gliding = true;
+        root.offset = min(root.reach, root.card-width * max(0, min(root.cards.length - 1,
+            Math.round(root.offset / root.card-width) + direction * max(1, Math.floor((root.strip-width - 2 * root.margin) / root.card-width) - 1))));
+    }
+
+    Text {
+        x: 0px;
+        y: 0px;
+        height: 24px;
+        text: root.title;
+        color: white;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.3px;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: -root.bleed;
+        y: 28px - 16px;
+        width: root.strip-width;
+        // Room above and below for a cover's shadow and its lift.
+        height: root.card-height + 32px;
+        clip: true;
+
+        TouchArea {
+            scroll-event(event) => {
+                if (event.delta-x == 0 || root.reach <= 0) {
+                    return reject;
+                }
+                root.gliding = false;
+                root.offset = max(0px, min(root.reach, root.offset - event.delta-x));
+                accept
+            }
+
+            strip := Rectangle {
+                x: -root.offset;
+                y: 16px;
+                width: root.strip-width;
+                height: root.card-height;
+                animate x { duration: root.gliding ? 500ms : 0ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1); }
+
+                for slot in root.pool: CardView {
+                    property <int> at: root.first + Math.mod(slot - Math.mod(root.first, root.pool) + root.pool, root.pool);
+                    x: root.margin + self.at * root.card-width;
+                    y: 0px;
+                    card: root.cards[self.at];
+                    size: root.size;
+                    disc: root.disc;
+                    extra: root.extra;
+                    open => { root.open(root.cards[self.at]); }
+                    play => { root.play(root.cards[self.at]); }
+                    extra-chosen => { root.extra-chosen(root.cards[self.at]); }
+                }
+            }
+        }
+    }
+
+    // After the strip, which reaches up under the header for the covers'
+    // shadows: drawn first, it would take the lower half of the arrows' clicks.
+    HorizontalLayout {
+        y: 0px;
+        height: 22px;
+        alignment: end;
+        spacing: 10px;
+        // The arrows' glyphs, not their hover wells, end on the gutter.
+        padding-right: root.back || root.forward ? -8px : 0px;
+        if root.has-all: VerticalLayout {
+            alignment: center;
+            Capsule {
+                text: "Show all";
+                pad-x: 10px;
+                pad-y: 5px;
+                clicked => { root.all(); }
+            }
+        }
+        if root.back || root.forward: HorizontalLayout {
+            spacing: 4px;
+            RoundButton {
+                glyph: PageIcons.chevron-left;
+                symbol: 12px;
+                glyph-size: 15px;
+                enabled: root.back;
+                label: "Scroll back";
+                clicked => { root.page(-1); }
+            }
+            RoundButton {
+                glyph: PageIcons.chevron-right;
+                symbol: 12px;
+                glyph-size: 15px;
+                enabled: root.forward;
+                label: "Scroll forward";
+                clicked => { root.page(1); }
+            }
+        }
+    }
+}

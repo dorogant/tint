@@ -1,0 +1,5 @@
+{
+ "AlbumsData.state": {
+  "@enum": "LoadState.ready"
+ }
+}

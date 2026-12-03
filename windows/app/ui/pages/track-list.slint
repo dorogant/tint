@@ -1,0 +1,494 @@
+// A list of songs (Views/TrackList.swift on the Mac): the header of column
+// names, the row, and `TrackRows`, which builds only the rows in view.
+//
+// Three shapes share it. A playlist, Liked Songs, an artist's popular songs and
+// search results have every column: number, cover, title and artists, album,
+// star, length. An album leaves out the cover and the album column and numbers
+// its rows by track number.
+import { Theme } from "../theme.slint";
+import { Playback } from "../state.slint";
+import { Icon } from "../kit/icon.slint";
+import { Icons } from "../kit/icons.slint";
+import { Cover } from "../kit/cover.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { TrackRow, Pages } from "model.slint";
+import { Tap, LinkText, Spinner } from "parts.slint";
+
+// Where the columns are. A row is as wide as the page's content plus a plate's
+// reach (8) on each side: the columns stay on the gutter and the hover plate
+// goes past it. Number 28, cover 40, star 22, length 44 and menu 22 are fixed,
+// 12 apart; title and album share what is left equally.
+global Columns {
+    pure public function title-x(cover: bool) -> length {
+        return 8px + 28px + 12px + (cover ? 52px : 0px);
+    }
+    pure public function title-width(row: length, cover: bool, album: bool) -> length {
+        return (row - 16px - 164px - (cover ? 52px : 0px) - (album ? 12px : 0px)) / (album ? 2 : 1);
+    }
+    pure public function album-x(row: length, cover: bool) -> length {
+        return self.title-x(cover) + self.title-width(row, cover, true) + 12px;
+    }
+}
+
+// "#  Title  Album  (clock)" over a hairline; the rows start 4 points under it.
+export component TrackHeader inherits Rectangle {
+    in property <bool> show-cover: true;
+    in property <bool> show-album: true;
+    height: 26px;
+
+    Text {
+        x: 8px;
+        y: 0px;
+        width: 28px;
+        height: 14px;
+        text: "#";
+        color: PageTheme.tertiary;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        x: Columns.title-x(root.show-cover);
+        y: 0px;
+        height: 14px;
+        text: "Title";
+        color: PageTheme.tertiary;
+        font-size: 11px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    if root.show-album: Text {
+        x: Columns.album-x(root.width, root.show-cover);
+        y: 0px;
+        height: 14px;
+        text: "Album";
+        color: PageTheme.tertiary;
+        font-size: 11px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    Icon {
+        x: root.width - 8px - 22px - 12px - self.width + 1px;
+        y: 0px;
+        glyph: PageIcons.clock;
+        tint: PageTheme.tertiary;
+        size: 14px;
+        accessible-role: none;
+    }
+    // The rule stays on the gutter like the text; only the rows' plates reach past it.
+    Rectangle {
+        x: 8px;
+        y: 21px;
+        width: root.width - 16px;
+        height: 1px;
+        background: PageTheme.stroke;
+    }
+}
+
+// A song's menu, on its row's "…" and under the right button anywhere the song
+// shows (`TrackMenuItems` on the Mac).
+export component TrackMenu inherits ContextMenuArea {
+    in property <TrackRow> song;
+    Menu {
+        MenuItem {
+            title: "Add to Queue";
+            enabled: !root.song.local;
+            activated => { Pages.add-to-queue(root.song.uri); }
+        }
+        if !root.song.local: MenuItem {
+            title: root.song.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
+            activated => { Pages.toggle-liked(root.song.uri); }
+        }
+        MenuSeparator { }
+        if root.song.album-id != "": MenuItem {
+            title: "Go to Album";
+            activated => { Pages.open-album(root.song.album-id); }
+        }
+        for artist in root.song.artists: MenuItem {
+            title: "Go to " + artist.name;
+            enabled: artist.id != "";
+            activated => { Pages.open-artist(artist.id); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Copy Song Link";
+            enabled: !root.song.local;
+            activated => { Pages.copy-song-link(root.song.uri); }
+        }
+    }
+
+    @children
+}
+
+// One song. Under the pointer its plate fades in, its number gives way to a
+// play glyph, its secondary text brightens and an unfilled star and the "…"
+// menu appear. The playing song's row keeps a plate and wears the accent.
+export component TrackRowView inherits Rectangle {
+    in property <TrackRow> song;
+    // Its place in the list, from 0: what `play` is told.
+    in property <int> index;
+    in property <bool> show-cover: true;
+    in property <bool> show-album: true;
+    callback play();
+
+    property <bool> current: root.song.uri != "" && root.song.uri == Pages.playing-uri;
+    property <bool> lit: area.has-hover;
+    property <bool> loading: root.current && Playback.loading;
+    // The play glyph stands in for the number.
+    property <bool> glyph: root.lit && !root.song.unplayable && !root.loading;
+    property <duration> pace: root.lit ? PageTheme.hover-in : PageTheme.hover-out;
+    property <length> title-x: Columns.title-x(root.show-cover);
+    property <length> title-width: Columns.title-width(root.width, root.show-cover, root.show-album);
+
+    height: PageTheme.row-height;
+    accessible-role: list-item;
+    accessible-label: root.song.title + ", " + root.song.artist-line;
+    accessible-item-index: root.index;
+    accessible-action-default => { if (!root.song.unplayable) { root.play(); } }
+
+    menu := TrackMenu {
+        song: root.song;
+
+        area := TouchArea {
+            double-clicked => { if (!root.song.unplayable) { root.play(); } }
+
+            // The playing row's plate.
+            Rectangle {
+                border-radius: PageTheme.row-radius;
+                background: PageTheme.selection;
+                opacity: root.current ? 1 : 0;
+                animate opacity { duration: 200ms; easing: ease-out; }
+            }
+            // The wash under the pointer, tinted lightly toward the cover at its
+            // leading end. The Mac holds it back 30 ms so rows the pointer only
+            // crosses stay dark.
+            Rectangle {
+                border-radius: PageTheme.row-radius;
+                background: @linear-gradient(90deg, Theme.accent.mix(white, 0.45).with-alpha(0.11) 0%, PageTheme.hover 100%);
+                opacity: root.lit && !root.current ? 1 : 0;
+                animate opacity { duration: root.pace; delay: root.lit ? 30ms : 0ms; easing: ease-out; }
+            }
+            Rectangle {
+                border-radius: PageTheme.row-radius;
+                border-width: 1px;
+                border-color: #ffffff0d;
+                opacity: root.lit ? 1 : 0;
+                animate opacity { duration: root.pace; delay: root.lit ? 30ms : 0ms; easing: ease-out; }
+            }
+
+            Rectangle {
+                opacity: root.song.unplayable ? 0.4 : 1;
+
+                // Number, playing bars or spinner; the play glyph takes their place under the pointer.
+                Rectangle {
+                    x: 8px;
+                    width: 28px;
+                    if !root.loading && !(root.current && Playback.playing): Text {
+                        text: root.song.number > 0 ? root.song.number : root.index + 1;
+                        color: root.current ? PageTheme.highlight : white;
+                        opacity: root.glyph ? 0 : root.current ? 1 : 0.4;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        animate opacity { duration: root.pace; }
+                    }
+                    if !root.loading && root.current && Playback.playing: Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        glyph: PageIcons.playing;
+                        tint: PageTheme.highlight;
+                        size: 14px;
+                        opacity: root.glyph ? 0 : 1;
+                        animate opacity { duration: root.pace; }
+                    }
+                    if root.loading: Spinner {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 12px;
+                    }
+                    if !root.song.unplayable: Tap {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 24px;
+                        height: 24px;
+                        enabled: root.glyph;
+                        tab-stop: false;
+                        label: root.current && Playback.playing ? "Pause" : "Play";
+                        clicked => {
+                            if (root.current) {
+                                Pages.toggle-playback();
+                            } else {
+                                root.play();
+                            }
+                        }
+                        Icon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            glyph: root.current && Playback.playing ? Icons.pause : Icons.play;
+                            size: 15px;
+                            opacity: root.glyph ? (parent.pressed ? 0.7 : 1) : 0;
+                            animate opacity { duration: root.pace; }
+                        }
+                    }
+                }
+
+                // The cover lifts a touch toward the pointer; its shadow exists only then.
+                if root.show-cover && root.lit: Rectangle {
+                    x: 48px;
+                    y: 8px;
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 6px;
+                    background: #1c1c1c;
+                    drop-shadow-color: #00000073;
+                    drop-shadow-blur: 12px;
+                    drop-shadow-offset-y: 2px;
+                }
+                if root.show-cover: Cover {
+                    x: 48px;
+                    y: 8px;
+                    size: 40px;
+                    radius: 6px;
+                    picture: root.song.cover;
+                    has-picture: root.song.has-cover;
+                    name: root.song.album;
+                    transform-scale: root.lit ? 1.03 : 1;
+                    animate transform-scale { duration: root.pace; easing: ease-out; }
+                }
+
+                VerticalLayout {
+                    x: root.title-x;
+                    width: root.title-width;
+                    alignment: center;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        spacing: 5px;
+                        Text {
+                            horizontal-stretch: 0;
+                            text: root.song.title;
+                            color: root.current ? PageTheme.highlight : white;
+                            font-size: 13px;
+                            font-weight: 500;
+                            overflow: elide;
+                        }
+                        if root.song.explicit: VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            Rectangle {
+                                width: mark.preferred-width + 6px;
+                                height: 11px;
+                                border-radius: 2px;
+                                background: PageTheme.tertiary;
+                                accessible-role: text;
+                                accessible-label: "Explicit";
+                                mark := Text {
+                                    text: "E";
+                                    color: black;
+                                    font-size: 9px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalLayout {
+                        for artist[at] in root.song.artists: HorizontalLayout {
+                            horizontal-stretch: 0;
+                            if at > 0: Text {
+                                text: ", ";
+                                color: white;
+                                opacity: root.lit ? 0.82 : 0.62;
+                                font-size: 12px;
+                            }
+                            LinkText {
+                                text: artist.name;
+                                lit: root.lit;
+                                link: artist.id != "";
+                                clicked => { Pages.open-artist(artist.id); }
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+
+                if root.show-album: VerticalLayout {
+                    x: Columns.album-x(root.width, root.show-cover);
+                    width: root.title-width;
+                    alignment: center;
+                    HorizontalLayout {
+                        // The Mac leaves this one at the system's text size, 13 points.
+                        LinkText {
+                            text: root.song.album;
+                            font-size: 13px;
+                            lit: root.lit;
+                            link: root.song.album-id != "";
+                            clicked => { Pages.open-album(root.song.album-id); }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+
+                // A filled star always shows; an empty one only under the pointer.
+                if !root.song.local && (root.song.liked || root.lit): Tap {
+                    x: root.width - 8px - 22px - 12px - 44px - 12px - 22px;
+                    y: (root.height - self.height) / 2;
+                    width: 22px;
+                    height: 22px;
+                    tab-stop: false;
+                    label: root.song.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
+                    clicked => { Pages.toggle-liked(root.song.uri); }
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        glyph: root.song.liked ? PageIcons.star-fill : PageIcons.star;
+                        tint: root.song.liked ? PageTheme.highlight : PageTheme.tertiary;
+                        size: 17px;
+                        transform-scale: parent.pressed ? 0.85 : 1;
+                        animate transform-scale { duration: PageTheme.press; }
+                    }
+                }
+
+                Text {
+                    x: root.width - 8px - 22px - 12px - 44px;
+                    width: 44px;
+                    text: root.song.duration;
+                    color: white;
+                    opacity: root.lit ? 0.82 : 0.62;
+                    font-size: 12px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    animate opacity { duration: root.pace; }
+                }
+
+                // Built only while hovered, as on the Mac: it is a control per row otherwise.
+                if root.lit: more := Tap {
+                    x: root.width - 8px - 22px;
+                    width: 22px;
+                    tab-stop: false;
+                    label: "More";
+                    clicked => { menu.show({ x: self.x, y: root.height - 10px }); }
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        glyph: PageIcons.more;
+                        tint: white;
+                        opacity: parent.has-hover ? 1 : 0.62;
+                        size: 16px;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The rows of a list, of which only those in view exist: as many row elements
+// as fit the visible height, plus one, however long the list. As the page
+// scrolls, an element that leaves at one end is handed the row arriving at the
+// other, so a row keeps its element (and its hover) for as long as it shows.
+//
+// It is as tall as all its rows, so it sits in a page like anything else and
+// the page's header scrolls away above it.
+export component TrackRows inherits Rectangle {
+    in property <[TrackRow]> rows;
+    in property <bool> show-cover: true;
+    in property <bool> show-album: true;
+    // The scroll view's place in the window and its height (`Scroller.port-y`, `.port-height`).
+    in property <length> port-y;
+    in property <length> port-height;
+    // Whether the app has more rows to give; `near-end` asks for them.
+    in property <bool> has-more;
+    callback play(index: int);
+    callback near-end();
+    // The rows built now, first to last; the app loads covers for these only.
+    callback in-view(first: int, last: int);
+
+    property <length> step: PageTheme.row-height;
+    // How far the list's top is above the visible part's top.
+    property <length> above: max(0px, root.port-y - self.absolute-position.y);
+    out property <int> pool: min(root.rows.length, Math.ceil(root.port-height / root.step) + 1);
+    out property <int> first: max(0, min(Math.floor(root.above / root.step), root.rows.length - root.pool));
+    // Changes whenever the last loaded rows come within a screen of the view, and
+    // again each time more arrive while they still are.
+    property <int> wanted: root.has-more && root.rows.length - (root.first + root.pool) < 20 ? root.rows.length : -1;
+
+    height: root.rows.length * root.step;
+    accessible-role: list;
+    accessible-item-count: root.rows.length;
+
+    changed wanted => {
+        if (root.wanted >= 0) {
+            root.near-end();
+        }
+    }
+
+    // Both ends in one value, so a scroll that moves both by a row tells the
+    // app once, and a scroll within a row doesn't tell it at all.
+    property <string> span: root.pool == 0 ? "" : root.first + ":" + (root.first + root.pool - 1);
+    changed span => { root.tell-in-view(); }
+    init => { root.tell-in-view(); }
+    function tell-in-view() {
+        if (root.pool > 0) {
+            root.in-view(root.first, root.first + root.pool - 1);
+        }
+    }
+
+    for slot in root.pool: TrackRowView {
+        // The row this element shows: the one in the window whose place, counted
+        // round the pool, is this element's.
+        property <int> at: root.first + Math.mod(slot - Math.mod(root.first, root.pool) + root.pool, root.pool);
+        y: self.at * root.step;
+        width: root.width;
+        song: root.rows[self.at];
+        index: self.at;
+        show-cover: root.show-cover;
+        show-album: root.show-album;
+        play => { root.play(self.at); }
+    }
+}
+
+// The header and the rows as one block for a page's column. It is as wide as
+// the page's content; the rows' plates reach a plate's width past it on both sides.
+export component TrackList inherits Rectangle {
+    in property <[TrackRow]> rows;
+    in property <bool> show-cover: true;
+    in property <bool> show-album: true;
+    in property <length> port-y;
+    in property <length> port-height;
+    in property <bool> has-more;
+    callback play(index: int);
+    callback near-end();
+    callback in-view(first: int, last: int);
+
+    height: 26px + list.height;
+    TrackHeader {
+        x: -8px;
+        y: 0px;
+        width: root.width + 16px;
+        show-cover: root.show-cover;
+        show-album: root.show-album;
+    }
+    list := TrackRows {
+        x: -8px;
+        y: 26px;
+        width: root.width + 16px;
+        rows: root.rows;
+        show-cover: root.show-cover;
+        show-album: root.show-album;
+        port-y: root.port-y;
+        port-height: root.port-height;
+        has-more: root.has-more;
+        play(index) => { root.play(index); }
+        near-end => { root.near-end(); }
+        in-view(first, last) => { root.in-view(first, last); }
+    }
+}

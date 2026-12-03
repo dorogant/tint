@@ -1,0 +1,123 @@
+// Every saved album (Views/AlbumsView.swift on the Mac): the title and the
+// count, then the albums as a grid of cards. Home's shelf holds about seven at a
+// time; this is where all of them are.
+import { Theme } from "../theme.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { Card, LoadState, Pages, AlbumsData } from "model.slint";
+import { Scroller, Message, Loading, PageTitle } from "parts.slint";
+import { CardView } from "cards.slint";
+
+// Cards of one size in as many columns as fit, sharing out the room that is
+// left, each card at its cell's leading edge. Only the rows in view exist: as
+// many rows of elements as fit the visible height, plus one, however many
+// albums there are, handed round as the page scrolls (as `TrackRows` does).
+//
+// It is as wide as the page's content plus a plate's reach on each side, so the
+// covers, not the plates, start on the gutter.
+export component CardGrid inherits Rectangle {
+    in property <[Card]> cards;
+    // The cover's side; cards keep it whatever the width, so a cover is decoded once.
+    in property <length> size: 156px;
+    // The scroll view's place in the window and its height (`Scroller.port-y`, `.port-height`).
+    in property <length> port-y;
+    in property <length> port-height;
+    callback open(card: Card);
+    callback play(card: Card);
+    // The cards built now, first to last, as indices into `cards`.
+    callback in-view(first: int, last: int);
+
+    out property <int> columns: max(1, Math.floor(root.width / (root.size + 16px)));
+    property <length> cell: root.width / root.columns;
+    // A card is its cover and two lines, 57 more than the cover with its plate; rows are 12 apart.
+    property <length> step: root.size + 57px + 12px;
+    property <int> rows: Math.ceil(root.cards.length / root.columns);
+    property <length> above: max(0px, root.port-y - self.absolute-position.y);
+    out property <int> pool: min(root.rows, Math.ceil(root.port-height / root.step) + 1);
+    out property <int> first: max(0, min(Math.floor(root.above / root.step), root.rows - root.pool));
+
+    height: root.rows == 0 ? 0px : root.rows * root.step - 12px;
+    accessible-role: list;
+    accessible-item-count: root.cards.length;
+
+    // Both ends in one value, so the app is told once per change of either.
+    property <int> first-card: root.first * root.columns;
+    property <int> last-card: min(root.cards.length, (root.first + root.pool) * root.columns) - 1;
+    property <string> span: root.pool == 0 ? "" : root.first-card + ":" + root.last-card;
+    changed span => { root.tell-in-view(); }
+    init => { root.tell-in-view(); }
+    function tell-in-view() {
+        if (root.pool > 0) {
+            root.in-view(root.first-card, root.last-card);
+        }
+    }
+
+    for slot in root.pool * root.columns: CardView {
+        // The grid row this element shows: the one in the window whose place,
+        // counted round the pool, is this element's row of the pool.
+        property <int> grid-row: root.first + Math.mod(Math.floor(slot / root.columns) - Math.mod(root.first, root.pool) + root.pool, root.pool);
+        property <int> at: self.grid-row * root.columns + Math.mod(slot, root.columns);
+        visible: self.at < root.cards.length;
+        x: Math.mod(slot, root.columns) * root.cell;
+        y: self.grid-row * root.step;
+        size: root.size;
+        card: root.cards[self.at];
+        open => { root.open(root.cards[self.at]); }
+        play => { root.play(root.cards[self.at]); }
+    }
+}
+
+export component AlbumsPage inherits Rectangle {
+    // How far down the page is scrolled, 0 or less; previews set it.
+    in-out property <length> content-y <=> scroll.content-y;
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: Theme.section-gap;
+
+            VerticalLayout {
+                spacing: 6px;
+                PageTitle {
+                    text: "Albums";
+                }
+                if AlbumsData.albums.length > 0: Text {
+                    text: AlbumsData.count;
+                    color: PageTheme.secondary;
+                    font-size: 13px;
+                }
+            }
+            if AlbumsData.albums.length > 0: Rectangle {
+                height: grid.height;
+                grid := CardGrid {
+                    x: -8px;
+                    y: 0px;
+                    width: parent.width + 16px;
+                    cards: AlbumsData.albums;
+                    port-y: scroll.port-y;
+                    port-height: scroll.port-height;
+                    open(card) => { Pages.open(card.kind, card.id); }
+                    play(card) => { Pages.play-context(card.uri); }
+                    in-view(first, last) => { AlbumsData.rows-in-view(first, last); }
+                }
+            }
+            if AlbumsData.albums.length == 0 && AlbumsData.state == LoadState.loading: Loading { }
+            if AlbumsData.albums.length == 0 && AlbumsData.state == LoadState.ready: Message {
+                glyph: PageIcons.albums;
+                title: "No saved albums yet";
+                message: "Albums you save in Spotify show here.";
+            }
+            if AlbumsData.albums.length == 0 && AlbumsData.state == LoadState.failed: Message {
+                glyph: PageIcons.warning;
+                tint: PageTheme.warning;
+                message: "Your albums couldn't be loaded.";
+                action: "Try Again";
+                acted => { AlbumsData.retry(); }
+            }
+        }
+    }
+}

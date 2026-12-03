@@ -1,0 +1,324 @@
+// Now Playing (Views/NowPlayingView.swift): the cover with the visualizer
+// round it, the title with its star, the artists and the album, the progress
+// track, the transport and the volume, with the lyrics in a column beside
+// them or the whole centred without. The controls can be put away, leaving
+// the cover (which may then grow), the words and the lyrics.
+//
+// Sizes follow the Mac's arithmetic exactly, so the cover is the same size at
+// every window size: 330 pt beside the lyrics at the default window, 420
+// without, and smaller once the window is too short for it (down to the
+// 940 x 600 minimum, where the spacing tightens too).
+//
+// Turning the lyrics column or the controls on or off moves everything to its
+// new place on one 400 ms ease (the Mac's "enter" spring), which then ends.
+import { Theme } from "../theme.slint";
+import { Playback, Window as WindowState } from "../state.slint";
+import { Icon } from "../kit/icon.slint";
+import { PlayingIcons } from "icons.slint";
+import { Playing, CoverShape, VisualizerStyle } from "model.slint";
+import { PlayingTheme } from "tokens.slint";
+import { TintButton, LikeStar, Message, Pulse, Panel, ShowControls } from "chrome.slint";
+import { CoverStage } from "cover.slint";
+import { Visualizer } from "visualizer.slint";
+import { Transport } from "transport.slint";
+import { ProgressTrack, VolumeSlider } from "progress.slint";
+import { LyricsView } from "lyrics.slint";
+
+// The artists and the album open their pages: underlined and a little
+// brighter under the pointer (TitleLink).
+component TitleLink inherits Rectangle {
+    in property <string> text;
+    in property <color> ink;
+    in property <length> font-size;
+    in property <int> font-weight: 400;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    min-width: 0;
+    preferred-width: label.preferred-width;
+    height: label.preferred-height;
+
+    label := Text {
+        width: 100%;
+        text: root.text;
+        color: touch.has-hover ? root.ink.brighter(0.18) : root.ink;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        horizontal-alignment: center;
+        overflow: elide;
+        animate color { duration: touch.has-hover ? PlayingTheme.hover-in : PlayingTheme.hover-out; easing: ease-out; }
+    }
+    // Slint draws no underline, so a hairline under the words stands for it.
+    if touch.has-hover: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: label.y + root.font-size * 1.12;
+        width: min(parent.width, label.preferred-width);
+        height: max(1px, root.font-size / 14);
+        background: label.color;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Title, artists and album, with the star beside the title. The star's room
+// is kept on both sides so the title stays centred.
+component TrackTitle inherits VerticalLayout {
+    in property <bool> compact;
+    private property <length> star: root.compact ? 30px : 34px;
+
+    // A new song's words fade in. The Mac also raises them 14 pt into place;
+    // a Text in a layout here has no offset to move without relaying out.
+    rise := Pulse { length: PlayingTheme.enter; }
+    private property <string> song: Playing.song;
+    changed song => { rise.fire(); }
+
+    alignment: start;
+
+    HorizontalLayout {
+        alignment: center;
+        Rectangle { width: root.star + 4px; }
+        title := Text {
+            max-width: 520px;
+            // Two lines at most.
+            max-height: self.font-size * 2.5;
+            text: Playback.title;
+            color: white;
+            font-size: root.compact ? 24px : 28px;
+            font-weight: 700;
+            letter-spacing: root.compact ? -0.2px : -0.35px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+            opacity: rise.progress;
+        }
+        Rectangle { width: 4px; }
+        VerticalLayout {
+            alignment: center;
+            LikeStar {
+                liked: Playback.liked;
+                symbol: root.compact ? 16 : 18;
+                side: root.star;
+                opacity: Playing.controls-hidden ? 0 : 1;
+                visible: self.opacity > 0;
+                animate opacity { duration: PlayingTheme.fade; easing: ease-out; }
+                clicked => { Playback.toggle-liked(); }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        padding-top: root.compact ? 4px : 6px;
+        padding-left: root.star + 4px;
+        padding-right: root.star + 4px;
+        TitleLink {
+            max-width: 520px;
+            text: Playback.artists;
+            ink: PlayingTheme.highlight.mix(white, 0.55);
+            font-size: root.compact ? 14px : 15px;
+            font-weight: 500;
+            opacity: rise.progress;
+            clicked => { Playback.open-artist(); }
+        }
+    }
+
+    if Playback.album != "": HorizontalLayout {
+        alignment: center;
+        padding-top: 3px;
+        padding-left: root.star + 4px;
+        padding-right: root.star + 4px;
+        TitleLink {
+            max-width: 520px;
+            text: Playback.album;
+            ink: PlayingTheme.secondary;
+            font-size: 12.5px;
+            opacity: rise.progress;
+            clicked => { Playback.open-album(); }
+        }
+    }
+}
+
+export component NowPlaying inherits Rectangle {
+    // App or system "Reduce Motion": changes of layout happen at once.
+    in property <bool> still;
+
+    private property <bool> clean: Playing.controls-hidden;
+    private property <bool> card: Playing.cover-shape == CoverShape.card;
+    // The card stands on its reflection, so a ring can't go round it: its
+    // visualizer is always the strip along the bottom.
+    private property <bool> circular: Playing.visualizer-shown && Playing.visualizer-style == VisualizerStyle.circular && !root.card;
+    private property <bool> strip: Playing.visualizer-shown && (Playing.visualizer-style == VisualizerStyle.strip || root.card);
+    private property <bool> compact: root.height < 600px;
+
+    // 0 to 1 for the lyrics column, the controls put away, and the ring, each
+    // eased whenever it changes so everything slides to its new place together.
+    private property <float> beside: Playing.lyrics-beside ? 1 : 0;
+    private property <float> away: root.clean ? 1 : 0;
+    private property <float> ring: root.circular ? 1.5 : 1;
+    private property <float> strip-room: root.strip ? 1 : 0;
+    animate beside, away, ring, strip-room {
+        duration: root.still ? 0ms : PlayingTheme.enter;
+        easing: ease-out;
+    }
+
+    // NowPlayingView's arithmetic. Room for a wrapped title, the controls and
+    // the strip comes off the height; the ring grows with the cover.
+    private property <length> controls-room: (root.compact ? 310px : 390px) - root.away * (root.compact ? 130px : 150px);
+    private property <float> foot: root.card ? 0.16 : 0;
+    private property <length> available: (root.height - root.controls-room - root.strip-room * 96px) / (root.ring + root.foot);
+    private property <length> lyrics-width: max(330px, root.width * 0.42);
+    private property <length> column-width: root.width - 2 * Theme.margin - root.beside * (root.lyrics-width + 20px);
+    private property <length> cover-fits: (root.column-width - (root.compact ? 24px : 40px)) / root.ring;
+    // With the controls away the cover takes their room and may grow.
+    private property <length> largest: (330px + 70px * root.away) * root.beside + (420px + 100px * root.away) * (1 - root.beside);
+    private property <length> cover: min(root.largest, max(100px, min(root.available, root.cover-fits)));
+    // The row the column and the lyrics share, above the strip.
+    private property <length> row-height: root.height - 2 * Theme.margin - root.strip-room * (84px + 12px);
+    private property <length> pad: root.compact ? 12px : 20px;
+
+    Panel {
+        clear: root.clean;
+
+        if !Playback.has-track: Message {
+            glyph: PlayingIcons.note;
+            message: "Pick something to play";
+        }
+
+        // The cover, the words and the controls, centred in their column.
+        if Playback.has-track: VerticalLayout {
+            x: Theme.margin;
+            y: Theme.margin;
+            width: root.column-width;
+            height: root.row-height;
+            padding: root.pad;
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+                CoverStage {
+                    size: root.cover;
+                    ring: root.ring;
+                    if root.ring > 1: Visualizer {
+                        circular: true;
+                        width: root.cover * root.ring;
+                        height: self.width;
+                        opacity: (root.ring - 1) * 2;
+                    }
+                }
+            }
+
+            TrackTitle {
+                padding-top: root.compact ? 14px : 26px;
+                compact: root.compact;
+            }
+
+            // The controls fold away: their room closes as they fade and sink.
+            Rectangle {
+                height: (1 - root.away) * controls.preferred-height;
+                opacity: 1 - root.away;
+                visible: root.away < 1;
+
+                controls := VerticalLayout {
+                    y: 12px * root.away;
+                    height: self.preferred-height;
+                    padding-top: root.compact ? 10px : 18px;
+                    spacing: root.compact ? 4px : 8px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        ProgressTrack {
+                            width: min(480px, root.column-width - 2 * root.pad);
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Transport { }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        padding-top: root.compact ? 2px : 4px;
+                        VolumeSlider { }
+                    }
+                }
+            }
+        }
+
+        // The lyrics beside them, on a slightly darker ground that goes with the
+        // controls. It slides in 40 pt from the right as it fades in.
+        if Playback.has-track && root.beside > 0: Rectangle {
+            x: root.width - Theme.margin - root.lyrics-width + 40px * (1 - root.beside);
+            y: Theme.margin;
+            width: root.lyrics-width;
+            height: root.row-height;
+            opacity: root.beside;
+
+            Rectangle {
+                border-radius: Theme.corner - Theme.margin;
+                background: #00000014;
+                opacity: 1 - root.away;
+            }
+            LyricsView {
+                still: root.still;
+            }
+        }
+
+        // The strip along the bottom, when the visualizer isn't a ring.
+        if Playback.has-track && root.strip-room > 0: Visualizer {
+            x: Theme.margin + 24px;
+            y: root.height - Theme.margin - 84px + 24px * (1 - root.strip-room);
+            width: root.width - 2 * Theme.margin - 48px;
+            height: 84px;
+            opacity: root.strip-room;
+        }
+
+        // The way back, in the corner the eye starts from: its chevron sinks
+        // under the pointer, where the bar's rises.
+        TintButton {
+            x: 2 * Theme.margin;
+            y: 2 * Theme.margin;
+            glyph: PlayingIcons.chevron-down;
+            glyph-size: 14px;
+            sinks: true;
+            label: "Back";
+            opacity: root.clean ? 0 : 1;
+            visible: self.opacity > 0;
+            animate opacity { duration: PlayingTheme.fade; easing: ease-out; }
+            clicked => { WindowState.go-back(); }
+        }
+
+        Rectangle {
+            x: root.width - self.width - 2 * Theme.margin;
+            y: 2 * Theme.margin;
+            width: corner.preferred-width;
+            height: 30px;
+            opacity: root.clean ? 0 : 1;
+            visible: self.opacity > 0;
+            animate opacity { duration: PlayingTheme.fade; easing: ease-out; }
+
+            corner := HorizontalLayout {
+                spacing: 8px;
+                TintButton {
+                    glyph: PlayingIcons.display;
+                    label: "Hide controls";
+                    clicked => { Playing.toggle-controls(); }
+                }
+                TintButton {
+                    glyph: Playing.lyrics-beside ? PlayingIcons.lyrics-filled : PlayingIcons.lyrics;
+                    text: "Lyrics";
+                    label: Playing.lyrics-beside ? "Hide lyrics" : "Show lyrics";
+                    on: Playing.lyrics-beside;
+                    clicked => { Playing.toggle-lyrics-beside(); }
+                }
+            }
+        }
+
+        ShowControls {
+            x: root.width - self.width - 2 * Theme.margin;
+            y: 3 * Theme.margin;
+        }
+    }
+}

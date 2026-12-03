@@ -1,0 +1,33 @@
+// What the library's pages need beyond `Theme`: the Mac's own greys (its
+// `Theme` in Views/Components.swift) and the motion its hovers and presses use
+// (`FloeMotion` in Views/Motion.swift). To be folded into theme.slint.
+import { Theme } from "../theme.slint";
+
+export global PageTheme {
+    // White over the panel at the Mac's opacities: 6, 10, 62, 40, 6 and 8 percent.
+    out property <color> hover: #ffffff0f;
+    out property <color> selection: #ffffff1a;
+    out property <color> secondary: #ffffff9e;
+    out property <color> tertiary: #ffffff66;
+    out property <color> well: #ffffff0f;
+    out property <color> stroke: #ffffff14;
+    // Secondary text in a row the pointer is on (`secondaryText(lit:)`).
+    out property <color> secondary-lit: #ffffffd1;
+    // The system orange the Mac tints an error's symbol with.
+    out property <color> warning: #ff9f0a;
+    // The accent as text: the playing row's title, a liked star. The Mac's
+    // palette lightens the accent for this where the cover is dark; the app sets
+    // it with `Theme.accent`.
+    in property <color> highlight: Theme.accent;
+
+    out property <duration> hover-in: 160ms;
+    out property <duration> hover-out: 240ms;
+    out property <duration> press: 140ms;
+    out property <duration> release: 300ms;
+    out property <duration> fade: 180ms;
+
+    // A track row, a tile and a shelf card, in the Mac's Compact points.
+    out property <length> row-height: 56px;
+    out property <length> row-radius: 10px;
+    out property <length> card-radius: 8px;
+}

@@ -5363,6 +5363,7 @@ dependencies = [
  "tint-player",
  "tint-signal",
  "tint-soloist",
+ "tint-web",
  "tokio",
  "ureq",
  "url",
@@ -5424,15 +5425,6 @@ dependencies = [
 [[package]]
 name = "tint-signal"
 version = "0.1.0"
-
-[[package]]
-name = "tint-snapshot"
-version = "0.1.0"
-dependencies = [
- "png",
- "slint",
- "slint-build",
-]
 
 [[package]]
 name = "tint-soloist"

@@ -1,0 +1,21 @@
+// The live background panel and the cover's panel on their own, each at the
+// Mac's 2x picture size when drawn with --scale 2 (scratchpad opts/ pictures).
+import { Theme } from "../../theme.slint";
+import { ShellTokens } from "../tokens.slint";
+import { BackgroundPanel, CoverPanel } from "../visual-panels.slint";
+export { Visuals } from "../model.slint";
+export { Playing } from "../../playing/model.slint";
+export { Theme, ShellTokens }
+
+export component BackgroundPanelPreview inherits Window {
+    background: #101014;
+    default-font-family: Theme.font;
+    preferred-width: 340px;
+    BackgroundPanel { x: 0; y: -8px; }
+}
+
+export component CoverPanelPreview inherits Window {
+    background: #101014;
+    default-font-family: Theme.font;
+    CoverPanel { x: 0; y: -8px; }
+}

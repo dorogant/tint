@@ -1,0 +1,433 @@
+{
+ "SearchData.state": {
+  "@enum": "SearchState.results"
+ },
+ "SearchData.songs": [
+  {
+   "uri": "spotify:track:currents-let-it-happen",
+   "number": 0,
+   "title": "Let It Happen",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "7:47",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:deadbeat-loser",
+   "number": 0,
+   "title": "Loser",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Deadbeat",
+   "album-id": "deadbeat",
+   "duration": "3:43",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   }
+  },
+  {
+   "uri": "spotify:track:currents-new-person--same-old-mistakes",
+   "number": 0,
+   "title": "New Person, Same Old Mistakes",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "6:03",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-slow-rush-borderline",
+   "number": 0,
+   "title": "Borderline",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "The Slow Rush",
+   "album-id": "the-slow-rush",
+   "duration": "3:57",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:deadbeat-loser",
+   "number": 0,
+   "title": "Loser",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Deadbeat",
+   "album-id": "deadbeat",
+   "duration": "3:43",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   }
+  },
+  {
+   "uri": "spotify:track:the-slow-rush-one-more-hour",
+   "number": 0,
+   "title": "One More Hour",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "The Slow Rush",
+   "album-id": "the-slow-rush",
+   "duration": "7:12",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   }
+  },
+  {
+   "uri": "spotify:track:currents-eventually",
+   "number": 0,
+   "title": "Eventually",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "5:18",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  },
+  {
+   "uri": "spotify:track:deadbeat-my-old-ways",
+   "number": 0,
+   "title": "My Old Ways",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Deadbeat",
+   "album-id": "deadbeat",
+   "duration": "4:58",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   }
+  },
+  {
+   "uri": "spotify:track:deadbeat-dracula",
+   "number": 0,
+   "title": "Dracula",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Deadbeat",
+   "album-id": "deadbeat",
+   "duration": "3:25",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   }
+  },
+  {
+   "uri": "spotify:track:currents-the-less-i-know-the-better",
+   "number": 0,
+   "title": "The Less I Know the Better",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "tame-impala",
+     "name": "Tame Impala"
+    }
+   ],
+   "artist-line": "Tame Impala",
+   "album": "Currents",
+   "album-id": "currents",
+   "duration": "3:36",
+   "liked": false,
+   "has-cover": true,
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   }
+  }
+ ],
+ "SearchData.can-show-more": true,
+ "SearchData.artists": [
+  {
+   "id": "tame-impala",
+   "uri": "spotify:artist:tame-impala",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Tame Impala",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "gorillaz",
+   "uri": "spotify:artist:gorillaz",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Gorillaz",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "the-neighbourhood",
+   "uri": "spotify:artist:the-neighbourhood",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "The Neighbourhood",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "sombr",
+   "uri": "spotify:artist:sombr",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "sombr",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "tamed-impala",
+   "uri": "spotify:artist:tamed-impala",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Tamed Impala",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "taco-hemingway",
+   "uri": "spotify:artist:taco-hemingway",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Taco Hemingway",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "kevin-parker---tame-impala-tribute-band",
+   "uri": "spotify:artist:kevin-parker---tame-impala-tribute-band",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Kevin Parker / Tame Impala Tribute Band",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "sanah",
+   "uri": "spotify:artist:sanah",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "sanah",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  }
+ ],
+ "SearchData.albums": [
+  {
+   "id": "currents",
+   "uri": "spotify:album:currents",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Currents",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "the-slow-rush",
+   "uri": "spotify:album:the-slow-rush",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "The Slow Rush",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "deadbeat",
+   "uri": "spotify:album:deadbeat",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Deadbeat",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "lonerism",
+   "uri": "spotify:album:lonerism",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Lonerism",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "innerspeaker",
+   "uri": "spotify:album:innerspeaker",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Innerspeaker",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  }
+ ],
+ "SearchData.playlists": [
+  {
+   "id": "this-is-tame-impala",
+   "uri": "spotify:playlist:this-is-tame-impala",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "This Is Tame Impala",
+   "subtitle": "Spotify",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "tame-impala-radio",
+   "uri": "spotify:playlist:tame-impala-radio",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "Tame Impala Radio",
+   "subtitle": "Spotify",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "psych-rock-but-make-it-2026",
+   "uri": "spotify:playlist:psych-rock-but-make-it-2026",
+   "kind": {
+    "@enum": "CardKind.playlist"
+   },
+   "title": "psych rock but make it 2026",
+   "subtitle": "Олександра Шевченко-Ковальчук",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  }
+ ],
+ "as-mac-picture": true
+}

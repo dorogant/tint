@@ -1,0 +1,167 @@
+// What sits above a long list (`ListTools` in Views/CollectionPages.swift): the
+// find field and the sort menu.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { TrackSort } from "model.slint";
+import { Tap, FocusRing } from "parts.slint";
+
+// "Find in playlist": a capsule that brightens under the pointer and takes an
+// accent ring while it has the keyboard. Escape empties it.
+export component FindField inherits Rectangle {
+    in property <string> prompt: "Find in playlist";
+    in-out property <string> text <=> input.text;
+    callback edited(text: string);
+
+    width: 220px;
+    height: 28px;
+    border-radius: 14px;
+    background: input.has-focus ? #ffffff1a : hover.has-hover ? #ffffff17 : #ffffff12;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent.with-alpha(0.5) : transparent;
+    animate background, border-color { duration: PageTheme.hover-in; }
+
+    hover := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+    Icon {
+        x: 9px;
+        y: (root.height - self.height) / 2;
+        glyph: PageIcons.search;
+        tint: input.has-focus ? PageTheme.secondary : PageTheme.tertiary;
+        size: 15px;
+    }
+    if input.text == "": Text {
+        x: 30px;
+        text: root.prompt;
+        // The Mac's placeholder grey over this panel.
+        color: #ffffffcc;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    input := TextInput {
+        x: 30px;
+        y: (root.height - self.height) / 2;
+        width: root.width - 30px - (self.text == "" ? 10px : 28px);
+        height: 16px;
+        color: white;
+        font-family: Theme.font;
+        font-size: 12px;
+        vertical-alignment: center;
+        selection-background-color: Theme.accent.with-alpha(0.45);
+        selection-foreground-color: white;
+        accessible-label: root.prompt;
+        accessible-placeholder-text: root.prompt;
+        edited => { root.edited(self.text); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape && self.text != "") {
+                self.text = "";
+                root.edited("");
+                return accept;
+            }
+            reject
+        }
+    }
+    if input.text != "": Tap {
+        x: root.width - 26px;
+        width: 20px;
+        label: "Clear";
+        tab-stop: false;
+        clicked => {
+            input.text = "";
+            root.edited("");
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            glyph: PageIcons.clear;
+            tint: parent.has-hover ? PageTheme.secondary : PageTheme.tertiary;
+            size: 15px;
+        }
+    }
+}
+
+// The order the list is in, and a menu of the others.
+export component SortMenu inherits Rectangle {
+    in property <TrackSort> sort: TrackSort.custom;
+    callback chosen(order: TrackSort);
+
+    property <string> name: root.sort == TrackSort.title ? "Title"
+        : root.sort == TrackSort.artist ? "Artist"
+        : root.sort == TrackSort.album ? "Album"
+        : root.sort == TrackSort.added ? "Date added"
+        : root.sort == TrackSort.duration ? "Duration" : "Custom order";
+
+    // The Mac's menu button: its label is the system's, 13 points and semibold.
+    width: 21px + label.preferred-width + 11px;
+    height: 28px;
+
+    menu := ContextMenuArea {
+        Menu {
+            MenuItem { title: "Custom order"; checkable: true; checked: root.sort == TrackSort.custom; activated => { root.chosen(TrackSort.custom); } }
+            MenuItem { title: "Title"; checkable: true; checked: root.sort == TrackSort.title; activated => { root.chosen(TrackSort.title); } }
+            MenuItem { title: "Artist"; checkable: true; checked: root.sort == TrackSort.artist; activated => { root.chosen(TrackSort.artist); } }
+            MenuItem { title: "Album"; checkable: true; checked: root.sort == TrackSort.album; activated => { root.chosen(TrackSort.album); } }
+            MenuItem { title: "Date added"; checkable: true; checked: root.sort == TrackSort.added; activated => { root.chosen(TrackSort.added); } }
+            MenuItem { title: "Duration"; checkable: true; checked: root.sort == TrackSort.duration; activated => { root.chosen(TrackSort.duration); } }
+        }
+
+        tap := Tap {
+            label: "Sort by";
+            accessible-value: root.name;
+            clicked => { menu.show({ x: 0px, y: root.height }); }
+
+            Icon {
+                x: -4px;
+                y: (root.height - self.height) / 2;
+                glyph: PageIcons.sort;
+                tint: #ffffffde;
+                size: 22px;
+            }
+            label := Text {
+                x: 21px;
+                text: root.name;
+                color: white;
+                opacity: tap.pressed ? 0.7 : 1;
+                font-size: 13px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+            Icon {
+                x: root.width - 10px;
+                y: (root.height - self.height) / 2 + 1px;
+                glyph: PageIcons.menu-chevron;
+                tint: white;
+                size: 11px;
+            }
+            FocusRing {
+                x: -6px;
+                width: root.width + 12px;
+                border-radius: 8px;
+                shown: tap.focused;
+            }
+        }
+    }
+}
+
+export component ListTools inherits Rectangle {
+    in property <string> prompt: "Find in playlist";
+    in-out property <string> filter <=> field.text;
+    in property <TrackSort> sort;
+    callback find(text: string);
+    callback sort-by(order: TrackSort);
+
+    height: 28px;
+    field := FindField {
+        x: 0px;
+        prompt: root.prompt;
+        edited(text) => { root.find(text); }
+    }
+    SortMenu {
+        x: root.width - self.width - 5px;
+        sort: root.sort;
+        chosen(order) => { root.sort-by(order); }
+    }
+}

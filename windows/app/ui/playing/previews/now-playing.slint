@@ -1,0 +1,21 @@
+// Now Playing where the window puts it: under the toolbar (or the whole window
+// with the controls away), on a dark backdrop in place of the live background.
+import { Theme } from "../../theme.slint";
+import { Playback, Window as WindowState } from "../../state.slint";
+import { NowPlaying } from "../now-playing.slint";
+import { Playing } from "../model.slint";
+import { PlayingTheme } from "../tokens.slint";
+export { Playback, Playing, Theme, PlayingTheme, WindowState }
+
+export component NowPlayingPreview inherits Window {
+    default-font-family: Theme.font;
+    background: @linear-gradient(135deg, #2d2440 0%, #261d2a 45%, #2a1a28 100%);
+
+    NowPlaying {
+        x: 8px;
+        // The Mac keeps the toolbar's room while the controls are away.
+        y: 53px;
+        width: parent.width - 16px;
+        height: parent.height - self.y - 8px;
+    }
+}

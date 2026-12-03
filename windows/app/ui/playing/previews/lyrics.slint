@@ -1,0 +1,23 @@
+// The Lyrics surface where the window puts it: under the toolbar, above the
+// bottom bar (`bar`), on a dark backdrop in place of the live background.
+import { Theme } from "../../theme.slint";
+import { Playback } from "../../state.slint";
+import { LyricsSurface } from "../lyrics.slint";
+import { Playing } from "../model.slint";
+import { PlayingTheme } from "../tokens.slint";
+export { Playback, Playing, Theme, PlayingTheme }
+
+export component LyricsPreview inherits Window {
+    // Room the bottom bar takes (78 pt and the gap above it); none while the controls are away, when the bar goes.
+    in property <bool> bar: !Playing.controls-hidden;
+    default-font-family: Theme.font;
+    background: @linear-gradient(135deg, #2d2440 0%, #261d2a 45%, #2a1a28 100%);
+
+    LyricsSurface {
+        x: 8px;
+        // The Mac keeps the toolbar's room while the controls are away.
+        y: 53px;
+        width: parent.width - 16px;
+        height: parent.height - self.y - 8px - (root.bar ? 86px : 0px);
+    }
+}

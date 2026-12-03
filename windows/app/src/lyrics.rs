@@ -33,7 +33,7 @@ impl Signature {
 
 #[derive(Debug)]
 pub(super) enum Content {
-    Synced { lines: Vec<lrc::Line>, full: String },
+    Synced { lines: Vec<lrc::Line> },
     Plain(String),
     Instrumental,
     Missing,
@@ -76,14 +76,6 @@ impl Job {
         let result = self.client.load(&self.signature, &self.cancelled).map(Arc::new);
         (self.signature, result)
     }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Cue<'a> {
-    pub previous: &'a str,
-    pub current: &'a str,
-    pub next: &'a str,
-    pub started: bool,
 }
 
 /// A single in-flight lookup and a bounded, memory-only cache. The displayed
@@ -174,20 +166,26 @@ impl Lyrics {
         }
     }
 
-    pub fn cue(&mut self, position_ms: f64) -> Option<Cue<'_>> {
+    /// The synced lines, each with where it starts in milliseconds.
+    pub fn lines(&self) -> Vec<(u64, &str)> {
+        match self.loaded.as_ref().and_then(|loaded| loaded.as_ref().ok()).map(|content| content.as_ref()) {
+            Some(Content::Synced { lines, .. }) => lines.iter().map(|line| (line.ms, line.text.as_str())).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The line being sung at `position_ms` (`None` before the first), when it
+    /// differs from the last time this was asked; else `None` at the outer level.
+    /// A line is taken 150 ms early, as the Mac does, so the glide to it lands
+    /// with the voice.
+    pub fn line_change(&mut self, position_ms: f64) -> Option<Option<usize>> {
         let Content::Synced { lines, .. } = self.loaded.as_ref()?.as_ref().ok()?.as_ref() else { return None };
-        let index = lrc::active_index(lines, position_ms);
+        let index = lrc::active_index(lines, position_ms + 150.0);
         if self.last_cue == Some(index) {
             return None;
         }
         self.last_cue = Some(index);
-        let text = |index: Option<usize>| index.and_then(|index| lines.get(index)).map_or("", |line| line.text.as_str());
-        Some(Cue {
-            previous: text(index.and_then(|index| index.checked_sub(1))),
-            current: text(index),
-            next: text(Some(index.map_or(0, |index| index + 1))),
-            started: index.is_some(),
-        })
+        Some(index)
     }
 }
 
@@ -226,12 +224,14 @@ mod tests {
         let track = signature("Synced");
         lyrics.select(Some(track.clone()), now);
         let lines = lrc::parse("[00:02]First\n[00:04]\n[00:05]Last");
-        lyrics.complete(track, Ok(Arc::new(Content::Synced { lines, full: String::new() })), now);
-        assert_eq!(lyrics.cue(0.0), Some(Cue { previous: "", current: "", next: "First", started: false }));
-        assert!(lyrics.cue(1999.0).is_none());
-        assert_eq!(lyrics.cue(4000.0), Some(Cue { previous: "First", current: "", next: "Last", started: true }));
-        assert_eq!(lyrics.cue(5100.0).unwrap().current, "Last");
-        assert_eq!(lyrics.cue(2000.0).unwrap().current, "First");
+        lyrics.complete(track, Ok(Arc::new(Content::Synced { lines })), now);
+        assert_eq!(lyrics.line_change(0.0), Some(None));
+        assert!(lyrics.line_change(1800.0).is_none());
+        assert_eq!(lyrics.line_change(1850.0), Some(Some(0)), "a line is taken 150 ms early");
+        assert_eq!(lyrics.line_change(4000.0), Some(Some(1)));
+        assert_eq!(lyrics.line_change(5100.0), Some(Some(2)));
+        assert_eq!(lyrics.line_change(2000.0), Some(Some(0)));
+        assert_eq!(lyrics.lines()[2], (5000, "Last"));
     }
 
     #[test]

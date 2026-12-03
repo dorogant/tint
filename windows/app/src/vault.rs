@@ -18,14 +18,53 @@ pub struct Settings {
     /// Where the listener said `soloist.exe` is, when it isn't where Tint looks.
     #[serde(default)]
     pub soloist: Option<PathBuf>,
-    #[serde(default)]
+    /// Tint 0.1's choice of background, taken into `visuals` once.
+    #[serde(default, skip_serializing)]
     pub chladni: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    #[serde(default)]
+    pub visuals: crate::app::VisualPrefs,
+    #[serde(default)]
+    pub frame: crate::app::FramePrefs,
 }
 
+#[derive(Clone)]
 pub struct Vault {
     folder: Option<PathBuf>,
+}
+
+/// The library's sign-in, sealed like the Soloist key. Its own file, so that a
+/// settings file sent along with a log never carries it.
+impl tint_web::GrantStore for Vault {
+    fn load(&self) -> Option<tint_web::Grant> {
+        if let Some(sealed) = self.read("spotify-grant") {
+            return serde_json::from_slice(&seal::open(&sealed)?).ok();
+        }
+        // Tint 0.1 kept the Client ID and the refresh token with its pins.
+        #[derive(Deserialize)]
+        struct Earlier {
+            client_id: String,
+            refresh: String,
+        }
+        let earlier: Earlier = serde_json::from_slice(&seal::open(&self.read("spotify-library")?)?).ok()?;
+        Some(tint_web::Grant { client_id: earlier.client_id, refresh_token: earlier.refresh, scope: None })
+    }
+
+    fn save(&self, grant: &tint_web::Grant) {
+        match serde_json::to_vec(grant).ok().and_then(|bytes| seal::seal(&bytes)) {
+            Some(sealed) => {
+                self.write("spotify-grant", &sealed);
+                self.remove("spotify-library");
+            }
+            None => journal::note("vault: the library's sign-in could not be sealed"),
+        }
+    }
+
+    fn clear(&self) {
+        self.remove("spotify-grant");
+        self.remove("spotify-library");
+    }
 }
 
 #[cfg(test)]
@@ -33,47 +72,35 @@ mod tests {
     use super::Settings;
 
     #[test]
-    fn existing_settings_keep_fluid_and_chladni_round_trips() {
+    fn settings_round_trip_and_start_from_the_macs_defaults() {
         let mut settings: Settings = serde_json::from_str(r#"{"volume":0.6}"#).unwrap();
-        assert!(!settings.chladni);
-        settings.chladni = true;
+        assert_eq!(settings.visuals, crate::app::VisualPrefs::default());
+        settings.visuals.sensitivity = 2.0;
         let saved = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap(), settings);
     }
 
     #[test]
-    fn disconnecting_the_library_forgets_its_grant_and_pins_but_not_soloist() {
-        let folder = std::env::temp_dir().join(format!("tint-account-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fn a_grant_from_tint_0_1_is_taken_over_and_forgotten_on_disconnect() {
+        use tint_web::GrantStore;
+        let folder = std::env::temp_dir().join(format!("tint-grant-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&folder).unwrap();
         let vault = super::Vault { folder: Some(folder.clone()) };
         vault.set_api_key(Some("test-soloist"));
-        let sample = serde_json::json!({"client_id":"test-client","refresh":"test-refresh","pins":[{"id":"1234567890123456789012","kind":"Album","title":"A","detail":"B"}]});
-        assert!(vault.save_account(Some(&serde_json::from_value(sample.clone()).unwrap())));
-        assert_eq!(serde_json::to_value(vault.account().unwrap()).unwrap(), sample);
-        assert!(vault.save_account(None));
-        assert!(vault.account().is_none());
+        std::fs::write(folder.join("spotify-library"), br#"{"client_id":"test-client","refresh":"test-refresh","pins":[]}"#).unwrap();
+        let grant = vault.load().unwrap();
+        assert_eq!((grant.client_id.as_str(), grant.refresh_token.as_str()), ("test-client", "test-refresh"));
+        GrantStore::save(&vault, &grant);
+        assert!(!folder.join("spotify-library").exists());
+        assert_eq!(vault.load(), Some(grant));
+        GrantStore::clear(&vault);
+        assert!(vault.load().is_none());
         assert_eq!(vault.api_key().as_deref(), Some("test-soloist"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }
 
 impl Vault {
-    pub fn account(&self) -> Option<crate::catalog_auth::Account> {
-        serde_json::from_slice(&seal::open(&self.read("spotify-library")?)?).ok()
-    }
-
-    pub fn save_account(&self, account: Option<&crate::catalog_auth::Account>) -> bool {
-        let Some(path) = self.path("spotify-library") else { return false };
-        if let Some(account) = account {
-            let Some(sealed) = serde_json::to_vec(account).ok().and_then(|bytes| seal::seal(&bytes)) else { return false };
-            let fresh = path.with_extension("new");
-            seal::create(&fresh, &sealed).and_then(|()| fs::rename(&fresh, &path)).is_ok()
-        } else {
-            let fresh = path.with_extension("new");
-            [fresh, path].iter().all(|file| match fs::remove_file(file) { Ok(()) => true, Err(error) => error.kind() == std::io::ErrorKind::NotFound })
-        }
-    }
-
     /// `%APPDATA%\Tint`. Elsewhere, a folder that only a developer's runs use.
     pub fn open() -> Vault {
         let folder = if cfg!(windows) {
@@ -117,6 +144,30 @@ impl Vault {
             None => {
                 if let Some(folder) = &self.folder {
                     let _ = fs::remove_file(folder.join("soloist-api-key"));
+                }
+            }
+        }
+    }
+
+    /// Pinned playlists and hidden artists: this computer's, kept when the
+    /// library is disconnected.
+    pub fn library_prefs(&self) -> tint_web::LibraryPrefs {
+        self.read("library.json").and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    }
+
+    pub fn save_library_prefs(&self, prefs: &tint_web::LibraryPrefs) {
+        if let Ok(bytes) = serde_json::to_vec_pretty(prefs) {
+            self.write("library.json", &bytes);
+        }
+    }
+
+    fn remove(&self, name: &str) {
+        if let Some(folder) = &self.folder {
+            for file in [folder.join(name), folder.join(format!("{name}.new"))] {
+                if let Err(error) = fs::remove_file(&file)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    journal::note(&format!("vault: {name} was not removed: {error}"));
                 }
             }
         }

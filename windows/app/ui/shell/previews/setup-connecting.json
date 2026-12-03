@@ -1,0 +1,11 @@
+{
+ "Shell.backdrop": {
+  "@image": "../../../../crates/backdrop/tests/reference/state-4-winddown-navy.png"
+ },
+ "Setup.device-name": "Tint",
+ "Setup.stage": {
+  "@enum": "SetupStage.connecting"
+ },
+ "Setup.soloist-found": true,
+ "Setup.soloist-path": "C:\\Tools\\Soloist\\soloist.exe"
+}

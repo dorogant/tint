@@ -1,0 +1,267 @@
+// Small pieces the playing surfaces share: the round and capsule buttons in
+// their corners, the star, the message with its icon in a well, the spinner,
+// and the clock that plays a short movement back.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { PlayingIcons } from "icons.slint";
+import { PlayingTheme, Curve } from "tokens.slint";
+import { Playing } from "model.slint";
+
+// Plays one short movement per `fire()`, with one animation and no timer.
+// `phase` runs from the old count of firings to the new one in `length`, so
+// `beat`, its fraction, goes 0 to 1 and is 0 again on arrival. What moves is
+// written as a function of `beat` (or `seconds`) that is at rest at 0 and at 1;
+// between firings nothing changes and nothing is redrawn.
+export component Pulse {
+    in property <duration> length: 450ms;
+    out property <float> beat: root.phase - floor(root.phase);
+    out property <float> seconds: root.beat * root.length / 1s;
+    // 0 when a firing starts and 1 once it has arrived (and before any): for
+    // movements whose rest is their end, such as something rising into place.
+    // `beat` cannot tell the start from the rest, both 0.
+    out property <float> progress: root.phase < root.count ? clamp(root.phase - (root.count - 1), 0, 1) : 1;
+    private property <int> count;
+    private property <float> phase: root.count;
+    animate phase { duration: root.length; easing: linear; }
+    width: 0;
+    height: 0;
+
+    public function fire() {
+        root.count += 1;
+    }
+}
+
+// The Mac's small glass controls (glassControl), on a flat tint in place of
+// glass, with its FloeButtonStyle: 3% larger and a little brighter under the
+// pointer, 3% smaller and dimmer while pressed.
+export component TintButton inherits Rectangle {
+    in property <string> glyph;
+    in property <length> glyph-size: 15px;
+    // With words it is a capsule as wide as they need; without, a 30 pt disc.
+    in property <string> text;
+    in property <length> text-size: 12px;
+    in property <int> text-weight: 600;
+    in property <length> side-padding: 12px;
+    // A switch that is on takes the cover's colour.
+    in property <bool> on;
+    // The way out of Now Playing: its chevron sinks a little under the pointer.
+    in property <bool> sinks;
+    in property <color> tint: PlayingTheme.control;
+    in property <string> label;
+    callback clicked();
+
+    private property <bool> lit: touch.has-hover;
+    private property <color> ink: root.on ? PlayingTheme.highlight.mix(white, 0.7) : white;
+
+    height: 30px;
+    width: root.text == "" ? self.height : row.preferred-width + 2 * root.side-padding;
+    accessible-role: button;
+    accessible-label: root.label != "" ? root.label : root.text;
+    accessible-checkable: root.on;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.on ? Theme.accent.with-alpha(0.22) : touch.has-hover && !touch.pressed ? root.tint.brighter(0.4) : root.tint;
+        opacity: touch.pressed ? 0.88 : 1;
+        transform-scale: touch.pressed ? 0.97 : root.lit ? 1.03 : 1;
+        animate transform-scale, opacity, background {
+            duration: touch.pressed ? PlayingTheme.press : root.lit ? PlayingTheme.hover-in : PlayingTheme.release;
+            easing: ease-out;
+        }
+
+        row := HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            opacity: root.on || root.lit ? 1 : PlayingTheme.quiet;
+            animate opacity {
+                duration: root.lit ? PlayingTheme.hover-in : PlayingTheme.hover-out;
+                easing: ease-out;
+            }
+
+            if root.glyph != "": VerticalLayout {
+                alignment: center;
+                padding-top: root.sinks && root.lit ? 3px : 0px;
+                animate padding-top { duration: PlayingTheme.hover-in; easing: ease-out; }
+                Icon {
+                    glyph: root.glyph;
+                    size: root.glyph-size;
+                    tint: root.ink;
+                }
+            }
+            if root.text != "": Text {
+                text: root.text;
+                color: root.ink;
+                font-size: root.text-size;
+                font-weight: root.text-weight;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// The star that keeps a song in Liked Songs. It bounces on the listener's own
+// click, not when the liked state arrives.
+export component LikeStar inherits Rectangle {
+    in property <bool> liked;
+    // The Mac's symbol size and the side of the square that takes the click.
+    in property <float> symbol: 18;
+    in property <length> side: 34px;
+    callback clicked();
+
+    width: root.side;
+    height: root.side;
+    accessible-role: button;
+    accessible-label: root.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
+    accessible-checkable: true;
+    accessible-checked: root.liked;
+    accessible-action-default => { root.press(); }
+
+    function press() {
+        bounce.fire();
+        root.clicked();
+    }
+
+    bounce := Pulse { length: 340ms; }
+
+    Icon {
+        glyph: root.liked ? PlayingIcons.star-filled : PlayingIcons.star;
+        size: root.symbol * 1.31px;
+        tint: root.liked ? PlayingTheme.highlight : PlayingTheme.tertiary;
+        transform-scale: 1 + 0.2 * sin(180deg * bounce.beat);
+    }
+
+    TouchArea {
+        clicked => { root.press(); }
+    }
+}
+
+// A ring that turns while something is being fetched: the one kind of thing
+// here that moves by itself, and only for as long as it is shown.
+export component Spinner inherits Rectangle {
+    in property <brush> tint: PlayingTheme.secondary;
+    in property <length> size: 16px;
+    width: root.size;
+    height: root.size;
+    accessible-role: progress-indicator;
+    accessible-label: "Loading";
+
+    Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 3A9 9 0 1 1 3 12";
+        stroke: root.tint;
+        stroke-width: max(1.5px, root.size / 8);
+        stroke-line-cap: round;
+        transform-rotation: 360deg * mod(animation-tick(), 900ms) / 900ms;
+    }
+}
+
+// MessageView: empty, error and hint states. The icon in a soft well, the
+// words under it, and a button when there is something to try.
+export component Message inherits Rectangle {
+    in property <string> glyph;
+    in property <string> message;
+    in property <string> action;
+    callback acted();
+
+    min-height: 160px;
+
+    VerticalLayout {
+        alignment: center;
+        padding: 16px;
+
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 26px;
+                background: #ffffff1a;
+                border-width: 1px;
+                border-color: #ffffff12;
+                // The Mac's symbol is 21 pt type, about 22 pt across.
+                Icon {
+                    glyph: root.glyph;
+                    size: 26px;
+                    tint: PlayingTheme.secondary;
+                }
+            }
+        }
+
+        Rectangle { height: 14px; }
+
+        HorizontalLayout {
+            alignment: center;
+            Text {
+                max-width: 380px;
+                text: root.message;
+                color: PlayingTheme.secondary;
+                font-size: 13px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.action != "": Rectangle { height: 14px; }
+        if root.action != "": HorizontalLayout {
+            alignment: center;
+            TintButton {
+                height: 28px;
+                text: root.action;
+                text-size: 12.5px;
+                side-padding: 14px;
+                clicked => { root.acted(); }
+            }
+        }
+    }
+}
+
+// glassPanel without glass: the flat tint of the panels Now Playing and Lyrics
+// stand in, its hairline edge and the faint sheen along its top. `clear` takes
+// all three away (the controls put away) and brings them back with a fade.
+export component Panel inherits Rectangle {
+    in property <bool> clear;
+    private property <float> shown: root.clear ? 0 : 1;
+    animate shown { duration: PlayingTheme.enter; easing: ease-out; }
+
+    Rectangle {
+        border-radius: Theme.corner;
+        background: PlayingTheme.panel;
+        border-width: 1px;
+        border-color: PlayingTheme.panel-stroke;
+        opacity: root.shown;
+    }
+    Rectangle {
+        x: Theme.corner;
+        y: 0;
+        width: parent.width - 2 * Theme.corner;
+        height: 1px;
+        background: @linear-gradient(90deg, #ffffff14 0%, #ffffff08 50%, #ffffff00 100%);
+        opacity: root.shown;
+    }
+    @children
+}
+
+// While the controls are put away: the way back, with its name, for the
+// 2.5 s after the pointer last moved (`Playing.controls-awake`).
+export component ShowControls inherits Rectangle {
+    private property <bool> shown: Playing.controls-hidden && Playing.controls-awake;
+    width: button.width;
+    height: button.height;
+    opacity: root.shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: PlayingTheme.fade; easing: ease-out; }
+
+    button := TintButton {
+        glyph: PlayingIcons.display;
+        text: "Show controls";
+        label: "Show controls";
+        clicked => { Playing.toggle-controls(); }
+    }
+}

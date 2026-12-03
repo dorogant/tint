@@ -1,0 +1,276 @@
+// Shuffle, previous, play or pause, next, repeat: one row for the bottom bar
+// (`compact`) and for Now Playing, as Views/TransportControls.swift draws it.
+// Each button answers the pointer by itself: a wash under it, a press that
+// squashes (previous and next lean the way they go), and a dot under shuffle
+// and repeat while they are on.
+import { Theme } from "../theme.slint";
+import { Playback, Repeat } from "../state.slint";
+import { Icon } from "../kit/icon.slint";
+import { Icons } from "../kit/icons.slint";
+import { PlayingIcons } from "icons.slint";
+import { PlayingTheme, Curve } from "tokens.slint";
+
+component TransportButton inherits Rectangle {
+    in property <string> glyph;
+    // The Mac's symbol size in points; the round plate is 2.1 of it across.
+    in property <float> symbol;
+    // How large the outline is drawn for a symbol of that size: each of ours
+    // fills its 24-unit box differently from the system's symbol.
+    in property <float> drawn: 1.4;
+    // -1 leans left while pressed, 1 right.
+    in property <float> nudge;
+    // Shuffle and repeat show whether they are on.
+    in property <bool> stateful;
+    in property <bool> active;
+    // Shuffle's press: the arrows kick across and a ring spreads when it turns on.
+    in property <bool> crossover;
+    in property <string> label;
+    in property <string> value;
+    callback clicked();
+
+    private property <length> diameter: round(root.symbol * 2.1) * 1px;
+    // A press is played back by one animation and no timer: `phase` runs from
+    // the old count of presses to the new one in `tempo`, and `beat`, its
+    // fraction, goes 0 to 1 and is 0 again once it has arrived. Everything that
+    // moves on a press is written as a function of `beat` that is at rest at 0
+    // and at 1, so nothing moves or redraws between presses.
+    private property <int> presses;
+    private property <duration> tempo: 520ms;
+    private property <float> phase: root.presses;
+    private property <float> beat: root.phase - floor(root.phase);
+    private property <float> seconds: root.beat * root.tempo / 1s;
+    animate phase { duration: root.tempo; easing: linear; }
+
+    // ShufflePressFeedback's keyframes: the turn, the squash and the stretch.
+    private property <float> kick-turn: !root.crossover ? 0
+        : root.seconds < 0.08 ? Curve.ease(0, -24, root.seconds / 0.08)
+        : root.seconds < 0.21 ? Curve.ease(-24, 20, (root.seconds - 0.08) / 0.13)
+        : Curve.settle(20, 0, (root.seconds - 0.21) / 0.31);
+    private property <float> kick-wide: !root.crossover ? 1
+        : root.seconds < 0.08 ? Curve.ease(1, 0.76, root.seconds / 0.08)
+        : root.seconds < 0.22 ? Curve.settle(0.76, 1.14, (root.seconds - 0.08) / 0.14)
+        : Curve.settle(1.14, 1, (root.seconds - 0.22) / 0.30);
+    private property <float> kick-tall: !root.crossover ? 1
+        : root.seconds < 0.08 ? Curve.ease(1, 1.08, root.seconds / 0.08)
+        : root.seconds < 0.22 ? Curve.settle(1.08, 0.94, (root.seconds - 0.08) / 0.14)
+        : Curve.settle(0.94, 1, (root.seconds - 0.22) / 0.30);
+    // The other stateful button (repeat) gives the system's short bounce: up a
+    // fifth and back in a third of a second.
+    private property <float> bounce: root.crossover || root.nudge != 0 || root.seconds >= 0.34 ? 1
+        : 1 + 0.2 * sin(180deg * root.seconds / 0.34);
+
+    width: root.diameter;
+    height: root.diameter;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-checkable: root.stateful;
+    accessible-checked: root.active;
+    accessible-action-default => { root.press(); }
+
+    function press() {
+        root.presses += 1;
+        root.clicked();
+    }
+
+    // What TactileButtonStyle moves: everything but the place a click lands.
+    label := Rectangle {
+        x: touch.pressed ? root.nudge * 3px : 0px;
+        opacity: touch.pressed ? 0.88 : 1;
+        transform-scale: touch.pressed ? 0.96 : 1;
+        animate x, opacity, transform-scale {
+            duration: touch.pressed ? PlayingTheme.press : PlayingTheme.release;
+            easing: ease-out;
+        }
+
+        Rectangle {
+            border-radius: self.width / 2;
+            background: PlayingTheme.hover;
+            opacity: touch.has-hover ? 1 : 0;
+            transform-scale: touch.has-hover ? 1 : 0.95;
+            animate opacity, transform-scale {
+                duration: touch.has-hover ? PlayingTheme.hover-in : PlayingTheme.hover-out;
+                easing: ease-out;
+            }
+        }
+
+        // Spreads from the plate's edge when shuffle turns on.
+        if root.crossover && root.active && root.beat > 0: Rectangle {
+            border-radius: self.width / 2;
+            border-width: 1px;
+            border-color: PlayingTheme.highlight;
+            transform-scale: Curve.ease(0.85, 1.3, root.beat);
+            opacity: root.seconds < 0.06 ? 0.5 * root.seconds / 0.06 : 0.5 * (1 - (root.seconds - 0.06) / 0.46);
+        }
+
+        Icon {
+            glyph: root.glyph;
+            size: root.symbol * root.drawn * 1px;
+            tint: root.active ? PlayingTheme.highlight : white;
+            opacity: root.active || touch.has-hover ? 1 : PlayingTheme.quiet;
+            transform-rotation: root.kick-turn * 1deg;
+            transform-scale-x: root.kick-wide * root.bounce;
+            transform-scale-y: root.kick-tall * root.bounce;
+            animate opacity {
+                duration: touch.has-hover ? PlayingTheme.hover-in : PlayingTheme.hover-out;
+                easing: ease-out;
+            }
+        }
+
+        // The "on" dot rises a couple of points into place.
+        if root.stateful: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - root.diameter * 0.07 + (root.active ? 0px : 2px);
+            width: 4px;
+            height: 4px;
+            border-radius: 2px;
+            background: PlayingTheme.highlight;
+            opacity: root.active ? 1 : 0;
+            animate y, opacity { duration: PlayingTheme.release; easing: ease-out; }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.press(); }
+    }
+}
+
+// The accent disc. It lifts 3% under the pointer with a soft glow gathering
+// around it, and a press squashes it a little more down than across, like a
+// soft key.
+component PlayButton inherits Rectangle {
+    in property <length> size;
+    private property <bool> busy: Playback.playing || Playback.loading;
+    private property <float> rest: touch.has-hover ? 1.03 : 1;
+
+    width: root.size;
+    height: root.size;
+    accessible-role: button;
+    accessible-label: root.busy ? "Pause" : "Play";
+    accessible-action-default => { Playback.toggle(); }
+
+    Rectangle {
+        width: root.size * 1.7;
+        height: root.size * 1.7;
+        border-radius: self.width / 2;
+        // From the disc's edge outward: half the accent at 0.35 of the size, none at 0.85.
+        background: @radial-gradient(circle, Theme.accent.with-alpha(0.5) 41%, Theme.accent.with-alpha(0) 100%);
+        opacity: touch.has-hover ? 1 : 0;
+        animate opacity {
+            duration: touch.has-hover ? PlayingTheme.hover-in : PlayingTheme.hover-out;
+            easing: ease-out;
+        }
+    }
+
+    disc := Rectangle {
+        width: root.size;
+        height: root.size;
+        border-radius: root.size / 2;
+        background: touch.pressed ? Theme.accent.darker(0.1) : Theme.accent;
+        transform-scale-x: touch.pressed ? 0.975 : root.rest;
+        transform-scale-y: touch.pressed ? 0.95 : root.rest;
+        animate transform-scale-x, transform-scale-y, background {
+            duration: touch.pressed ? PlayingTheme.press : touch.has-hover ? PlayingTheme.hover-in : PlayingTheme.release;
+            easing: ease-out;
+        }
+
+        if !Playback.loading: Icon {
+            // The triangle's weight sits left of its box; centre it by eye.
+            x: (parent.width - self.width) / 2 + (Playback.playing ? 0px : root.size * 0.03);
+            glyph: Playback.playing ? Icons.pause : Icons.play;
+            size: root.size * 0.47;
+            tint: Theme.on-accent;
+        }
+
+        // The engine is fetching the song. This is the one thing here that keeps
+        // moving by itself, and only for as long as `loading` is set.
+        if Playback.loading: Path {
+            width: root.size * 0.34;
+            height: self.width;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M12 3A9 9 0 1 1 3 12";
+            stroke: Theme.on-accent;
+            stroke-width: 2.2px;
+            stroke-line-cap: round;
+            transform-rotation: 360deg * mod(animation-tick(), 900ms) / 900ms;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { Playback.toggle(); }
+    }
+}
+
+export component Transport inherits Rectangle {
+    // The bottom bar's size; otherwise Now Playing's.
+    in property <bool> compact;
+
+    private property <float> symbol: root.compact ? 15 : 17;
+    private property <length> gap: root.compact ? 4px : 10px;
+    private property <length> play: root.compact ? 44px : 58px;
+
+    width: row.preferred-width;
+    height: root.play;
+
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: root.gap;
+
+        VerticalLayout {
+            alignment: center;
+            TransportButton {
+                glyph: PlayingIcons.shuffle;
+                symbol: root.symbol - 1;
+                drawn: 1.37;
+                stateful: true;
+                active: Playback.shuffle;
+                crossover: true;
+                label: "Shuffle";
+                clicked => { Playback.toggle-shuffle(); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            TransportButton {
+                glyph: PlayingIcons.previous;
+                symbol: root.symbol;
+                drawn: 1.45;
+                nudge: -1;
+                label: "Previous";
+                clicked => { Playback.previous(); }
+            }
+        }
+
+        PlayButton {
+            size: root.play;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            TransportButton {
+                glyph: PlayingIcons.next;
+                symbol: root.symbol;
+                drawn: 1.45;
+                nudge: 1;
+                label: "Next";
+                clicked => { Playback.next(); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            TransportButton {
+                glyph: Playback.repeat == Repeat.one ? PlayingIcons.repeat-one : PlayingIcons.repeat;
+                symbol: root.symbol - 1;
+                drawn: 1.33;
+                stateful: true;
+                active: Playback.repeat != Repeat.off;
+                label: "Repeat";
+                value: Playback.repeat == Repeat.off ? "Repeat off" : Playback.repeat == Repeat.all ? "Repeat all" : "Repeat one";
+                clicked => { Playback.cycle-repeat(); }
+            }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "Visuals.live": true,
+  "Visuals.kind": {"@enum": "BackgroundKind.beams"},
+  "Visuals.preset": {"@enum": "BackgroundPreset.club"},
+  "Visuals.auto-preset": true,
+  "Visuals.auto-status": "Club · from genre: ukrainian electronic"
+}

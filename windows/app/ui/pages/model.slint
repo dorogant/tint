@@ -1,0 +1,283 @@
+// Everything the library's pages are given and everything the listener can do
+// on them. The app fills the `in` properties and answers the callbacks; the
+// pages hold no logic of their own beyond laying out what they are given.
+//
+// Lists are models the app owns: it may replace one, change a row (a cover that
+// arrived, a song that was liked) or push more rows on its end, and only the
+// rows in view are ever built from it.
+
+// An artist's name as a link.
+export struct ArtistRef {
+    id: string,
+    name: string,
+}
+
+// One song in a list.
+export struct TrackRow {
+    // "spotify:track:…"; what the playing row is recognised by and what the
+    // song's own actions (queue, like, copy link) are told.
+    uri: string,
+    // The number in the first column. 0 means the row's place in the list, as
+    // playlists, Liked Songs and search show; an album gives its track numbers.
+    number: int,
+    title: string,
+    explicit: bool,
+    // Each name opens its artist's page.
+    artists: [ArtistRef],
+    // The same names as one line, "A, B", for Home's song tiles and for
+    // screen readers.
+    artist-line: string,
+    album: string,
+    // Empty when the album can't be opened (a local file).
+    album-id: string,
+    // "3:07"
+    duration: string,
+    cover: image,
+    // False until the picture has arrived; the row shows a placeholder.
+    has-cover: bool,
+    liked: bool,
+    // Greyed and not playable: Spotify no longer has it in this market.
+    unplayable: bool,
+    // A file of the listener's own: it can't be liked, queued or linked to.
+    local: bool,
+}
+
+export enum CardKind { album, playlist, artist, liked-songs }
+
+// A cover with one or two lines under it or beside it: a shelf's card, a
+// shortcut tile, a cell of the Albums page.
+export struct Card {
+    // Spotify's id, told to `Pages.open`.
+    id: string,
+    // "spotify:album:…", told to `Pages.play-context`.
+    uri: string,
+    kind: CardKind,
+    title: string,
+    // Left empty where the section says what the cards are (artists).
+    subtitle: string,
+    cover: image,
+    has-cover: bool,
+}
+
+// The block that opens a playlist, an album, an artist or Liked Songs.
+export struct PageHead {
+    title: string,
+    // A playlist's description, as plain text.
+    subtitle: string,
+    // "owner · 211 songs · 1 hr 44 min", "2015 · 13 songs · 55 min", an
+    // artist's genres. The app words it, plurals and all.
+    detail: string,
+    // An album's artists, shown as "By A, B" with each a link.
+    byline: [ArtistRef],
+    cover: image,
+    has-cover: bool,
+    // A playlist with no picture of its own shows its first four distinct album
+    // covers as a 2 by 2; give exactly four, or none for a placeholder.
+    mosaic: [image],
+    // The colour the cover's shadow is tinted with, taken from the cover
+    // (`CoverGlow` on the Mac). Transparent leaves the plain shadow.
+    glow: color,
+    // An album that is a single wears "Single" for its badge.
+    single: bool,
+    // A playlist pinned to the sidebar.
+    pinned: bool,
+}
+
+export enum PageKind { home, songs, albums, playlist, album, artist, search }
+
+export enum LoadState { loading, ready, failed }
+
+// The orders of the sort menu, as the Mac names them.
+export enum TrackSort { custom, title, artist, album, added, duration }
+
+// What every page shares.
+export global Pages {
+    // Which page shows. The app sets it (the sidebar, a link, Back).
+    in property <PageKind> current: PageKind.home;
+    // The uri of the song that is playing or paused, "" for none: its row takes
+    // the accent. `Playback.playing` and `Playback.loading` say the rest.
+    in property <string> playing-uri;
+    // The uri of the playlist, album or artist it plays from: that shortcut
+    // tile takes the accent.
+    in property <string> playing-context;
+
+    // A card or tile was clicked: open what it stands for.
+    callback open(kind: CardKind, id: string);
+    callback open-artist(id: string);
+    callback open-album(id: string);
+    // The Play button on a card or tile: play that album, playlist or artist
+    // from its start without opening it.
+    callback play-context(uri: string);
+    // The play glyph on the playing row: play or pause, as `Playback.toggle`.
+    callback toggle-playback();
+    // A song's own actions, from its row and its menu.
+    callback add-to-queue(uri: string);
+    callback toggle-liked(uri: string);
+    // "Copy Song Link": put https://open.spotify.com/track/<id> on the clipboard.
+    callback copy-song-link(uri: string);
+}
+
+export global HomeData {
+    // "Good evening, name": the app knows the hour and the name.
+    in property <string> greeting: "Good evening";
+    // Where to jump back in, newest first; up to eight. The page shows two
+    // rows of them, however many columns it has room for.
+    in property <[Card]> shortcuts;
+    // Recently played songs, newest first, each once; up to twelve. The page
+    // shows up to three whole rows.
+    in property <[TrackRow]> recent;
+    in property <[Card]> top-artists;
+    in property <[Card]> saved-albums;
+    // Shown as the last shelf only while there are no saved albums.
+    in property <[Card]> playlists;
+    // Why the library couldn't be loaded, "" when it could.
+    in property <string> error;
+    // How many columns the tiles have at the window's present width (4, 3 or
+    // 2). Written by the page; the Mac leaves out of `recent` the songs whose
+    // album is already a tile, which depends on how many tiles show.
+    in-out property <int> columns: 4;
+    // The page changed `columns`: the app shows as many tiles as fit.
+    callback columns-changed(int);
+
+    // Play a recent song where it was played from; the index is into `recent`.
+    callback play-recent(index: int);
+    callback hide-artist(id: string);
+    // "Show all" on Saved albums: go to the Albums page.
+    callback show-all-albums();
+    callback retry();
+}
+
+export global PlaylistData {
+    in property <LoadState> state: LoadState.loading;
+    in property <PageHead> head;
+    // False for a playlist the listener neither owns nor collaborates on:
+    // Spotify's Development Mode won't list its songs, and the page says so.
+    in property <bool> can-list: true;
+    // Why it failed, or why a page of songs did. With `state` failed and
+    // `retryable` false it is Spotify hiding the playlist (its own playlists):
+    // the page offers Play and no Try Again.
+    in property <string> error;
+    in property <bool> retryable: true;
+    // The rows to show, already filtered and sorted by the app.
+    in property <[TrackRow]> rows;
+    // True once the playlist has any song at all, whatever the filter leaves:
+    // it is what brings up the find field and the sort menu.
+    in property <bool> has-songs;
+    // More pages are still to come; `more` asks for the next.
+    in property <bool> has-more;
+    // A page is on its way: a spinner shows under the list.
+    in property <bool> loading-more;
+    // The find field's text. The page writes it as the listener types and
+    // tells `find`; the app empties it when another playlist opens.
+    in-out property <string> filter;
+    in property <TrackSort> sort: TrackSort.custom;
+
+    // Play the row at this index of `rows`, then the rows after it.
+    callback play(index: int);
+    callback play-all();
+    callback shuffle-all();
+    callback toggle-pin();
+    callback find(text: string);
+    callback sort-by(order: TrackSort);
+    // The end of the loaded rows is near.
+    callback more();
+    callback retry();
+    // The rows built for the view now, first to last inclusive, as indices into
+    // `rows`: those in sight and at most one more. Told once when the list
+    // first lays out and again whenever either end changes (not on every pixel
+    // of a scroll). Load covers for these and let the others go.
+    callback rows-in-view(first: int, last: int);
+}
+
+export global AlbumData {
+    in property <LoadState> state: LoadState.loading;
+    in property <PageHead> head;
+    in property <string> error;
+    // An album's rows carry their track numbers and no cover.
+    in property <[TrackRow]> rows;
+
+    callback play(index: int);
+    callback play-all();
+    callback shuffle-all();
+    callback retry();
+}
+
+// Liked Songs, "Songs" in the sidebar.
+export global SongsData {
+    // "1,204 songs"; empty until the count is known.
+    in property <string> detail;
+    in property <string> error;
+    in property <[TrackRow]> rows;
+    in property <bool> has-songs;
+    in property <bool> has-more;
+    in property <bool> loading-more;
+    in-out property <string> filter;
+    in property <TrackSort> sort: TrackSort.custom;
+
+    callback play(index: int);
+    callback play-all();
+    callback shuffle-all();
+    callback find(text: string);
+    callback sort-by(order: TrackSort);
+    callback more();
+    callback retry();
+    // The rows built for the view now, first to last inclusive, as indices into
+    // `rows`: those in sight and at most one more. Told once when the list
+    // first lays out and again whenever either end changes (not on every pixel
+    // of a scroll). Load covers for these and let the others go.
+    callback rows-in-view(first: int, last: int);
+}
+
+export global ArtistData {
+    in property <LoadState> state: LoadState.loading;
+    // Its `detail` is up to three genres, "Psychedelic Rock · Neo-Psychedelia".
+    in property <PageHead> head;
+    in property <string> error;
+    // The popular songs to show: five at first, more after "Show more".
+    in property <[TrackRow]> popular;
+    in property <bool> can-show-more;
+    // The next songs are being fetched: "Show more" dims.
+    in property <bool> loading-more;
+    in property <[Card]> albums;
+
+    callback play(index: int);
+    callback play-all();
+    callback show-more();
+    callback retry();
+}
+
+export global AlbumsData {
+    in property <LoadState> state: LoadState.loading;
+    // "8 albums"
+    in property <string> count;
+    in property <[Card]> albums;
+    callback retry();
+    // The rows built for the view now, first to last inclusive, as indices into
+    // `albums`: those in sight and at most one more. Told once when the list
+    // first lays out and again whenever either end changes (not on every pixel
+    // of a scroll). Load covers for these and let the others go.
+    callback rows-in-view(first: int, last: int);
+}
+
+export enum SearchState { idle, searching, results }
+
+export global SearchData {
+    // idle: nothing typed yet; searching: the first answer is on its way.
+    in property <SearchState> state: SearchState.idle;
+    in property <string> error;
+    in property <[TrackRow]> songs;
+    in property <bool> can-show-more;
+    in property <bool> loading-more;
+    in property <[Card]> artists;
+    in property <[Card]> albums;
+    in property <[Card]> playlists;
+
+    // Play the results as a list, from this one.
+    callback play(index: int);
+    callback show-more();
+    // The rows built for the view now, first to last inclusive, as indices into
+    // `songs`: those in sight and at most one more. Told once when the list
+    // first lays out and again whenever either end changes (not on every pixel
+    // of a scroll). Load covers for these and let the others go.
+    callback rows-in-view(first: int, last: int);
+}

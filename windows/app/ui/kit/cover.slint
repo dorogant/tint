@@ -1,0 +1,70 @@
+// A cover: the picture when there is one, and until it arrives what the Mac
+// shows in its place (`ArtworkView` in Images/Artwork.swift): a quiet well with
+// a note in it, or a person for an artist's disc.
+//
+// The Mac's test pictures show something else, covers the test itself makes up
+// (Tests/LayoutRenderSupport.swift): a tinted gradient, a pale disc and
+// initials. Giving `tint` draws that instead, for a preview that should look
+// like those pictures; the app has no reason to.
+import { Theme } from "../theme.slint";
+
+export component Cover inherits Rectangle {
+    in property <image> picture;
+    in property <bool> has-picture;
+    // What the cover is of, for screen readers.
+    in property <string> name;
+    in property <length> size: 48px;
+    // Half the size makes a disc, as artists have.
+    in property <length> radius: 6px;
+    // The made-up cover of the Mac's test pictures: its top colour and its letters.
+    in property <color> tint: transparent;
+    in property <string> initials;
+
+    property <bool> disc: root.radius * 2 >= root.size;
+    // music.note and person.fill, drawn for Tint in a 24-point box.
+    property <string> note: "M11.5 3l6.5 2v2.2l-4.8-1.5v10.9a3.4 3.4 0 1 1-1.7-2.9z";
+    property <string> person: "M12 4a4 4 0 1 1 0 8 4 4 0 1 1 0-8z M4 20.5c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z";
+
+    width: root.size;
+    height: root.size;
+    border-radius: root.radius;
+    clip: true;
+    background: #ffffff0f;
+    accessible-role: none;
+
+    if root.has-picture: Image {
+        width: 100%;
+        height: 100%;
+        source: root.picture;
+        image-fit: ImageFit.cover;
+    }
+    // The symbol is 30% of the cover on the Mac; in the 24-point box that is 0.4.
+    if !root.has-picture && root.tint.alpha == 0: Path {
+        width: root.size * 0.4;
+        height: root.size * 0.4;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.disc ? root.person : root.note;
+        fill: #ffffff40;
+    }
+    if !root.has-picture && root.tint.alpha > 0: Rectangle {
+        background: @linear-gradient(135deg, root.tint, root.tint.darker(1.7));
+        Rectangle {
+            x: root.size * 0.34;
+            y: root.size * 0.17;
+            width: root.size * 0.66;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: #ffffff24;
+        }
+        Text {
+            x: root.size * 0.07;
+            y: root.size * 0.91 - self.height + self.font-size * 0.22;
+            text: root.initials;
+            color: #ffffffd9;
+            font-family: Theme.font;
+            font-size: root.size * 0.234;
+            font-weight: 800;
+        }
+    }
+}

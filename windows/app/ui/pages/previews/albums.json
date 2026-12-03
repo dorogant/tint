@@ -1,0 +1,112 @@
+{
+ "AlbumsData.state": {
+  "@enum": "LoadState.ready"
+ },
+ "AlbumsData.count": "8 albums",
+ "AlbumsData.albums": [
+  {
+   "id": "currents",
+   "uri": "spotify:album:currents",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Currents",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "limitless--original-motion-picture-soundtrack",
+   "uri": "spotify:album:limitless--original-motion-picture-soundtrack",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Limitless (Original Motion Picture Soundtrack)",
+   "subtitle": "Paul Leonard-Morgan",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "the-social-network--soundtrack-from-the-motion-picture",
+   "uri": "spotify:album:the-social-network--soundtrack-from-the-motion-picture",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "The Social Network (Soundtrack from the Motion Picture)",
+   "subtitle": "Trent Reznor and Atticus Ross",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "lonerism",
+   "uri": "spotify:album:lonerism",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Lonerism",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "the-slow-rush",
+   "uri": "spotify:album:the-slow-rush",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "The Slow Rush",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "glory-to-the-heroes",
+   "uri": "spotify:album:glory-to-the-heroes",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Glory to the Heroes",
+   "subtitle": "Brothers Ivan",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "born-to-trap",
+   "uri": "spotify:album:born-to-trap",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Born to Trap",
+   "subtitle": "kizaru",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "innerspeaker",
+   "uri": "spotify:album:innerspeaker",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Innerspeaker",
+   "subtitle": "Tame Impala",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  }
+ ]
+}

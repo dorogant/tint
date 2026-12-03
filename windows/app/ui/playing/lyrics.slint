@@ -1,0 +1,395 @@
+// The lyrics: the column beside the cover on Now Playing and the Lyrics
+// surface (Views/LyricsView.swift). Synced lines follow the song with the
+// current one on a frosted plate; the others dim with distance from it. Words
+// without times are a plain list to read. Everything else is a message.
+//
+// Following, as the Mac decides it: the list follows the current line until
+// the listener scrolls it; then "Follow lyrics" shows at the bottom and brings
+// it back, as does a new song. A click on a line seeks there (the app is told
+// with `Playing.seek-to-line`) and does not resume following by itself.
+//
+// Each change of line is one eased movement of 350 ms that then ends: the
+// list's scroll position, the plate and each row's dimming all ease on it, so
+// they travel together. Nothing moves between lines.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { Icons } from "../kit/icons.slint";
+import { PlayingIcons } from "icons.slint";
+import { Playing, LyricsState, LyricLine } from "model.slint";
+import { PlayingTheme } from "tokens.slint";
+import { TintButton, Message, Spinner, Panel, ShowControls } from "chrome.slint";
+
+global Format {
+    // "1:04" for a line's start.
+    public pure function time(seconds: int) -> string {
+        floor(seconds / 60) + ":" + (mod(seconds, 60) < 10 ? "0" : "") + mod(seconds, 60)
+    }
+}
+
+// One synced line. It reports where it is while it is the current one, so the
+// list can bring it to the anchor and the plate can go to it: Slint lays the
+// rows out, and only a row knows where it landed.
+component LyricRow inherits Rectangle {
+    in property <LyricLine> line;
+    in property <int> index;
+    // 0 the current line, negative already sung, positive still to come,
+    // clamped to six either way so far rows don't change on every line.
+    in property <int> distance;
+    in property <length> font-size;
+    // While following, far lines are dimmed a little more where the Mac blurs them.
+    in property <bool> softened;
+    // How far the list is scrolled and how tall its window is, for the faded edges.
+    in property <length> scrolled;
+    in property <length> window;
+    callback placed(int, length, length);
+
+    private property <bool> current: root.distance == 0;
+    private property <bool> hovering: touch.has-hover;
+    private property <bool> gap: root.line.text == "";
+    // LyricRow.opacity on the Mac.
+    private property <float> dim: root.current ? 1
+        : root.hovering ? 0.78
+        : root.distance < 0 ? 0.3
+        : max(0.32, 0.58 - (root.distance - 1) * 0.06);
+    // The Mac blurs a line by 0.6 pt for each step away, up to four. A blur
+    // here would mean an offscreen layer per row; a little more dimming reads
+    // the same way at the list's edge of attention and costs nothing.
+    private property <float> soften: root.softened && !root.current && !root.hovering ? 1 - 0.07 * min(abs(root.distance), 4) : 1;
+    // The list fades out over its top tenth and bottom eighth (the Mac masks
+    // it with a gradient; here each row takes the fade at its middle).
+    private property <length> middle: self.y + self.height / 2 - root.scrolled;
+    private property <float> edge: root.window <= 0 ? 1
+        : clamp(root.middle / (root.window * 0.1), 0, 1) * clamp((root.window - root.middle) / (root.window * 0.12), 0, 1);
+
+    accessible-role: button;
+    accessible-label: root.gap ? "Instrumental" : root.line.text;
+    accessible-description: "Seek to this line";
+    accessible-action-default => { Playing.seek-to-line(root.index); }
+
+    changed current => { if root.current { root.placed(root.index, self.y, self.height); } }
+    changed y => { if root.current { root.placed(root.index, self.y, self.height); } }
+    changed height => { if root.current { root.placed(root.index, self.y, self.height); } }
+    init => { if root.current { root.placed(root.index, self.y, self.height); } }
+
+    // A line under the pointer previews itself: a faint plate of its own.
+    Rectangle {
+        border-radius: 18px;
+        background: #ffffff0b;
+        border-width: 1px;
+        border-color: #ffffff0d;
+        opacity: root.hovering && !root.current ? 1 : 0;
+        animate opacity {
+            duration: root.hovering ? PlayingTheme.hover-in : PlayingTheme.hover-out;
+            easing: ease-out;
+        }
+    }
+
+    height: inner.preferred-height;
+
+    body := Rectangle {
+        opacity: root.edge;
+        // The press: a little smaller toward the leading edge, and dimmer.
+        transform-origin: { x: 0, y: self.height / 2 };
+        transform-scale: touch.pressed ? 0.98 : 1;
+        animate transform-scale {
+            duration: touch.pressed ? PlayingTheme.press : PlayingTheme.release;
+            easing: ease-out;
+        }
+
+        Rectangle {
+            opacity: root.dim * root.soften * (touch.pressed ? 0.85 : 1);
+            transform-origin: { x: 0, y: self.height / 2 };
+            // Lines other than the current one are drawn at 94% (95.5% under
+            // the pointer), so the current one stands a size larger.
+            transform-scale: root.current ? 1 : root.hovering ? 0.955 : 0.94;
+            animate opacity, transform-scale {
+                duration: root.hovering ? PlayingTheme.hover-in : PlayingTheme.lyric-glide;
+                easing: ease-in-out;
+            }
+
+            inner := VerticalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 11px;
+                padding-bottom: 11px;
+
+                if !root.gap: Text {
+                    text: root.line.text;
+                    color: white;
+                    font-size: root.font-size;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                // An instrumental gap: three dots where the words would be, as
+                // tall as the Mac's ellipsis symbol.
+                if root.gap: HorizontalLayout {
+                    alignment: start;
+                    height: root.font-size * 0.38;
+                    spacing: root.font-size * 0.2;
+                    padding-left: root.font-size * 0.04;
+                    for i in 3: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: root.font-size * 0.19;
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            background: white;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Where a click lands, so the row reads as a way to seek.
+    if root.hovering: Rectangle {
+        x: parent.width - self.width - 12px;
+        y: 11px + max(0px, root.font-size * 1.2 - 22px) / 2;
+        width: seek.preferred-width + 16px;
+        height: 22px;
+        border-radius: 11px;
+        background: #00000047;
+        border-width: 1px;
+        border-color: #ffffff14;
+        seek := HorizontalLayout {
+            alignment: center;
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                Icon { glyph: Icons.play; size: 8px; tint: #ffffffbf; }
+            }
+            Text {
+                text: Format.time(root.line.seconds);
+                color: #ffffffbf;
+                font-size: 11px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { Playing.seek-to-line(root.index); }
+    }
+}
+
+// The synced list with its plate, following the current line.
+component SyncedLyrics inherits Rectangle {
+    in property <bool> still;
+    private property <length> font-size: min(34px, max(22px, root.width / 18));
+    private property <bool> follow: true;
+    // The line the plate stands on, as last reported, and where that row is.
+    private property <int> placed-line: -1;
+    private property <length> plate-y;
+    private property <length> plate-height;
+    // The next placement jumps rather than glides: the first one, a long
+    // seek, and a row that moved because the list was resized.
+    private property <bool> instant: true;
+
+    // A new song starts following again and lands on its line without a glide.
+    private property <string> song: Playing.song;
+    changed song => {
+        root.follow = true;
+        root.placed-line = -1;
+    }
+
+    function place(index: int, y: length, height: length) {
+        // Neighbouring lines glide, including the first arrival after the
+        // intro; the first placement and seeks of more than eight lines jump,
+        // as does the same line reporting again because the list was resized.
+        root.instant = root.still || root.placed-line == index || abs(index - root.placed-line) > 8;
+        root.placed-line = index;
+        root.plate-y = y;
+        root.plate-height = height;
+        if root.follow {
+            root.bring();
+        }
+    }
+
+    // The current line's 40% point to 40% of the height.
+    function bring() {
+        flick.content-y = min(0px, root.height * 0.4 - (root.plate-y + root.plate-height * 0.4));
+    }
+
+    flick := Flickable {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        content-width: self.width;
+        content-height: list.preferred-height;
+        animate content-y { duration: root.instant ? 0ms : PlayingTheme.lyric-glide; easing: ease-in-out; }
+        // The listener took over: stop following until asked.
+        flicked => { root.follow = false; }
+
+        // The frosted plate under the current line: one, which moves to the line.
+        Rectangle {
+            x: 12px;
+            y: root.plate-y;
+            width: parent.width - 24px;
+            height: root.plate-height;
+            border-radius: 18px;
+            background: #ffffff1a;
+            border-width: 1px;
+            border-color: #ffffff1a;
+            opacity: Playing.current-line >= 0 && root.placed-line >= 0 ? 1 : 0;
+            animate y, height { duration: root.instant ? 0ms : PlayingTheme.lyric-glide; easing: ease-in-out; }
+            animate opacity { duration: PlayingTheme.fade; easing: ease-out; }
+        }
+
+        list := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: flick.width;
+            padding-left: 12px;
+            padding-right: 12px;
+            // The current line rests a little above the middle, leaving room to read ahead.
+            padding-top: root.height * 0.4;
+            padding-bottom: root.height * 0.6;
+            spacing: 2px;
+
+            for line[i] in Playing.lyrics-lines: LyricRow {
+                line: line;
+                index: i;
+                distance: Playing.current-line < 0 ? min(6, i + 1) : max(-6, min(6, i - Playing.current-line));
+                font-size: root.font-size;
+                softened: root.follow && !root.still;
+                scrolled: -flick.content-y;
+                window: root.height;
+                placed(index, y, height) => { root.place(index, y, height); }
+            }
+        }
+    }
+
+    // Back to the current line, on the line's own glide.
+    TintButton {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 48px + (root.follow ? 12px : 0px);
+        height: 34px;
+        glyph: PlayingIcons.follow;
+        glyph-size: 16px;
+        text: "Follow lyrics";
+        text-size: 13px;
+        text-weight: 500;
+        side-padding: 16px;
+        tint: #2a2a2ee6;
+        opacity: root.follow ? 0 : 1;
+        visible: self.opacity > 0;
+        animate opacity, y { duration: 300ms; easing: ease-out; }
+        clicked => {
+            root.follow = true;
+            root.instant = root.still;
+            root.bring();
+        }
+    }
+}
+
+// Words without times, a row a line, to read at the listener's pace. A list
+// view, so a long text creates only the rows in sight.
+component PlainLyrics inherits Rectangle {
+    ListView {
+        for line[i] in Playing.lyrics-lines: VerticalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-bottom: 10px;
+            spacing: 16px;
+            if i == 0: Text {
+                text: "These lyrics have no timing.";
+                color: PlayingTheme.tertiary;
+                font-size: 12px;
+            }
+            Text {
+                // A blank line keeps its height, as it did inside the text.
+                text: line.text == "" ? " " : line.text;
+                color: #ffffffd9;
+                font-size: 22px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// The whole lyrics view, without a panel: Now Playing puts it in its column,
+// LyricsSurface in its own panel.
+export component LyricsView inherits Rectangle {
+    // App or system "Reduce Motion": lines change without a glide.
+    in property <bool> still;
+    private property <LyricsState> state: Playing.lyrics-state;
+    // Messages fade with the controls, keeping their place.
+    private property <float> notes: Playing.controls-hidden ? 0 : 1;
+    animate notes { duration: PlayingTheme.fade; easing: ease-out; }
+
+    VerticalLayout {
+        padding-top: 24px;
+        padding-bottom: 24px;
+
+        if root.state == LyricsState.synced: SyncedLyrics { still: root.still; }
+        if root.state == LyricsState.plain: PlainLyrics { }
+
+        if root.state == LyricsState.idle: Message {
+            opacity: root.notes;
+            glyph: PlayingIcons.lines;
+            message: "Pick a song to see its lyrics.";
+        }
+        if root.state == LyricsState.missing: Message {
+            opacity: root.notes;
+            glyph: PlayingIcons.lines;
+            message: "No lyrics found for this song.";
+        }
+        if root.state == LyricsState.instrumental: Message {
+            opacity: root.notes;
+            glyph: PlayingIcons.piano;
+            message: "Instrumental";
+        }
+        if root.state == LyricsState.failed: Message {
+            glyph: PlayingIcons.no-signal;
+            message: Playing.lyrics-failure;
+            action: "Try Again";
+            acted => { Playing.retry-lyrics(); }
+        }
+        // A spinner that shows only once loading has taken a moment.
+        if root.state == LyricsState.loading: Rectangle {
+            min-height: 120px;
+            Spinner {
+                property <bool> shown;
+                init => { self.shown = true; }
+                opacity: self.shown ? 1 : 0;
+                animate opacity { delay: 180ms; duration: PlayingTheme.fade; easing: ease-out; }
+            }
+        }
+    }
+}
+
+// The Lyrics surface: the lyrics in a column at most 780 wide in the middle of
+// a panel, and the button that puts the controls away in its corner.
+export component LyricsSurface inherits Rectangle {
+    in property <bool> still;
+
+    Panel {
+        clear: Playing.controls-hidden;
+
+        LyricsView {
+            x: (parent.width - self.width) / 2;
+            width: min(780px, parent.width);
+            still: root.still;
+        }
+
+        TintButton {
+            x: parent.width - self.width - 16px;
+            y: 16px;
+            glyph: PlayingIcons.display;
+            label: "Hide controls";
+            opacity: Playing.controls-hidden ? 0 : 1;
+            visible: self.opacity > 0;
+            animate opacity { duration: PlayingTheme.fade; easing: ease-out; }
+            clicked => { Playing.toggle-controls(); }
+        }
+
+        ShowControls {
+            x: parent.width - self.width - 16px;
+            y: 3 * Theme.margin;
+        }
+    }
+}

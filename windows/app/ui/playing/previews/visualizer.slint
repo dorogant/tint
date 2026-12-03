@@ -1,0 +1,29 @@
+// One kind of visualizer by itself: the ring round where the cover would be,
+// or the strip. The data files name the kind and carry the path.
+import { Theme } from "../../theme.slint";
+import { Visualizer } from "../visualizer.slint";
+import { Playing, VisualizerStyle } from "../model.slint";
+import { PlayingTheme } from "../tokens.slint";
+export { Playing, Theme, PlayingTheme }
+
+export component VisualizerPreview inherits Window {
+    background: #241d24;
+    if Playing.visualizer-style == VisualizerStyle.circular: Rectangle {
+        Rectangle {
+            width: 330px;
+            height: 330px;
+            border-radius: 165px;
+            background: #ffffff0f;
+        }
+        Visualizer {
+            circular: true;
+            width: 495px;
+            height: 495px;
+        }
+    }
+    if Playing.visualizer-style == VisualizerStyle.strip: Visualizer {
+        x: 24px;
+        width: parent.width - 48px;
+        height: 84px;
+    }
+}

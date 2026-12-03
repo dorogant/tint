@@ -1,0 +1,3909 @@
+{
+ "scroll": 4000,
+ "AlbumsData.state": {
+  "@enum": "LoadState.ready"
+ },
+ "AlbumsData.count": "300 albums",
+ "AlbumsData.albums": [
+  {
+   "id": "album-1",
+   "uri": "spotify:album:album-1",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 1",
+   "subtitle": "Artist 1",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-2",
+   "uri": "spotify:album:album-2",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 2",
+   "subtitle": "Artist 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-3",
+   "uri": "spotify:album:album-3",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 3",
+   "subtitle": "Artist 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-4",
+   "uri": "spotify:album:album-4",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 4",
+   "subtitle": "Artist 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-5",
+   "uri": "spotify:album:album-5",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 5",
+   "subtitle": "Artist 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-6",
+   "uri": "spotify:album:album-6",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 6",
+   "subtitle": "Artist 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-7",
+   "uri": "spotify:album:album-7",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 7",
+   "subtitle": "Artist 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-8",
+   "uri": "spotify:album:album-8",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 8",
+   "subtitle": "Artist 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-9",
+   "uri": "spotify:album:album-9",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 9",
+   "subtitle": "Artist 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-10",
+   "uri": "spotify:album:album-10",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 10",
+   "subtitle": "Artist 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-11",
+   "uri": "spotify:album:album-11",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 11",
+   "subtitle": "Artist 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-12",
+   "uri": "spotify:album:album-12",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 12",
+   "subtitle": "Artist 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-13",
+   "uri": "spotify:album:album-13",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 13",
+   "subtitle": "Artist 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-14",
+   "uri": "spotify:album:album-14",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 14",
+   "subtitle": "Artist 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-15",
+   "uri": "spotify:album:album-15",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 15",
+   "subtitle": "Artist 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-16",
+   "uri": "spotify:album:album-16",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 16",
+   "subtitle": "Artist 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-17",
+   "uri": "spotify:album:album-17",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 17",
+   "subtitle": "Artist 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-18",
+   "uri": "spotify:album:album-18",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 18",
+   "subtitle": "Artist 18",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-19",
+   "uri": "spotify:album:album-19",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 19",
+   "subtitle": "Artist 19",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-20",
+   "uri": "spotify:album:album-20",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 20",
+   "subtitle": "Artist 20",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-21",
+   "uri": "spotify:album:album-21",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 21",
+   "subtitle": "Artist 21",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-22",
+   "uri": "spotify:album:album-22",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 22",
+   "subtitle": "Artist 22",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-23",
+   "uri": "spotify:album:album-23",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 23",
+   "subtitle": "Artist 23",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-24",
+   "uri": "spotify:album:album-24",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 24",
+   "subtitle": "Artist 24",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-25",
+   "uri": "spotify:album:album-25",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 25",
+   "subtitle": "Artist 25",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-26",
+   "uri": "spotify:album:album-26",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 26",
+   "subtitle": "Artist 26",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-27",
+   "uri": "spotify:album:album-27",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 27",
+   "subtitle": "Artist 27",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-28",
+   "uri": "spotify:album:album-28",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 28",
+   "subtitle": "Artist 28",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-29",
+   "uri": "spotify:album:album-29",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 29",
+   "subtitle": "Artist 29",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-30",
+   "uri": "spotify:album:album-30",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 30",
+   "subtitle": "Artist 30",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-31",
+   "uri": "spotify:album:album-31",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 31",
+   "subtitle": "Artist 31",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-32",
+   "uri": "spotify:album:album-32",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 32",
+   "subtitle": "Artist 32",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-33",
+   "uri": "spotify:album:album-33",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 33",
+   "subtitle": "Artist 33",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-34",
+   "uri": "spotify:album:album-34",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 34",
+   "subtitle": "Artist 34",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-35",
+   "uri": "spotify:album:album-35",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 35",
+   "subtitle": "Artist 35",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-36",
+   "uri": "spotify:album:album-36",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 36",
+   "subtitle": "Artist 36",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-37",
+   "uri": "spotify:album:album-37",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 37",
+   "subtitle": "Artist 37",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-38",
+   "uri": "spotify:album:album-38",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 38",
+   "subtitle": "Artist 1",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-39",
+   "uri": "spotify:album:album-39",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 39",
+   "subtitle": "Artist 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-40",
+   "uri": "spotify:album:album-40",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 40",
+   "subtitle": "Artist 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-41",
+   "uri": "spotify:album:album-41",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 41",
+   "subtitle": "Artist 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-42",
+   "uri": "spotify:album:album-42",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 42",
+   "subtitle": "Artist 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-43",
+   "uri": "spotify:album:album-43",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 43",
+   "subtitle": "Artist 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-44",
+   "uri": "spotify:album:album-44",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 44",
+   "subtitle": "Artist 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-45",
+   "uri": "spotify:album:album-45",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 45",
+   "subtitle": "Artist 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-46",
+   "uri": "spotify:album:album-46",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 46",
+   "subtitle": "Artist 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-47",
+   "uri": "spotify:album:album-47",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 47",
+   "subtitle": "Artist 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-48",
+   "uri": "spotify:album:album-48",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 48",
+   "subtitle": "Artist 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-49",
+   "uri": "spotify:album:album-49",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 49",
+   "subtitle": "Artist 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-50",
+   "uri": "spotify:album:album-50",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 50",
+   "subtitle": "Artist 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-51",
+   "uri": "spotify:album:album-51",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 51",
+   "subtitle": "Artist 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-52",
+   "uri": "spotify:album:album-52",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 52",
+   "subtitle": "Artist 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-53",
+   "uri": "spotify:album:album-53",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 53",
+   "subtitle": "Artist 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-54",
+   "uri": "spotify:album:album-54",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 54",
+   "subtitle": "Artist 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-55",
+   "uri": "spotify:album:album-55",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 55",
+   "subtitle": "Artist 18",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-56",
+   "uri": "spotify:album:album-56",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 56",
+   "subtitle": "Artist 19",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-57",
+   "uri": "spotify:album:album-57",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 57",
+   "subtitle": "Artist 20",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-58",
+   "uri": "spotify:album:album-58",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 58",
+   "subtitle": "Artist 21",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-59",
+   "uri": "spotify:album:album-59",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 59",
+   "subtitle": "Artist 22",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-60",
+   "uri": "spotify:album:album-60",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 60",
+   "subtitle": "Artist 23",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-61",
+   "uri": "spotify:album:album-61",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 61",
+   "subtitle": "Artist 24",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-62",
+   "uri": "spotify:album:album-62",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 62",
+   "subtitle": "Artist 25",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-63",
+   "uri": "spotify:album:album-63",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 63",
+   "subtitle": "Artist 26",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-64",
+   "uri": "spotify:album:album-64",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 64",
+   "subtitle": "Artist 27",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-65",
+   "uri": "spotify:album:album-65",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 65",
+   "subtitle": "Artist 28",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-66",
+   "uri": "spotify:album:album-66",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 66",
+   "subtitle": "Artist 29",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-67",
+   "uri": "spotify:album:album-67",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 67",
+   "subtitle": "Artist 30",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-68",
+   "uri": "spotify:album:album-68",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 68",
+   "subtitle": "Artist 31",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-69",
+   "uri": "spotify:album:album-69",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 69",
+   "subtitle": "Artist 32",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-70",
+   "uri": "spotify:album:album-70",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 70",
+   "subtitle": "Artist 33",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-71",
+   "uri": "spotify:album:album-71",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 71",
+   "subtitle": "Artist 34",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-72",
+   "uri": "spotify:album:album-72",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 72",
+   "subtitle": "Artist 35",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-73",
+   "uri": "spotify:album:album-73",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 73",
+   "subtitle": "Artist 36",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-74",
+   "uri": "spotify:album:album-74",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 74",
+   "subtitle": "Artist 37",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-75",
+   "uri": "spotify:album:album-75",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 75",
+   "subtitle": "Artist 1",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-76",
+   "uri": "spotify:album:album-76",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 76",
+   "subtitle": "Artist 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-77",
+   "uri": "spotify:album:album-77",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 77",
+   "subtitle": "Artist 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-78",
+   "uri": "spotify:album:album-78",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 78",
+   "subtitle": "Artist 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-79",
+   "uri": "spotify:album:album-79",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 79",
+   "subtitle": "Artist 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-80",
+   "uri": "spotify:album:album-80",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 80",
+   "subtitle": "Artist 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-81",
+   "uri": "spotify:album:album-81",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 81",
+   "subtitle": "Artist 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-82",
+   "uri": "spotify:album:album-82",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 82",
+   "subtitle": "Artist 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-83",
+   "uri": "spotify:album:album-83",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 83",
+   "subtitle": "Artist 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-84",
+   "uri": "spotify:album:album-84",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 84",
+   "subtitle": "Artist 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-85",
+   "uri": "spotify:album:album-85",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 85",
+   "subtitle": "Artist 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-86",
+   "uri": "spotify:album:album-86",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 86",
+   "subtitle": "Artist 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-87",
+   "uri": "spotify:album:album-87",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 87",
+   "subtitle": "Artist 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-88",
+   "uri": "spotify:album:album-88",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 88",
+   "subtitle": "Artist 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-89",
+   "uri": "spotify:album:album-89",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 89",
+   "subtitle": "Artist 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-90",
+   "uri": "spotify:album:album-90",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 90",
+   "subtitle": "Artist 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-91",
+   "uri": "spotify:album:album-91",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 91",
+   "subtitle": "Artist 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-92",
+   "uri": "spotify:album:album-92",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 92",
+   "subtitle": "Artist 18",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-93",
+   "uri": "spotify:album:album-93",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 93",
+   "subtitle": "Artist 19",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-94",
+   "uri": "spotify:album:album-94",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 94",
+   "subtitle": "Artist 20",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-95",
+   "uri": "spotify:album:album-95",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 95",
+   "subtitle": "Artist 21",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-96",
+   "uri": "spotify:album:album-96",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 96",
+   "subtitle": "Artist 22",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-97",
+   "uri": "spotify:album:album-97",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 97",
+   "subtitle": "Artist 23",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-98",
+   "uri": "spotify:album:album-98",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 98",
+   "subtitle": "Artist 24",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-99",
+   "uri": "spotify:album:album-99",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 99",
+   "subtitle": "Artist 25",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-100",
+   "uri": "spotify:album:album-100",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 100",
+   "subtitle": "Artist 26",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-101",
+   "uri": "spotify:album:album-101",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 101",
+   "subtitle": "Artist 27",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-102",
+   "uri": "spotify:album:album-102",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 102",
+   "subtitle": "Artist 28",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-103",
+   "uri": "spotify:album:album-103",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 103",
+   "subtitle": "Artist 29",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-104",
+   "uri": "spotify:album:album-104",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 104",
+   "subtitle": "Artist 30",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-105",
+   "uri": "spotify:album:album-105",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 105",
+   "subtitle": "Artist 31",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-106",
+   "uri": "spotify:album:album-106",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 106",
+   "subtitle": "Artist 32",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-107",
+   "uri": "spotify:album:album-107",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 107",
+   "subtitle": "Artist 33",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-108",
+   "uri": "spotify:album:album-108",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 108",
+   "subtitle": "Artist 34",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-109",
+   "uri": "spotify:album:album-109",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 109",
+   "subtitle": "Artist 35",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-110",
+   "uri": "spotify:album:album-110",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 110",
+   "subtitle": "Artist 36",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-111",
+   "uri": "spotify:album:album-111",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 111",
+   "subtitle": "Artist 37",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-112",
+   "uri": "spotify:album:album-112",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 112",
+   "subtitle": "Artist 1",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-113",
+   "uri": "spotify:album:album-113",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 113",
+   "subtitle": "Artist 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-114",
+   "uri": "spotify:album:album-114",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 114",
+   "subtitle": "Artist 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-115",
+   "uri": "spotify:album:album-115",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 115",
+   "subtitle": "Artist 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-116",
+   "uri": "spotify:album:album-116",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 116",
+   "subtitle": "Artist 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-117",
+   "uri": "spotify:album:album-117",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 117",
+   "subtitle": "Artist 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-118",
+   "uri": "spotify:album:album-118",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 118",
+   "subtitle": "Artist 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-119",
+   "uri": "spotify:album:album-119",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 119",
+   "subtitle": "Artist 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-120",
+   "uri": "spotify:album:album-120",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 120",
+   "subtitle": "Artist 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-121",
+   "uri": "spotify:album:album-121",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 121",
+   "subtitle": "Artist 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-122",
+   "uri": "spotify:album:album-122",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 122",
+   "subtitle": "Artist 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-123",
+   "uri": "spotify:album:album-123",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 123",
+   "subtitle": "Artist 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-124",
+   "uri": "spotify:album:album-124",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 124",
+   "subtitle": "Artist 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-125",
+   "uri": "spotify:album:album-125",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 125",
+   "subtitle": "Artist 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-126",
+   "uri": "spotify:album:album-126",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 126",
+   "subtitle": "Artist 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-127",
+   "uri": "spotify:album:album-127",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 127",
+   "subtitle": "Artist 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-128",
+   "uri": "spotify:album:album-128",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 128",
+   "subtitle": "Artist 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-129",
+   "uri": "spotify:album:album-129",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 129",
+   "subtitle": "Artist 18",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-130",
+   "uri": "spotify:album:album-130",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 130",
+   "subtitle": "Artist 19",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-131",
+   "uri": "spotify:album:album-131",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 131",
+   "subtitle": "Artist 20",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-132",
+   "uri": "spotify:album:album-132",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 132",
+   "subtitle": "Artist 21",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-133",
+   "uri": "spotify:album:album-133",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 133",
+   "subtitle": "Artist 22",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-134",
+   "uri": "spotify:album:album-134",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 134",
+   "subtitle": "Artist 23",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-135",
+   "uri": "spotify:album:album-135",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 135",
+   "subtitle": "Artist 24",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-136",
+   "uri": "spotify:album:album-136",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 136",
+   "subtitle": "Artist 25",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-137",
+   "uri": "spotify:album:album-137",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 137",
+   "subtitle": "Artist 26",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-138",
+   "uri": "spotify:album:album-138",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 138",
+   "subtitle": "Artist 27",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-139",
+   "uri": "spotify:album:album-139",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 139",
+   "subtitle": "Artist 28",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-140",
+   "uri": "spotify:album:album-140",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 140",
+   "subtitle": "Artist 29",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-141",
+   "uri": "spotify:album:album-141",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 141",
+   "subtitle": "Artist 30",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-142",
+   "uri": "spotify:album:album-142",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 142",
+   "subtitle": "Artist 31",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-143",
+   "uri": "spotify:album:album-143",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 143",
+   "subtitle": "Artist 32",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-144",
+   "uri": "spotify:album:album-144",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 144",
+   "subtitle": "Artist 33",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-145",
+   "uri": "spotify:album:album-145",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 145",
+   "subtitle": "Artist 34",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-146",
+   "uri": "spotify:album:album-146",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 146",
+   "subtitle": "Artist 35",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-147",
+   "uri": "spotify:album:album-147",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 147",
+   "subtitle": "Artist 36",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-148",
+   "uri": "spotify:album:album-148",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 148",
+   "subtitle": "Artist 37",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-149",
+   "uri": "spotify:album:album-149",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 149",
+   "subtitle": "Artist 1",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-150",
+   "uri": "spotify:album:album-150",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 150",
+   "subtitle": "Artist 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-151",
+   "uri": "spotify:album:album-151",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 151",
+   "subtitle": "Artist 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-152",
+   "uri": "spotify:album:album-152",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 152",
+   "subtitle": "Artist 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-153",
+   "uri": "spotify:album:album-153",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 153",
+   "subtitle": "Artist 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-154",
+   "uri": "spotify:album:album-154",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 154",
+   "subtitle": "Artist 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-155",
+   "uri": "spotify:album:album-155",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 155",
+   "subtitle": "Artist 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-156",
+   "uri": "spotify:album:album-156",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 156",
+   "subtitle": "Artist 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-157",
+   "uri": "spotify:album:album-157",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 157",
+   "subtitle": "Artist 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-158",
+   "uri": "spotify:album:album-158",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 158",
+   "subtitle": "Artist 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-159",
+   "uri": "spotify:album:album-159",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 159",
+   "subtitle": "Artist 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-160",
+   "uri": "spotify:album:album-160",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 160",
+   "subtitle": "Artist 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-161",
+   "uri": "spotify:album:album-161",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 161",
+   "subtitle": "Artist 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-162",
+   "uri": "spotify:album:album-162",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 162",
+   "subtitle": "Artist 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-163",
+   "uri": "spotify:album:album-163",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 163",
+   "subtitle": "Artist 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-164",
+   "uri": "spotify:album:album-164",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 164",
+   "subtitle": "Artist 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-165",
+   "uri": "spotify:album:album-165",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 165",
+   "subtitle": "Artist 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-166",
+   "uri": "spotify:album:album-166",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 166",
+   "subtitle": "Artist 18",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-167",
+   "uri": "spotify:album:album-167",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 167",
+   "subtitle": "Artist 19",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-168",
+   "uri": "spotify:album:album-168",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 168",
+   "subtitle": "Artist 20",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-169",
+   "uri": "spotify:album:album-169",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 169",
+   "subtitle": "Artist 21",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-170",
+   "uri": "spotify:album:album-170",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 170",
+   "subtitle": "Artist 22",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-171",
+   "uri": "spotify:album:album-171",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 171",
+   "subtitle": "Artist 23",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-172",
+   "uri": "spotify:album:album-172",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 172",
+   "subtitle": "Artist 24",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-173",
+   "uri": "spotify:album:album-173",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 173",
+   "subtitle": "Artist 25",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-174",
+   "uri": "spotify:album:album-174",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 174",
+   "subtitle": "Artist 26",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-175",
+   "uri": "spotify:album:album-175",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 175",
+   "subtitle": "Artist 27",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-176",
+   "uri": "spotify:album:album-176",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 176",
+   "subtitle": "Artist 28",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-177",
+   "uri": "spotify:album:album-177",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 177",
+   "subtitle": "Artist 29",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-178",
+   "uri": "spotify:album:album-178",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 178",
+   "subtitle": "Artist 30",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-179",
+   "uri": "spotify:album:album-179",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 179",
+   "subtitle": "Artist 31",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-180",
+   "uri": "spotify:album:album-180",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 180",
+   "subtitle": "Artist 32",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-181",
+   "uri": "spotify:album:album-181",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 181",
+   "subtitle": "Artist 33",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-182",
+   "uri": "spotify:album:album-182",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 182",
+   "subtitle": "Artist 34",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-183",
+   "uri": "spotify:album:album-183",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 183",
+   "subtitle": "Artist 35",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-184",
+   "uri": "spotify:album:album-184",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 184",
+   "subtitle": "Artist 36",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-185",
+   "uri": "spotify:album:album-185",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 185",
+   "subtitle": "Artist 37",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-186",
+   "uri": "spotify:album:album-186",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 186",
+   "subtitle": "Artist 1",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-187",
+   "uri": "spotify:album:album-187",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 187",
+   "subtitle": "Artist 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-188",
+   "uri": "spotify:album:album-188",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 188",
+   "subtitle": "Artist 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-189",
+   "uri": "spotify:album:album-189",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 189",
+   "subtitle": "Artist 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-190",
+   "uri": "spotify:album:album-190",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 190",
+   "subtitle": "Artist 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-191",
+   "uri": "spotify:album:album-191",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 191",
+   "subtitle": "Artist 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-192",
+   "uri": "spotify:album:album-192",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 192",
+   "subtitle": "Artist 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-193",
+   "uri": "spotify:album:album-193",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 193",
+   "subtitle": "Artist 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-194",
+   "uri": "spotify:album:album-194",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 194",
+   "subtitle": "Artist 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-195",
+   "uri": "spotify:album:album-195",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 195",
+   "subtitle": "Artist 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-196",
+   "uri": "spotify:album:album-196",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 196",
+   "subtitle": "Artist 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-197",
+   "uri": "spotify:album:album-197",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 197",
+   "subtitle": "Artist 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-198",
+   "uri": "spotify:album:album-198",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 198",
+   "subtitle": "Artist 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-199",
+   "uri": "spotify:album:album-199",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 199",
+   "subtitle": "Artist 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-200",
+   "uri": "spotify:album:album-200",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 200",
+   "subtitle": "Artist 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-201",
+   "uri": "spotify:album:album-201",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 201",
+   "subtitle": "Artist 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-202",
+   "uri": "spotify:album:album-202",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 202",
+   "subtitle": "Artist 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-203",
+   "uri": "spotify:album:album-203",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 203",
+   "subtitle": "Artist 18",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-204",
+   "uri": "spotify:album:album-204",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 204",
+   "subtitle": "Artist 19",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-205",
+   "uri": "spotify:album:album-205",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 205",
+   "subtitle": "Artist 20",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-206",
+   "uri": "spotify:album:album-206",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 206",
+   "subtitle": "Artist 21",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-207",
+   "uri": "spotify:album:album-207",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 207",
+   "subtitle": "Artist 22",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-208",
+   "uri": "spotify:album:album-208",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 208",
+   "subtitle": "Artist 23",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-209",
+   "uri": "spotify:album:album-209",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 209",
+   "subtitle": "Artist 24",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-210",
+   "uri": "spotify:album:album-210",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 210",
+   "subtitle": "Artist 25",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-211",
+   "uri": "spotify:album:album-211",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 211",
+   "subtitle": "Artist 26",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-212",
+   "uri": "spotify:album:album-212",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 212",
+   "subtitle": "Artist 27",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-213",
+   "uri": "spotify:album:album-213",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 213",
+   "subtitle": "Artist 28",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-214",
+   "uri": "spotify:album:album-214",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 214",
+   "subtitle": "Artist 29",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-215",
+   "uri": "spotify:album:album-215",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 215",
+   "subtitle": "Artist 30",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-216",
+   "uri": "spotify:album:album-216",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 216",
+   "subtitle": "Artist 31",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-217",
+   "uri": "spotify:album:album-217",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 217",
+   "subtitle": "Artist 32",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-218",
+   "uri": "spotify:album:album-218",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 218",
+   "subtitle": "Artist 33",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-219",
+   "uri": "spotify:album:album-219",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 219",
+   "subtitle": "Artist 34",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-220",
+   "uri": "spotify:album:album-220",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 220",
+   "subtitle": "Artist 35",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-221",
+   "uri": "spotify:album:album-221",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 221",
+   "subtitle": "Artist 36",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-222",
+   "uri": "spotify:album:album-222",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 222",
+   "subtitle": "Artist 37",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-223",
+   "uri": "spotify:album:album-223",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 223",
+   "subtitle": "Artist 1",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-224",
+   "uri": "spotify:album:album-224",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 224",
+   "subtitle": "Artist 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-225",
+   "uri": "spotify:album:album-225",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 225",
+   "subtitle": "Artist 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-226",
+   "uri": "spotify:album:album-226",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 226",
+   "subtitle": "Artist 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-227",
+   "uri": "spotify:album:album-227",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 227",
+   "subtitle": "Artist 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-228",
+   "uri": "spotify:album:album-228",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 228",
+   "subtitle": "Artist 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-229",
+   "uri": "spotify:album:album-229",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 229",
+   "subtitle": "Artist 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-230",
+   "uri": "spotify:album:album-230",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 230",
+   "subtitle": "Artist 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-231",
+   "uri": "spotify:album:album-231",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 231",
+   "subtitle": "Artist 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-232",
+   "uri": "spotify:album:album-232",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 232",
+   "subtitle": "Artist 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-233",
+   "uri": "spotify:album:album-233",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 233",
+   "subtitle": "Artist 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-234",
+   "uri": "spotify:album:album-234",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 234",
+   "subtitle": "Artist 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-235",
+   "uri": "spotify:album:album-235",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 235",
+   "subtitle": "Artist 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-236",
+   "uri": "spotify:album:album-236",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 236",
+   "subtitle": "Artist 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-237",
+   "uri": "spotify:album:album-237",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 237",
+   "subtitle": "Artist 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-238",
+   "uri": "spotify:album:album-238",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 238",
+   "subtitle": "Artist 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-239",
+   "uri": "spotify:album:album-239",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 239",
+   "subtitle": "Artist 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-240",
+   "uri": "spotify:album:album-240",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 240",
+   "subtitle": "Artist 18",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-241",
+   "uri": "spotify:album:album-241",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 241",
+   "subtitle": "Artist 19",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-242",
+   "uri": "spotify:album:album-242",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 242",
+   "subtitle": "Artist 20",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-243",
+   "uri": "spotify:album:album-243",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 243",
+   "subtitle": "Artist 21",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-244",
+   "uri": "spotify:album:album-244",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 244",
+   "subtitle": "Artist 22",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-245",
+   "uri": "spotify:album:album-245",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 245",
+   "subtitle": "Artist 23",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-246",
+   "uri": "spotify:album:album-246",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 246",
+   "subtitle": "Artist 24",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-247",
+   "uri": "spotify:album:album-247",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 247",
+   "subtitle": "Artist 25",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-248",
+   "uri": "spotify:album:album-248",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 248",
+   "subtitle": "Artist 26",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-249",
+   "uri": "spotify:album:album-249",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 249",
+   "subtitle": "Artist 27",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-250",
+   "uri": "spotify:album:album-250",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 250",
+   "subtitle": "Artist 28",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-251",
+   "uri": "spotify:album:album-251",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 251",
+   "subtitle": "Artist 29",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-252",
+   "uri": "spotify:album:album-252",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 252",
+   "subtitle": "Artist 30",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-253",
+   "uri": "spotify:album:album-253",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 253",
+   "subtitle": "Artist 31",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-254",
+   "uri": "spotify:album:album-254",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 254",
+   "subtitle": "Artist 32",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-255",
+   "uri": "spotify:album:album-255",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 255",
+   "subtitle": "Artist 33",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-256",
+   "uri": "spotify:album:album-256",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 256",
+   "subtitle": "Artist 34",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-257",
+   "uri": "spotify:album:album-257",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 257",
+   "subtitle": "Artist 35",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-258",
+   "uri": "spotify:album:album-258",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 258",
+   "subtitle": "Artist 36",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-259",
+   "uri": "spotify:album:album-259",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 259",
+   "subtitle": "Artist 37",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-260",
+   "uri": "spotify:album:album-260",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 260",
+   "subtitle": "Artist 1",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-261",
+   "uri": "spotify:album:album-261",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 261",
+   "subtitle": "Artist 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-262",
+   "uri": "spotify:album:album-262",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 262",
+   "subtitle": "Artist 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-263",
+   "uri": "spotify:album:album-263",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 263",
+   "subtitle": "Artist 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-264",
+   "uri": "spotify:album:album-264",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 264",
+   "subtitle": "Artist 5",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-265",
+   "uri": "spotify:album:album-265",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 265",
+   "subtitle": "Artist 6",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-266",
+   "uri": "spotify:album:album-266",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 266",
+   "subtitle": "Artist 7",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-267",
+   "uri": "spotify:album:album-267",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 267",
+   "subtitle": "Artist 8",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-268",
+   "uri": "spotify:album:album-268",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 268",
+   "subtitle": "Artist 9",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-269",
+   "uri": "spotify:album:album-269",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 269",
+   "subtitle": "Artist 10",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-270",
+   "uri": "spotify:album:album-270",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 270",
+   "subtitle": "Artist 11",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-271",
+   "uri": "spotify:album:album-271",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 271",
+   "subtitle": "Artist 12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-272",
+   "uri": "spotify:album:album-272",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 272",
+   "subtitle": "Artist 13",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-273",
+   "uri": "spotify:album:album-273",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 273",
+   "subtitle": "Artist 14",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-274",
+   "uri": "spotify:album:album-274",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 274",
+   "subtitle": "Artist 15",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-275",
+   "uri": "spotify:album:album-275",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 275",
+   "subtitle": "Artist 16",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-276",
+   "uri": "spotify:album:album-276",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 276",
+   "subtitle": "Artist 17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-277",
+   "uri": "spotify:album:album-277",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 277",
+   "subtitle": "Artist 18",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-278",
+   "uri": "spotify:album:album-278",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 278",
+   "subtitle": "Artist 19",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-279",
+   "uri": "spotify:album:album-279",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 279",
+   "subtitle": "Artist 20",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-280",
+   "uri": "spotify:album:album-280",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 280",
+   "subtitle": "Artist 21",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-281",
+   "uri": "spotify:album:album-281",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 281",
+   "subtitle": "Artist 22",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-282",
+   "uri": "spotify:album:album-282",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 282",
+   "subtitle": "Artist 23",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-283",
+   "uri": "spotify:album:album-283",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 283",
+   "subtitle": "Artist 24",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-284",
+   "uri": "spotify:album:album-284",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 284",
+   "subtitle": "Artist 25",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-285",
+   "uri": "spotify:album:album-285",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 285",
+   "subtitle": "Artist 26",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-286",
+   "uri": "spotify:album:album-286",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 286",
+   "subtitle": "Artist 27",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-287",
+   "uri": "spotify:album:album-287",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 287",
+   "subtitle": "Artist 28",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-288",
+   "uri": "spotify:album:album-288",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 288",
+   "subtitle": "Artist 29",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-289",
+   "uri": "spotify:album:album-289",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 289",
+   "subtitle": "Artist 30",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-290",
+   "uri": "spotify:album:album-290",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 290",
+   "subtitle": "Artist 31",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-291",
+   "uri": "spotify:album:album-291",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 291",
+   "subtitle": "Artist 32",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-292",
+   "uri": "spotify:album:album-292",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 292",
+   "subtitle": "Artist 33",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-293",
+   "uri": "spotify:album:album-293",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 293",
+   "subtitle": "Artist 34",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-294",
+   "uri": "spotify:album:album-294",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 294",
+   "subtitle": "Artist 35",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-295",
+   "uri": "spotify:album:album-295",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 295",
+   "subtitle": "Artist 36",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-296",
+   "uri": "spotify:album:album-296",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 296",
+   "subtitle": "Artist 37",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-297",
+   "uri": "spotify:album:album-297",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 297",
+   "subtitle": "Artist 1",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-298",
+   "uri": "spotify:album:album-298",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 298",
+   "subtitle": "Artist 2",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-299",
+   "uri": "spotify:album:album-299",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 299",
+   "subtitle": "Artist 3",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-neon-green-mark.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "album-300",
+   "uri": "spotify:album:album-300",
+   "kind": {
+    "@enum": "CardKind.album"
+   },
+   "title": "Album 300",
+   "subtitle": "Artist 4",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  }
+ ]
+}

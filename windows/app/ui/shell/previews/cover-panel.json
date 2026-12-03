@@ -1,0 +1,8 @@
+{
+  "Playing.cover-shape": {"@enum": "CoverShape.disc"},
+  "Playing.visualizer-shown": true,
+  "Playing.visualizer-style": {"@enum": "VisualizerStyle.circular"},
+  "Playing.visualizer-shape": {"@enum": "VisualizerShape.rays"},
+  "Visuals.cover-motion": true,
+  "Visuals.sensitivity": 1.2
+}

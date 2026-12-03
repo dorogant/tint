@@ -1,0 +1,6 @@
+{
+    "Playback.has-track": true,
+    "Playback.playing": true,
+    "Playback.shuffle": true,
+    "Playback.repeat": {"@enum": "Repeat.one"}
+}

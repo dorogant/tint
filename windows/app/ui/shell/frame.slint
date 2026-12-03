@@ -1,0 +1,400 @@
+// The whole window as the Mac lays it out (Views/RootView.swift `MainView`):
+// the toolbar along the top, then, 8 in from every edge, the sidebar and the
+// content panel over the bottom bar, with the live background showing round
+// them. A status banner, when there is one, takes a row of its own above the
+// panels and pushes them down. Now Playing rises over all of it at full
+// height (the bar slides away under it); Lyrics takes the sidebar's and the
+// content's place and keeps the bar. The panels the toolbar, the sidebar and
+// the bar open float over everything, and a click outside them or Escape
+// puts them away.
+//
+// Until playback is set up the window shows the first-run card instead
+// (`Setup.stage`).
+//
+// What goes in the panels is the pages' and the playing surfaces', given as
+// children of the frame inside the three areas exported here:
+//
+//     Frame {
+//         LibraryArea { HomePage { } }          // the content panel
+//         LyricsArea { LyricsView { } }         // Lyrics
+//         NowPlayingArea { NowPlayingView { } } // Now Playing
+//     }
+//
+// Each area places, clips and shows itself by `Window.surface`; its child
+// fills it. Put Now Playing last: it rises over the other two.
+import { Theme } from "../theme.slint";
+import { Window as WindowState, Surface } from "../state.slint";
+import { Icon } from "../kit/icon.slint";
+import { Playing } from "../playing/model.slint";
+import { ShellTokens } from "tokens.slint";
+import { ShellIcons } from "icons.slint";
+import { Shell, Panel, Banner, Setup, SetupStage } from "model.slint";
+import { Toolbar } from "toolbar.slint";
+import { SidebarView } from "sidebar.slint";
+import { BottomBar } from "bar.slint";
+import { StatusBanner } from "banner.slint";
+import { ArrowEdge } from "popover.slint";
+import { BackgroundPanel, CoverPanel } from "visual-panels.slint";
+import { QueuePanel, DevicesPanel } from "connect-panels.slint";
+import { AppearanceMenu, AccountMenu, TrackMenu, PlaylistMenu } from "menus.slint";
+import { SettingsSheet } from "settings.slint";
+import { SetupView } from "setup.slint";
+
+// The Mac's `glassPanel()`: Color(white: 0.11) at the glass intensity, a
+// hairline edge, and a 1-point sheen along the top. `clear` takes all three
+// away (Now Playing and Lyrics with their controls put away).
+export component GlassPanel inherits Rectangle {
+    in property <bool> clear;
+    border-radius: Theme.corner;
+
+    Rectangle {
+        border-radius: Theme.corner;
+        background: ShellTokens.panel;
+        border-width: 1px;
+        border-color: ShellTokens.edge;
+        opacity: root.clear ? 0 : 1;
+        animate opacity { duration: ShellTokens.enter; easing: ease-out; }
+    }
+    Rectangle {
+        x: Theme.corner;
+        y: 0;
+        width: root.width - 2 * Theme.corner;
+        height: 1px;
+        background: @linear-gradient(90deg, #ffffff14 0%, #ffffff08 50%, #ffffff00 100%);
+        opacity: root.clear ? 0 : 1;
+    }
+    @children
+}
+
+// The three areas fill everything under the toolbar and banner (the frame's
+// slot) and place their panel inside it themselves.
+
+// The content panel: where the pages go. It stays made while Now Playing or
+// Lyrics is up (only faded out), so coming back keeps the page and its scroll.
+export component LibraryArea inherits Rectangle {
+    property <bool> shown: WindowState.surface == Surface.library;
+    opacity: root.shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: ShellTokens.still ? ShellTokens.fade : ShellTokens.surface; easing: ease-out; }
+
+    GlassPanel {
+        x: ShellTokens.sidebar-width + Theme.margin;
+        y: 0;
+        width: root.width - self.x;
+        height: root.height - ShellTokens.bar-room;
+        clip: true;
+        accessible-role: groupbox;
+        accessible-label: "Library";
+        @children
+        // Pages only take the pointer while they are what shows.
+        TouchArea {
+            enabled: !root.shown;
+        }
+    }
+}
+
+// The Mac's SurfaceTransition: in from 16 below, fading; out the same way.
+export component LyricsArea inherits Rectangle {
+    property <bool> shown: WindowState.surface == Surface.lyrics;
+    opacity: root.shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: ShellTokens.still ? ShellTokens.fade : root.shown ? ShellTokens.surface : ShellTokens.exit; easing: ease-out; }
+
+    GlassPanel {
+        clear: Playing.controls-hidden;
+        x: 0;
+        y: root.shown || ShellTokens.still ? 0px : 16px;
+        // Keeps the bar's room while the controls are away, so the lines
+        // aren't resized under a glide.
+        height: root.height - ShellTokens.bar-room;
+        accessible-role: groupbox;
+        accessible-label: "Lyrics";
+        animate y { duration: ShellTokens.surface; easing: ease-out; }
+        @children
+    }
+}
+
+// Over everything else at full height; the bar slides away under it.
+export component NowPlayingArea inherits Rectangle {
+    property <bool> shown: WindowState.surface == Surface.now-playing;
+    opacity: root.shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: ShellTokens.still ? ShellTokens.fade : root.shown ? ShellTokens.surface : ShellTokens.exit; easing: ease-out; }
+
+    GlassPanel {
+        clear: Playing.controls-hidden;
+        x: 0;
+        y: root.shown || ShellTokens.still ? 0px : 16px;
+        height: root.height;
+        accessible-role: groupbox;
+        accessible-label: "Now Playing";
+        animate y { duration: ShellTokens.surface; easing: ease-out; }
+        @children
+    }
+}
+
+// "Show controls", top right, while the controls are away and the pointer moves.
+component ShowControls inherits Rectangle {
+    height: 30px;
+    width: row.preferred-width + 24px;
+    border-radius: 15px;
+    background: ShellTokens.control;
+    accessible-role: button;
+    accessible-label: "Show controls";
+    accessible-action-default => { Playing.toggle-controls(); }
+    opacity: touch.pressed ? 0.88 : 1;
+
+    row := HorizontalLayout {
+        x: 12px;
+        spacing: 6px;
+        opacity: touch.has-hover ? 1 : 0.62;
+        animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: ShellIcons.tv;
+                size: 15px;
+            }
+        }
+        Text {
+            text: "Show controls";
+            color: white;
+            font-family: Theme.font;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => { Playing.toggle-controls(); }
+    }
+}
+
+export component Frame inherits Rectangle {
+    // Ctrl+F: the search field takes the keyboard.
+    public function focus-search() {
+        toolbar.focus-search();
+    }
+
+    property <bool> ready: Setup.stage == SetupStage.ready;
+    property <bool> on-library: WindowState.surface == Surface.library;
+    property <bool> on-playing: WindowState.surface == Surface.now-playing;
+    property <bool> hidden-controls: Playing.controls-hidden && !root.on-library;
+
+    // The banner keeps its last words while it fades away.
+    property <Banner> banner: Shell.banner;
+    property <Banner> last-banner: Banner.lost;
+    property <string> last-banner-text;
+    changed banner => {
+        if self.banner != Banner.none {
+            self.last-banner = self.banner;
+            self.last-banner-text = Shell.banner-text;
+        }
+    }
+    property <bool> has-banner: root.ready && Shell.banner != Banner.none;
+    property <length> banner-room: root.has-banner ? ShellTokens.banner-height + Theme.margin : 0px;
+    animate banner-room { duration: ShellTokens.still ? 0ms : ShellTokens.enter; easing: ease-out; }
+
+    property <length> top: ShellTokens.toolbar-height;
+    property <length> toolbar-button-bottom: (ShellTokens.toolbar-height + ShellTokens.toolbar-control) / 2;
+
+    min-width: ShellTokens.minimum-width;
+    min-height: ShellTokens.minimum-height;
+    preferred-width: ShellTokens.default-width;
+    preferred-height: ShellTokens.default-height;
+    // The base under the live background, until its first frame.
+    background: #0c0d0f;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Shell.backdrop;
+        image-fit: fill;
+        accessible-role: none;
+    }
+
+    if !root.ready: SetupView { }
+
+    if root.ready: StatusBanner {
+        x: Theme.margin;
+        y: root.top + (root.has-banner || ShellTokens.still ? 0px : -8px);
+        width: root.width - 2 * Theme.margin;
+        kind: root.has-banner ? Shell.banner : root.last-banner;
+        text: root.has-banner ? Shell.banner-text : root.last-banner-text;
+        opacity: root.has-banner ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: root.has-banner ? ShellTokens.enter : ShellTokens.exit; easing: ease-out; }
+        animate y { duration: root.has-banner ? ShellTokens.enter : ShellTokens.exit; easing: ease-out; }
+    }
+
+    // Everything under the toolbar. It also sees every move of the pointer
+    // over what it holds, which is how the app learns the pointer stirred
+    // while the controls are away.
+    body := TouchArea {
+        visible: root.ready;
+        x: Theme.margin;
+        y: root.top + root.banner-room;
+        width: root.width - 2 * Theme.margin;
+        height: root.height - self.y - Theme.margin;
+        changed mouse-x => { if root.hidden-controls { Shell.pointer-stirred(); } }
+        changed mouse-y => { if root.hidden-controls { Shell.pointer-stirred(); } }
+
+        GlassPanel {
+            x: 0;
+            y: 0;
+            width: ShellTokens.sidebar-width;
+            height: parent.height - ShellTokens.bar-room;
+            opacity: root.on-library ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: ShellTokens.still ? ShellTokens.fade : ShellTokens.surface; easing: ease-out; }
+            SidebarView { }
+            TouchArea { enabled: !root.on-library; }
+        }
+
+        // Away under Now Playing, and on Lyrics while the controls are away.
+        property <bool> bar-away: root.on-playing || root.hidden-controls;
+        GlassPanel {
+            x: 0;
+            y: parent.height - ShellTokens.bar-height + (body.bar-away && !ShellTokens.still ? ShellTokens.bar-height : 0px);
+            width: parent.width;
+            height: ShellTokens.bar-height;
+            opacity: body.bar-away ? 0 : 1;
+            visible: self.opacity > 0;
+            animate opacity, y { duration: ShellTokens.still ? ShellTokens.fade : ShellTokens.surface; easing: ease-out; }
+            BottomBar { }
+            TouchArea { enabled: body.bar-away; }
+        }
+
+        @children
+
+        if root.hidden-controls: ShowControls {
+            x: parent.width - self.width - 2 * Theme.margin;
+            y: 3 * Theme.margin;
+            opacity: Shell.controls-awake ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: ShellTokens.fade; easing: ease-out; }
+        }
+    }
+
+    // The panels, over everything but the toolbar, inside one focus scope so
+    // Escape reaches it from whatever in them has the keyboard.
+    property <Panel> panel: Shell.panel;
+    changed panel => {
+        if self.panel != Panel.none {
+            keys.focus();
+        }
+    }
+    property <bool> controls-hidden: Playing.controls-hidden;
+    changed controls-hidden => {
+        if self.controls-hidden {
+            keys.focus();
+        }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if Shell.panel != Panel.none {
+                    Shell.panel = Panel.none;
+                    return accept;
+                }
+                if root.hidden-controls {
+                    Playing.toggle-controls();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        // A click anywhere outside the open panel only closes it, as on the
+        // Mac; Settings also dims the window behind it, as a sheet.
+        if Shell.panel != Panel.none: Rectangle {
+            background: Shell.panel == Panel.settings ? #00000059 : transparent;
+            TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down {
+                        Shell.panel = Panel.none;
+                    }
+                }
+            }
+        }
+
+        if Shell.panel == Panel.background: BackgroundPanel {
+            x: clamp(toolbar.background-anchor - self.width / 2, Theme.margin, root.width - self.width - Theme.margin);
+            y: root.toolbar-button-bottom + 2px;
+            height: self.preferred-height;
+            arrow-x: toolbar.background-anchor - self.x;
+        }
+        if Shell.panel == Panel.queue: QueuePanel {
+            x: clamp(toolbar.queue-anchor - self.width / 2, Theme.margin, root.width - self.width - Theme.margin);
+            y: root.toolbar-button-bottom + 2px;
+            height: self.preferred-height;
+            arrow-x: toolbar.queue-anchor - self.x;
+        }
+        if Shell.panel == Panel.devices: DevicesPanel {
+            x: clamp(toolbar.devices-anchor - self.width / 2, Theme.margin, root.width - self.width - Theme.margin);
+            y: root.toolbar-button-bottom + 2px;
+            height: self.preferred-height;
+            arrow-x: toolbar.devices-anchor - self.x;
+        }
+        // A menu drops from the button's left edge, as the system's do.
+        if Shell.panel == Panel.appearance: AppearanceMenu {
+            x: clamp(toolbar.appearance-anchor - 18px, Theme.margin, root.width - self.width - Theme.margin);
+            y: root.toolbar-button-bottom + 4px;
+            height: self.preferred-height;
+        }
+        // Beside the cover, its arrow at the cover's middle; in the middle of
+        // the window when nobody said where the cover is.
+        if Shell.panel == Panel.cover: CoverPanel {
+            property <bool> anchored: Shell.cover-anchor-x > 0;
+            arrow-edge: self.anchored ? ArrowEdge.left : ArrowEdge.none;
+            width: self.anchored ? 328px : 320px;
+            height: self.preferred-height;
+            x: self.anchored ? min(Shell.cover-anchor-x, root.width - self.width - Theme.margin) : (root.width - self.width) / 2;
+            y: self.anchored
+                ? clamp(Shell.cover-anchor-y - self.height / 2, root.top + Theme.margin, root.height - self.height - Theme.margin)
+                : (root.height - self.height) / 2;
+            arrow-y: Shell.cover-anchor-y - self.y;
+        }
+        if Shell.panel == Panel.settings: SettingsSheet {
+            width: min(820px, root.width - 6 * Theme.margin);
+            height: min(600px, root.height - root.top - 3 * Theme.margin);
+            x: (root.width - self.width) / 2;
+            y: root.top + (root.height - root.top - self.height) / 2;
+        }
+        // From the account's button, upward: it sits at the window's foot.
+        if Shell.panel == Panel.account: AccountMenu {
+            height: self.preferred-height;
+            x: clamp(Shell.menu-x, Theme.margin, root.width - self.width - Theme.margin);
+            y: max(Theme.margin, Shell.menu-y - self.height - 4px);
+        }
+        // The bar is at the window's foot, so the song's menu opens upward:
+        // from "…", or from where the right click was.
+        if Shell.panel == Panel.track-menu: TrackMenu {
+            height: self.preferred-height;
+            x: clamp(Shell.menu-x, Theme.margin, root.width - self.width - Theme.margin);
+            y: max(Theme.margin, Shell.menu-y - self.height - (Shell.menu-short ? 6px : 0px));
+        }
+        // At the pointer, down and right, turned back where it would leave the window.
+        if Shell.panel == Panel.playlist-menu: PlaylistMenu {
+            height: self.preferred-height;
+            x: Shell.menu-x + self.width > root.width - Theme.margin ? max(Theme.margin, Shell.menu-x - self.width) : Shell.menu-x;
+            y: Shell.menu-y + self.height > root.height - Theme.margin ? max(Theme.margin, Shell.menu-y - self.height) : Shell.menu-y;
+        }
+    }
+
+    // Put away with the rest of the controls; it keeps its room, so nothing
+    // moves when they come back.
+    toolbar := Toolbar {
+        y: 0;
+        width: root.width;
+        height: ShellTokens.toolbar-height;
+        visible: root.ready;
+        opacity: root.hidden-controls ? 0 : 1;
+        animate opacity { duration: ShellTokens.fade; easing: ease-out; }
+    }
+    if root.hidden-controls: TouchArea {
+        y: 0;
+        height: ShellTokens.toolbar-height;
+    }
+}

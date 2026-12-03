@@ -1,0 +1,887 @@
+// Settings (Settings/SettingsView.swift). On the Mac it is a window of its
+// own; here it is a sheet over the window, with the same sidebar of sections,
+// the same header, and the same grouped form (measured from the Mac's
+// pictures: groups 20 in, rounded 10, rows 37 tall with a hairline between,
+// a bold heading above each and a grey note under it). Only what applies on
+// Windows is here: no language, no librespot, no equalizer.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { Playing, CoverShape, VisualizerShape, VisualizerStyle } from "../playing/model.slint";
+import { ShellTokens } from "tokens.slint";
+import { ShellIcons } from "icons.slint";
+import { Shell, Panel, Visuals, BackgroundKind, BackgroundDial, Account, Setup, Preferences, SettingsSection } from "model.slint";
+import { PresetButton } from "visual-panels.slint";
+import { Switch, SliderRow, StepperRow, Segmented, TextButton, LinkButton, IconButton, Field, ScrollThumb } from "controls.slint";
+
+global Sections {
+    public pure function title(section: SettingsSection) -> string {
+        if section == SettingsSection.visualizer { return "Visualizer"; }
+        if section == SettingsSection.background { return "Background"; }
+        if section == SettingsSection.playback { return "Playback"; }
+        if section == SettingsSection.downloads { return "Downloads"; }
+        if section == SettingsSection.appearance { return "Appearance"; }
+        if section == SettingsSection.account { return "Account"; }
+        return "About";
+    }
+    public pure function glyph(section: SettingsSection) -> string {
+        if section == SettingsSection.visualizer { return ShellIcons.waveform; }
+        if section == SettingsSection.background { return ShellIcons.sparkles; }
+        if section == SettingsSection.playback { return ShellIcons.play-circle; }
+        if section == SettingsSection.downloads { return ShellIcons.download-circle; }
+        if section == SettingsSection.appearance { return ShellIcons.palette; }
+        if section == SettingsSection.account { return ShellIcons.person-circle; }
+        return ShellIcons.info-circle;
+    }
+    public pure function summary(section: SettingsSection) -> string {
+        if section == SettingsSection.visualizer { return "Make the music visible."; }
+        if section == SettingsSection.background { return "Set the atmosphere behind your music."; }
+        if section == SettingsSection.playback { return "Choose how your music sounds and flows."; }
+        if section == SettingsSection.downloads { return "Your music streams directly from Spotify."; }
+        if section == SettingsSection.appearance { return "Make Tint feel like yours."; }
+        if section == SettingsSection.account { return "How Tint signs in to Spotify."; }
+        return "A small, native home for your music.";
+    }
+}
+
+component SectionRow inherits Rectangle {
+    in property <SettingsSection> section;
+    property <bool> selected: Preferences.section == root.section;
+    height: 32px;
+    accessible-role: list-item;
+    accessible-label: Sections.title(root.section);
+    accessible-item-selected: root.selected;
+    accessible-action-default => { Preferences.section = root.section; }
+
+    Rectangle {
+        border-radius: 8px;
+        background: root.selected ? ShellTokens.selection : ShellTokens.hover;
+        opacity: root.selected || touch.has-hover ? 1 : 0;
+        animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    Icon {
+        x: 10px;
+        glyph: Sections.glyph(root.section);
+        size: 17px;
+        tint: root.selected ? ShellTokens.highlight : #ffffffcc;
+    }
+    Text {
+        x: 36px;
+        width: parent.width - self.x - 8px;
+        text: Sections.title(root.section);
+        color: white;
+        font-family: Theme.font;
+        font-size: 13px;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => { Preferences.section = root.section; }
+    }
+}
+
+// A bold heading over a group.
+component Heading inherits Text {
+    color: #ffffffd9;
+    font-family: Theme.font;
+    font-size: 13px;
+    font-weight: 700;
+    accessible-role: AccessibleRole.text;
+}
+
+// The grey words under a group.
+component Note inherits Text {
+    color: ShellTokens.secondary;
+    font-family: Theme.font;
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
+// A rounded group of rows.
+component Group inherits Rectangle {
+    border-radius: 10px;
+    background: #ffffff08;
+    VerticalLayout {
+        @children
+    }
+}
+
+// One row: the label (and a grey line under it), and what sets it at the right.
+component Row inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> enabled: true;
+    in property <bool> first;
+    // What it holds takes the whole row (a field and its button), as an
+    // HStack of the Mac's does; otherwise it keeps to the right end.
+    in property <bool> fill;
+    min-height: 37px;
+
+    if !root.first: Rectangle {
+        x: 10px;
+        y: 0;
+        width: parent.width - 20px;
+        height: 1px;
+        background: #ffffff0f;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
+        if !root.fill: VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.text;
+                color: root.enabled ? white : ShellTokens.tertiary;
+                font-family: Theme.font;
+                font-size: 13px;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                color: ShellTokens.secondary;
+                font-family: Theme.font;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.end;
+            spacing: 8px;
+            @children
+        }
+    }
+}
+
+// A switch row.
+component Toggle inherits Row {
+    in property <bool> on;
+    callback toggled(bool);
+    VerticalLayout {
+        alignment: center;
+        Switch {
+            label: root.text;
+            on: root.on;
+            enabled: root.enabled;
+            toggled(on) => { root.toggled(on); }
+        }
+    }
+}
+
+// A slider row: the slider at most 280 wide, the value written after it.
+component Slide inherits Rectangle {
+    in property <string> text;
+    in property <float> value;
+    in property <float> minimum;
+    in property <float> maximum: 1;
+    in property <string> readout: Math.round(root.value * 100) + "%";
+    in property <bool> enabled: true;
+    callback moved(float);
+    height: 37px;
+
+    Rectangle {
+        x: 10px;
+        width: parent.width - 20px;
+        height: 1px;
+        y: 0;
+        background: #ffffff0f;
+    }
+    SliderRow {
+        x: 10px;
+        width: parent.width - 20px;
+        label-width: max(92px, self.width - 346px);
+        text: root.text;
+        value: root.value;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        readout: root.readout;
+        enabled: root.enabled;
+        moved(value) => { root.moved(value); }
+    }
+}
+
+component Section inherits VerticalLayout {
+    in property <string> heading;
+    in property <string> note;
+    spacing: 8px;
+    padding-bottom: 14px;
+    if root.heading != "": Heading { text: root.heading; }
+    Group {
+        @children
+    }
+    if root.note != "": Note { text: root.note; }
+}
+
+component VisualizerSection inherits VerticalLayout {
+    Section {
+        heading: "Display";
+        note: "Visual only. Audio is sampled about 30 times per second while Tint is active. Playback volume is unchanged.";
+        Toggle {
+            first: true;
+            text: "Show visualizer";
+            on: Playing.visualizer-shown;
+            toggled(on) => { Visuals.set-show-visualizer(on); }
+        }
+        Row {
+            text: "Style";
+            enabled: Playing.visualizer-shown && Playing.cover-shape != CoverShape.card;
+            Segmented {
+                label: "Style";
+                options: ["Normal", "Circular"];
+                cell-width: 71px;
+                selected: Playing.visualizer-style == VisualizerStyle.circular ? 1 : 0;
+                enabled: Playing.visualizer-shown && Playing.cover-shape != CoverShape.card;
+                chosen(index) => { Visuals.choose-style(index == 1 ? VisualizerStyle.circular : VisualizerStyle.strip); }
+            }
+        }
+        Row {
+            text: "Shape";
+            enabled: Playing.visualizer-shown;
+            Segmented {
+                label: "Shape";
+                options: ["Rays", "Bars", "Wave"];
+                cell-width: 57px;
+                selected: Playing.visualizer-shape == VisualizerShape.wave ? 2 : Playing.visualizer-shape == VisualizerShape.bars ? 1 : 0;
+                enabled: Playing.visualizer-shown;
+                chosen(index) => { Visuals.choose-shape(index == 2 ? VisualizerShape.wave : index == 1 ? VisualizerShape.bars : VisualizerShape.rays); }
+            }
+        }
+        Slide {
+            text: "Sensitivity";
+            value: Visuals.sensitivity;
+            minimum: 0.25;
+            maximum: 3;
+            enabled: Playing.visualizer-shown;
+            moved(value) => { Visuals.set-sensitivity(value); }
+        }
+    }
+    Section {
+        heading: "Cover";
+        note: "How Now Playing shows the album cover. The card keeps its visualizer below it.";
+        Row {
+            first: true;
+            text: "Cover";
+            Segmented {
+                label: "Cover";
+                options: ["Disc", "Card"];
+                cell-width: 53px;
+                selected: Playing.cover-shape == CoverShape.card ? 1 : 0;
+                chosen(index) => { Visuals.choose-cover(index == 1 ? CoverShape.card : CoverShape.disc); }
+            }
+        }
+        Toggle {
+            text: "Cover motion";
+            on: Visuals.cover-motion;
+            enabled: Playing.cover-shape == CoverShape.card;
+            toggled(on) => { Visuals.set-cover-motion(on); }
+        }
+    }
+}
+
+component BackgroundSection inherits VerticalLayout {
+    property <bool> live: Visuals.live;
+    Section {
+        heading: "Motion";
+        note: "Each kind splits the music into layers. Beams: kicks punch the outer beams, hi-hats light the middle ones, vocals fill the haze with color, and sweeps turn on the beat. Fluid swirls the cover's colors like ink and breathes with the bass. Bass punch sets how hard kicks move the light. The strobe never flashes more than three times a second.";
+        Toggle {
+            first: true;
+            text: "Live background";
+            on: Visuals.live;
+            toggled(on) => { Visuals.set-live(on); }
+        }
+        Row {
+            text: "Preset";
+            enabled: root.live;
+            PresetButton { enabled: root.live; }
+        }
+        Toggle {
+            text: "Auto preset";
+            detail: Visuals.auto-preset ? Visuals.auto-status : "";
+            on: Visuals.auto-preset;
+            enabled: root.live;
+            toggled(on) => { Visuals.set-auto-preset(on); }
+        }
+        Row {
+            text: "Kind";
+            enabled: root.live;
+            Segmented {
+                label: "Kind";
+                options: ["Fluid", "Beams", "Rain", "Highway", "Chladni"];
+                cell-width: 76px;
+                enabled: root.live;
+                selected: Visuals.kind == BackgroundKind.beams ? 1 : Visuals.kind == BackgroundKind.rain ? 2
+                    : Visuals.kind == BackgroundKind.highway ? 3 : Visuals.kind == BackgroundKind.chladni ? 4 : 0;
+                chosen(index) => {
+                    Visuals.choose-kind(index == 1 ? BackgroundKind.beams : index == 2 ? BackgroundKind.rain
+                        : index == 3 ? BackgroundKind.highway : index == 4 ? BackgroundKind.chladni : BackgroundKind.fluid);
+                }
+            }
+        }
+        Slide {
+            text: "Reactivity";
+            value: Visuals.reactivity;
+            maximum: 2;
+            enabled: root.live;
+            moved(value) => { Visuals.set-dial(BackgroundDial.reactivity, value); }
+        }
+        Slide {
+            text: "Speed";
+            value: Visuals.speed;
+            minimum: 0.25;
+            maximum: 2;
+            enabled: root.live;
+            moved(value) => { Visuals.set-dial(BackgroundDial.speed, value); }
+        }
+        Slide {
+            text: "Glow";
+            value: Visuals.glow;
+            maximum: 2;
+            enabled: root.live;
+            moved(value) => { Visuals.set-dial(BackgroundDial.glow, value); }
+        }
+        Slide {
+            text: "Vividness";
+            value: Visuals.vividness;
+            minimum: 0.5;
+            maximum: 1.5;
+            enabled: root.live;
+            moved(value) => { Visuals.set-dial(BackgroundDial.vividness, value); }
+        }
+        Slide {
+            text: "Blur";
+            value: Visuals.blur;
+            maximum: 2;
+            enabled: root.live;
+            moved(value) => { Visuals.set-dial(BackgroundDial.blur, value); }
+        }
+        Slide {
+            text: "Bass punch";
+            value: Visuals.punch;
+            maximum: 2;
+            enabled: root.live;
+            moved(value) => { Visuals.set-dial(BackgroundDial.punch, value); }
+        }
+        Slide {
+            text: "Figure size";
+            value: Visuals.figure-size;
+            minimum: 0.75;
+            maximum: 2;
+            enabled: root.live && Visuals.kind == BackgroundKind.chladni;
+            moved(value) => { Visuals.set-dial(BackgroundDial.figure-size, value); }
+        }
+        Row {
+            text: "Beam count";
+            enabled: root.live && Visuals.kind == BackgroundKind.beams;
+            StepperRow {
+                width: 60px;
+                value: Visuals.beam-count;
+                minimum: 4;
+                maximum: 8;
+                enabled: root.live && Visuals.kind == BackgroundKind.beams;
+                changed-to(count) => { Visuals.set-beam-count(count); }
+            }
+        }
+        Toggle {
+            text: Visuals.kind == BackgroundKind.rain || Visuals.kind == BackgroundKind.highway ? "Lightning" : "Strobe on the beat";
+            on: Visuals.flashes;
+            enabled: root.live && (Visuals.kind == BackgroundKind.beams || Visuals.kind == BackgroundKind.rain || Visuals.kind == BackgroundKind.highway);
+            toggled(on) => { Visuals.set-flashes(on); }
+        }
+    }
+    if Visuals.live && Visuals.failure != "": Text {
+        text: Visuals.failure;
+        color: ShellTokens.orange;
+        font-family: Theme.font;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+    Section {
+        heading: "Cover backdrop";
+        note: "Blur is applied once to each cover. Live backgrounds use extra energy and stop on pause or with Reduce Motion.";
+        Slide {
+            text: "Blur";
+            value: Preferences.backdrop-blur;
+            maximum: 18;
+            readout: Math.round(Preferences.backdrop-blur);
+            moved(value) => { Preferences.set-backdrop-blur(value); }
+        }
+    }
+}
+
+component PlaybackSection inherits VerticalLayout {
+    Section {
+        heading: "Engine";
+        note: "Spotify Soloist is Spotify's official headless client. It works on every Premium account and manages lossless quality, normalization, gapless playback and crossfade natively.";
+        Row {
+            first: true;
+            text: "Playback engine";
+            Text {
+                text: "Spotify Soloist";
+                color: ShellTokens.secondary;
+                font-family: Theme.font;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+    }
+    Section {
+        heading: "Spotify Soloist";
+        Row {
+            first: true;
+            text: "Binary";
+            Text {
+                horizontal-stretch: 1;
+                text: Setup.soloist-found ? Setup.soloist-path : "Not found";
+                color: ShellTokens.secondary;
+                font-family: "Consolas";
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    text: "Choose…";
+                    clicked => { Setup.choose-soloist(); }
+                }
+            }
+        }
+        Row {
+            text: "API key";
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    text: "Use Another Key";
+                    clicked => { Account.log-out(); }
+                }
+            }
+        }
+    }
+}
+
+component DownloadsSection inherits VerticalLayout {
+    Group {
+        HorizontalLayout {
+            padding: 10px;
+            padding-top: 16px;
+            padding-bottom: 16px;
+            spacing: 14px;
+            VerticalLayout {
+                alignment: start;
+                Icon {
+                    glyph: ShellIcons.wifi;
+                    size: 22px;
+                    tint: ShellTokens.highlight;
+                }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: "Streaming only";
+                    color: white;
+                    font-family: Theme.font;
+                    font-size: 13px;
+                }
+                Note { text: "Offline downloads are unavailable. Tint does not save audio to disk."; }
+            }
+        }
+    }
+}
+
+component AppearanceSection inherits VerticalLayout {
+    Section {
+        heading: "Accent";
+        Toggle {
+            first: true;
+            text: "Accent from cover";
+            on: Shell.accent-from-cover;
+            toggled(on) => { Shell.set-accent-from-cover(on); }
+        }
+        Row {
+            text: "Fixed accent";
+            enabled: !Shell.accent-from-cover;
+            Segmented {
+                label: "Fixed accent";
+                options: ["Green", "Blue", "Violet", "Amber"];
+                cell-width: 62px;
+                selected: Preferences.fixed-accent;
+                enabled: !Shell.accent-from-cover;
+                chosen(index) => { Preferences.set-fixed-accent(index); }
+            }
+        }
+    }
+    Section {
+        heading: "Size";
+        note: "Sets the size of text, artwork and spacing in the main window.";
+        Row {
+            first: true;
+            text: "Interface size";
+            Segmented {
+                label: "Interface size";
+                options: ["Compact", "Standard", "Large"];
+                cell-width: 82px;
+                selected: Preferences.interface-size;
+                chosen(index) => { Preferences.set-interface-size(index); }
+            }
+        }
+    }
+    Section {
+        heading: "Interface";
+        Slide {
+            text: "Glass intensity";
+            value: Preferences.glass;
+            minimum: 0.2;
+            maximum: 0.9;
+            moved(value) => { Preferences.set-glass(value); }
+        }
+        Toggle {
+            text: "Reduce motion";
+            on: Shell.reduce-motion;
+            toggled(on) => { Shell.set-reduce-motion(on); }
+        }
+    }
+}
+
+component AccountSection inherits VerticalLayout {
+    property <string> another;
+    Section {
+        heading: "Spotify";
+        note: "Playback goes through Spotify Soloist with your key. Your library goes through a Spotify developer app.";
+        Row {
+            first: true;
+            text: "Library";
+            Text {
+                text: Account.library-connected ? (Account.name != "" ? Account.name : "Connected") : "Not connected";
+                color: ShellTokens.secondary;
+                font-family: Theme.font;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+        Row {
+            VerticalLayout {
+                alignment: center;
+                if Account.library-connected: TextButton {
+                    text: "Disconnect Library";
+                    clicked => { Account.disconnect-library(); }
+                }
+                if !Account.library-connected: TextButton {
+                    text: "Connect Library…";
+                    clicked => {
+                        Shell.panel = Panel.none;
+                        Account.connect-library();
+                    }
+                }
+            }
+        }
+    }
+    Section {
+        heading: "Developer app";
+        note: (Preferences.client-id != "" ? "This is your own app. " : "No app yet: Tint asks for one when you connect your library. ")
+            + "Changing the app disconnects your library; connect it again in the main window.";
+        Row {
+            first: true;
+            text: "Client ID";
+            Text {
+                text: Preferences.client-id != "" ? Preferences.client-id : "None";
+                color: ShellTokens.secondary;
+                font-family: "Consolas";
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        Row {
+            text: "Redirect URI";
+            Text {
+                text: Setup.redirect-address;
+                color: ShellTokens.secondary;
+                font-family: "Consolas";
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    text: Setup.copied ? "Copied" : "Copy";
+                    clicked => { Setup.copy(Setup.redirect-address); }
+                }
+            }
+        }
+        Row {
+            fill: true;
+            Field {
+                horizontal-stretch: 1;
+                text <=> root.another;
+                placeholder: "Another Client ID";
+                label: "Another Client ID";
+                accepted => {
+                    if root.another.character-count == 32 {
+                        Preferences.use-client-id(root.another);
+                        root.another = "";
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    text: "Use";
+                    enabled: root.another.character-count == 32;
+                    clicked => {
+                        Preferences.use-client-id(root.another);
+                        root.another = "";
+                    }
+                }
+            }
+        }
+    }
+    Section {
+        heading: "Playback";
+        note: "Forgets the Soloist key on this PC and goes back to setup.";
+        Row {
+            first: true;
+            text: "Spotify Soloist";
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    text: "Log Out of Spotify";
+                    clicked => { Account.log-out(); }
+                }
+            }
+        }
+    }
+}
+
+component AboutSection inherits VerticalLayout {
+    Section {
+        note: "A native Spotify client for Windows. Spotify Premium is required. Not affiliated with Spotify.";
+        HorizontalLayout {
+            padding: 10px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 16px;
+            alignment: start;
+            Icon {
+                glyph: ShellIcons.logo;
+                size: 64px;
+                tint: Theme.accent;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Text {
+                    text: "Tint";
+                    color: white;
+                    font-family: Theme.font;
+                    font-size: 22px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "Version " + Preferences.version;
+                    color: ShellTokens.secondary;
+                    font-family: Theme.font;
+                    font-size: 13px;
+                }
+            }
+        }
+    }
+    Section {
+        heading: "Updates";
+        note: "Once a day Tint asks GitHub whether a newer version is out. Nothing about you or your music is sent. An update is only installed when you ask, and only if it carries Tint's own signature; playback stops while Tint reopens.";
+        if Shell.update-version != "": Row {
+            first: true;
+            text: "Tint " + Shell.update-version + " is available";
+            detail: "You have " + Preferences.version + ".";
+            VerticalLayout {
+                alignment: center;
+                LinkButton {
+                    text: "What's New";
+                    font-size: 13px;
+                    clicked => { Preferences.open-release-notes(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    text: "Install and Reopen";
+                    clicked => { Shell.open-update(); }
+                }
+            }
+        }
+        Toggle {
+            first: Shell.update-version == "";
+            text: "Check for updates automatically";
+            on: Preferences.check-updates;
+            toggled(on) => { Preferences.set-check-updates(on); }
+        }
+    }
+    Section {
+        Row {
+            first: true;
+            HorizontalLayout {
+                alignment: start;
+                horizontal-stretch: 1;
+                LinkButton {
+                    text: "Playback engine: Spotify Soloist";
+                    font-size: 13px;
+                    clicked => { Preferences.open-link("https://developer.spotify.com/documentation/soloist"); }
+                }
+            }
+        }
+        Row {
+            HorizontalLayout {
+                alignment: start;
+                horizontal-stretch: 1;
+                LinkButton {
+                    text: "Lyrics: LRCLIB";
+                    font-size: 13px;
+                    clicked => { Preferences.open-link("https://lrclib.net"); }
+                }
+            }
+        }
+    }
+}
+
+export component SettingsSheet inherits Rectangle {
+    // Opens on what the sheet showed last; it is the app's to remember.
+    property <bool> shown;
+    init => { self.shown = true; }
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: ShellTokens.fade; easing: ease-out; }
+
+    border-radius: 14px;
+    background: #1e1e1e;
+    border-width: 1px;
+    border-color: ShellTokens.popover-edge;
+    drop-shadow-blur: 30px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #00000080;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: "Settings";
+
+    TouchArea { }
+
+    sidebar := Rectangle {
+        x: 0;
+        width: 190px;
+        background: #ffffff08;
+        VerticalLayout {
+            padding: 10px;
+            padding-top: 16px;
+            spacing: 2px;
+            alignment: start;
+            HorizontalLayout {
+                padding-left: 10px;
+                Text {
+                    height: 26px;
+                    text: "Tint";
+                    color: ShellTokens.secondary;
+                    font-family: Theme.font;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+            }
+            for section in [SettingsSection.visualizer, SettingsSection.background, SettingsSection.playback, SettingsSection.downloads,
+                SettingsSection.appearance, SettingsSection.account, SettingsSection.about]: SectionRow {
+                section: section;
+            }
+        }
+        Rectangle {
+            x: parent.width - 1px;
+            width: 1px;
+            background: #ffffff0f;
+        }
+    }
+
+    detail := Rectangle {
+        x: sidebar.width;
+        width: root.width - self.x;
+
+        header := HorizontalLayout {
+            y: 0;
+            height: self.preferred-height;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 24px;
+            padding-bottom: 8px;
+            spacing: 14px;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: 14px;
+                background: Theme.accent.with-alpha(0.1);
+                Icon {
+                    glyph: Sections.glyph(Preferences.section);
+                    size: 26px;
+                    tint: ShellTokens.highlight;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 4px;
+                Text {
+                    text: Sections.title(Preferences.section);
+                    color: white;
+                    font-family: Theme.font;
+                    font-size: 24px;
+                    font-weight: 600;
+                    accessible-role: AccessibleRole.text;
+                }
+                Text {
+                    text: Sections.summary(Preferences.section);
+                    color: ShellTokens.secondary;
+                    font-family: Theme.font;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        IconButton {
+            x: parent.width - self.width - 12px;
+            y: 12px;
+            glyph: ShellIcons.close;
+            symbol: 12px;
+            label: "Close";
+            clicked => { Shell.panel = Panel.none; }
+        }
+
+        form := Flickable {
+            y: header.height;
+            height: parent.height - self.y;
+            content-height: content.preferred-height;
+            content := VerticalLayout {
+                height: self.preferred-height;
+                padding: 20px;
+                padding-top: 12px;
+                if Preferences.section == SettingsSection.visualizer: VisualizerSection { }
+                if Preferences.section == SettingsSection.background: BackgroundSection { }
+                if Preferences.section == SettingsSection.playback: PlaybackSection { }
+                if Preferences.section == SettingsSection.downloads: DownloadsSection { }
+                if Preferences.section == SettingsSection.appearance: AppearanceSection { }
+                if Preferences.section == SettingsSection.account: AccountSection { }
+                if Preferences.section == SettingsSection.about: AboutSection { }
+            }
+        }
+        hover := TouchArea {
+            x: parent.width - 12px;
+            y: form.y;
+            width: 12px;
+            height: form.height;
+        }
+        ScrollThumb {
+            x: parent.width - self.width - 2px;
+            y: form.y + 6px;
+            height: form.height - 12px;
+            viewport-height: form.content-height;
+            visible-height: form.height;
+            viewport-y <=> form.content-y;
+            shown: hover.has-hover;
+        }
+    }
+}

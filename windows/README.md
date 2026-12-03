@@ -1,40 +1,27 @@
 # Tint for Windows
 
-A separate early build beside the Mac app. Install Spotify Soloist separately,
-enter your own Soloist API key in Tint, then select **Tint** from Spotify's device
-picker. Now Playing includes cover art, synced lyrics, transport, volume, and five
-live backgrounds: Fluid, Beams, Rain, Highway, and Chladni. Choose one from
-**Background**; Tint remembers it and uses the current cover's colors. Beams, Rain,
-and Highway are single-pass Windows interpretations, not pixel-identical Metal ports.
+Tint on Windows, built to look and behave like the Mac app: the same window (toolbar,
+sidebar, pages, bottom bar), Now Playing with its cover, visualizer and lyrics
+beside it, the Lyrics surface, and the five live backgrounds (Fluid, Beams, Rain,
+Highway, Chladni) with the Mac's presets. Install Spotify Soloist separately, enter
+your own Soloist API key in Tint, then select **Tint** from Spotify's device picker.
 
-**Library** is optional: Soloist playback does not need a Spotify Web API login.
-To browse, register `http://127.0.0.1:8898/callback` in your Spotify developer
-app, paste its **Client ID** (not a client secret or Soloist key), then authorize
-in your browser. The refresh token is stored separately using Windows DPAPI.
-**Disconnect library** removes that login without ending playback.
+The library is the setup's second step, and Windows can go without it ("Not now";
+the account menu offers it later). Register `http://127.0.0.1:8898/callback` in
+your Spotify developer app, paste its **Client ID** (not a client secret or Soloist
+key) and authorize in your browser. The refresh token is sealed with Windows DPAPI
+in its own file. Home, Liked Songs, Albums, playlists, albums, artists and Search
+are the Mac's pages; long lists build only the rows in view and load covers for
+those alone. Queue and Devices need a second consent that covers playback.
 
-Browse Liked Songs, playlists, saved albums, recent plays, or top artists. Search
-for tracks, albums, artists, or playlists; open a result to explore it or play
-it on Tint. Pin albums, artists, and playlists on this PC; disconnecting the
-library also clears its pins. Track rows can be saved to or removed from Liked Songs. **Next page**
-and **Back** browse without loading the entire library. **Now Playing** returns
-to the player. Spotify Development Mode can restrict playlist contents to owned
-or collaborative playlists; a denied request is shown as an error, not an empty list.
+Lyrics come from LRCLIB: the song's title, first artist, album and length are
+sent when lyrics are shown. Tint doesn't send your Spotify credentials or keep
+lyrics on disk.
 
-Open **Lyrics** from Now Playing to follow the current line as the song plays or
-seeks. **Read all** opens the full text; tracks without timestamps show plain
-lyrics when available. Opening the pane sends the track title, first artist,
-album, and duration to LRCLIB when those details are available. Tint doesn't
-send your Spotify credentials or save lyrics to disk.
-
-Chladni uses the measured pitches in the audio to excite modes of a virtual
-center-driven square plate. GPU grains collect where the combined vibration is
-low; drums scatter them rather than picking a new figure. This is the Mac's
-approximate resonance model with a lighter Windows renderer, not a simulation
-of a particular physical plate. The Windows effect caps the grain count at
-28,000, uses one light texture, and draws at up to 30 FPS. Background motion and
-audio analysis stop when Tint is covered, the Library occupies the window, or
-Windows animation effects are off.
+As on the Mac, the live background, the visualizer and the listening behind them
+run only while a song plays, the window is in front and can be seen, and neither
+Tint's Reduce motion nor Windows' "Animation effects" is off. The progress bar
+moves four times a second while a song plays in sight; nothing else keeps a clock.
 
 - `crates/`: everything that doesn't draw the interface, in Rust. Each crate builds
   and is tested on a Mac as well as on Windows.
@@ -42,9 +29,11 @@ Windows animation effects are off.
   native toolkit: no browser engine and no .NET, because the point of Tint on Windows
   is to be light beside a running game. The live background is drawn with wgpu into
   a texture on the same device the interface uses (`app/src/backdrop.rs`).
-- `tools/snapshot`: draws every state of the interface to PNGs without a window or a
-  GPU (`cargo run -p tint-snapshot -- OUT_DIR [BACKDROP.png] [SCALE]`), for checking
-  layout on any machine. It draws no shadows; the real look is the Windows screenshot.
+- `tools/preview`: draws one `.slint` component to a PNG without a window or a GPU
+  (`cargo run -p tint-preview -- FILE.slint OUT.png [--size WxH] [--scale S] [--data JSON]`).
+  Each folder of `app/ui` keeps its previews and a script that draws them all, for
+  laying over the Mac's pictures. It draws no shadows; the real look is the Windows
+  screenshot.
 - `scripts/photograph.ps1`: starts the app and saves a picture of the screen.
 - `QUICKSTART.txt`: setup and what to try, included in the test zip with `Tint.exe`.
 

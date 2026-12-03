@@ -1,0 +1,29 @@
+// The whole window: the frame with stand-ins where the pages and the playing
+// surfaces go (they are other people's, and previewed on their own). Draw at
+// --size 1220x800 (the Mac's default window), 940x600 (its smallest) or
+// 1710x1000 (the size of the Mac's test pictures in scratchpad/mac-compact).
+import { Theme } from "../../theme.slint";
+import { Playback, Window as WindowState } from "../../state.slint";
+import { ShellTokens } from "../tokens.slint";
+import { Frame, LibraryArea, LyricsArea, NowPlayingArea } from "../frame.slint";
+export { Shell, Sidebar, Account, Connect, Visuals, Setup, Preferences } from "../model.slint";
+export { Playing } from "../../playing/model.slint";
+export { Theme, ShellTokens, Playback, WindowState as Window }
+
+component StandIn inherits Text {
+    color: #ffffff33;
+    font-family: Theme.font;
+    font-size: 13px;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+export component FramePreview inherits Window {
+    background: black;
+    default-font-family: Theme.font;
+    Frame {
+        LibraryArea { StandIn { text: "The page"; } }
+        LyricsArea { StandIn { text: "Lyrics"; } }
+        NowPlayingArea { StandIn { text: "Now Playing"; } }
+    }
+}

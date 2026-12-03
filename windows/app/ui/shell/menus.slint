@@ -1,0 +1,154 @@
+// The frame's four menus, with the Mac's items word for word: the toolbar's
+// Appearance (RootView `toolbarContent`), the account's (Sidebar
+// `AccountRow`), the playing song's (MiniPlayer `trackItems` and its context
+// menu) and a sidebar playlist's (Sidebar `PlaylistRow.contextMenu`).
+// Choosing an item closes the menu.
+import { Playback, Window as WindowState, Surface } from "../state.slint";
+import { Shell, Panel, Sidebar, Account } from "model.slint";
+import { MenuPanel } from "popover.slint";
+import { MenuRow, MenuDivider, MenuHeading } from "controls.slint";
+
+global Close {
+    public function menu() {
+        Shell.panel = Panel.none;
+    }
+}
+
+export component AppearanceMenu inherits MenuPanel {
+    label: "Appearance";
+    width: 190px;
+
+    MenuRow {
+        text: "Accent from cover";
+        checkable: true;
+        checked: Shell.accent-from-cover;
+        clicked => {
+            Shell.set-accent-from-cover(!Shell.accent-from-cover);
+            Close.menu();
+        }
+    }
+    MenuRow {
+        text: "Reduce motion";
+        checkable: true;
+        checked: Shell.reduce-motion;
+        clicked => {
+            Shell.set-reduce-motion(!Shell.reduce-motion);
+            Close.menu();
+        }
+    }
+}
+
+export component AccountMenu inherits MenuPanel {
+    label: "Account";
+    width: 200px;
+
+    MenuRow {
+        text: "Reload Library";
+        enabled: Account.library-connected;
+        clicked => {
+            Account.reload-library();
+            Close.menu();
+        }
+    }
+    MenuDivider { }
+    // Windows plays without the library, so it can be connected from here too.
+    if Account.library-connected: MenuRow {
+        text: "Disconnect Library";
+        clicked => {
+            Account.disconnect-library();
+            Close.menu();
+        }
+    }
+    if !Account.library-connected: MenuRow {
+        text: "Connect Library…";
+        clicked => {
+            Account.connect-library();
+            Close.menu();
+        }
+    }
+    MenuRow {
+        text: "Log Out of Spotify";
+        clicked => {
+            Account.log-out();
+            Close.menu();
+        }
+    }
+}
+
+// The bar's right-click menu leads with the two things its hover-only
+// buttons do, then the song's own items, which "…" shows alone.
+export component TrackMenu inherits MenuPanel {
+    property <bool> full: !Shell.menu-short;
+    label: Playback.title;
+    width: 200px;
+
+    if root.full: MenuRow {
+        text: "Now Playing";
+        clicked => {
+            WindowState.surface = Surface.now-playing;
+            WindowState.show(Surface.now-playing);
+            Close.menu();
+        }
+    }
+    if root.full: MenuRow {
+        text: WindowState.surface == Surface.lyrics ? "Hide lyrics" : "Show lyrics";
+        clicked => {
+            WindowState.surface = WindowState.surface == Surface.lyrics ? Surface.library : Surface.lyrics;
+            WindowState.show(WindowState.surface);
+            Close.menu();
+        }
+    }
+    if root.full: MenuDivider { }
+    MenuRow {
+        text: "Go to Album";
+        clicked => {
+            Playback.open-album();
+            Close.menu();
+        }
+    }
+    if Shell.song-artists.length <= 1: MenuRow {
+        text: "Go to Artist";
+        clicked => {
+            Playback.open-artist();
+            Close.menu();
+        }
+    }
+    // The Mac nests several artists in a submenu; here they follow a heading.
+    if Shell.song-artists.length > 1: MenuHeading { text: "Go to Artist"; }
+    for artist[index] in (Shell.song-artists.length > 1 ? Shell.song-artists : []): MenuRow {
+        text: artist;
+        checkable: true;
+        clicked => {
+            Shell.open-song-artist(index);
+            Close.menu();
+        }
+    }
+    if Shell.can-copy-link: MenuDivider { }
+    if Shell.can-copy-link: MenuRow {
+        text: "Copy Song Link";
+        clicked => {
+            Shell.copy-song-link();
+            Close.menu();
+        }
+    }
+}
+
+export component PlaylistMenu inherits MenuPanel {
+    label: "Playlist";
+    width: 170px;
+
+    MenuRow {
+        text: "Play";
+        clicked => {
+            Sidebar.play-playlist(Shell.menu-id);
+            Close.menu();
+        }
+    }
+    MenuRow {
+        text: Shell.menu-pinned ? "Unpin" : "Pin to Sidebar";
+        clicked => {
+            Sidebar.toggle-pin(Shell.menu-id);
+            Close.menu();
+        }
+    }
+}

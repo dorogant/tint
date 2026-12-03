@@ -1,0 +1,58 @@
+// The small controls and every icon, on the panel's colour.
+import { Theme } from "../../theme.slint";
+import { Icon } from "../../kit/icon.slint";
+import { Icons } from "../../kit/icons.slint";
+import { Cover } from "../../kit/cover.slint";
+import { PageIcons } from "../icons.slint";
+import { Badge, PlayPill, RoundButton, Capsule, SectionHeader, Spinner, Message, LinkText } from "../parts.slint";
+
+export component PartsPreview inherits Window {
+    width: 900px;
+    height: 560px;
+    background: #241c26;
+    default-font-family: Theme.font;
+    in property <image> picture;
+    callback pressed(string);
+
+    property <[string]> glyphs: [
+        Icons.play, Icons.pause, PageIcons.clock, PageIcons.star, PageIcons.star-fill, PageIcons.more,
+        PageIcons.search, PageIcons.clear, PageIcons.sort, PageIcons.chevron-left, PageIcons.chevron-right,
+        PageIcons.chevron-down, PageIcons.shuffle, PageIcons.pin, PageIcons.pin-fill, PageIcons.lock,
+        PageIcons.warning, PageIcons.song-list, PageIcons.albums, PageIcons.playing,
+    ];
+    for glyph[index] in root.glyphs: Icon {
+        x: 24px + Math.mod(index, 10) * 44px;
+        y: 20px + Math.floor(index / 10) * 44px;
+        glyph: glyph;
+        size: 32px;
+    }
+    for glyph[index] in root.glyphs: Icon {
+        x: 480px + Math.mod(index, 10) * 24px;
+        y: 28px + Math.floor(index / 10) * 44px;
+        glyph: glyph;
+        size: 15px;
+        tint: #ffffff9e;
+    }
+
+    Badge { x: 24px; y: 120px; text: "PLAYLIST"; }
+    PlayPill { x: 24px; y: 160px; clicked => { root.pressed("play"); } }
+    RoundButton { x: 124px; y: 161px; glyph: PageIcons.shuffle; symbol: 16px; label: "Shuffle play"; clicked => { root.pressed("shuffle"); } }
+    RoundButton { x: 168px; y: 162px; glyph: PageIcons.pin; glyph-size: 22px; label: "Pin to Sidebar"; }
+    RoundButton { x: 210px; y: 162px; glyph: PageIcons.pin-fill; glyph-size: 22px; active: true; label: "Unpin"; }
+    Capsule { x: 270px; y: 164px; text: "Show more"; }
+    Capsule { x: 370px; y: 164px; text: "Show all"; pad-x: 10px; pad-y: 5px; }
+    Capsule { x: 460px; y: 164px; text: "Show more"; busy: true; }
+    Spinner { x: 570px; y: 168px; }
+    LinkText { x: 620px; y: 168px; width: 120px; text: "Tame Impala"; }
+    SectionHeader { x: 24px; y: 220px; width: 400px; title: "Recently played"; Capsule { text: "Show all"; pad-x: 10px; pad-y: 5px; } }
+
+    Cover { x: 24px; y: 270px; size: 56px; name: "x"; }
+    Cover { x: 90px; y: 270px; size: 56px; radius: 28px; name: "x"; }
+    Cover { x: 156px; y: 270px; size: 56px; picture: root.picture; has-picture: true; name: "x"; }
+    Cover { x: 222px; y: 270px; size: 56px; tint: #b05a4a; initials: "FT"; name: "x"; }
+    Cover { x: 288px; y: 250px; size: 128px; radius: 64px; name: "x"; }
+
+    Message { x: 440px; y: 220px; width: 440px; glyph: PageIcons.lock; message: "Spotify only lets developer apps list the songs of playlists you own or collaborate on. Play still works."; }
+    Message { x: 0px; y: 380px; width: 440px; glyph: PageIcons.warning; tint: #ff9f0a; message: "The Internet connection appears to be offline."; action: "Try Again"; }
+    Message { x: 440px; y: 380px; width: 440px; glyph: PageIcons.albums; title: "No saved albums yet"; message: "Albums you save in Spotify show here."; }
+}

@@ -1,0 +1,10 @@
+{
+ "Shell.backdrop": {
+  "@image": "../../../../crates/backdrop/tests/reference/state-4-winddown-navy.png"
+ },
+ "Setup.device-name": "Tint",
+ "Setup.stage": {
+  "@enum": "SetupStage.pairing"
+ },
+ "Setup.soloist-found": true
+}

@@ -1,0 +1,550 @@
+// The first run (Views/OnboardingView.swift): one card, two numbered steps,
+// in the middle of the window over the live background. Step 1 sets up
+// playback the Windows way (choose soloist.exe, paste the Soloist key,
+// Connect, then pick Tint in Spotify's Devices menu); step 2 connects the
+// library with the listener's own Client ID. The card stays one view through
+// every stage, so step 1's tick and step 2's instructions arrive in place.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { ShellTokens } from "tokens.slint";
+import { ShellIcons } from "icons.slint";
+import { Setup, SetupStage } from "model.slint";
+import { TextButton, LinkButton, Field, Spinner } from "controls.slint";
+
+// A numbered instruction: "1." in grey, then the words.
+component Instruction inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> text;
+    spacing: 6px;
+    Text {
+        text: root.number + ".";
+        color: ShellTokens.secondary;
+        font-family: Theme.font;
+        font-size: 12.5px;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        color: white;
+        font-family: Theme.font;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+}
+
+component Copy inherits Rectangle {
+    in property <string> value;
+    height: 22px;
+    width: row.preferred-width + 16px;
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    background: touch.pressed ? #ffffff2e : touch.has-hover ? #ffffff24 : #ffffff1a;
+    accessible-role: button;
+    accessible-label: Setup.copied ? "Copied" : "Copy";
+    accessible-action-default => { Setup.copy(root.value); }
+    animate background { duration: ShellTokens.hover-in; easing: ease-out; }
+
+    row := HorizontalLayout {
+        x: 8px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: Setup.copied ? ShellIcons.check : ShellIcons.copy;
+                size: 13px;
+            }
+        }
+        Text {
+            text: Setup.copied ? "Copied" : "Copy";
+            color: white;
+            font-family: Theme.font;
+            font-size: 11.5px;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => { Setup.copy(root.value); }
+    }
+}
+
+// A step's head: the number in a disc (a tick once done), the title and
+// what it does, and Connect, or a spinner and Cancel while it works.
+component StepRow inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> title;
+    in property <string> detail;
+    in property <string> error;
+    in property <bool> done;
+    in property <bool> busy;
+    in property <bool> enabled: true;
+    in property <bool> action-enabled: true;
+    in property <bool> can-cancel: true;
+    callback action();
+    callback cancel();
+
+    spacing: 14px;
+    opacity: root.enabled || root.done ? 1 : 0.5;
+    animate opacity { duration: ShellTokens.fade; easing: ease-out; }
+
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: root.done ? Theme.accent : #ffffff1a;
+            animate background { duration: ShellTokens.fade; easing: ease-out; }
+            // Seen once, on first run: the tick may arrive with a little bounce.
+            Icon {
+                glyph: ShellIcons.check;
+                size: root.done ? 15px : 6px;
+                tint: black;
+                opacity: root.done ? 1 : 0;
+                animate size, opacity { duration: ShellTokens.enter; easing: cubic-bezier(0.34, 1.4, 0.64, 1); }
+            }
+            Text {
+                text: root.number;
+                color: white;
+                opacity: root.done ? 0 : 1;
+                font-family: Theme.font;
+                font-size: 13px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                animate opacity { duration: ShellTokens.fade; easing: ease-out; }
+            }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 4px;
+        Text {
+            text: root.title;
+            color: white;
+            font-family: Theme.font;
+            font-size: 15px;
+            font-weight: 600;
+        }
+        Text {
+            text: root.detail;
+            color: ShellTokens.secondary;
+            font-family: Theme.font;
+            font-size: 12.5px;
+            wrap: word-wrap;
+        }
+        if root.error != "": Text {
+            text: root.error;
+            color: ShellTokens.red;
+            font-family: Theme.font;
+            font-size: 12px;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 3 * 16px;
+        }
+    }
+    if root.busy: HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 4px;
+            Spinner { }
+        }
+        // The browser may show an error and never come back (a wrong Client
+        // ID or redirect address), so the wait can be called off.
+        if root.can-cancel: VerticalLayout {
+            alignment: start;
+            TextButton {
+                text: "Cancel";
+                clicked => { root.cancel(); }
+            }
+        }
+    }
+    if !root.busy && !root.done: VerticalLayout {
+        alignment: start;
+        TextButton {
+            text: root.error == "" ? "Connect" : "Try Again";
+            prominent: true;
+            enabled: root.enabled && root.action-enabled;
+            clicked => { root.action(); }
+        }
+    }
+}
+
+// Step 1's how-to, while playback isn't set up yet.
+component PlaybackSetup inherits VerticalLayout {
+    in-out property <string> key;
+    callback submit();
+    padding-left: 42px;
+    spacing: 10px;
+
+    if Setup.stage == SetupStage.pairing: Rectangle {
+        border-radius: 10px;
+        background: #ffffff0f;
+        height: pairing.preferred-height;
+        pairing := HorizontalLayout {
+            padding: 12px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: start;
+                Icon {
+                    glyph: ShellIcons.speaker-filled;
+                    size: 16px;
+                    tint: ShellTokens.highlight;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: "Open Spotify on your phone or computer and select \"" + Setup.device-name + "\" under Devices to finish pairing.";
+                color: white;
+                font-family: Theme.font;
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if Setup.stage != SetupStage.pairing && (!Setup.soloist-found || Setup.soloist-expired): Instruction {
+        number: 1;
+        text: Setup.soloist-expired
+            ? "Spotify lets each Soloist build run for 90 days, and this one is past them. Download the newest and choose its soloist.exe:"
+            : "Download Spotify Soloist for Windows, unpack it, and choose its soloist.exe:";
+    }
+    if Setup.stage != SetupStage.pairing && (!Setup.soloist-found || Setup.soloist-expired): HorizontalLayout {
+        padding-left: 16px;
+        spacing: 12px;
+        alignment: start;
+        TextButton {
+            text: "Choose soloist.exe…";
+            clicked => { Setup.choose-soloist(); }
+        }
+        VerticalLayout {
+            alignment: center;
+            LinkButton {
+                text: "Download from Spotify";
+                clicked => { Setup.open-downloads(); }
+            }
+        }
+    }
+    if Setup.stage != SetupStage.pairing && Setup.soloist-found && !Setup.soloist-expired: HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: ShellIcons.check-circle;
+                size: 15px;
+                tint: ShellTokens.green;
+            }
+        }
+        Text {
+            text: "Spotify Soloist is installed.";
+            color: white;
+            font-family: Theme.font;
+            font-size: 12.5px;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: Setup.soloist-path;
+            color: ShellTokens.tertiary;
+            font-family: Theme.font;
+            font-size: 11.5px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            LinkButton {
+                text: "Choose another…";
+                clicked => { Setup.choose-soloist(); }
+            }
+        }
+    }
+    if Setup.stage != SetupStage.pairing: HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: (Setup.soloist-found && !Setup.soloist-expired ? 1 : 2) + ".";
+            color: ShellTokens.secondary;
+            font-family: Theme.font;
+            font-size: 12.5px;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    text: "Open";
+                    color: white;
+                    font-family: Theme.font;
+                    font-size: 12.5px;
+                }
+                LinkButton {
+                    text: "developer.spotify.com/dashboard";
+                    clicked => { Setup.get-key(); }
+                }
+            }
+            Text {
+                text: "→ Spotify Soloist API Key, generate a key, and paste it here:";
+                color: white;
+                font-family: Theme.font;
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if Setup.stage != SetupStage.pairing: HorizontalLayout {
+        padding-left: 16px;
+        Field {
+            text <=> root.key;
+            placeholder: "Soloist API Key";
+            label: "Soloist API Key";
+            secret: true;
+            enabled: Setup.stage == SetupStage.setup;
+            accepted => { root.submit(); }
+        }
+    }
+    if Setup.stage != SetupStage.pairing: HorizontalLayout {
+        padding-left: 16px;
+        Text {
+            text: "Then press Connect and pick \"" + Setup.device-name + "\" once in Spotify's Devices menu.";
+            color: ShellTokens.secondary;
+            font-family: Theme.font;
+            font-size: 12.5px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// Step 2's how-to: a developer app of the listener's own.
+component DeveloperApp inherits VerticalLayout {
+    callback submit();
+    padding-left: 42px;
+    spacing: 10px;
+    opacity: Setup.library-busy ? 0.5 : 1;
+
+    property <int> typed: Setup.client-id.character-count;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "1.";
+            color: ShellTokens.secondary;
+            font-family: Theme.font;
+            font-size: 12.5px;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    text: "Open";
+                    color: white;
+                    font-family: Theme.font;
+                    font-size: 12.5px;
+                }
+                LinkButton {
+                    text: "developer.spotify.com/dashboard";
+                    clicked => { Setup.open-developer-dashboard(); }
+                }
+            }
+            Text {
+                text: "and choose Create app. Any name and description will do.";
+                color: white;
+                font-family: Theme.font;
+                font-size: 12.5px;
+                wrap: word-wrap;
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 6px;
+        Instruction {
+            number: 2;
+            text: "Under Redirect URIs, add exactly this address:";
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: Setup.redirect-address;
+                color: white;
+                font-family: "Consolas";
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Copy { value: Setup.redirect-address; }
+        }
+    }
+    Instruction {
+        number: 3;
+        text: "Tick Web API, accept the terms and save.";
+    }
+    VerticalLayout {
+        spacing: 6px;
+        Instruction {
+            number: 4;
+            text: "Paste the Client ID from the app's Basic Information:";
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            Field {
+                text <=> Setup.client-id;
+                placeholder: "Client ID";
+                label: "Client ID";
+                enabled: !Setup.library-busy;
+                accepted => { root.submit(); }
+            }
+        }
+        if root.typed > 0 && root.typed != 32: HorizontalLayout {
+            padding-left: 16px;
+            Text {
+                text: "A Client ID is 32 letters and digits.";
+                color: ShellTokens.red;
+                font-family: Theme.font;
+                font-size: 12.5px;
+            }
+        }
+    }
+    Text {
+        text: "Only you and people you add under User Management can sign in through your app.";
+        color: ShellTokens.secondary;
+        font-family: Theme.font;
+        font-size: 12.5px;
+        wrap: word-wrap;
+    }
+}
+
+export component SetupCard inherits Rectangle {
+    property <string> key;
+    property <bool> library-step: Setup.stage == SetupStage.library;
+    property <bool> playback-busy: Setup.stage == SetupStage.connecting || Setup.stage == SetupStage.pairing;
+    property <bool> can-connect: Setup.soloist-found && !Setup.soloist-expired && root.key != "";
+
+    function connect-playback() {
+        if Setup.can-retry && root.key == "" {
+            Setup.retry();
+        } else if root.can-connect {
+            Setup.connect(root.key);
+        }
+    }
+    function connect-library() {
+        if Setup.client-id.character-count == 32 && !Setup.library-busy {
+            Setup.connect-library(Setup.client-id);
+        }
+    }
+
+    width: 540px;
+    border-radius: 24px;
+    background: ShellTokens.panel;
+    border-width: 1px;
+    border-color: ShellTokens.edge;
+    accessible-role: groupbox;
+    accessible-label: "Welcome to Tint";
+
+    // The card grows as a step opens; it is laid out once per change, not animated.
+    layout := VerticalLayout {
+        padding: 30px;
+        spacing: 22px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            Icon {
+                glyph: ShellIcons.logo;
+                size: 34px;
+                tint: Theme.accent;
+            }
+            Text {
+                text: "Welcome to Tint";
+                color: white;
+                font-family: Theme.font;
+                font-size: 26px;
+                font-weight: 800;
+                vertical-alignment: center;
+                accessible-role: AccessibleRole.text;
+            }
+        }
+        Text {
+            text: "Tint plays audio through Spotify Soloist and reads your library through the Spotify Web API. Tint never sees your password.";
+            color: ShellTokens.secondary;
+            font-family: Theme.font;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        VerticalLayout {
+            spacing: 14px;
+            StepRow {
+                number: 1;
+                title: "Playback";
+                detail: "Connects via Spotify Soloist (official engine, works on all Premium accounts).";
+                done: root.library-step;
+                busy: root.playback-busy;
+                error: Setup.stage == SetupStage.setup ? Setup.notice : "";
+                action-enabled: root.can-connect || Setup.can-retry;
+                action => { root.connect-playback(); }
+                cancel => { Setup.cancel(); }
+            }
+            if !root.library-step: PlaybackSetup {
+                key <=> root.key;
+                submit => { root.connect-playback(); }
+            }
+        }
+        VerticalLayout {
+            spacing: 14px;
+            StepRow {
+                number: 2;
+                title: "Library";
+                detail: "Lets Tint read your playlists, saved music and history through your developer app.";
+                enabled: root.library-step;
+                busy: Setup.library-busy;
+                error: root.library-step ? Setup.library-notice : "";
+                action-enabled: Setup.client-id.character-count == 32;
+                action => { root.connect-library(); }
+                cancel => { Setup.cancel-library(); }
+            }
+            if root.library-step: DeveloperApp {
+                submit => { root.connect-library(); }
+            }
+            // Windows plays without the library; the account menu offers it later.
+            if root.library-step && !Setup.library-busy: HorizontalLayout {
+                padding-left: 42px;
+                alignment: start;
+                LinkButton {
+                    text: "Not now";
+                    clicked => { Setup.skip-library(); }
+                }
+            }
+        }
+    }
+}
+
+// The card in the middle of the window, scrolling when the window is too
+// short for it; or, with a saved key, only the wait.
+export component SetupView inherits Rectangle {
+    if Setup.resuming: HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Spinner { size: 14px; }
+        }
+        Text {
+            text: "Connecting to Spotify…";
+            color: white;
+            font-family: Theme.font;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+    if !Setup.resuming: Flickable {
+        content-height: max(self.height, card.height + 48px);
+        card := SetupCard {
+            x: (parent.width - self.width) / 2;
+            y: max(24px, (parent.height - self.height) / 2);
+            height: self.preferred-height;
+        }
+    }
+}

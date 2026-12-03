@@ -4,15 +4,16 @@
 mod app;
 mod artwork;
 mod backdrop;
-mod catalog;
-mod catalog_auth;
+mod clipboard;
 mod icon;
 mod journal;
 mod links;
 mod lyrics;
 mod presence;
 mod sound;
+mod thumbs;
 mod vault;
+mod visualizer;
 
 use slint::ComponentHandle;
 use slint::wgpu_30::{WGPUConfiguration, WGPUSettings, wgpu};
@@ -62,6 +63,7 @@ fn run(vault: vault::Vault) -> Result<(), Box<dyn std::error::Error>> {
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
         if let Some(window) = weak.upgrade() {
             icon::show(window.window());
+            app::shown();
         }
     });
     let shown = if std::env::var_os("TINT_DRY").is_some() { Ok(()) } else { window.run() };

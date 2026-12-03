@@ -87,7 +87,9 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         let vault = super::Vault { folder: Some(folder.clone()) };
         vault.set_api_key(Some("test-soloist"));
-        std::fs::write(folder.join("spotify-library"), br#"{"client_id":"test-client","refresh":"test-refresh","pins":[]}"#).unwrap();
+        // Sealed, as Tint 0.1 wrote it (with DPAPI on Windows).
+        let earlier = super::seal::seal(br#"{"client_id":"test-client","refresh":"test-refresh","pins":[]}"#).unwrap();
+        std::fs::write(folder.join("spotify-library"), earlier).unwrap();
         let grant = vault.load().unwrap();
         assert_eq!((grant.client_id.as_str(), grant.refresh_token.as_str()), ("test-client", "test-refresh"));
         GrantStore::save(&vault, &grant);

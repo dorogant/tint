@@ -31,15 +31,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let surface = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless(surface.clone()))).map_err(|error| format!("{error:?}"))?;
     let window = MainWindow::new()?;
-    let (width, height) = ((1180.0 * scale) as u32, (760.0 * scale) as u32);
+    let standard = PhysicalSize::new((1180.0 * scale) as u32, (760.0 * scale) as u32);
     surface.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
-    surface.set_size(PhysicalSize::new(width, height));
+    surface.set_size(standard);
     if let Some(path) = backdrop {
         window.set_backdrop(picture(std::io::BufReader::new(std::fs::File::open(Path::new(&path))?))?);
     }
     window.show()?;
 
     let shoot = |name: &str| -> Result<(), Box<dyn std::error::Error>> {
+        let PhysicalSize { width, height } = surface.size();
         let mut pixels = vec![Rgb8Pixel::default(); (width * height) as usize];
         surface.request_redraw();
         surface.draw_if_needed(|renderer| {
@@ -92,10 +93,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     window.set_has_cover(true);
     shoot("8-player-playing")?;
 
-    let position = LogicalPosition::new(60.0, 40.0);
-    let button = PointerEventButton::Left;
-    surface.dispatch_event(WindowEvent::PointerPressed { position, button });
-    surface.dispatch_event(WindowEvent::PointerReleased { position, button });
+    let click = |x, y| {
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        surface.dispatch_event(WindowEvent::PointerPressed { position, button });
+        surface.dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    let weak = window.as_weak();
+    window.on_show_lyrics(move |open| {
+        if let Some(window) = weak.upgrade() {
+            window.set_lyrics_open(open);
+        }
+    });
+    click(1020.0, 40.0);
+    assert!(window.get_lyrics_open());
+    window.set_lyrics_state(LyricState::Synced);
+    window.set_lyrics_started(true);
+    window.set_lyrics_previous("The evening settles on the rooftops".into());
+    window.set_lyrics_current("Every window holds a little light".into());
+    window.set_lyrics_next("We keep walking past the station".into());
+    window.set_lyrics_full(("The evening settles on the rooftops\nEvery window holds a little light\nWe keep walking past the station\n\n".repeat(8)).into());
+    shoot("10-player-lyrics-follow")?;
+    click(1090.0, 116.0);
+    assert!(window.get_lyrics_reading());
+    shoot("11-player-lyrics-read")?;
+    click(1090.0, 116.0);
+    assert!(!window.get_lyrics_reading());
+    surface.set_size(PhysicalSize::new((880.0 * scale) as u32, (560.0 * scale) as u32));
+    shoot("12-player-lyrics-compact")?;
+    surface.set_size(standard);
+    click(1020.0, 40.0);
+    assert!(!window.get_lyrics_open());
+
+    let library = window.global::<Library>();
+    let weak = window.as_weak();
+    library.on_show(move |open| { if let Some(window) = weak.upgrade() { window.global::<Library>().set_opened(open); } });
+    click(945.0, 40.0);
+    assert!(library.get_opened());
+    shoot("13-library-connect")?;
+    surface.set_size(PhysicalSize::new((880.0 * scale) as u32, (560.0 * scale) as u32));
+    library.set_connected(true);
+    library.set_liked(true);
+    library.set_rows(Rc::new(slint::VecModel::from((1..=12).map(|index| CatalogRow { title: format!("Song {index}").into(), detail: "Artist".into(), track: true, pinned: false }).collect::<Vec<_>>())).into());
+    library.set_has_next(true);
+    shoot("14-library-compact")?;
+    let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = actions.clone();
+    library.on_activate(move |index| seen.borrow_mut().push(format!("play:{index}")));
+    let seen = actions.clone();
+    library.on_save(move |index| seen.borrow_mut().push(format!("save:{index}")));
+    let seen = actions.clone();
+    library.on_more(move || seen.borrow_mut().push("next".into()));
+    let seen = actions.clone();
+    library.on_search(move |query, kind| seen.borrow_mut().push(format!("search:{kind}:{query}")));
+    click(814.0, 237.0);
+    click(725.0, 237.0);
+    click(790.0, 516.0);
+    library.set_query("a song".into());
+    click(815.0, 139.0);
+    assert_eq!(&*actions.borrow(), &["play:0", "save:0", "next", "search:0:a song"]);
+    click(795.0, 48.0);
+    assert!(!library.get_opened());
+    surface.set_size(standard);
+
+    click(60.0, 40.0);
     shoot("9-about")?;
     Ok(())
 }

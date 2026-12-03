@@ -1,0 +1,52 @@
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback pressed();
+
+    height: 38px;
+    horizontal-stretch: 0;
+    min-width: label.preferred-width + 36px;
+    border-radius: self.height / 2;
+    opacity: root.enabled ? 1 : 0.45;
+    background: root.primary
+        ? (touch.pressed ? #ffffffcc : #ffffff)
+        : (touch.pressed ? #ffffff40 : touch.has-hover ? #ffffff2e : #ffffff1f);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { if root.enabled { root.pressed(); } }
+    animate background { duration: 120ms; }
+
+    label := Text {
+        text: root.text;
+        color: root.primary ? #141414 : white;
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.pressed(); }
+    }
+}
+
+export component LyricsButton inherits PillButton {
+    forward-focus: keys;
+    border-width: keys.has-focus ? 1px : 0px;
+    border-color: #ffffff99;
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.pressed();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}

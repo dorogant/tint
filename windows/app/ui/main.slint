@@ -1,9 +1,13 @@
 // Tint for Windows: the first interface. Setting up Soloist, pairing, and what is
 // playing, over the live background. The library pages come after it.
 
-import { AboutSlint, Palette } from "std-widgets.slint";
+import { AboutSlint, ComboBox, Palette, ScrollView } from "std-widgets.slint";
+import { CatalogPane, Library } from "catalog.slint";
+import { PillButton, LyricsButton } from "buttons.slint";
+export { Library, CatalogRow } from "catalog.slint";
 
 export enum Page { setup, connecting, pairing, player }
+export enum LyricState { idle, loading, synced, plain, instrumental, missing, busy, unavailable }
 
 // Icons as paths in a 24-point box, so they look the same on every Windows version
 // and need no icon font.
@@ -50,38 +54,132 @@ component IconButton inherits Rectangle {
     }
 }
 
-component PillButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> primary;
-    in property <bool> enabled: true;
-    callback pressed();
 
-    height: 38px;
-    horizontal-stretch: 0;
-    min-width: label.preferred-width + 36px;
-    border-radius: self.height / 2;
-    opacity: root.enabled ? 1 : 0.45;
-    background: root.primary
-        ? (touch.pressed ? #ffffffcc : #ffffff)
-        : (touch.pressed ? #ffffff40 : touch.has-hover ? #ffffff2e : #ffffff1f);
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.pressed(); }
-    animate background { duration: 120ms; }
+component LyricsPane inherits Rectangle {
+    in property <LyricState> state;
+    in property <string> previous;
+    in property <string> current;
+    in property <string> next;
+    in property <string> full;
+    in property <bool> started;
+    in-out property <bool> reading;
+    callback retry();
 
-    label := Text {
-        text: root.text;
-        color: root.primary ? #141414 : white;
-        font-size: 14px;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: #ffffff1a;
+    background: #0c111beb;
+    clip: true;
 
-    touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.pressed(); }
+    VerticalLayout {
+        padding: 22px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            min-height: 38px;
+
+            Text {
+                text: "Lyrics";
+                color: white;
+                font-weight: 700;
+                font-size: 22px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            if root.state == LyricState.synced: LyricsButton {
+                width: self.min-width;
+                text: root.reading ? "Follow song" : "Read all";
+                pressed => { root.reading = !root.reading; }
+            }
+        }
+
+        if root.state == LyricState.synced && !root.reading: VerticalLayout {
+            alignment: center;
+            vertical-stretch: 1;
+            spacing: 14px;
+
+            Text {
+                height: 66px;
+                text: root.previous;
+                color: #ffffff66;
+                font-size: 17px;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: bottom;
+            }
+
+            Text {
+                height: 116px;
+                text: root.current != "" ? root.current : root.started ? "Instrumental break" : "Waiting for the first line…";
+                color: root.current != "" ? white : #ffffff8f;
+                font-size: root.current != "" ? 26px : 17px;
+                font-weight: root.current != "" ? 700 : 400;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            Text {
+                height: 66px;
+                text: root.next;
+                color: #ffffffb3;
+                font-size: 17px;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+
+        if root.state == LyricState.plain || (root.state == LyricState.synced && root.reading): ScrollView {
+            property <string> content-text: root.full;
+            changed content-text => { self.content-y = 0px; }
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: words.preferred-height + 16px;
+
+            words := Text {
+                width: parent.width - 12px;
+                height: self.preferred-height;
+                text: root.full;
+                color: #ffffffe0;
+                font-size: 18px;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.state != LyricState.synced && root.state != LyricState.plain: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 14px;
+
+            Text {
+                text: root.state == LyricState.idle ? "Play a song to see its lyrics."
+                    : root.state == LyricState.loading ? "Looking for lyrics…"
+                    : root.state == LyricState.instrumental ? "This track is instrumental."
+                    : root.state == LyricState.missing ? "No lyrics found for this track."
+                    : root.state == LyricState.busy ? "The lyrics service is busy. Try again in a moment."
+                    : "Couldn’t load lyrics.";
+                color: #ffffffb3;
+                font-size: 16px;
+                wrap: word-wrap;
+            }
+
+            if root.state == LyricState.unavailable || root.state == LyricState.busy: HorizontalLayout {
+                alignment: start;
+
+                LyricsButton {
+                    text: "Try again";
+                    pressed => { root.retry(); }
+                }
+            }
+        }
+
+        Text {
+            text: root.state == LyricState.plain ? "LRCLIB · No timings available" : "Lyrics from LRCLIB";
+            color: #ffffff73;
+            font-size: 12px;
+        }
     }
 }
 
@@ -192,6 +290,18 @@ export component MainWindow inherits Window {
 
     // The live background, drawn by the app into a texture.
     in property <image> backdrop;
+    in property <int> background-index;
+    in property <bool> chladni-available: true;
+    in property <bool> scenes-available: true;
+    in property <bool> lyrics-open;
+    in-out property <bool> lyrics-reading;
+    in property <LyricState> lyrics-state: LyricState.idle;
+    in property <string> lyrics-previous;
+    in property <string> lyrics-current;
+    in property <string> lyrics-next;
+    in property <string> lyrics-full;
+    in property <bool> lyrics-started;
+    private property <length> lyrics-width: min(480px, root.width * 0.46);
 
     in property <Page> page: Page.setup;
     // Setup.
@@ -225,6 +335,9 @@ export component MainWindow inherits Window {
     callback previous();
     callback seek(float);
     callback set-volume(float);
+    callback choose-background(int);
+    callback show-lyrics(bool);
+    callback retry-lyrics();
     callback sign-out();
 
     Image {
@@ -407,10 +520,13 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.page == Page.player: VerticalLayout {
+    if root.page == Page.player && !Library.opened: player := VerticalLayout {
+        x: 0;
+        width: root.lyrics-open ? root.width - root.lyrics-width - 20px : root.width;
         alignment: center;
         spacing: 26px;
         padding: 40px;
+        padding-top: root.lyrics-open ? 72px : 40px;
 
         HorizontalLayout {
             alignment: center;
@@ -459,7 +575,7 @@ export component MainWindow inherits Window {
             alignment: center;
 
             VerticalLayout {
-                width: min(560px, root.width - 120px);
+                width: min(560px, player.width - 120px);
                 spacing: 4px;
 
                 Track {
@@ -546,21 +662,72 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.page == Page.player: PillButton {
+    if root.page == Page.player && !Library.opened && root.lyrics-open: LyricsPane {
+        x: root.width - self.width - 20px;
+        y: 76px;
+        width: root.lyrics-width;
+        height: root.height - self.y - 20px;
+        state: root.lyrics-state;
+        previous: root.lyrics-previous;
+        current: root.lyrics-current;
+        next: root.lyrics-next;
+        full: root.lyrics-full;
+        started: root.lyrics-started;
+        reading <=> root.lyrics-reading;
+        retry => { root.retry-lyrics(); }
+    }
+
+    if root.page == Page.player && !Library.opened: HorizontalLayout {
         x: root.width - self.width - 20px;
         y: 20px;
         width: self.min-width;
-        text: "Sign out";
-        pressed => { root.sign-out(); }
+        spacing: 10px;
+
+        LyricsButton { text: "Library"; pressed => { Library.show(true); } }
+
+        LyricsButton {
+            text: root.lyrics-open ? "Close lyrics" : "Lyrics";
+            pressed => { root.show-lyrics(!root.lyrics-open); }
+        }
+
+        PillButton {
+            text: "Sign out";
+            pressed => { root.sign-out(); }
+        }
     }
 
     about-button := PillButton {
+        visible: !Library.opened;
         x: 20px;
         y: 20px;
         width: self.min-width;
         text: "About Tint";
         pressed => { about.show(); }
     }
+
+    if root.page == Page.player && !Library.opened: HorizontalLayout {
+        x: about-button.x + about-button.width + 16px;
+        y: about-button.y;
+        width: self.min-width;
+        height: about-button.height;
+        spacing: 8px;
+
+        Text {
+            text: "Background";
+            color: #ffffffb3;
+            vertical-alignment: center;
+        }
+
+        ComboBox {
+            accessible-label: "Background";
+            model: root.scenes-available ? (root.chladni-available ? ["Fluid", "Beams", "Rain", "Highway", "Chladni"] : ["Fluid", "Beams", "Rain", "Highway"])
+                : (root.chladni-available ? ["Fluid", "Chladni"] : ["Fluid"]);
+            current-index: !root.scenes-available && root.background-index == 4 ? 1 : root.background-index;
+            selected(value) => { root.choose-background(value == "Chladni" ? 4 : self.current-index); }
+        }
+    }
+
+    if root.page == Page.player && Library.opened: CatalogPane { width: 100%; height: 100%; }
 
     about := PopupWindow {
         x: about-button.x;

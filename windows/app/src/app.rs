@@ -11,16 +11,22 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Timer, TimerMode};
-use tint_backdrop::BackgroundConfiguration;
+use tint_backdrop::{BackgroundConfiguration, BackgroundKind};
 use tint_player::{Changes, DEFAULT_VOLUME, Player, Session};
 use tint_soloist::{CoreEvent, Events, SoloistBackend, SoloistConfig};
 use tokio::runtime::Runtime;
 
 use crate::artwork::{Artwork, Cover};
 use crate::backdrop::Backdrop;
+use crate::lyrics::{Content, Failure, Lyrics, Signature};
 use crate::sound::Sound;
 use crate::vault::{Settings, Vault};
-use crate::{MainWindow, Page, journal, links, presence};
+use crate::{LyricState, MainWindow, Page, journal, links, presence};
+use crate::Library;
+mod library;
+use library::Browser;
+
+const BACKGROUNDS: [(&str, BackgroundKind); 5] = [("fluid", BackgroundKind::Fluid), ("beams", BackgroundKind::Beams), ("rain", BackgroundKind::Rain), ("highway", BackgroundKind::Highway), ("chladni", BackgroundKind::Chladni)];
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -48,6 +54,8 @@ pub struct App {
     engine: u64,
     backdrop: Backdrop,
     artwork: Artwork,
+    lyrics: Lyrics,
+    browser: Browser,
     sound: Rc<Sound>,
     vault: Vault,
     settings: Settings,
@@ -82,6 +90,10 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
     let sound = Rc::new(Sound::new());
     let backdrop = Backdrop::attach(window, sound.clone())
         .map_err(|error| format!("the backdrop could not be attached: {error:?}"))?;
+    let style = settings.background.as_deref().unwrap_or(if settings.chladni { "chladni" } else { "fluid" });
+    let index = BACKGROUNDS.iter().position(|(name, _)| *name == style).unwrap_or(0);
+    window.set_background_index(index as i32);
+    backdrop.set_kind(BACKGROUNDS[index].1);
     let volume = settings.volume.unwrap_or(DEFAULT_VOLUME);
     let player = engine(&runtime, &settings, volume, 0);
     let covers = std::env::var_os("LOCALAPPDATA")
@@ -93,6 +105,8 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         engine: 0,
         backdrop,
         artwork: Artwork::new(covers),
+        lyrics: Lyrics::new(),
+        browser: Browser::new(&vault),
         sound,
         vault,
         settings,
@@ -106,6 +120,7 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         runtime,
     };
     app.connect(window);
+    app.bind_library(window);
     let key = app.vault.api_key();
     app.has_key = key.is_some();
     journal::note(&format!(
@@ -122,7 +137,9 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
 /// Stops Soloist and lets go of everything. Call when the window has closed.
 pub fn close() {
     if let Some(app) = APP.take() {
-        let App { player, runtime, sound, backdrop, .. } = app;
+        app.browser.cancel_login();
+        let App { player, runtime, sound, backdrop, lyrics, .. } = app;
+        lyrics.suspend();
         drop(player);
         drop(backdrop);
         drop(sound);
@@ -165,6 +182,7 @@ impl App {
         window.on_retry(|| with(|app| app.change(|player| player.log_in(Instant::now()))));
         window.on_sign_out(|| {
             with(|app| {
+                app.forget_library();
                 app.vault.set_api_key(None);
                 app.has_key = false;
                 app.change(|player| player.log_out());
@@ -190,6 +208,31 @@ impl App {
             });
         });
         window.on_set_volume(|volume| with(|app| app.change(|player| player.set_volume(f64::from(volume)))));
+        window.on_show_lyrics(|open| with(|app| {
+            let Some(window) = app.window.upgrade() else { return };
+            window.set_lyrics_open(open);
+            if open {
+                app.look();
+            }
+            app.sync_lyrics(&window);
+            app.pace();
+        }));
+        window.on_retry_lyrics(|| with(|app| {
+            let Some(window) = app.window.upgrade() else { return };
+            app.lyrics.retry();
+            app.sync_lyrics(&window);
+        }));
+        let weak = window.as_weak();
+        window.on_choose_background(move |index| with(|app| {
+            let Some(&(name, kind)) = BACKGROUNDS.get(index as usize) else { return };
+            app.settings.background = Some(name.into());
+            app.settings.chladni = kind == BackgroundKind::Chladni;
+            app.backdrop.set_kind(kind);
+            app.vault.save(&app.settings);
+            if let Some(window) = weak.upgrade() {
+                window.set_background_index(index);
+            }
+        }));
     }
 
     fn change(&mut self, action: impl FnOnce(&mut Player<SoloistBackend>) -> Changes) {
@@ -241,6 +284,11 @@ impl App {
                 Session::Connected { .. } => (Page::Player, String::new()),
             };
             window.set_page(page);
+            if page != Page::Player {
+                window.set_lyrics_open(false);
+                window.global::<Library>().set_opened(false);
+                self.browser.cancel_login();
+            }
             window.set_notice(notice.into());
             window.set_can_retry(self.has_key && matches!(state.session, Session::Failed(_)));
             // Soloist is another process each time it starts.
@@ -277,6 +325,9 @@ impl App {
         if changes.contains(Changes::TRACK) {
             self.sync_artwork();
         }
+        if changes.intersects(Changes::TRACK | Changes::SESSION) {
+            self.sync_lyrics(&window);
+        }
         if changes.intersects(Changes::POSITION | Changes::TRACK | Changes::PLAYING) {
             self.show_position();
         }
@@ -293,17 +344,70 @@ impl App {
         }
     }
 
-    fn show_position(&self) {
+    fn show_position(&mut self) {
         let Some(window) = self.window.upgrade() else { return };
         let state = self.player.state();
         let position = state.position_ms(Instant::now());
         let length = state.display_track().map_or(0.0, |track| track.duration_ms);
         window.set_progress(if length > 0.0 { (position / length) as f32 } else { 0.0 });
         window.set_elapsed(clock(position).into());
+        self.show_lyric_cue(&window, position);
+    }
+
+    fn sync_lyrics(&mut self, window: &MainWindow) {
+        let open = window.get_lyrics_open();
+        let state = self.player.state();
+        let track = if open && state.is_connected() && state.pending_track.is_none() { state.track.as_ref() } else { None };
+        let now = Instant::now();
+        if self.lyrics.select(track.and_then(Signature::from_track), now) {
+            window.set_lyrics_reading(false);
+        }
+        if !open || !self.visible || window.window().is_minimized() {
+            self.lyrics.suspend();
+            return;
+        }
+        if let Some(job) = self.lyrics.begin(now) {
+            self.runtime.spawn_blocking(move || {
+                let (signature, result) = job.run();
+                let _ = slint::invoke_from_event_loop(move || with(|app| {
+                    app.lyrics.complete(signature, result, Instant::now());
+                    if let Some(window) = app.window.upgrade() {
+                        app.sync_lyrics(&window);
+                    }
+                }));
+            });
+        }
+        let (status, full) = match self.lyrics.loaded() {
+            Some(Ok(Content::Synced { full, .. })) => (LyricState::Synced, full.as_str()),
+            Some(Ok(Content::Plain(full))) => (LyricState::Plain, full.as_str()),
+            Some(Ok(Content::Instrumental)) => (LyricState::Instrumental, ""),
+            Some(Ok(Content::Missing)) => (LyricState::Missing, ""),
+            Some(Err(Failure::Busy(_))) => (LyricState::Busy, ""),
+            Some(Err(_)) => (LyricState::Unavailable, ""),
+            None if self.lyrics.is_selected() => (LyricState::Loading, ""),
+            None if state.pending_track.is_some() => (LyricState::Loading, ""),
+            None if state.display_track().is_some() && state.is_connected() => (LyricState::Missing, ""),
+            None => (LyricState::Idle, ""),
+        };
+        window.set_lyrics_state(status);
+        window.set_lyrics_full(full.into());
+        self.show_lyric_cue(window, state.position_ms(now));
+    }
+
+    fn show_lyric_cue(&mut self, window: &MainWindow, position: f64) {
+        if !self.visible || !window.get_lyrics_open() {
+            return;
+        }
+        if let Some(cue) = self.lyrics.cue(position) {
+            window.set_lyrics_previous(cue.previous.into());
+            window.set_lyrics_current(cue.current.into());
+            window.set_lyrics_next(cue.next.into());
+            window.set_lyrics_started(cue.started);
+        }
     }
 
     fn sync_artwork(&mut self) {
-        if self.visible {
+        if self.visible && !self.library_open() {
             self.artwork.load(|generation, cover| {
                 let _ = slint::invoke_from_event_loop(move || with(|app| app.show_cover(generation, cover)));
             });
@@ -333,16 +437,20 @@ impl App {
     /// progress bar likewise, and the look at the window only while a song plays.
     fn pace(&mut self) {
         let playing = self.player.state().is_playing && self.player.state().is_connected();
-        let shown = playing && self.visible;
+        let player_visible = self.visible && !self.library_open();
+        let shown = playing && player_visible;
+        let animated = presence::animations_enabled();
+        self.backdrop.set_motion_enabled(animated);
+        self.backdrop.set_visible(player_visible);
         self.backdrop.set_playing(playing);
-        self.backdrop.set_visible(self.visible);
-        self.sound.set_running(shown);
+        self.sound.set_running(shown && animated);
         if !shown {
             self.progress.stop();
         } else if !self.progress.running() {
             self.progress.start(TimerMode::Repeated, Duration::from_millis(250), || with(|app| app.show_position()));
         }
-        if !playing && !self.always_looking {
+        let waiting_for_lyrics = !self.visible && self.lyrics.is_selected();
+        if !playing && !self.always_looking && !waiting_for_lyrics {
             self.presence.stop();
         } else if !self.presence.running() {
             self.presence.start(TimerMode::Repeated, Duration::from_secs(1), || with(|app| app.look()));
@@ -358,9 +466,12 @@ impl App {
             self.visible = visible;
             self.pace();
             self.sync_artwork();
+            self.sync_lyrics(&window);
             if visible {
                 self.show_position();
             }
+        } else {
+            self.pace();
         }
     }
 }

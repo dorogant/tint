@@ -4,9 +4,12 @@
 mod app;
 mod artwork;
 mod backdrop;
+mod catalog;
+mod catalog_auth;
 mod icon;
 mod journal;
 mod links;
+mod lyrics;
 mod presence;
 mod sound;
 mod vault;

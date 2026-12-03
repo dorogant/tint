@@ -42,6 +42,20 @@ pub fn in_sight(window: &slint::Window) -> bool {
 }
 
 #[cfg(windows)]
+pub fn animations_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+
+    let mut enabled = 1i32;
+    let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) };
+    read == 0 || enabled != 0
+}
+
+#[cfg(not(windows))]
+pub fn animations_enabled() -> bool {
+    true
+}
+
+#[cfg(windows)]
 mod native {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::{HWND, RECT};

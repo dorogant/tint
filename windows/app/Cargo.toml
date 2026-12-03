@@ -13,6 +13,10 @@ name = "Tint"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.23.1"
+getrandom = "0.4.3"
+sha2 = "0.10.9"
+url = "2.5.9"
 rfd = { version = "0.18.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -26,6 +30,7 @@ tint-player = { version = "0.1.0", path = "../crates/player" }
 tint-signal = { path = "../crates/signal" }
 tint-soloist = { version = "0.1.0", path = "../crates/soloist" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+ureq = { version = "3.5.2", default-features = false, features = ["native-tls-no-default"] }
 
 [build-dependencies]
 slint-build = "1.19"

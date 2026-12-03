@@ -1,0 +1,115 @@
+import { ComboBox, LineEdit, ListView } from "std-widgets.slint";
+import { LyricsButton } from "buttons.slint";
+
+component Button inherits LyricsButton {
+    height: 34px;
+    callback clicked();
+    pressed => { self.clicked(); }
+}
+
+export struct CatalogRow { title: string, detail: string, track: bool, pinned: bool }
+
+export global Library {
+    in-out property <bool> opened;
+    in-out property <bool> connected;
+    in-out property <bool> busy;
+    in-out property <string> heading: "Liked Songs";
+    in-out property <string> notice;
+    in-out property <string> client-id;
+    in-out property <string> query;
+    in-out property <[CatalogRow]> rows;
+    in-out property <bool> has-back;
+    in-out property <bool> has-next;
+    in-out property <bool> liked;
+    in-out property <bool> can-play-context;
+    callback show(bool);
+    callback connect-account(string);
+    callback forget-account();
+    callback section(int);
+    callback search(string, int);
+    callback back();
+    callback more();
+    callback retry();
+    callback activate(int);
+    callback save(int);
+    callback pin(int);
+    callback play-context();
+    callback dashboard();
+}
+
+export component CatalogPane inherits Rectangle {
+    background: #10151c;
+    VerticalLayout {
+        padding: 28px;
+        spacing: 12px;
+        HorizontalLayout {
+            height: 38px;
+            spacing: 12px;
+            Text { text: "Library"; color: white; font-size: 30px; font-weight: 700; horizontal-stretch: 1; }
+            if Library.connected: Button { text: "Disconnect library"; clicked => { Library.forget-account(); } }
+            Button { text: "Now Playing →"; primary: true; clicked => { Library.show(false); } }
+        }
+        if !Library.connected: VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            Text { text: "Connect your Spotify library"; color: white; font-size: 24px; font-weight: 650; }
+            Text { text: "Use the Client ID from your Spotify developer app, not the Soloist key. Register this redirect URI in its settings:"; color: #c1cad5; wrap: word-wrap; }
+            Text { text: "http://127.0.0.1:8898/callback"; color: white; }
+            HorizontalLayout {
+                spacing: 10px;
+                LineEdit { text <=> Library.client-id; placeholder-text: "Spotify Client ID"; accessible-label: "Spotify Client ID"; enabled: !Library.busy; accepted => { Library.connect-account(self.text); } }
+                Button { text: "Connect Spotify"; enabled: !Library.busy; clicked => { Library.connect-account(Library.client-id); } }
+                Button { text: "Developer dashboard"; clicked => { Library.dashboard(); } }
+            }
+            Text { text: Library.notice; color: #d7dce4; wrap: word-wrap; }
+        }
+        if Library.connected: VerticalLayout {
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: "Liked Songs"; enabled: !Library.busy; clicked => { Library.section(0); } }
+                Button { text: "Playlists"; enabled: !Library.busy; clicked => { Library.section(1); } }
+                Button { text: "Albums"; enabled: !Library.busy; clicked => { Library.section(2); } }
+                Button { text: "Recently played"; enabled: !Library.busy; clicked => { Library.section(3); } }
+                Button { text: "Top artists"; enabled: !Library.busy; clicked => { Library.section(4); } }
+                Button { text: "Pinned"; enabled: !Library.busy; clicked => { Library.section(5); } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit { text <=> Library.query; placeholder-text: "Search Spotify"; accessible-label: "Search Spotify"; accepted => { Library.search(self.text, types.current-index); } }
+                types := ComboBox { width: 140px; model: ["Tracks", "Albums", "Artists", "Playlists"]; accessible-label: "Search category"; }
+                Button { text: "Search"; enabled: !Library.busy && Library.query != ""; clicked => { Library.search(Library.query, types.current-index); } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                if Library.has-back: Button { text: "← Back"; enabled: !Library.busy; clicked => { Library.back(); } }
+                Text { text: Library.heading; color: white; font-size: 20px; font-weight: 650; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                if Library.can-play-context: Button { text: "Play collection"; enabled: !Library.busy; clicked => { Library.play-context(); } }
+                Button { text: "Refresh"; enabled: !Library.busy; clicked => { Library.retry(); } }
+            }
+            if Library.notice != "": Text { text: Library.notice; color: #cad3df; wrap: word-wrap; }
+            if Library.rows.length == 0 && Library.notice == "": Text { text: "Nothing here yet."; color: #c1cad5; }
+            ListView {
+                for row[index] in Library.rows: Rectangle {
+                    height: 54px;
+                    border-radius: 6px;
+                    background: Math.mod(index, 2) == 0 ? #1a2028 : #151b22;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px; padding-top: 8px; padding-bottom: 8px; spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text { text: row.title; color: white; overflow: elide; font-weight: 600; }
+                            Text { text: row.detail; color: #a7b3bf; overflow: elide; }
+                        }
+                        if row.track: Button { text: Library.liked ? "Remove" : "Save"; accessible-label: self.text + " " + row.title; enabled: !Library.busy; clicked => { Library.save(index); } }
+                        if !row.track: Button { text: row.pinned ? "Unpin" : "Pin"; accessible-label: self.text + " " + row.title; enabled: !Library.busy; clicked => { Library.pin(index); } }
+                        Button { text: row.track ? "Play" : "Open"; accessible-label: self.text + " " + row.title; enabled: !Library.busy; clicked => { Library.activate(index); } }
+                    }
+                }
+            }
+            if Library.has-next: HorizontalLayout { alignment: end; Button { text: "Next page →"; enabled: !Library.busy; clicked => { Library.more(); } } }
+        }
+    }
+}

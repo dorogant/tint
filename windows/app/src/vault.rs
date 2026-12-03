@@ -18,13 +18,62 @@ pub struct Settings {
     /// Where the listener said `soloist.exe` is, when it isn't where Tint looks.
     #[serde(default)]
     pub soloist: Option<PathBuf>,
+    #[serde(default)]
+    pub chladni: bool,
+    #[serde(default)]
+    pub background: Option<String>,
 }
 
 pub struct Vault {
     folder: Option<PathBuf>,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    #[test]
+    fn existing_settings_keep_fluid_and_chladni_round_trips() {
+        let mut settings: Settings = serde_json::from_str(r#"{"volume":0.6}"#).unwrap();
+        assert!(!settings.chladni);
+        settings.chladni = true;
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap(), settings);
+    }
+
+    #[test]
+    fn disconnecting_the_library_forgets_its_grant_and_pins_but_not_soloist() {
+        let folder = std::env::temp_dir().join(format!("tint-account-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&folder).unwrap();
+        let vault = super::Vault { folder: Some(folder.clone()) };
+        vault.set_api_key(Some("test-soloist"));
+        let sample = serde_json::json!({"client_id":"test-client","refresh":"test-refresh","pins":[{"id":"1234567890123456789012","kind":"Album","title":"A","detail":"B"}]});
+        assert!(vault.save_account(Some(&serde_json::from_value(sample.clone()).unwrap())));
+        assert_eq!(serde_json::to_value(vault.account().unwrap()).unwrap(), sample);
+        assert!(vault.save_account(None));
+        assert!(vault.account().is_none());
+        assert_eq!(vault.api_key().as_deref(), Some("test-soloist"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+
 impl Vault {
+    pub fn account(&self) -> Option<crate::catalog_auth::Account> {
+        serde_json::from_slice(&seal::open(&self.read("spotify-library")?)?).ok()
+    }
+
+    pub fn save_account(&self, account: Option<&crate::catalog_auth::Account>) -> bool {
+        let Some(path) = self.path("spotify-library") else { return false };
+        if let Some(account) = account {
+            let Some(sealed) = serde_json::to_vec(account).ok().and_then(|bytes| seal::seal(&bytes)) else { return false };
+            let fresh = path.with_extension("new");
+            seal::create(&fresh, &sealed).and_then(|()| fs::rename(&fresh, &path)).is_ok()
+        } else {
+            let fresh = path.with_extension("new");
+            [fresh, path].iter().all(|file| match fs::remove_file(file) { Ok(()) => true, Err(error) => error.kind() == std::io::ErrorKind::NotFound })
+        }
+    }
+
     /// `%APPDATA%\Tint`. Elsewhere, a folder that only a developer's runs use.
     pub fn open() -> Vault {
         let folder = if cfg!(windows) {

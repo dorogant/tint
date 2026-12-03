@@ -25,16 +25,19 @@ pub struct Backdrop {
 }
 
 struct State {
-    /// The frame clock: 30 a second, as Fluid runs on the Mac.
     clock: Timer,
     playing: Cell<bool>,
     visible: Cell<bool>,
+    animated: Cell<bool>,
+    restart: Cell<bool>,
     /// The glide after a pause has finished: nothing is moving.
     rested: Cell<bool>,
     /// The clock ticked since the last draw.
     due: Cell<bool>,
-    /// Colours to take up at the next draw, and whether to fade to them.
-    palette: RefCell<Option<(BackgroundConfiguration, bool)>>,
+    kind: Cell<BackgroundKind>,
+    palette: RefCell<BackgroundConfiguration>,
+    palette_changed: Cell<bool>,
+    fade_palette: Cell<bool>,
 }
 
 impl Backdrop {
@@ -44,9 +47,14 @@ impl Backdrop {
             clock: Timer::default(),
             playing: Cell::new(false),
             visible: Cell::new(true),
+            animated: Cell::new(true),
+            restart: Cell::new(false),
             rested: Cell::new(true),
             due: Cell::new(true),
-            palette: RefCell::new(None),
+            kind: Cell::new(BackgroundKind::default()),
+            palette: RefCell::new(BackgroundConfiguration::default()),
+            palette_changed: Cell::new(true),
+            fade_palette: Cell::new(false),
         });
         let weak = window.as_weak();
         let shared = state.clone();
@@ -59,29 +67,57 @@ impl Backdrop {
                 RenderingState::RenderingSetup => {
                     if let GraphicsAPI::WGPU30 { device, queue, .. } = graphics {
                         match Painter::new(device.clone(), queue) {
-                            Ok(ready) => painter = Some(ready),
+                            Ok(ready) => {
+                                painter = Some(ready);
+                                shared.due.set(true);
+                                shared.palette_changed.set(true);
+                            }
                             Err(error) => journal::note(&format!("backdrop: no renderer: {error}")),
                         }
                         journal::note("backdrop: the interface's device is ready");
                     }
                 }
                 RenderingState::BeforeRendering => {
+                    if !shared.visible.get() {
+                        return;
+                    }
                     let Some(painter) = painter.as_mut() else { return };
+                    if shared.restart.take() {
+                        painter.drawn = None;
+                    }
                     let size = window.window().size();
                     let scale = f64::from(window.window().scale_factor());
                     let mut stale = shared.due.take();
-                    if let Some(image) = painter.fit(size.width, size.height, scale) {
-                        window.set_backdrop(image);
+                    let mut kind = shared.kind.get();
+                    if kind == BackgroundKind::Chladni && let Err(error) = painter.renderer.prepare_chladni() {
+                        journal::note(&format!("backdrop: Chladni unavailable: {error}"));
+                        kind = BackgroundKind::Fluid;
+                        shared.kind.set(kind);
+                        window.set_background_index(0);
+                        window.set_chladni_available(false);
+                    } else if matches!(kind, BackgroundKind::Beams | BackgroundKind::Rain | BackgroundKind::Highway)
+                        && let Err(error) = painter.renderer.prepare_scenes() {
+                        journal::note(&format!("backdrop: stage and weather scenes unavailable: {error}"));
+                        kind = BackgroundKind::Fluid;
+                        shared.kind.set(kind);
+                        window.set_background_index(0);
+                        window.set_scenes_available(false);
+                    }
+                    let switched = painter.animator.configuration().kind != kind;
+                    if shared.palette_changed.take() || switched {
+                        let palette = BackgroundConfiguration { kind, ..shared.palette.borrow().clone() };
+                        let fade = !switched && shared.fade_palette.get() && shared.playing.get() && shared.animated.get();
+                        painter.animator.configure(palette, fade);
                         stale = true;
                     }
-                    if let Some((palette, faded)) = shared.palette.take() {
-                        painter.animator.configure(palette, faded && shared.playing.get());
+                    if let Some(image) = painter.fit(size.width, size.height, scale) {
+                        window.set_backdrop(image);
                         stale = true;
                     }
                     if !stale {
                         return;
                     }
-                    if !shared.visible.get() {
+                    if !shared.animated.get() {
                         painter.draw(Motion::Still);
                     } else if shared.playing.get() {
                         if let Some(frame) = sound.take() {
@@ -120,7 +156,7 @@ impl Backdrop {
     /// when it pauses.
     pub fn set_playing(&self, playing: bool) {
         if self.state.playing.replace(playing) != playing {
-            self.state.rested.set(false);
+            self.state.rested.set(!self.state.visible.get() || !self.state.animated.get());
             self.pace();
         }
     }
@@ -128,17 +164,43 @@ impl Backdrop {
     /// Whether the window can be seen at all.
     pub fn set_visible(&self, visible: bool) {
         if self.state.visible.replace(visible) != visible {
-            self.pace();
-            if visible && self.state.palette.borrow().is_some() && let Some(window) = self.window.upgrade() {
-                window.window().request_redraw();
+            if !visible && !self.state.playing.get() {
+                self.state.rested.set(true);
             }
+            self.state.restart.set(true);
+            self.pace();
+            if visible {
+                self.redraw();
+            }
+        }
+    }
+
+    pub fn set_motion_enabled(&self, enabled: bool) {
+        if self.state.animated.replace(enabled) != enabled {
+            self.state.rested.set(true);
+            self.state.restart.set(true);
+            self.pace();
+            self.redraw();
+        }
+    }
+
+    pub fn set_kind(&self, kind: BackgroundKind) {
+        if self.state.kind.replace(kind) != kind {
+            self.redraw();
         }
     }
 
     /// The colours to draw with, `faded` in over a moment or at once.
     pub fn set_palette(&self, palette: BackgroundConfiguration, faded: bool) {
-        *self.state.palette.borrow_mut() = Some((palette, faded));
+        self.state.palette.replace(palette);
+        self.state.palette_changed.set(true);
+        self.state.fade_palette.set(faded);
+        self.redraw();
+    }
+
+    fn redraw(&self) {
         if self.state.visible.get() && let Some(window) = self.window.upgrade() {
+            self.state.due.set(true);
             window.window().request_redraw();
         }
     }
@@ -146,13 +208,14 @@ impl Backdrop {
     /// Runs the clock exactly while there is movement someone can see.
     fn pace(&self) {
         let state = &self.state;
-        let wanted = state.visible.get() && (state.playing.get() || !state.rested.get());
+        let wanted = state.visible.get() && state.animated.get() && (state.playing.get() || !state.rested.get());
         if !wanted {
             state.clock.stop();
         } else if !state.clock.running() {
             let weak = self.window.clone();
             let shared = Rc::downgrade(state);
-            state.clock.start(TimerMode::Repeated, Duration::from_millis(33), move || {
+            let interval = Duration::from_secs_f32(1.0 / state.kind.get().frame_rate());
+            state.clock.start(TimerMode::Repeated, interval, move || {
                 if let (Some(window), Some(state)) = (weak.upgrade(), shared.upgrade()) {
                     state.due.set(true);
                     window.window().request_redraw();
@@ -174,7 +237,7 @@ struct Painter {
     animator: BackgroundAnimator,
     target: Option<wgpu::TextureView>,
     /// The window's size the picture was last fitted to, in pixels, and its scale.
-    fitted: (u32, u32, f64),
+    fitted: (u32, u32, f64, BackgroundKind),
     width: u32,
     height: u32,
     drawn: Option<Instant>,
@@ -183,6 +246,37 @@ struct Painter {
 
 /// The only format the interface accepts for a texture it is handed.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::TAU;
+
+    use tint_audio::analyzer::{Analyzer, SAMPLE_RATE};
+
+    use super::{BackgroundAnimator, BackgroundConfiguration, BackgroundKind};
+
+    #[test]
+    fn pcm_tones_drive_different_plate_modes() {
+        for (pitch, mode) in [(250.0, [1.0, 2.0]), (1000.0, [2.0, 4.0])] {
+            let mut analyzer = Analyzer::new();
+            let mut animator = BackgroundAnimator::new();
+            animator.configure(BackgroundConfiguration { kind: BackgroundKind::Chladni, ..Default::default() }, false);
+            let mut phase = 0.0f32;
+            let mut samples = [0.0; SAMPLE_RATE as usize / 30];
+            for _ in 0..60 {
+                for sample in &mut samples {
+                    phase = (phase + TAU * pitch / SAMPLE_RATE as f32) % TAU;
+                    *sample = 0.45 * phase.sin();
+                }
+                let frame = analyzer.process(&samples, &samples);
+                animator.advance(BackgroundAnimator::ANALYSIS_INTERVAL, &frame);
+            }
+            let sand = animator.sand_step(512.0, 320.0, BackgroundAnimator::ANALYSIS_INTERVAL, 5000);
+            let strongest = sand.modes.iter().max_by(|first, second| first[2].abs().total_cmp(&second[2].abs())).unwrap();
+            assert_eq!(strongest[..2], mode);
+        }
+    }
+}
 
 impl Painter {
     fn new(device: wgpu::Device, queue: &wgpu::Queue) -> Result<Painter, tint_backdrop::RendererError> {
@@ -195,7 +289,7 @@ impl Painter {
             renderer,
             animator,
             target: None,
-            fitted: (0, 0, 0.0),
+            fitted: (0, 0, 0.0, BackgroundKind::default()),
             width: 0,
             height: 0,
             drawn: None,
@@ -203,17 +297,17 @@ impl Painter {
         })
     }
 
-    /// Sizes the texture for the window. Fluid has no hard edges, so it is drawn
-    /// with at most 600,000 pixels and the interface filters it up. Returns the
-    /// texture as an image for the interface when it had to be made anew.
+    /// Returns a new interface image when the background needs a different texture.
     fn fit(&mut self, window_width: u32, window_height: u32, scale: f64) -> Option<slint::Image> {
-        if self.fitted == (window_width, window_height, scale) {
+        let kind = self.animator.configuration().kind;
+        let fitted = (window_width, window_height, scale, kind);
+        if self.fitted == fitted {
             return None;
         }
-        self.fitted = (window_width, window_height, scale);
+        self.fitted = fitted;
         let scale = scale.max(0.1);
         let points = (f64::from(window_width.max(1)) / scale, f64::from(window_height.max(1)) / scale);
-        let (width, height) = BackgroundKind::Fluid.drawable_size(points, scale);
+        let (width, height) = kind.drawable_size(points, scale);
         if self.target.is_some() && (width, height) == (self.width, self.height) {
             return None;
         }
@@ -248,7 +342,10 @@ impl Painter {
         match motion {
             Motion::Playing => self.animator.step(dt),
             Motion::Gliding => self.animator.coast(dt),
-            Motion::Still => {}
+            Motion::Still => {
+                self.animator.settle();
+                self.drawn = None;
+            }
         }
         self.renderer.draw(target, &self.animator, self.width as f32, self.height as f32);
         self.frames += 1;

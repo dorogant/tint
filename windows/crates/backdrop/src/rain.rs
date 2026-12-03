@@ -2,7 +2,6 @@
 //! Sources/Floe/Visualization/BackgroundMotion.swift, name for name and in
 //! their order of arithmetic, with the uniform blocks their shaders read.
 
-use std::sync::LazyLock;
 
 use bytemuck::{Pod, Zeroable};
 
@@ -102,23 +101,26 @@ pub(crate) struct Lamp {
     pub rate: f32,
 }
 
-pub(crate) static LAMPS: LazyLock<[Lamp; RainMotion::LAMPS]> = LazyLock::new(|| {
-    fn hash(n: f32) -> f32 {
-        let x = (n * 127.1).sin() * 43758.5453;
-        x - x.floor()
-    }
-    std::array::from_fn(|i| {
-        let fi = i as f32;
-        Lamp {
-            x: hash(fi * 1.3 + 0.7),
-            y: 0.2 + 0.45 * hash(fi * 2.9 + 4.0),
-            tall: 0.1 + 0.09 * hash(fi * 4.4),
-            drive: if hash(fi * 8.7) > 0.55 { (hash(fi * 5.1) - 0.5) * 0.06 } else { 0.0 },
-            level: 0.5 + 0.8 * hash(fi * 6.1),
-            rate: 0.6 + 2.0 * hash(fi),
-        }
-    })
-});
+// The Mac works these out with `fract(sinf(n * 127.1) * 43758.5453)`, which turns
+// a last digit of the sine into a lamp somewhere else. Neither Windows' `sinf` nor
+// a rounded double sine gives Apple's last digit every time (they differ on 724
+// of 4200 inputs), so the Mac's ten lamps are written out as it makes them.
+const fn lamp(x: f32, y: f32, tall: f32, drive: f32, level: f32, rate: f32) -> Lamp {
+    Lamp { x, y, tall, drive, level, rate }
+}
+
+pub(crate) static LAMPS: [Lamp; RainMotion::LAMPS] = [
+    lamp(0.84375, 0.4988281, 0.1, 0.0, 0.5, 0.6),
+    lamp(0.93847656, 0.48388672, 0.16662109, 0.0, 0.55, 1.240625),
+    lamp(0.84765625, 0.53046876, 0.13186035, 0.0, 1.159375, 2.476953),
+    lamp(0.2109375, 0.24833985, 0.102329105, 0.0, 1.0093751, 2.475),
+    lamp(0.44921875, 0.27998048, 0.16398439, 0.0, 1.1125, 1.928125),
+    lamp(0.75, 0.40214843, 0.12030274, 0.0, 1.2761719, 1.6390625),
+    lamp(0.140625, 0.28173828, 0.15326172, 0.0, 0.56875, 1.1664063),
+    lamp(0.40625, 0.47993165, 0.16978516, 0.028359374, 0.83125, 2.4984374),
+    lamp(0.1484375, 0.4513672, 0.18876953, -0.022734374, 0.96875, 2.50625),
+    lamp(0.41796875, 0.63417965, 0.17804688, 0.008305664, 1.00625, 1.0667969),
+];
 
 fn xorshift(state: &mut u32) -> f32 {
     *state ^= *state << 13;

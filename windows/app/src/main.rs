@@ -194,13 +194,25 @@ mod graphics {
             ("WebGL 2", wgpu::Limits::downlevel_webgl2_defaults()),
         ];
         for (name, limits) in &steps {
-            let limits = limits.clone().using_resolution(offered.clone());
+            let limits = few_descriptors(limits.clone().using_resolution(offered.clone()));
             if limits.check_limits(offered) {
                 return (name, limits);
             }
         }
-        ("WebGL 2", wgpu::Limits::downlevel_webgl2_defaults().using_resolution(offered.clone()))
+        ("WebGL 2", few_descriptors(wgpu::Limits::downlevel_webgl2_defaults().using_resolution(offered.clone())))
     }
+
+    /// Direct3D 12 makes its one shader-visible heap of views as large as this
+    /// limit, for the device's whole life: wgpu's default of a million is 32 to
+    /// 64 MB of descriptors (32 or 64 bytes each, by driver), most of it in video
+    /// memory on a discrete GPU. The interface and the background keep a few
+    /// thousand alive (up to six per image the interface draws), so 65,536 leaves
+    /// room to spare at a fifteenth of the cost.
+    pub(crate) fn few_descriptors(limits: wgpu::Limits) -> wgpu::Limits {
+        wgpu::Limits { max_non_sampler_bindings: limits.max_non_sampler_bindings.min(DESCRIPTORS), ..limits }
+    }
+
+    pub(crate) const DESCRIPTORS: u32 = 1 << 16;
 
     /// wgpu's native calls are finished when they return; their futures are ready
     /// at the first look. The loop is only a guard.
@@ -243,6 +255,8 @@ mod graphics {
             assert_eq!(tier, "WebGPU");
             assert!(granted.max_compute_workgroup_size_x >= 64 && granted.max_compute_invocations_per_workgroup >= 64);
             assert_eq!(granted.max_texture_dimension_2d, 16384);
+            // Direct3D 12 sizes its descriptor heap from this; a million is tens of MB.
+            assert_eq!(granted.max_non_sampler_bindings, DESCRIPTORS);
 
             let older = wgpu::Limits { max_texture_dimension_2d: 8192, ..wgpu::Limits::downlevel_defaults() };
             let (tier, granted) = limits(&older);

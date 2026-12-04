@@ -229,6 +229,15 @@ impl App {
         if changed {
             journal::note(&format!("app: interface at {factor:.2} over the system's {system:.2}"));
             frame.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
+            // A new scale leaves the window's logical size as it was, and Slint then asks
+            // Windows for a window that size at the new scale. At the size it already has,
+            // Windows sends no resize, so the restored window opened laid out at 1.25 and
+            // drawn at 1.4: 1366 points across a 1708-pixel window, the right edge and the
+            // bottom bar cut off until it was maximised. Saying the size here settles it.
+            let size = frame.size();
+            if size.width > 0 && size.height > 0 {
+                frame.dispatch_event(slint::platform::WindowEvent::Resized { size: size.to_logical(scale) });
+            }
             self.browser.thumbs.set_scale(scale);
         }
         let Some(work) = work else { return };

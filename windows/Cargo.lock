@@ -5415,6 +5415,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tint-mix"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tint-web",
+ "ureq",
+]
+
+[[package]]
 name = "tint-player"
 version = "0.1.0"
 dependencies = [

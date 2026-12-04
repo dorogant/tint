@@ -43,7 +43,7 @@ impl Default for FramePrefs {
             interface_size: 1,
             glass: GLASS,
             reduce_motion: false,
-            backdrop_blur: 8.0,
+            backdrop_blur: 9.0,
             check_updates: true,
             library_later: false,
         }

@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(at(0, 0)[3], 0);
         assert_eq!(at(99, 0)[3], 0);
         assert_eq!(at(9, 0)[3], middle[3]);
-        assert!(at(1, 8)[3] >= middle[3] - 12, "the curve ends where the side starts");
+        assert_eq!(at(1, 9)[3], at(50, 9)[3], "the curve ends where the side starts");
     }
 
     #[test]

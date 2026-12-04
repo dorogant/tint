@@ -153,6 +153,18 @@ pub fn shown() {
     with(|app| app.apply_interface_size());
 }
 
+/// The window drew at a scale that isn't the one laid on it: its first frame,
+/// or Windows' scale changed under it (another screen, a new display scale).
+pub fn rescale() {
+    with(|app| app.apply_interface_size());
+}
+
+/// The live background can't draw `kind` on this PC: Fluid is chosen in its
+/// place, and saved, so the next start doesn't try again.
+pub fn background_failed(kind: tint_backdrop::BackgroundKind) {
+    with(|app| app.background_failed(kind));
+}
+
 /// Stops Soloist and lets go of everything. Call when the window has closed.
 pub fn close() {
     if let Some(mut app) = APP.take() {
@@ -443,6 +455,7 @@ impl App {
         }
         if changes.contains(Changes::TRACK) {
             self.sync_artwork();
+            self.song_changed_for_connect();
         }
         if let Some(uri) = liked_wanted {
             self.want_liked([uri.as_str()]);
@@ -633,6 +646,21 @@ impl App {
         } else {
             self.pace();
         }
+    }
+
+    /// The background chosen in the settings can't be drawn on this PC: the
+    /// settings say Fluid from now on, as the window already does.
+    fn background_failed(&mut self, kind: tint_backdrop::BackgroundKind) {
+        let mut chosen = BackgroundConfiguration::default();
+        self.settings.visuals.configure(&mut chosen);
+        if chosen.kind != kind {
+            return;
+        }
+        let prefs = &mut self.settings.visuals;
+        prefs.look.kind = visuals::Kind::Fluid;
+        prefs.preset = "custom".into();
+        self.vault.save(&self.settings);
+        self.show_visuals();
     }
 
     /// The pointer moved over the window. With the controls put away, they

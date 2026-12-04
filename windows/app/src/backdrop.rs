@@ -42,6 +42,10 @@ struct State {
     look: RefCell<BackgroundConfiguration>,
     palette_changed: Cell<bool>,
     fade_palette: Cell<bool>,
+    /// The scale the app laid on the window; a frame drawn at another wants it again.
+    scale: Cell<f32>,
+    /// A frame has been drawn: the native window exists.
+    framed: Cell<bool>,
 }
 
 impl Backdrop {
@@ -60,6 +64,8 @@ impl Backdrop {
             look: RefCell::new(BackgroundConfiguration::default()),
             palette_changed: Cell::new(true),
             fade_palette: Cell::new(false),
+            scale: Cell::new(0.0),
+            framed: Cell::new(false),
         });
         let weak = window.as_weak();
         let shared = state.clone();
@@ -83,6 +89,14 @@ impl Backdrop {
                     }
                 }
                 RenderingState::BeforeRendering => {
+                    // The first frame comes at Windows' scale, as does every frame after
+                    // Windows changes it: the interface size is laid over it again
+                    // right after, not when the app next happens to look.
+                    let drawn_at = window.window().scale_factor();
+                    if !shared.framed.replace(true) || (drawn_at - shared.scale.get()).abs() >= 1e-3 {
+                        shared.scale.set(drawn_at);
+                        Timer::single_shot(Duration::ZERO, crate::app::rescale);
+                    }
                     if !shared.visible.get() {
                         return;
                     }
@@ -96,19 +110,17 @@ impl Backdrop {
                     let mut kind = shared.kind.get();
                     if kind == BackgroundKind::Chladni && let Err(error) = painter.renderer.prepare_chladni() {
                         journal::note(&format!("backdrop: Chladni unavailable: {error}"));
-                        kind = BackgroundKind::Fluid;
-                        shared.kind.set(kind);
                         let visuals = window.global::<Visuals>();
                         visuals.set_kind(crate::BackgroundKind::Fluid);
                         visuals.set_chladni_available(false);
+                        kind = shared.fail(kind);
                     } else if matches!(kind, BackgroundKind::Beams | BackgroundKind::Rain | BackgroundKind::Highway)
                         && let Err(error) = painter.renderer.prepare(kind) {
                         journal::note(&format!("backdrop: {kind:?} unavailable: {error}"));
-                        kind = BackgroundKind::Fluid;
-                        shared.kind.set(kind);
                         let visuals = window.global::<Visuals>();
                         visuals.set_kind(crate::BackgroundKind::Fluid);
                         visuals.set_scenes_available(false);
+                        kind = shared.fail(kind);
                     }
                     let switched = painter.animator.configuration().kind != kind;
                     if shared.palette_changed.take() || switched {
@@ -158,6 +170,11 @@ impl Backdrop {
             }
         })?;
         Ok(Backdrop { state, window: window.as_weak() })
+    }
+
+    /// The scale the app has laid on the window, Windows' times the interface size.
+    pub fn expect_scale(&self, scale: f32) {
+        self.state.scale.set(scale);
     }
 
     /// Whether a song is playing: the picture moves with it, and glides to a stop
@@ -245,6 +262,16 @@ impl Backdrop {
                 }
             });
         }
+    }
+}
+
+impl State {
+    /// `kind` can't be drawn here: Fluid takes its place now, and the settings
+    /// are told once this frame is done, so the failed kind isn't the saved one.
+    fn fail(&self, kind: BackgroundKind) -> BackgroundKind {
+        self.kind.set(BackgroundKind::Fluid);
+        Timer::single_shot(Duration::ZERO, move || crate::app::background_failed(kind));
+        BackgroundKind::Fluid
     }
 }
 

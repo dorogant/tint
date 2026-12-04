@@ -23,6 +23,16 @@ pub enum Style {
 const RING: f64 = 500.0;
 const COVER: f64 = RING / 1.5;
 
+/// The figure to write. The card stands on its reflection, so a ring can't go
+/// round it and its visualizer is always the strip along the bottom
+/// (now-playing.slint's `strip`, NowPlayingView on the Mac). With "Circular"
+/// chosen the card's strip was once given the ring's figure: in a box ten
+/// times shorter than its own, all but the loudest rays fell below the
+/// window, and at rest none showed.
+pub fn drawn_style(chosen: Style, card: bool) -> Style {
+    if card { Style::Strip } else { chosen }
+}
+
 /// Writes the path for `levels` (0…1, lowest band first, the sensitivity
 /// already applied) into `out`, which is emptied first. `clock` is the Mac's
 /// `flow`: seconds that run only while music plays, faster when it is loud.
@@ -249,6 +259,26 @@ fn beads(levels: &[f64], clock: f64, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The highest point of every line in `path`, in the box's units.
+    fn top(path: &str) -> f64 {
+        path.split(['M', 'L']).filter(|part| !part.is_empty()).filter_map(|part| part.split(' ').nth(1)?.parse::<f64>().ok()).fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    fn the_card_draws_the_strip_whatever_style_is_chosen() {
+        assert_eq!(drawn_style(Style::Ring, true), Style::Strip);
+        assert_eq!(drawn_style(Style::Strip, true), Style::Strip);
+        assert_eq!(drawn_style(Style::Ring, false), Style::Ring);
+        // The strip's box is 100 high: its rays at rest stay inside it, round
+        // the middle line. The ring's at rest start 359 down, out of that box.
+        let mut out = String::new();
+        path(Shape::Rays, drawn_style(Style::Ring, true), &[0.0; 48], 0.0, &mut out);
+        let highest = top(&out);
+        assert!((45.0..50.0).contains(&highest), "{highest}");
+        path(Shape::Rays, Style::Ring, &[0.0; 48], 0.0, &mut out);
+        assert!(top(&out) > 100.0);
+    }
 
     /// visualizer.py's made-up loud moment.
     fn loud() -> Vec<f32> {

@@ -65,6 +65,8 @@ pub(super) struct Panels {
     /// The system's own scale, under the interface size laid over it.
     system_scale: Option<f32>,
     applied_scale: f32,
+    /// The window has been fitted to its screen once it existed.
+    placed: bool,
 }
 
 impl App {
@@ -198,26 +200,58 @@ impl App {
     }
 
     /// Lays the interface size over the system's scale, as the Mac's
-    /// InterfaceScale magnifies the whole window and not its frame.
+    /// InterfaceScale magnifies the whole window and not its frame, and keeps
+    /// the window on its screen at the scale that makes.
     pub(super) fn apply_interface_size(&mut self) {
         let Some(window) = self.window.upgrade() else { return };
-        let now = window.window().scale_factor();
-        // A scale that isn't ours is Windows': the window moved to another
+        let frame = window.window();
+        let now = frame.scale_factor();
+        // Windows says its own scale outright. Elsewhere (a developer's machine)
+        // a scale that isn't ours is the system's: the window moved to another
         // screen or the display's scale changed.
-        let system = match self.panels.system_scale {
+        let system = presence::system_scale(frame).unwrap_or(match self.panels.system_scale {
             Some(system) if (now - self.panels.applied_scale).abs() < 1e-3 => system,
             _ => now,
-        };
-        self.panels.system_scale = Some(system);
+        });
+        let tokens = window.global::<crate::ShellTokens>();
+        let minimum = (tokens.get_minimum_width(), tokens.get_minimum_height());
+        let default = (tokens.get_default_width(), tokens.get_default_height());
+        // The window's own screen once it exists; before, the main one, where it opens.
+        let own = presence::work_area(frame);
+        let work = own.or_else(presence::main_work_area);
         let wanted = SIZES[usize::from(self.settings.frame.interface_size.min(2))];
-        let factor = wanted.min(presence::largest_scale(window.window(), system)).max(1.0);
+        let factor = work.map_or(wanted, |work| wanted.min(presence::largest_factor(work, system, minimum))).max(1.0);
         let scale = system * factor;
+        let changed = (now - scale).abs() >= 1e-3;
+        self.panels.system_scale = Some(system);
         self.panels.applied_scale = scale;
-        if (now - scale).abs() >= 1e-3 {
+        self.backdrop.expect_scale(scale);
+        if changed {
             journal::note(&format!("app: interface at {factor:.2} over the system's {system:.2}"));
-            window.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
+            frame.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
             self.browser.thumbs.set_scale(scale);
         }
+        let Some(work) = work else { return };
+        if frame.is_maximized() || frame.is_fullscreen() || !(changed || !self.panels.placed) {
+            return;
+        }
+        // Sizes go to the window in pixels: a size in points would be turned
+        // into pixels at Windows' scale, not at the one laid over it.
+        let placement = if own.is_none() {
+            presence::place(work, system, scale, default, minimum, None)
+        } else {
+            self.panels.placed = true;
+            let (size, at) = (frame.size(), frame.position());
+            let points = (size.width as f32 / scale, size.height as f32 / scale);
+            let placement = presence::place(work, system, scale, points, minimum, Some((at.x, at.y)));
+            if (placement.width, placement.height, placement.left, placement.top) == (size.width, size.height, at.x, at.y) {
+                return;
+            }
+            placement
+        };
+        journal::note(&format!("app: window {}x{} at {},{} in {}x{}", placement.width, placement.height, placement.left, placement.top, work.right - work.left, work.bottom - work.top));
+        frame.set_size(slint::PhysicalSize::new(placement.width, placement.height));
+        frame.set_position(slint::PhysicalPosition::new(placement.left, placement.top));
     }
 
     fn open_song_artist(&mut self, index: usize) {
@@ -276,7 +310,16 @@ impl App {
 
     // --------------------------------------------------------- queue and devices
 
-    fn refresh_connect(&mut self, section: ConnectSection) {
+    /// Another song began: an open Queue reads Spotify's again, as the Mac's
+    /// panel does with `.task(id: track)`.
+    pub(super) fn song_changed_for_connect(&mut self) {
+        let Some(window) = self.window.upgrade() else { return };
+        if window.global::<crate::Shell>().get_panel() == crate::Panel::Queue {
+            self.refresh_connect(ConnectSection::Queue);
+        }
+    }
+
+    pub(super) fn refresh_connect(&mut self, section: ConnectSection) {
         self.panels.section = Some(section);
         let request = self.panels.connect.refresh(section);
         self.show_connect();

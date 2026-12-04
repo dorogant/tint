@@ -326,6 +326,11 @@ impl App {
         });
         playing.set_lyrics_beside(prefs.lyrics_beside);
         self.backdrop.set_settings(prefs);
+        // A cover or a style chosen while nothing plays gets its figure at rest
+        // now; while the clock runs, the next frame brings it.
+        if !self.visualizer.timer.running() {
+            self.draw_visualizer(true);
+        }
     }
 
     /// The visualizer can be seen: shown in the settings, on Now Playing.
@@ -367,7 +372,8 @@ impl App {
             self.visualizer.flow += (0.5 + f64::from(frame.rms * 5.0).min(1.5)) / 30.0;
         }
         let prefs = &self.settings.visuals;
-        visualizer::path(prefs.shape(), prefs.style(), &levels, self.visualizer.flow, &mut self.visualizer.path);
+        let style = visualizer::drawn_style(prefs.style(), prefs.cover == "card");
+        visualizer::path(prefs.shape(), style, &levels, self.visualizer.flow, &mut self.visualizer.path);
         window.global::<Playing>().set_visualizer(self.visualizer.path.as_str().into());
     }
 }

@@ -1,5 +1,6 @@
 //! A few lines about what the app did: `tint.log` beside its settings, started
-//! afresh each run, or the file named by `TINT_LOG`. A release build has no
+//! afresh each run (the run before is kept as `tint.previous.log`), or the file
+//! named by `TINT_LOG`. A release build has no
 //! console on Windows and nobody developing this has a Windows PC, so the file is
 //! how a run gets read, on GitHub's machine or sent back by whoever hit a problem.
 //! Nothing secret goes in it: never the API key.
@@ -14,22 +15,25 @@ static FILE: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
 static START: OnceLock<Instant> = OnceLock::new();
 
 /// Call once, before the first `note`. `usual` is where the log goes when
-/// `TINT_LOG` doesn't say.
-pub fn start(usual: Option<PathBuf>) {
+/// `TINT_LOG` doesn't say. `fresh` is false for a second Tint that only shows
+/// the first one's window: it adds its line to the running one's log.
+///
+/// Every write appends. A second Tint once truncated the running one's log,
+/// whose own writes then went on at their old offsets past a run of zeros.
+pub fn start(usual: Option<PathBuf>, fresh: bool) {
     START.get_or_init(Instant::now);
     FILE.get_or_init(|| {
-        let mut options = OpenOptions::new();
         let path = match std::env::var_os("TINT_LOG") {
-            Some(named) => {
-                options.create(true).append(true);
-                PathBuf::from(named)
-            }
+            Some(named) => PathBuf::from(named),
             None => {
-                options.create(true).write(true).truncate(true);
-                usual?
+                let path = usual?;
+                if fresh {
+                    let _ = std::fs::rename(&path, path.with_file_name("tint.previous.log"));
+                }
+                path
             }
         };
-        options.open(path).ok().map(Mutex::new)
+        OpenOptions::new().create(true).append(true).open(path).ok().map(Mutex::new)
     });
 }
 

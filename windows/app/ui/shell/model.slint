@@ -372,7 +372,8 @@ export global Preferences {
     // 0 Green, 1 Blue, 2 Violet, 3 Amber.
     in property <int> fixed-accent: 1;
     callback set-fixed-accent(int);
-    // 0 Compact, 1 Standard, 2 Large: the app sets `Theme.factor` to 1, 1.12, 1.25.
+    // 0 Compact, 1 Standard, 2 Large: the app lays 0.89, 1 or 1.12 over Windows'
+    // own scale (panels.rs `SIZES`), the Mac's steps over its Standard.
     in property <int> interface-size;
     callback set-interface-size(int);
     // 0.2…0.9; the app also sets `ShellTokens.glass`.

@@ -48,8 +48,15 @@ impl Default for FramePrefs {
 }
 
 const ACCENTS: [&str; 4] = ["green", "blue", "violet", "amber"];
-/// InterfaceScale on the Mac: Compact, Standard, Large.
-const SIZES: [f32; 3] = [1.0, 1.12, 1.25];
+/// Compact, Standard, Large: the Mac's InterfaceScale (1, 1.12, 1.25) over 1.12.
+/// Windows' own scale already makes a point as large as the Mac's Standard one:
+/// at 125% on a 15.6-inch 1080p laptop a point is 1/113 inch, and a Mac point at
+/// Standard on a 14-inch MacBook is 1.12/127 = 1/113 inch. Standard at 1.12 over
+/// that made Tint 12% larger than the Mac and left a maximised window 1371 x 715
+/// points, where Now Playing's 390 points of controls took 55% of the height
+/// (44% on the Mac) and the cover was what gave way. At 1.0 it is 1536 x 801,
+/// about the Mac's default window.
+const SIZES: [f32; 3] = [0.89, 1.0, 1.12];
 
 /// The frame's own state.
 #[derive(Default)]
@@ -220,7 +227,7 @@ impl App {
         let own = presence::work_area(frame);
         let work = own.or_else(presence::main_work_area);
         let wanted = SIZES[usize::from(self.settings.frame.interface_size.min(2))];
-        let factor = work.map_or(wanted, |work| wanted.min(presence::largest_factor(work, system, minimum))).max(1.0);
+        let factor = work.map_or(wanted, |work| wanted.min(presence::largest_factor(work, system, minimum))).max(SIZES[0]);
         let scale = system * factor;
         let changed = (now - scale).abs() >= 1e-3;
         self.panels.system_scale = Some(system);

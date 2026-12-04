@@ -101,6 +101,10 @@ impl Backdrop {
                         return;
                     }
                     let Some(painter) = painter.as_mut() else { return };
+                    if painter.gpu_report && painter.reported_gpu.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
+                        painter.reported_gpu = Some(Instant::now());
+                        report_gpu(&painter.device);
+                    }
                     if shared.restart.take() {
                         painter.drawn = None;
                     }
@@ -308,6 +312,40 @@ struct Painter {
     height: u32,
     drawn: Option<Instant>,
     frames: u64,
+    /// `TINT_GPU_REPORT` is set: what the device holds goes in the log every 10 s.
+    gpu_report: bool,
+    reported_gpu: Option<Instant>,
+}
+
+/// What the device's allocator holds, by label, largest first: how memory on a
+/// GPU nobody here can see is found. Swap chains aren't in it; Windows makes those.
+fn report_gpu(device: &wgpu::Device) {
+    let Some(report) = device.generate_allocator_report() else {
+        journal::note("gpu: this backend gives no allocator report");
+        return;
+    };
+    let mut named: Vec<(String, u64, usize)> = Vec::new();
+    for allocation in &report.allocations {
+        let name = if allocation.name.is_empty() { "(unnamed)" } else { allocation.name.as_str() };
+        match named.iter_mut().find(|(seen, ..)| seen == name) {
+            Some((_, size, count)) => {
+                *size += allocation.size;
+                *count += 1;
+            }
+            None => named.push((name.to_owned(), allocation.size, 1)),
+        }
+    }
+    named.sort_by(|a, b| b.1.cmp(&a.1));
+    let megabytes = |bytes: u64| bytes as f64 / 1_048_576.0;
+    let largest: Vec<String> = named.iter().take(14).map(|(name, size, count)| format!("{name} {:.1} MB x{count}", megabytes(*size))).collect();
+    journal::note(&format!(
+        "gpu: {:.1} MB in {} allocations, {:.1} MB reserved in {} blocks; {}",
+        megabytes(report.total_allocated_bytes),
+        report.allocations.len(),
+        megabytes(report.total_reserved_bytes),
+        report.blocks.len(),
+        largest.join(", ")
+    ));
 }
 
 /// Every background writes its colour already multiplied by its alpha (about
@@ -403,6 +441,8 @@ impl Painter {
             height: 0,
             drawn: None,
             frames: 0,
+            gpu_report: std::env::var_os("TINT_GPU_REPORT").is_some(),
+            reported_gpu: None,
         })
     }
 

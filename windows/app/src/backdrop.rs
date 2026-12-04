@@ -111,6 +111,7 @@ impl Backdrop {
                         Timer::single_shot(Duration::ZERO, move || {
                             if let Some(window) = weak.upgrade() {
                                 crate::icon::show(window.window());
+                                crate::app::window_made(window.window());
                             }
                         });
                     }

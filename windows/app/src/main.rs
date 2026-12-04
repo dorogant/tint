@@ -9,6 +9,7 @@ mod icon;
 mod journal;
 mod links;
 mod lyrics;
+mod media;
 mod presence;
 mod sound;
 mod thumbs;

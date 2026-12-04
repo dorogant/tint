@@ -95,6 +95,8 @@ pub struct App {
     stats: stats::StatsState,
     /// The mix made to order, which goes on with its page closed.
     mix: mix::MixState,
+    /// The media keys and Windows' media overlay.
+    media: crate::media::Media,
     // Last, so Soloist's tasks outlive everything that talks to them.
     runtime: Runtime,
 }
@@ -137,6 +139,7 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         panels: Default::default(),
         stats: Default::default(),
         mix: Default::default(),
+        media: Default::default(),
         runtime,
     };
     app.connect(window);
@@ -156,6 +159,16 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
     app.show(Changes::ALL | changes);
     APP.set(Some(app));
     Ok(())
+}
+
+/// The native window exists (its first frame): what needs one joins it.
+pub fn window_made(window: &slint::Window) {
+    with(|app| {
+        app.media.attach(window, |command| {
+            // Windows calls from a thread of its own.
+            let _ = slint::invoke_from_event_loop(move || with(|app| app.media_command(command)));
+        });
+    });
 }
 
 /// The window is on screen and has its real scale: the interface size can be laid over it.
@@ -293,6 +306,19 @@ impl App {
     fn change(&mut self, action: impl FnOnce(&mut Player<SoloistBackend>) -> Changes) {
         let changes = action(&mut self.player);
         self.show(changes);
+    }
+
+    /// A media key, or the overlay's buttons or seek bar.
+    fn media_command(&mut self, command: crate::media::Command) {
+        use crate::media::Command;
+        let now = Instant::now();
+        self.change(|player| match command {
+            Command::Play => player.resume(),
+            Command::Pause => player.pause(now),
+            Command::Next => player.next(),
+            Command::Previous => player.previous(now),
+            Command::Seek(ms) => player.seek(ms, now),
+        });
     }
 
     fn receive(&mut self, event: CoreEvent, generation: u64) {
@@ -481,6 +507,21 @@ impl App {
         }
         if changes.intersects(Changes::POSITION | Changes::TRACK | Changes::PLAYING) {
             self.show_position();
+        }
+        if changes.contains(Changes::TRACK) {
+            let state = self.player.state();
+            let song = state.display_track().map(|track| crate::media::Song {
+                title: track.name.clone(),
+                artists: track.artist_line(),
+                album: track.album.clone().unwrap_or_default(),
+                cover: track.cover_url.clone().filter(|url| !url.is_empty()),
+                length_ms: track.duration_ms,
+            });
+            self.media.show_song(song);
+        }
+        if changes.intersects(Changes::POSITION | Changes::TRACK | Changes::PLAYING) {
+            let state = self.player.state();
+            self.media.show_state(state.is_playing, state.position_ms(Instant::now()));
         }
         if changes.contains(Changes::DEADLINE) {
             match self.player.next_deadline() {

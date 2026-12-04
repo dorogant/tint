@@ -4,11 +4,14 @@
 // holds the cover with whatever goes round it (the visualizer's ring), lifts
 // both a little under the pointer, and offers the cover's options on a click.
 //
-// The Mac's card stands turned 12° in perspective and sways while a song
-// plays. There is no perspective to draw with here and nothing may move by
-// itself, so the card faces the listener and stands still.
+// The Mac's card stands turned 12° in perspective and, with Cover motion on,
+// sways while a song plays. Here it turns without perspective (it narrows a
+// little and its light crosses it), only while `Playing.in-motion` and Now
+// Playing is the surface shown, and stands where it was otherwise. The disc
+// stands still, as on the Mac.
 import { Theme } from "../theme.slint";
-import { Playback } from "../state.slint";
+import { Playback, Window as WindowState, Surface } from "../state.slint";
+import { Visuals } from "../shell/model.slint";
 import { Icon } from "../kit/icon.slint";
 import { PlayingIcons } from "icons.slint";
 import { Playing, CoverShape } from "model.slint";
@@ -43,60 +46,101 @@ component Disc inherits Rectangle {
     }
 }
 
+// FloatingCoverView's sway: about 19° each way, one sway there and back in
+// 11.4 s, starting from the resting turn of 12° so it never jumps.
+global CardSway {
+    out property <float> swing: 0.34;
+    out property <float> rest: -0.21;
+    // The sway is stepped by a 30 Hz timer, so it asks for no more redraws
+    // than the visualizer already makes; 345 steps of 33 ms are 11.4 s.
+    out property <duration> step: 33ms;
+    out property <int> steps: 345;
+    // asin(rest / swing): where the sine starts so its first turn is the rest.
+    out property <angle> phase: -38.15deg;
+}
+
 component Card inherits Rectangle {
+    // FloatingCoverView's turn about the upright axis, in radians.
+    in property <float> turn: CardSway.rest;
+
     // The card is nine tenths of the width; the reflection hangs in the room below it.
     private property <length> side: root.width * 0.9;
     private property <length> radius: root.side * 0.085;
+    // Where the middle of the light crosses the card's middle row, as a share
+    // of its width (glareCentre): left of the middle facing the viewer, off
+    // the left edge at one end of the sway, at the right edge at the other.
+    private property <float> glare-across: 0.3 - 0.6 * root.turn / CardSway.swing;
+    // The same place along the 110° gradient's line, which runs 1.28 sides
+    // across the square: a row's step of one side is 0.733 of the line.
+    private property <float> glare: 0.5 + (root.glare-across - 0.5) * 0.733;
 
-    if Playing.has-cover-reflection && Playback.has-cover: Rectangle {
-        x: (root.width - root.side) / 2;
-        y: root.width / 2 + root.side / 2 + 1px;
-        width: root.side;
-        height: root.height - self.y;
-        clip: true;
-        Image {
-            y: 0;
+    // A turn seen from far enough away that perspective hardly shows: the card
+    // and its reflection narrow about their middle. Slint has no perspective,
+    // so the Mac's 6% taller near edge is left out.
+    Rectangle {
+        transform-scale-x: cos(root.turn * 1rad);
+
+        if Playing.has-cover-reflection && Playback.has-cover: Rectangle {
+            x: (root.width - root.side) / 2;
+            y: root.width / 2 + root.side / 2 + 1px;
+            width: root.side;
+            height: max(0px, root.height - self.y);
+            clip: true;
+            // The strip is drawn for exactly this room (artwork::REFLECTION),
+            // corners and fade included, so it lines up with the card's edges.
+            Image {
+                x: 0;
+                y: 0;
+                width: root.side;
+                height: root.side * self.source.height / max(1, self.source.width);
+                source: Playing.cover-reflection;
+                image-fit: fill;
+            }
+        }
+
+        Rectangle {
+            x: (root.width - root.side) / 2;
+            y: (root.width - root.side) / 2;
             width: root.side;
             height: root.side;
-            source: Playing.cover-reflection;
-            image-fit: cover;
+            border-radius: root.radius;
+            clip: true;
+            background: Playback.has-cover ? transparent : PlayingTheme.well;
+            if Playback.has-cover: Image {
+                width: 100%;
+                height: 100%;
+                source: Playback.cover;
+                image-fit: cover;
+            }
+            if !Playback.has-cover: Icon {
+                glyph: PlayingIcons.note;
+                size: 69px;
+                tint: PlayingTheme.tertiary;
+            }
+            // The light on the card's glossy film: a bell from 20% white in the
+            // middle to nothing 0.56 of a side either way, leaning 20° from
+            // upright (FloatingCoverView's glare), crossing as the card turns.
+            if Playback.has-cover: Rectangle {
+                background: @linear-gradient(110deg,
+                    #ffffff00 root.glare * 100% - 44%, #ffffff02 root.glare * 100% - 35.2%,
+                    #ffffff09 root.glare * 100% - 26.4%, #ffffff13 root.glare * 100% - 19.8%,
+                    #ffffff21 root.glare * 100% - 13.2%, #ffffff2e root.glare * 100% - 6.6%,
+                    #ffffff33 root.glare * 100%,
+                    #ffffff2e root.glare * 100% + 6.6%, #ffffff21 root.glare * 100% + 13.2%,
+                    #ffffff13 root.glare * 100% + 19.8%, #ffffff09 root.glare * 100% + 26.4%,
+                    #ffffff02 root.glare * 100% + 35.2%, #ffffff00 root.glare * 100% + 44%);
+            }
         }
-    }
 
-    Rectangle {
-        x: (root.width - root.side) / 2;
-        y: (root.width - root.side) / 2;
-        width: root.side;
-        height: root.side;
-        border-radius: root.radius;
-        clip: true;
-        background: Playback.has-cover ? transparent : PlayingTheme.well;
-        if Playback.has-cover: Image {
-            width: 100%;
-            height: 100%;
-            source: Playback.cover;
-            image-fit: cover;
+        Rectangle {
+            x: (root.width - root.side) / 2;
+            y: (root.width - root.side) / 2;
+            width: root.side;
+            height: root.side;
+            border-radius: root.radius;
+            border-width: 1px;
+            border-color: #ffffff47;
         }
-        if !Playback.has-cover: Icon {
-            glyph: PlayingIcons.note;
-            size: 69px;
-            tint: PlayingTheme.tertiary;
-        }
-        // The light on the card's glossy film: a soft wash leaning 20° from
-        // upright, right of the middle where the Mac's resting card has it.
-        if Playback.has-cover: Rectangle {
-            background: @linear-gradient(110deg, #ffffff00 22%, #ffffff0f 44%, #ffffff29 58%, #ffffff33 67%, #ffffff29 76%, #ffffff0f 90%, #ffffff00 100%);
-        }
-    }
-
-    Rectangle {
-        x: (root.width - root.side) / 2;
-        y: (root.width - root.side) / 2;
-        width: root.side;
-        height: root.side;
-        border-radius: root.radius;
-        border-width: 1px;
-        border-color: #ffffff47;
     }
 }
 
@@ -106,6 +150,8 @@ export component CoverStage inherits Rectangle {
     // How far the ring reaches, as a multiple of the cover: 1.5 with the
     // visualizer round it, 1 without.
     in property <float> ring: 1;
+    // App or system "Reduce Motion": the card stands at rest.
+    in property <bool> still;
     // The ring, drawn between the shadow and the cover.
     @children
 
@@ -114,6 +160,20 @@ export component CoverStage inherits Rectangle {
     // With the controls put away there is only the cover to watch: no badge, no panel.
     private property <bool> offers: !Playing.controls-hidden;
     private property <bool> raised: touch.has-hover;
+
+    // The card's sway. Turning Cover motion on starts it again from the rest,
+    // as the Mac does; a pause, a covered window or another surface only
+    // stops the steps, so the card stays turned where it was.
+    private property <bool> sways: root.card && Visuals.cover-motion && !root.still;
+    private property <int> sway-step;
+    changed sways => { root.sway-step = 0; }
+    Timer {
+        interval: CardSway.step;
+        running: root.sways && Playing.in-motion && WindowState.surface == Surface.now-playing;
+        triggered => { root.sway-step = mod(root.sway-step + 1, CardSway.steps); }
+    }
+    private property <float> turn: !root.sways ? CardSway.rest
+        : CardSway.swing * sin(360deg * root.sway-step / CardSway.steps + CardSway.phase);
 
     width: root.size * root.ring;
     height: root.size * root.ring + root.foot;
@@ -154,7 +214,7 @@ export component CoverStage inherits Rectangle {
         accessible-action-default => { if root.offers { Playing.open-cover-options(); } }
 
         if !root.card: Disc { }
-        if root.card: Card { }
+        if root.card: Card { turn: root.turn; }
 
         // Says what a click does, while the pointer is over the cover.
         if touch.has-hover && root.offers: Rectangle {

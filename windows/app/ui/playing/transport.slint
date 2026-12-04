@@ -175,10 +175,15 @@ component PlayButton inherits Rectangle {
         }
 
         if !Playback.loading: Icon {
-            // The triangle's weight sits left of its box; centre it by eye.
-            x: (parent.width - self.width) / 2 + (Playback.playing ? 0px : root.size * 0.03);
+            // Measured on the Mac's own picture: both symbols are 0.354 of the
+            // disc tall, and the triangle's box sits 0.042 of the disc right of
+            // the middle (play.fill's own offset plus the Mac's nudge), which
+            // puts its centroid on the disc's centre. Our triangle fills 0.655
+            // of its 24-unit box and already sits 0.1 of it right, so it takes
+            // a small step back; the bars fill 0.625 and are centred.
+            x: (parent.width - self.width) / 2 - (Playback.playing ? 0px : root.size * 0.012);
             glyph: Playback.playing ? Icons.pause : Icons.play;
-            size: root.size * 0.47;
+            size: root.size * (Playback.playing ? 0.566 : 0.54);
             tint: Theme.on-accent;
         }
 

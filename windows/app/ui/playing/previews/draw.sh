@@ -17,11 +17,14 @@ draw() { # name file size data [extra...]
         ${data:+--data "$here/data/$data.json"} "$@" 2>&1 | grep -v "No edition" || true
 }
 
-for state in default lyrics alone hidden hidden-awake card loud nothing; do
+# long: a title too long for two lines; card-long: the card paused, with one;
+# card-sway: the card swaying (draw with --time; the previews' renderer shows
+# its light crossing but not its narrowing, which only the GPU renderer draws).
+for state in default lyrics alone hidden hidden-awake card loud nothing long card-long; do
     draw "now-playing-$state" now-playing.slint 1710x1000 "now-playing-$state"
 done
 for size in 1220x800 940x600; do
-    for state in default lyrics alone hidden card; do
+    for state in default lyrics alone hidden card long; do
         draw "now-playing-$state-$size" now-playing.slint "$size" "now-playing-$state"
     done
 done
@@ -31,6 +34,9 @@ done
 draw lyrics-synced-940x600 lyrics.slint 940x600 lyrics-synced
 # A line under the pointer: hovered at the top of the window, one more step in.
 draw lyrics-click lyrics.slint 1710x1000 lyrics-synced --click 700,620
+for time in 0 2850 5700; do
+    draw "now-playing-card-sway-$time" now-playing.slint 1220x800 now-playing-card-sway --time "$time"
+done
 draw transport transport.slint 600x200 playing
 draw transport-on transport.slint 600x200 transport-on
 draw progress progress.slint 600x260 playing

@@ -18,7 +18,7 @@ use tokio::runtime::Runtime;
 
 use crate::artwork::{Artwork, Cover};
 use crate::backdrop::Backdrop;
-use crate::lyrics::{Content, Failure, Lyrics, Signature};
+use crate::lyrics::{Content, Lyrics, Signature};
 use crate::sound::Sound;
 use crate::vault::{Settings, Vault};
 use crate::{
@@ -516,9 +516,9 @@ impl App {
             }
         } else if let Some(job) = self.lyrics.begin(now) {
             self.runtime.spawn_blocking(move || {
-                let (signature, result) = job.run();
+                let done = job.run();
                 let _ = slint::invoke_from_event_loop(move || with(|app| {
-                    app.lyrics.complete(signature, result, Instant::now());
+                    app.lyrics.complete(done, Instant::now());
                     app.sync_lyrics();
                 }));
             });
@@ -531,8 +531,7 @@ impl App {
             }
             Some(Ok(Content::Instrumental)) => (LyricsState::Instrumental, "", Vec::new()),
             Some(Ok(Content::Missing)) => (LyricsState::Missing, "", Vec::new()),
-            Some(Err(Failure::Busy(_))) => (LyricsState::Failed, "The lyrics service is busy. Try again in a minute.", Vec::new()),
-            Some(Err(_)) => (LyricsState::Failed, "Lyrics couldn't be loaded.", Vec::new()),
+            Some(Err(failure)) => (LyricsState::Failed, failure.message(), Vec::new()),
             None if self.lyrics.is_selected() || state.pending_track.is_some() => (LyricsState::Loading, "", Vec::new()),
             None if state.display_track().is_some() && state.is_connected() => (LyricsState::Missing, "", Vec::new()),
             None => (LyricsState::Idle, "", Vec::new()),
@@ -602,6 +601,10 @@ impl App {
         let shown = playing && self.visible;
         let animated = !self.reduced_motion();
         let live = shown && self.in_front && animated;
+        // The card's sway steps only under the same gate (cover.slint).
+        if let Some(window) = self.window.upgrade() {
+            window.global::<Playing>().set_in_motion(live);
+        }
         self.backdrop.set_motion_enabled(animated);
         self.backdrop.set_visible(self.visible);
         self.backdrop.set_playing(playing && self.in_front);

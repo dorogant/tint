@@ -79,18 +79,28 @@ component TrackTitle inherits VerticalLayout {
 
     HorizontalLayout {
         alignment: center;
-        Rectangle { width: root.star + 4px; }
+        Rectangle {
+            width: root.star + 4px;
+            // One line of the title's type, measured for its height.
+            one-line := Text {
+                visible: false;
+                text: "X";
+                font-size: title.font-size;
+                font-weight: title.font-weight;
+            }
+        }
         title := Text {
             max-width: 520px;
-            // Two lines at most.
-            max-height: self.font-size * 2.5;
+            // Two lines at most, cut at the end of the second (the Mac's
+            // lineLimit(2)). The box must end on a line: taller, and the text
+            // was centred in it with its first line pushed out of sight.
+            height: min(self.preferred-height, 2 * one-line.preferred-height);
             text: Playback.title;
             color: white;
             font-size: root.compact ? 24px : 28px;
             font-weight: 700;
             letter-spacing: root.compact ? -0.2px : -0.35px;
             horizontal-alignment: center;
-            vertical-alignment: center;
             wrap: word-wrap;
             overflow: elide;
             opacity: rise.progress;
@@ -202,6 +212,7 @@ export component NowPlaying inherits Rectangle {
                 CoverStage {
                     size: root.cover;
                     ring: root.ring;
+                    still: root.still;
                     if root.ring > 1: Visualizer {
                         circular: true;
                         width: root.cover * root.ring;

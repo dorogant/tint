@@ -4,6 +4,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "app", "tools/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"
@@ -15,3 +16,7 @@ publish = false
 lto = true
 codegen-units = 1
 debug = false
+
+# wgpu-hal 30.0.2 with one fix, until a release has it: see vendor/README.md.
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }

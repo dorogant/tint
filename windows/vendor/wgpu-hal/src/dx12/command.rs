@@ -81,12 +81,24 @@ impl Drop for super::CommandEncoder {
             rtv_pool.free_handle(handle);
         }
         drop(rtv_pool);
+        self.free_intermediate_copy_bufs();
 
         self.counters.command_encoders.sub(1);
     }
 }
 
 impl super::CommandEncoder {
+    /// The buffers made for copies whose offset wasn't aligned hold suballocations
+    /// that only `free_resource` gives back; dropping them kept their memory for
+    /// the device's whole life.
+    fn free_intermediate_copy_bufs(&mut self) {
+        let buffers = mem::take(&mut self.intermediate_copy_bufs);
+        let context = super::suballocation::DeviceAllocationContext::from(&*self);
+        for buffer in buffers {
+            context.free_resource(buffer.resource, buffer.allocation);
+        }
+    }
+
     unsafe fn begin_pass(&mut self, kind: super::PassKind, label: crate::Label) {
         let list = self.list.as_ref().unwrap();
         self.pass.kind = kind;
@@ -440,7 +452,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         Ok(super::CommandBuffer { raw })
     }
     unsafe fn reset_all<I: Iterator<Item = super::CommandBuffer>>(&mut self, command_buffers: I) {
-        self.intermediate_copy_bufs.clear();
+        self.free_intermediate_copy_bufs();
         for cmd_buf in command_buffers {
             self.free_lists.push(cmd_buf.raw);
         }

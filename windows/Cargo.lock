@@ -5361,6 +5361,7 @@ dependencies = [
  "tint-audio",
  "tint-backdrop",
  "tint-history",
+ "tint-mix",
  "tint-player",
  "tint-signal",
  "tint-soloist",

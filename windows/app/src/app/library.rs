@@ -575,7 +575,8 @@ impl App {
             Route::Playlist(id) => self.open_playlist(&id),
             Route::Album(id) => self.open_album(&id),
             Route::Artist(id) => self.open_artist(&id),
-            Route::Search | Route::Mix => {}
+            Route::Search => {}
+            Route::Mix => self.show_mix(),
             Route::Stats => self.show_stats(),
         }
     }
@@ -698,6 +699,7 @@ impl App {
             return;
         }
         self.stats_show_liked(uris);
+        self.mix_show_liked();
         let library = &self.browser.library;
         let models = &self.browser.models;
         for model in [&models.recent, &models.playlist_rows, &models.songs_rows, &models.album_rows, &models.popular, &models.search_songs] {

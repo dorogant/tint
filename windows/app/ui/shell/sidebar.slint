@@ -68,7 +68,7 @@ component NavRow inherits Rectangle {
         glyph: root.glyph;
         size: 20px;
         tint: root.selected ? ShellTokens.highlight : white;
-        opacity: root.lit ? 1 : 0.62;
+        opacity: root.lit ? 1 : ShellTokens.resting;
         animate opacity { duration: root.lit ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
     }
     Text {
@@ -76,7 +76,7 @@ component NavRow inherits Rectangle {
         width: parent.width - self.x - Guides.padding;
         text: root.text;
         color: white;
-        opacity: root.lit ? 1 : 0.62;
+        opacity: root.lit ? 1 : ShellTokens.resting;
         font-family: Theme.font;
         font-size: 13px;
         font-weight: root.selected ? 600 : 500;
@@ -111,14 +111,14 @@ component Heading inherits Rectangle {
         y: 20px + (13px - self.height) / 2;
         glyph: root.glyph;
         size: 13px;
-        tint: ShellTokens.tertiary;
+        tint: ShellTokens.on-glass-tertiary;
     }
     Text {
         x: Guides.padding + Guides.column + Guides.spacing;
         y: 20px;
         height: 13px;
         text: root.text;
-        color: ShellTokens.tertiary;
+        color: ShellTokens.on-glass-tertiary;
         font-family: Theme.font;
         font-size: 10.5px;
         font-weight: 600;
@@ -170,7 +170,7 @@ component PlaylistRow inherits Rectangle {
             width: parent.width - self.x - Guides.padding - (root.playlist.playing ? 18px : 0px);
             text: root.playlist.name;
             color: root.playlist.playing ? ShellTokens.highlight : white;
-            opacity: root.lit ? 1 : 0.62;
+            opacity: root.lit ? 1 : ShellTokens.resting;
             font-family: Theme.font;
             font-size: 12.5px;
             font-weight: root.selected ? 600 : 400;
@@ -272,7 +272,7 @@ component AccountRow inherits Rectangle {
         }
         Text {
             text: Account.connected ? "Connected" : "Reconnecting…";
-            color: ShellTokens.secondary;
+            color: ShellTokens.on-glass-secondary;
             font-family: Theme.font;
             font-size: 11px;
             overflow: elide;

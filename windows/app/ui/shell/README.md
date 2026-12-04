@@ -30,7 +30,7 @@ brings them back. A click outside a panel closes it.
 | file | component | reads |
 |---|---|---|
 | frame.slint | `Frame`, `LibraryArea`, `LyricsArea`, `NowPlayingArea`, `GlassPanel` | Shell, Setup, Window, Playing, Theme, ShellTokens (plus everything below, through its parts) |
-| toolbar.slint | `Toolbar` | Shell, Window |
+| toolbar.slint | `Toolbar` | Shell, Window, Pages |
 | sidebar.slint | `SidebarView` | Sidebar, Account, Shell |
 | bar.slint | `BottomBar` | Playback, Playing, Window, Shell (and the playing folder's `Transport`, `ProgressTrack`, `VolumeSlider`) |
 | banner.slint | `StatusBanner` | Shell |
@@ -40,7 +40,7 @@ brings them back. A click outside a panel closes it.
 | settings.slint | `SettingsSheet` | Preferences, Shell, Visuals, Playing, Setup, Account |
 | setup.slint | `SetupView`, `SetupCard` | Setup |
 | popover.slint | `Popover`, `MenuPanel`, `PanelTitle`, `ArrowEdge` | ShellTokens |
-| controls.slint | `IconButton`, `TextButton`, `LinkButton`, `Switch`, `Checkbox`, `SliderRow`, `Segmented`, `StepperRow`, `Field`, `Spinner`, `ScrollThumb`, `MenuRow`, `MenuDivider`, `MenuHeading`, `Tip` | ShellTokens |
+| controls.slint | `IconButton`, `TextButton`, `LinkButton`, `Switch`, `Checkbox`, `SliderRow`, `Segmented`, `StepperRow`, `Field`, `Spinner`, `ScrollThumb`, `MenuRow`, `MenuDivider`, `MenuHeading`, `Tip`, `HoverTip` | ShellTokens |
 
 model.slint holds the globals: `Shell`, `Sidebar`, `Account`, `Connect`,
 `Visuals`, `Setup` and `Preferences`, with their structs and enums. Every

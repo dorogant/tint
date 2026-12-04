@@ -2,6 +2,11 @@
 // song in the centre, volume on the right. Transport and volume get the same
 // width, so the song sits on the window's centre line, under the switcher.
 //
+// That leaves the song 428 at the Mac's smallest window. A Windows window can
+// be narrower in points, so below 320 for the song it takes everything
+// between the transport and the volume instead, and below 300 of that the
+// volume keeps only its speaker (a click still mutes).
+//
 // The transport, the progress track with its times and the volume slider are
 // the playing surfaces' (../playing), in their compact form.
 import { Theme } from "../theme.slint";
@@ -23,6 +28,8 @@ component Link inherits Rectangle {
     in property <color> ink: white;
     // The most room it may take; longer text ends in an ellipsis.
     in property <length> limit: 10000px;
+    // What the whole text would take.
+    out property <length> natural: label.preferred-width;
     callback clicked();
 
     width: max(0px, min(label.preferred-width, root.limit));
@@ -132,6 +139,15 @@ export component BottomBar inherits Rectangle {
     property <length> inset: 16px;
     property <bool> on-lyrics: WindowState.surface == Surface.lyrics;
 
+    // The Mac's: both sides 200, the song on the centre line.
+    property <length> centred-song: root.width - 2 * (root.inset + root.side) - 4 * root.inset;
+    property <bool> roomy: root.centred-song >= 320px;
+    // Otherwise: what the transport and the volume really take.
+    property <length> volume-width: 140px;
+    property <length> left-room: root.inset + transport.width + root.inset;
+    property <bool> speaker-only: !root.roomy && root.width - root.left-room - (root.volume-width + 2 * root.inset) < 300px;
+    property <length> right-room: (root.speaker-only ? 22px : root.volume-width) + 2 * root.inset;
+
     function toggle-lyrics() {
         WindowState.surface = root.on-lyrics ? Surface.library : Surface.lyrics;
         WindowState.show(WindowState.surface);
@@ -141,7 +157,7 @@ export component BottomBar inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: "Player";
 
-    Transport {
+    transport := Transport {
         x: root.inset;
         compact: true;
     }
@@ -162,8 +178,8 @@ export component BottomBar inherits Rectangle {
     song := TouchArea {
         visible: Playback.has-track;
         // What is left between the two sides, up to 560, on the centre line.
-        width: clamp(root.width - 2 * (root.inset + root.side) - 4 * root.inset, 120px, 560px);
-        x: (root.width - self.width) / 2;
+        width: root.roomy ? min(root.centred-song, 560px) : max(120px, root.width - root.left-room - root.right-room);
+        x: root.roomy ? (root.width - self.width) / 2 : root.left-room;
         y: (root.height - self.height) / 2;
         height: 48px;
 
@@ -192,10 +208,13 @@ export component BottomBar inherits Rectangle {
             // when they appear.
             property <length> room: self.width - 4px - 46px - 4px - 22px;
 
+            // The title comes first, as on the Mac (its layout priority): it
+            // takes what the artists don't need, and never less than 62%.
+            property <length> artists-room: artists.natural + 8px + dot.preferred-width + 8px;
             title := Link {
                 x: 0;
                 y: (parent.height - self.height) / 2;
-                limit: words.room * 0.62;
+                limit: max(words.room * 0.62, words.room - words.artists-room);
                 text: Playback.title;
                 font-size: 13px;
                 font-weight: 600;
@@ -209,7 +228,7 @@ export component BottomBar inherits Rectangle {
                 font-size: 12px;
                 vertical-alignment: center;
             }
-            Link {
+            artists := Link {
                 x: dot.x + dot.preferred-width + 8px;
                 y: (parent.height - self.height) / 2 + 0.5px;
                 limit: words.room - self.x;
@@ -262,7 +281,14 @@ export component BottomBar inherits Rectangle {
         }
     }
 
-    VolumeSlider {
+    // Clipped to its speaker when the bar is short of room.
+    Rectangle {
         x: root.width - root.inset - self.width;
+        width: root.speaker-only ? 22px : root.volume-width;
+        height: 22px;
+        clip: true;
+        VolumeSlider {
+            x: 0;
+        }
     }
 }

@@ -33,15 +33,20 @@ component KindTile inherits Rectangle {
     in property <string> glyph;
     in property <bool> selected;
     in property <bool> enabled: true;
-    // A kind this PC's graphics can't draw is dimmed and can't be chosen.
+    // A kind this PC's graphics can't draw can't be chosen. It is drawn as an
+    // outline rather than a plate and dimmer than a tile that is only off, so
+    // it still reads as unavailable while the live background is switched off.
     in property <bool> available: true;
+    in property <string> reason;
     callback clicked();
 
     property <bool> usable: root.enabled && root.available;
     height: 54px;
     border-radius: 8px;
-    background: root.selected ? Theme.accent : touch.has-hover && root.usable ? #ffffff24 : #ffffff19;
-    opacity: root.usable ? (touch.pressed ? 0.88 : 1) : 0.5;
+    background: root.selected ? Theme.accent : !root.available ? transparent : touch.has-hover && root.usable ? #ffffff24 : #ffffff19;
+    border-width: root.available || root.selected ? 0 : 1px;
+    border-color: #ffffff2e;
+    opacity: !root.available ? 0.4 : root.usable ? (touch.pressed ? 0.88 : 1) : 0.5;
     accessible-role: button;
     accessible-label: root.text;
     accessible-item-selected: root.selected;
@@ -72,6 +77,9 @@ component KindTile inherits Rectangle {
         enabled: root.usable;
         clicked => { root.clicked(); }
     }
+    if !root.available: Tooltip {
+        Tip { text: root.reason != "" ? root.reason : "This PC's graphics can't draw " + root.text + "."; }
+    }
 }
 
 export component KindTiles inherits Rectangle {
@@ -98,6 +106,7 @@ export component KindTiles inherits Rectangle {
         selected: Visuals.kind == BackgroundKind.beams;
         enabled: root.enabled;
         available: Visuals.scenes-available;
+        reason: Visuals.scenes-reason;
         clicked => { Visuals.choose-kind(BackgroundKind.beams); }
     }
     KindTile {
@@ -108,6 +117,7 @@ export component KindTiles inherits Rectangle {
         selected: Visuals.kind == BackgroundKind.rain;
         enabled: root.enabled;
         available: Visuals.scenes-available;
+        reason: Visuals.scenes-reason;
         clicked => { Visuals.choose-kind(BackgroundKind.rain); }
     }
     KindTile {
@@ -118,6 +128,7 @@ export component KindTiles inherits Rectangle {
         selected: Visuals.kind == BackgroundKind.highway;
         enabled: root.enabled;
         available: Visuals.scenes-available;
+        reason: Visuals.scenes-reason;
         clicked => { Visuals.choose-kind(BackgroundKind.highway); }
     }
     KindTile {
@@ -128,6 +139,7 @@ export component KindTiles inherits Rectangle {
         selected: Visuals.kind == BackgroundKind.chladni;
         enabled: root.enabled;
         available: Visuals.chladni-available;
+        reason: Visuals.chladni-reason;
         clicked => { Visuals.choose-kind(BackgroundKind.chladni); }
     }
 }
@@ -226,6 +238,7 @@ export component Tuning inherits VerticalLayout {
     SliderRow {
         text: "Speed";
         value: Visuals.speed;
+        middle: 1;
         minimum: 0.25;
         maximum: 2;
         enabled: root.enabled;
@@ -263,6 +276,7 @@ export component Tuning inherits VerticalLayout {
     SliderRow {
         text: "Figure size";
         value: Visuals.figure-size;
+        middle: 1;
         minimum: 0.75;
         maximum: 2;
         enabled: root.enabled && Visuals.kind == BackgroundKind.chladni;

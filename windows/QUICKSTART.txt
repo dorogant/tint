@@ -1,31 +1,54 @@
 Tint for Windows - test build (x64)
 ===================================
 
-1. Extract the ZIP and open Tint.exe. This preview is unsigned. Use only a
-   copy you received from someone you trust.
-2. Install Spotify Soloist separately. In Tint, use "Open the download page"
-   to get it from Spotify, then "Choose soloist.exe" if Tint doesn't find it.
-   Soloist requires Spotify Premium and your own Soloist API key. Use "Get a
-   key" in Tint to open Spotify's dashboard. Don't send anyone your key.
-3. Paste your key into Tint and select "Connect". In the Spotify app on your
-   phone or computer, start a track and choose Tint in the device picker.
+Tint plays Spotify through Spotify Soloist, Spotify's own small player. You need
+Spotify Premium. This build is unsigned: run only a copy you got from someone
+you trust.
 
-Then the library, the setup's second step (or "Not now" and later from the
-account menu at the bottom of the sidebar): in the Spotify developer dashboard,
-register http://127.0.0.1:8898/callback for your Web API app and allow the
-Spotify account you want to use. Paste its public Client ID into Tint and
-approve access in your browser. Never paste a client secret.
+Setting up (once)
+-----------------
+1. Extract the ZIP anywhere and open Tint.exe.
+2. Soloist: Tint looks for soloist.exe. If it can't find it, press
+   "Download from Spotify", install the x86_64 Windows Soloist, then
+   "Choose soloist.exe...".
+3. Key: open developer.spotify.com/dashboard (the "Open" link in Tint), go to
+   Spotify Soloist API Key, generate a key and paste it into Tint. Press
+   Connect. Keep the key to yourself.
+4. In Spotify on your phone or computer, start a song, open Devices and pick
+   Tint once. From then on Tint connects by itself.
+5. Library (optional, "Not now" skips it; the account menu at the bottom of
+   the sidebar brings it back): on the same dashboard choose Create app, add
+   exactly http://127.0.0.1:8898/callback under Redirect URIs, tick Web API
+   and save. Paste the app's Client ID into Tint and allow access in your
+   browser. Never paste a client secret.
 
-What to try: play, pause, skip, and change volume. Browse Home, Liked Songs,
-Albums, a playlist and an artist; search and play a result. Switch between
-Library, Now Playing and Lyrics at the top. The waves button chooses the live
-background (Fluid, Beams, Rain, Highway, Chladni) and its preset; the palette
-button chooses the cover and the visualizer. Skip a track and check that the
-cover and colours change. Open Queue and Devices (the list and speaker buttons;
-they ask for one more consent). Then minimize Tint, click another window, or
-bring a game over Tint: music keeps playing while the background stops, and it
-comes back when Tint is in front again.
+Finding your way
+----------------
+- Top centre: Library, Now Playing and Lyrics. Ctrl+F searches.
+- The five buttons at the top: live background (waves), Queue (list),
+  Devices (speaker), Appearance (palette: accent colour from the cover,
+  Reduce motion) and Settings (gear).
+- Live background: Fluid, Beams, Rain, Highway or Chladni. A preset (Subtle,
+  Intense, Club...) brings its own kind with it, as on the Mac; Custom brings
+  back what you tuned yourself. Fine-tune has the sliders.
+- Cover and visualizer: click the cover in Now Playing, or Settings >
+  Visualizer. Glass intensity (how much of the background shows through the
+  panels) and Interface size are in Settings > Appearance.
+- Queue and Devices ask for one more permission the first time.
+- The background and visualizer stop while Tint is paused, minimised or behind
+  another window (a game, say); the music keeps playing.
 
-If something goes wrong, note your Windows version, what you did, and what
-happened. The app log is at %APPDATA%\Tint\tint.log. Review it for anything
-private before sharing it.
+Laptops with two graphics chips (Intel plus NVIDIA or AMD)
+----------------------------------------------------------
+If Tint closes right after it opens, or the live background never shows:
+1. Update the Intel graphics driver (from Intel or the laptop's maker).
+2. Or give Tint the other chip: Windows Settings > System > Display >
+   Graphics settings > Browse > Tint.exe > Options > High performance.
+3. As a last resort, add a user environment variable WGPU_ADAPTER_NAME with
+   the value NVIDIA (or AMD) and start Tint again.
+The Intel chip uses less battery, so keep it when it works.
+
+When something goes wrong
+-------------------------
+Note your Windows version, what you did and what happened. The log is
+%APPDATA%\Tint\tint.log; read it for anything private before sending it.

@@ -19,6 +19,16 @@ export global ShellTokens {
     // backdrop's state-2-loud-sunset reference).
     out property <color> panel: rgba(28, 28, 28, root.glass);
     out property <color> edge: #ffffff14;
+    // A contrast floor for words that rest dimmed on a panel (the sidebar's
+    // rows at 62%, its headings at 40%). Thinner glass lets more of the
+    // background through behind them, so they brighten as it thins: from the
+    // Mac's values at 0.62 and above to 88% and 75% at the slider's 0.2.
+    // Over the brightest reference background (Rain, clear-neutral) a heading
+    // at glass 0.25 then keeps about the contrast it has at 0.62.
+    out property <float> thin: clamp((0.62 - root.glass) / 0.42, 0, 1);
+    out property <float> resting: 0.62 + 0.26 * root.thin;
+    out property <color> on-glass-secondary: rgba(255, 255, 255, 0.62 + 0.26 * root.thin);
+    out property <color> on-glass-tertiary: rgba(255, 255, 255, 0.4 + 0.35 * root.thin);
     // A popover stands over panels and pages, so it is nearly opaque. The Mac's
     // is the system's popover material, #292929 where nothing shows through
     // (measured from its offscreen pictures).

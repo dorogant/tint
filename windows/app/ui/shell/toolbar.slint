@@ -6,13 +6,20 @@
 // tinted capsule of the same size in the same place: the switch on the window's
 // centre line, the search field at the right (as wide as there is room for, up
 // to 325), and the five buttons midway between the two.
+//
+// The Mac's window is never narrower than 940 points, where all of it fits.
+// A Windows window can end up narrower in points (a display scale change the
+// minimum size didn't follow), so below about 760 the switcher leaves the
+// centre line for the left, and below 720 its faces tighten, rather than
+// running under the buttons.
 import { Theme } from "../theme.slint";
 import { Window as WindowState, Surface } from "../state.slint";
+import { Pages, PageKind } from "../pages/model.slint";
 import { Icon } from "../kit/icon.slint";
 import { ShellTokens } from "tokens.slint";
 import { ShellIcons } from "icons.slint";
 import { Shell, Panel } from "model.slint";
-import { Tip } from "controls.slint";
+import { Tip, HoverTip } from "controls.slint";
 
 component Capsule inherits Rectangle {
     height: ShellTokens.toolbar-control;
@@ -25,9 +32,10 @@ component Capsule inherits Rectangle {
 component Segment inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
+    in property <bool> tight;
     callback clicked();
 
-    width: label.preferred-width + 32px;
+    width: label.preferred-width + (root.tight ? 20px : 32px);
     height: 28px;
     accessible-role: tab;
     accessible-label: root.text;
@@ -60,6 +68,7 @@ component Segment inherits Rectangle {
 // Library, Now Playing and Lyrics as one control: a pill glides to the chosen
 // face and the others brighten under the pointer.
 component SurfaceSwitcher inherits Capsule {
+    in property <bool> tight;
     property <length> inset: 4px;
     width: library.width + playing.width + lyrics.width + 2 * root.inset;
     accessible-role: tab-list;
@@ -86,18 +95,21 @@ component SurfaceSwitcher inherits Capsule {
         animate x, width { duration: ShellTokens.still ? 0ms : ShellTokens.surface; easing: ease-out; }
     }
     library := Segment {
+        tight: root.tight;
         x: root.inset;
         text: "Library";
         selected: WindowState.surface == Surface.library;
         clicked => { root.choose(Surface.library); }
     }
     playing := Segment {
+        tight: root.tight;
         x: library.x + library.width;
         text: "Now Playing";
         selected: WindowState.surface == Surface.now-playing;
         clicked => { root.choose(Surface.now-playing); }
     }
     lyrics := Segment {
+        tight: root.tight;
         x: playing.x + playing.width;
         text: "Lyrics";
         selected: WindowState.surface == Surface.lyrics;
@@ -132,6 +144,16 @@ component ToolbarIcon inherits Rectangle {
     in property <length> icon-size: 20px;
     callback clicked();
 
+    // A click puts the tip away until the pointer leaves; no tip shows while
+    // any panel is open, since it would stand over that panel's top edge.
+    property <bool> hovered: touch.has-hover;
+    property <bool> dismissed;
+    changed hovered => {
+        if !self.hovered {
+            self.dismissed = false;
+        }
+    }
+
     width: 36.6px;
     height: ShellTokens.toolbar-control;
     accessible-role: button;
@@ -156,7 +178,10 @@ component ToolbarIcon inherits Rectangle {
         animate size { duration: touch.pressed ? ShellTokens.press : ShellTokens.release; easing: ease-out; }
     }
     touch := TouchArea {
-        clicked => { root.clicked(); }
+        clicked => {
+            root.dismissed = true;
+            root.clicked();
+        }
     }
     keys := FocusScope {
         focus-on-click: false;
@@ -168,24 +193,71 @@ component ToolbarIcon inherits Rectangle {
             return reject;
         }
     }
-    Tooltip { Tip { text: root.label; } }
+    HoverTip {
+        x: (root.width - self.width) / 2;
+        y: root.height + 8px;
+        text: root.label;
+        show: touch.has-hover && !root.dismissed && Shell.panel == Panel.none;
+    }
 }
 
 component SearchField inherits Capsule {
     // Only the magnifier, in a circle, when the window is too narrow for the
     // field: a click opens the field over the toolbar's buttons.
     in property <bool> collapsed;
-    // Being typed in, or holding words: the collapsed field stays open.
-    out property <bool> active: input.has-focus || input.text != "";
+    // The collapsed field is open. It opens only when asked (a click on it,
+    // Ctrl+F), and closes, keeping its words, when it loses the keyboard
+    // (another window came forward), when the cross or Escape empties it, and,
+    // as on the Mac, when the page leaves Search or the window turns to Now
+    // Playing or Lyrics.
+    // Holding words alone doesn't keep it open: the five buttons come back.
+    in-out property <bool> open;
+    out property <bool> active: !root.collapsed || root.open;
 
     public function focus-field() {
+        root.open = true;
         input.focus();
         input.select-all();
+    }
+    public function put-away() {
+        if root.collapsed {
+            root.open = false;
+        }
+        input.clear-focus();
     }
     function clear() {
         input.text = "";
         Shell.search-text = "";
         Shell.search-cleared();
+    }
+
+    // Windows hands the keyboard back to the field when the window comes
+    // forward again; a collapsed field that wasn't asked to open refuses it,
+    // or it would open over the buttons on any click into the window.
+    property <bool> focused: input.has-focus;
+    changed focused => {
+        if self.focused {
+            if root.collapsed && !root.open {
+                input.clear-focus();
+            }
+        } else if root.collapsed {
+            root.open = false;
+        }
+    }
+    // The Mac drops the field's focus when the page is no longer Search.
+    property <bool> on-search: Pages.current == PageKind.search && WindowState.surface == Surface.library;
+    changed on-search => {
+        if !self.on-search && input.has-focus {
+            root.put-away();
+        }
+    }
+    // Only a change away from Library: typing from Now Playing brings Library
+    // up to show the results, and the field must stay open for that.
+    property <Surface> surface: WindowState.surface;
+    changed surface => {
+        if self.surface != Surface.library && root.collapsed && root.open {
+            root.put-away();
+        }
     }
 
     accessible-role: AccessibleRole.search;
@@ -201,12 +273,21 @@ component SearchField inherits Capsule {
         animate opacity { duration: ShellTokens.fade; easing: ease-out; }
     }
     Icon {
-        x: root.collapsed && !root.active ? (root.width - self.width) / 2 : 16px - self.width / 2;
+        x: !root.active ? (root.width - self.width) / 2 : 16px - self.width / 2;
         glyph: ShellIcons.search;
         size: 15px;
         tint: #ffffffb3;
     }
-    if input.text == "" && !(root.collapsed && !root.active): Text {
+    // Words wait in the closed field: a dot says so.
+    if !root.active && input.text != "": Rectangle {
+        x: root.width / 2 + 4px;
+        y: root.height / 2 - 8px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: ShellTokens.highlight;
+    }
+    if input.text == "" && root.active: Text {
         x: 32px;
         width: root.width - 44px;
         text: "Search";
@@ -221,6 +302,7 @@ component SearchField inherits Capsule {
     Rectangle {
         x: 32px;
         width: max(0px, root.width - 32px - (clear.visible ? 30px : 14px));
+        visible: root.active;
         clip: true;
         input := TextInput {
             text <=> Shell.search-text;
@@ -237,32 +319,43 @@ component SearchField inherits Capsule {
             key-pressed(event) => {
                 if event.text == Key.Escape {
                     root.clear();
-                    self.clear-focus();
+                    root.put-away();
                     return accept;
                 }
                 return reject;
             }
         }
     }
-    if root.collapsed && !root.active: TouchArea {
+    if !root.active: TouchArea {
         clicked => { root.focus-field(); }
     }
     clear := Rectangle {
         x: root.width - 28px;
         width: 20px;
         height: 20px;
-        visible: input.text != "" || input.has-focus;
+        visible: root.active && (input.text != "" || input.has-focus);
         accessible-role: button;
         accessible-label: "Clear";
-        accessible-action-default => { root.clear(); }
+        accessible-action-default => {
+            root.clear();
+            if root.collapsed {
+                root.put-away();
+            }
+        }
         Icon {
             glyph: ShellIcons.clear;
             size: 15px;
             opacity: cross.has-hover ? 0.9 : 0.5;
             animate opacity { duration: ShellTokens.hover-in; easing: ease-out; }
         }
+        // Empties the field; a collapsed one closes too, as Escape does.
         cross := TouchArea {
-            clicked => { root.clear(); }
+            clicked => {
+                root.clear();
+                if root.collapsed {
+                    root.put-away();
+                }
+            }
         }
     }
 }
@@ -275,9 +368,16 @@ export component Toolbar inherits Rectangle {
     out property <length> appearance-anchor: icons.x + 1.5px + 36.6px * 3.5;
     out property <length> settings-anchor: icons.x + 1.5px + 36.6px * 4.5;
 
+    // The collapsed field is open over the buttons.
+    out property <bool> search-open: root.unfolded;
+
     // Ctrl+F: the field takes the keyboard and selects what is in it.
     public function focus-search() {
         search.focus-field();
+    }
+    // A click elsewhere while the open field is empty puts it away.
+    public function put-search-away() {
+        search.put-away();
     }
     function toggle(panel: Panel) {
         Shell.panel = Shell.panel == panel ? Panel.none : panel;
@@ -290,7 +390,12 @@ export component Toolbar inherits Rectangle {
     // the Mac's toolbar folds the field into a round button.
     property <length> room: root.width - Theme.margin - (switcher.x + switcher.width + 2 * root.gap + icons.width);
     property <bool> folded: root.room < 160px;
-    property <bool> unfolded: root.folded && search.active;
+    property <bool> unfolded: root.folded && search.open;
+    // On the centre line while the buttons and the folded field fit at its
+    // right; slid left, up to Back, when they don't.
+    property <length> centred: Math.round((root.width - switcher.width) / 2 / 1px) * 1px;
+    property <length> leftmost: Theme.margin + ShellTokens.toolbar-control + root.gap;
+    property <length> fits: root.width - Theme.margin - ShellTokens.toolbar-control - 2 * root.gap - icons.width - root.gap - switcher.width;
     property <length> search-width: !root.folded ? min(root.room, 325px)
         : root.unfolded ? min(325px, root.width - Theme.margin - (switcher.x + switcher.width + root.gap))
         : ShellTokens.toolbar-control;
@@ -324,8 +429,9 @@ export component Toolbar inherits Rectangle {
     }
 
     switcher := SurfaceSwitcher {
-        x: Math.round((root.width - self.width) / 2 / 1px) * 1px;
+        x: max(root.leftmost, min(root.centred, Math.floor(root.fits / 1px) * 1px));
         y: root.top;
+        tight: root.width < 720px;
     }
 
     icons := Capsule {

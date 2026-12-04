@@ -588,6 +588,10 @@ impl App {
         let shown = playing && self.visible;
         let animated = !self.reduced_motion();
         let live = shown && self.in_front && animated;
+        // The card's sway steps only under the same gate (cover.slint).
+        if let Some(window) = self.window.upgrade() {
+            window.global::<Playing>().set_in_motion(live);
+        }
         self.backdrop.set_motion_enabled(animated);
         self.backdrop.set_visible(self.visible);
         self.backdrop.set_playing(playing && self.in_front);

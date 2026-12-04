@@ -4,8 +4,10 @@
 import { Theme } from "../theme.slint";
 
 export global ShellTokens {
-    // Settings > Appearance > Glass intensity on the Mac: 0.2…0.9, 0.62 as shipped.
-    in property <float> glass: 0.62;
+    // Settings > Appearance > Glass intensity: 0.2…0.9. The Mac ships 0.62;
+    // Windows starts at 0.40 so the live background reads through the panes
+    // (panels.rs `GLASS`).
+    in property <float> glass: 0.40;
     // What icons and words take on the dark panels when they are "on": the
     // accent lifted to read there (CoverPalette.highlight). The app sets it
     // with `Theme.accent`.

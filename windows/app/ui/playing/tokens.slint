@@ -23,8 +23,10 @@ export global PlayingTheme {
     out property <color> well: #ffffff0f;        // white 6%: placeholder blocks, icon wells
     // An icon that is neither hovered nor "on" (TransportButton, IconButton).
     out property <float> quiet: 0.62;
-    // glassPanel: the tint and edge of a large panel (glassOpacity 0.62).
-    out property <color> panel: #1c1c1c9e;
+    // glassPanel: the tint and edge of a large panel, at Settings' glass
+    // intensity like the frame's panes (the app sets it with ShellTokens').
+    in property <float> glass: 0.40;
+    out property <color> panel: rgba(28, 28, 28, root.glass);
     out property <color> panel-stroke: #ffffff14;
     // glassControl without glass: the flat tint a small round control gets.
     out property <color> control: #ffffff1a;

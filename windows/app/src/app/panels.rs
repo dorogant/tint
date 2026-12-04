@@ -14,7 +14,8 @@ use super::{App, library, with};
 use crate::thumbs::Size;
 use crate::{journal, links, presence};
 
-/// Settings that belong to the frame, saved with the rest. The Mac's defaults.
+/// Settings that belong to the frame, saved with the rest. The Mac's defaults,
+/// but for the glass: see `GLASS`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FramePrefs {
@@ -38,7 +39,7 @@ impl Default for FramePrefs {
             accent_from_cover: false,
             fixed_accent: "blue".into(),
             interface_size: 1,
-            glass: 0.62,
+            glass: GLASS,
             reduce_motion: false,
             backdrop_blur: 8.0,
             check_updates: true,
@@ -46,6 +47,13 @@ impl Default for FramePrefs {
         }
     }
 }
+
+/// The Mac ships 0.62, and on a laptop's panel the live background then shows
+/// only round the panes: Chladni's sand and Rain's drops are hard to make out
+/// through them. At 0.40 every kind reads through the panes, and white text keeps
+/// reading over Beams' brightest beams (checked on all five kinds, playing). The
+/// dimmed words get their contrast floor from `ShellTokens.thin` at this value.
+pub const GLASS: f32 = 0.40;
 
 const ACCENTS: [&str; 4] = ["green", "blue", "violet", "amber"];
 /// Compact, Standard, Large: the Mac's InterfaceScale (1, 1.12, 1.25) over 1.12.
@@ -168,6 +176,7 @@ impl App {
         let tokens = window.global::<crate::ShellTokens>();
         tokens.set_still(self.reduced_motion());
         tokens.set_glass(prefs.glass);
+        window.global::<crate::PlayingTheme>().set_glass(prefs.glass);
         let preferences = window.global::<crate::Preferences>();
         preferences.set_fixed_accent(ACCENTS.iter().position(|name| *name == prefs.fixed_accent).unwrap_or(1) as i32);
         preferences.set_interface_size(i32::from(prefs.interface_size));
@@ -522,7 +531,7 @@ mod tests {
     fn the_frame_starts_from_the_macs_defaults_and_reads_what_it_saved() {
         let prefs: FramePrefs = serde_json::from_str("{}").unwrap();
         assert_eq!(prefs, FramePrefs::default());
-        assert_eq!((prefs.fixed_accent.as_str(), prefs.interface_size, prefs.glass), ("blue", 1, 0.62));
+        assert_eq!((prefs.fixed_accent.as_str(), prefs.interface_size, prefs.glass), ("blue", 1, GLASS));
         let saved: FramePrefs = serde_json::from_str(r#"{"fixed_accent":"amber","interface_size":2}"#).unwrap();
         assert_eq!((saved.fixed_accent.as_str(), saved.interface_size, saved.check_updates), ("amber", 2, true));
     }

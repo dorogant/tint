@@ -184,6 +184,8 @@ export component QueuePanel inherits Popover {
     label: "Queue";
     width: 390px;
     spacing: 16px;
+    // The panel exists only while open: made is opened, and Spotify is asked.
+    init => { Connect.refresh-queue(); }
 
     // Spotify's queue call answers with at most 20 songs, so every row is
     // made; the list scrolls past 340 as the Mac's does.
@@ -362,6 +364,7 @@ export component DevicesPanel inherits Popover {
     label: "Devices";
     width: 390px;
     spacing: 16px;
+    init => { Connect.refresh-devices(); }
 
     ConnectTitle {
         text: "Devices";

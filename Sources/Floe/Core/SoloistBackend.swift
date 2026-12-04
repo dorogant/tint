@@ -304,7 +304,9 @@ final class SoloistBackend {
         for cmd in SoloistProtocol.setRepeatCommands(mode) { send(cmd) }
     }
     func setVolume(_ volume: UInt16) { send(SoloistProtocol.setVolume(volume)) }
-    func transferPlayback() { send(SoloistProtocol.activate()) }
+    func transferPlayback() {
+        for command in SoloistProtocol.takeOver(state: &protocolState) { send(command) }
+    }
 
     @discardableResult
     func addToQueue(_ uri: String) -> Bool {
@@ -368,6 +370,9 @@ final class SoloistBackend {
                 if decoded.shouldFetchState {
                     send(SoloistProtocol.getState())
                     send(SoloistProtocol.getQueue(limit: 10))
+                }
+                if decoded.shouldPlay {
+                    send(SoloistProtocol.play())
                 }
             } catch {
                 guard !Task.isCancelled, self.generation == gen, !stopping else { return }

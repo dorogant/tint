@@ -10,7 +10,17 @@ enum SoloistProtocol {
         var lastTimestampMs: Double = 0
         var lastSpeed: Double = 0
         var isLoggedIn = false
+        /// What Soloist last said about being the active Connect device.
+        var isActive = false
+        /// A Play pressed while another device had the session: the play to send
+        /// once Soloist says it has taken over, until this time (ms since 1970).
+        var playWhenActiveUntilMs: Double?
     }
+
+    /// How long a Play pressed on an inactive device waits for the takeover.
+    /// Spotify's cloud usually answers within a second; a takeover that arrives
+    /// much later was probably someone else's doing and shouldn't start the music.
+    static let takeoverWaitMs: Double = 10_000
 
     // MARK: - Command encoding
 
@@ -53,12 +63,33 @@ enum SoloistProtocol {
     static func addToQueue(uri: String) -> String? { command("add_to_queue", fields: ["uri": uri]) }
     static func activate() -> String? { command("activate") }
 
+    /// What a Play needs while Tint isn't known to hold the session. `activate`
+    /// only makes Soloist the active device and keeps the paused state it took
+    /// over, so the first Play after launch used to need a second press. The
+    /// play goes out when Soloist reports it is active (`Decoded.shouldPlay`).
+    static func takeOver(state: inout State, nowMs: Double = Date().timeIntervalSince1970 * 1000) -> [String] {
+        if state.isActive { return [play()].compactMap { $0 } }
+        state.playWhenActiveUntilMs = nowMs + takeoverWaitMs
+        return [activate()].compactMap { $0 }
+    }
+
+    /// Notes an `is_active` Soloist sent, and whether a Play waits on it.
+    private static func noteActive(_ active: Bool?, state: inout State, result: inout Decoded, nowMs: Double) {
+        guard let active else { return }
+        state.isActive = active
+        guard active, let until = state.playWhenActiveUntilMs else { return }
+        state.playWhenActiveUntilMs = nil
+        if nowMs <= until { result.shouldPlay = true }
+    }
+
     // MARK: - Event decoding
 
     struct Decoded: Sendable {
         var events: [CoreEvent] = []
         /// True when Soloist just transitioned to logged in and Tint should query state/queue.
         var shouldFetchState = false
+        /// Soloist has taken over after a Play on an inactive device: send `play`.
+        var shouldPlay = false
         var errorMessage: String?
     }
 
@@ -84,6 +115,7 @@ enum SoloistProtocol {
                 state.isLoggedIn = false
                 result.events.append(.awaitingPairing(deviceName: deviceName))
             }
+            noteActive(obj["is_active"] as? Bool, state: &state, result: &result, nowMs: nowMs)
 
         case "playback_state":
             if let item = obj["item"] as? [String: Any], let track = parseTrack(item) {
@@ -104,6 +136,7 @@ enum SoloistProtocol {
             if let active = obj["is_active"] as? Bool, !active {
                 result.events.append(.deviceInactive)
             }
+            noteActive(obj["is_active"] as? Bool, state: &state, result: &result, nowMs: nowMs)
 
         case "track_changed":
             if let item = obj["item"] as? [String: Any], let track = parseTrack(item) {
@@ -141,6 +174,7 @@ enum SoloistProtocol {
             if let active = obj["is_active"] as? Bool, !active {
                 result.events.append(.deviceInactive)
             }
+            noteActive(obj["is_active"] as? Bool, state: &state, result: &result, nowMs: nowMs)
 
         case "queue_changed":
             if let uri = state.currentURI, !uri.isEmpty {

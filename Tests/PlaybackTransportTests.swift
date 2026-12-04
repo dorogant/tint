@@ -356,6 +356,34 @@ import Foundation
         guard case .connected(username: "Tint")? = authed.events.first, authed.shouldFetchState else {
             preconditionFailure("Authenticated auth_state must emit connected and request state")
         }
+        // The first Play after launch: `activate` alone kept the paused session it took
+        // over, so the play goes out when Soloist says it is active, and only then.
+        var takeover = SoloistProtocol.State()
+        _ = SoloistProtocol.decode(
+            json: Data(#"{"type":"playback_state","status":"paused","is_active":false}"#.utf8),
+            state: &takeover, nowMs: 1000)
+        let firstPress = SoloistProtocol.takeOver(state: &takeover, nowMs: 2000)
+        precondition(firstPress == [SoloistProtocol.activate()], "A Play on an inactive device must activate it first")
+        let stillOther = SoloistProtocol.decode(
+            json: Data(#"{"type":"device_changed","is_active":false}"#.utf8), state: &takeover, nowMs: 2300)
+        precondition(!stillOther.shouldPlay, "No play before Soloist has taken over")
+        let tookOver = SoloistProtocol.decode(
+            json: Data(#"{"type":"device_changed","is_active":true}"#.utf8), state: &takeover, nowMs: 2600)
+        precondition(tookOver.shouldPlay, "The takeover a Play asked for must start the music")
+        let again = SoloistProtocol.decode(
+            json: Data(#"{"type":"playback_state","status":"paused","is_active":true}"#.utf8), state: &takeover, nowMs: 2700)
+        precondition(!again.shouldPlay, "One Play starts the music once")
+        precondition(SoloistProtocol.takeOver(state: &takeover, nowMs: 3000) == [SoloistProtocol.play()],
+                     "On the active device a Play plays at once")
+        _ = SoloistProtocol.decode(
+            json: Data(#"{"type":"device_changed","is_active":false}"#.utf8), state: &takeover, nowMs: 4000)
+        _ = SoloistProtocol.takeOver(state: &takeover, nowMs: 5000)
+        let late = SoloistProtocol.decode(
+            json: Data(#"{"type":"device_changed","is_active":true}"#.utf8),
+            state: &takeover, nowMs: 5000 + SoloistProtocol.takeoverWaitMs + 1)
+        precondition(!late.shouldPlay, "A takeover long after the Play must not start the music")
+        print("PASS: the first Play on an inactive device takes over and then plays")
+
         let snapshotJSON = Data(#"""
         {
           "type": "playback_state",

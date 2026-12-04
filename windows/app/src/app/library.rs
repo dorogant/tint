@@ -31,6 +31,8 @@ pub(super) enum Route {
     Album(String),
     Artist(String),
     Search,
+    Mix,
+    Stats,
 }
 
 /// The models the interface's lists are drawn from. Each is made once and set
@@ -131,6 +133,8 @@ impl App {
             let route = match section {
                 SidebarSection::Songs => Route::Songs,
                 SidebarSection::Albums => Route::Albums,
+                SidebarSection::Mix => Route::Mix,
+                SidebarSection::Stats => Route::Stats,
                 _ => Route::Home,
             };
             app.go(route);
@@ -360,6 +364,8 @@ impl App {
             Route::Home => (SidebarSection::Home, ""),
             Route::Songs => (SidebarSection::Songs, ""),
             Route::Albums => (SidebarSection::Albums, ""),
+            Route::Mix => (SidebarSection::Mix, ""),
+            Route::Stats => (SidebarSection::Stats, ""),
             Route::Playlist(id) => (SidebarSection::Playlist, id.as_str()),
             Route::Album(_) | Route::Artist(_) | Route::Search => (SidebarSection::None, ""),
         };
@@ -556,6 +562,8 @@ impl App {
             Route::Album(_) => PageKind::Album,
             Route::Artist(_) => PageKind::Artist,
             Route::Search => PageKind::Search,
+            Route::Mix => PageKind::Mix,
+            Route::Stats => PageKind::Stats,
         };
         window.global::<Pages>().set_current(kind);
         window.global::<crate::Surfaces>().set_can_go_back(!self.browser.history.is_empty());
@@ -567,7 +575,8 @@ impl App {
             Route::Playlist(id) => self.open_playlist(&id),
             Route::Album(id) => self.open_album(&id),
             Route::Artist(id) => self.open_artist(&id),
-            Route::Search => {}
+            Route::Search | Route::Mix => {}
+            Route::Stats => self.show_stats(),
         }
     }
 
@@ -688,6 +697,7 @@ impl App {
         if uris.is_empty() {
             return;
         }
+        self.stats_show_liked(uris);
         let library = &self.browser.library;
         let models = &self.browser.models;
         for model in [&models.recent, &models.playlist_rows, &models.songs_rows, &models.album_rows, &models.popular, &models.search_songs] {

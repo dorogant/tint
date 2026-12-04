@@ -26,6 +26,7 @@ slint = { version = "1.19", default-features = false, features = ["std", "backen
 tint-audio = { path = "../crates/audio" }
 tint-artwork = { path = "../crates/artwork" }
 tint-backdrop = { path = "../crates/backdrop" }
+tint-history = { path = "../crates/history" }
 tint-player = { version = "0.1.0", path = "../crates/player" }
 tint-signal = { path = "../crates/signal" }
 tint-soloist = { version = "0.1.0", path = "../crates/soloist" }

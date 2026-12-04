@@ -5360,6 +5360,7 @@ dependencies = [
  "tint-artwork",
  "tint-audio",
  "tint-backdrop",
+ "tint-history",
  "tint-player",
  "tint-signal",
  "tint-soloist",

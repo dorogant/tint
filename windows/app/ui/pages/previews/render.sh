@@ -48,6 +48,13 @@ search-idle search search-idle 1710x1000
 search-searching search search-searching 1710x1000
 search-none search search-none 1710x1000
 search-failed search search-failed 1710x1000
+stats stats stats 1710x1000
+stats-1220x800 stats stats-month 1220x800
+stats-940x600 stats stats 940x600
+stats-today stats stats-today 1710x1000
+stats-empty stats stats-empty 1710x1000
+stats-failed stats stats-failed 1710x1000
+mix mix mix 1710x1000
 "
 echo "$states" | while read -r name wrapper data size; do
     [ -z "$name" ] && continue

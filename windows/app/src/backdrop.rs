@@ -93,9 +93,22 @@ impl Backdrop {
                     // Windows changes it: the interface size is laid over it again
                     // right after, not when the app next happens to look.
                     let drawn_at = window.window().scale_factor();
-                    if !shared.framed.replace(true) || (drawn_at - shared.scale.get()).abs() >= 1e-3 {
+                    let first = !shared.framed.replace(true);
+                    if first || (drawn_at - shared.scale.get()).abs() >= 1e-3 {
                         shared.scale.set(drawn_at);
                         Timer::single_shot(Duration::ZERO, crate::app::rescale);
+                    }
+                    // The native window exists by its first frame. It doesn't yet when
+                    // the event loop's first timer runs: an icon and a dark title bar
+                    // given then found no window, and it kept Windows' plain icon and
+                    // a white bar.
+                    if first {
+                        let weak = window.as_weak();
+                        Timer::single_shot(Duration::ZERO, move || {
+                            if let Some(window) = weak.upgrade() {
+                                crate::icon::show(window.window());
+                            }
+                        });
                     }
                     if !shared.visible.get() {
                         return;

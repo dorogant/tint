@@ -22,7 +22,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # No OpenGL or software renderer: the interface is drawn with the same wgpu device as
 # the live background, so the two share one GPU context and one frame.
-slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-femtovg-wgpu", "unstable-wgpu-30", "raw-window-handle-06", "accessibility", "compat-1-2"] }
+slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-femtovg-wgpu", "unstable-wgpu-30", "unstable-winit-030", "raw-window-handle-06", "accessibility", "compat-1-2"] }
 tint-audio = { path = "../crates/audio" }
 tint-artwork = { path = "../crates/artwork" }
 tint-backdrop = { path = "../crates/backdrop" }

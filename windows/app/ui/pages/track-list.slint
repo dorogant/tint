@@ -366,7 +366,8 @@ export component TrackRowView inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         glyph: root.song.liked ? PageIcons.star-fill : PageIcons.star;
                         tint: root.song.liked ? PageTheme.highlight : PageTheme.tertiary;
-                        size: 17px;
+                        // SF's 13-point star measures 14 by 13.5 points on the Mac's picture, as this does at 20.
+                        size: 20px;
                         transform-scale: parent.pressed ? 0.85 : 1;
                         animate transform-scale { duration: PageTheme.press; }
                     }

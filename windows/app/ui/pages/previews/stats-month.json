@@ -1,0 +1,834 @@
+{
+ "StatsData.ready": true,
+ "StatsData.counted": true,
+ "StatsData.note": "What you listened to in Tint on this PC, for 30 seconds or more. Counting since 3 November 2026.",
+ "StatsData.period": 2,
+ "StatsData.tiles": [
+  "52 hr 8 min",
+  "1,046",
+  "402",
+  "129"
+ ],
+ "StatsData.chart-title": "Listening by the day",
+ "StatsData.chart-most": "Most: Sat, 21 Nov, 2 hr 29 min",
+ "StatsData.bars": [
+  {
+   "share": 0.0,
+   "label": "",
+   "tip": "6 Nov: 0 min"
+  },
+  {
+   "share": 0.9183578800881363,
+   "label": "7",
+   "tip": "7 Nov: 2 hr 11 min"
+  },
+  {
+   "share": 0.7929954772121072,
+   "label": "",
+   "tip": "8 Nov: 1 hr 53 min"
+  },
+  {
+   "share": 0.6676330743360779,
+   "label": "",
+   "tip": "9 Nov: 1 hr 35 min"
+  },
+  {
+   "share": 0.5422706714600487,
+   "label": "",
+   "tip": "10 Nov: 1 hr 17 min"
+  },
+  {
+   "share": 0.0,
+   "label": "11",
+   "tip": "11 Nov: 0 min"
+  },
+  {
+   "share": 0.29154586570799024,
+   "label": "",
+   "tip": "12 Nov: 41 min"
+  },
+  {
+   "share": 0.16618346283196103,
+   "label": "",
+   "tip": "13 Nov: 23 min"
+  },
+  {
+   "share": 0.04082105995593181,
+   "label": "",
+   "tip": "14 Nov: 5 min"
+  },
+  {
+   "share": 0.9591789400440682,
+   "label": "15",
+   "tip": "15 Nov: 2 hr 17 min"
+  },
+  {
+   "share": 0.0,
+   "label": "",
+   "tip": "16 Nov: 0 min"
+  },
+  {
+   "share": 0.7084541342920098,
+   "label": "",
+   "tip": "17 Nov: 1 hr 41 min"
+  },
+  {
+   "share": 0.5830917314159805,
+   "label": "",
+   "tip": "18 Nov: 1 hr 23 min"
+  },
+  {
+   "share": 0.4577293285399513,
+   "label": "19",
+   "tip": "19 Nov: 1 hr 5 min"
+  },
+  {
+   "share": 0.33236692566392206,
+   "label": "",
+   "tip": "20 Nov: 47 min"
+  },
+  {
+   "share": 0.0,
+   "label": "",
+   "tip": "21 Nov: 0 min"
+  },
+  {
+   "share": 0.08164211991186363,
+   "label": "",
+   "tip": "22 Nov: 11 min"
+  },
+  {
+   "share": 1.0,
+   "label": "23",
+   "tip": "23 Nov: 2 hr 23 min"
+  },
+  {
+   "share": 0.8746375971239708,
+   "label": "",
+   "tip": "24 Nov: 2 hr 5 min"
+  },
+  {
+   "share": 0.7492751942479415,
+   "label": "",
+   "tip": "25 Nov: 1 hr 47 min"
+  },
+  {
+   "share": 0.0,
+   "label": "",
+   "tip": "26 Nov: 0 min"
+  },
+  {
+   "share": 0.4985503884958831,
+   "label": "27",
+   "tip": "27 Nov: 1 hr 11 min"
+  },
+  {
+   "share": 0.3731879856198539,
+   "label": "",
+   "tip": "28 Nov: 53 min"
+  },
+  {
+   "share": 0.24782558274382466,
+   "label": "",
+   "tip": "29 Nov: 35 min"
+  },
+  {
+   "share": 0.12246317986779542,
+   "label": "",
+   "tip": "30 Nov: 17 min"
+  },
+  {
+   "share": 0.0,
+   "label": "1",
+   "tip": "1 Nov: 0 min"
+  },
+  {
+   "share": 0.9154586570799026,
+   "label": "",
+   "tip": "2 Nov: 2 hr 11 min"
+  },
+  {
+   "share": 0.7900962542038734,
+   "label": "",
+   "tip": "3 Nov: 1 hr 53 min"
+  },
+  {
+   "share": 0.6647338513278441,
+   "label": "",
+   "tip": "4 Nov: 1 hr 35 min"
+  },
+  {
+   "share": 0.539371448451815,
+   "label": "5",
+   "tip": "5 Nov: 1 hr 17 min"
+  }
+ ],
+ "StatsData.nothing": "",
+ "StatsData.top-artists": [
+  {
+   "name": "Velvet Harbor",
+   "time": "4 hr 11 min",
+   "share": 1.0
+  },
+  {
+   "name": "Nora Quill",
+   "time": "2 hr 37 min",
+   "share": 0.6254980079681275
+  },
+  {
+   "name": "Glass Orchard",
+   "time": "2 hr 1 min",
+   "share": 0.4853917662682603
+  },
+  {
+   "name": "Ostrava Lights",
+   "time": "1 hr 38 min",
+   "share": 0.3904382470119522
+  },
+  {
+   "name": "Mirelle",
+   "time": "1 hr 8 min",
+   "share": 0.27224435590969454
+  },
+  {
+   "name": "Koda & the Tide",
+   "time": "55 min",
+   "share": 0.2204515272244356
+  },
+  {
+   "name": "Lumen Fields",
+   "time": "45 min",
+   "share": 0.17928286852589642
+  },
+  {
+   "name": "Sable Coast",
+   "time": "32 min",
+   "share": 0.12815405046480743
+  },
+  {
+   "name": "Juniper Static",
+   "time": "20 min",
+   "share": 0.08100929614873838
+  },
+  {
+   "name": "Ada Moreno",
+   "time": "10 min",
+   "share": 0.04249667994687915
+  }
+ ],
+ "StatsData.top-songs": [
+  {
+   "song": {
+    "uri": "spotify:track:low-tide",
+    "number": 1,
+    "title": "Low Tide",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "velvet-harbor",
+      "name": "Velvet Harbor"
+     }
+    ],
+    "artist-line": "Velvet Harbor",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+    },
+    "has-cover": true,
+    "liked": true,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "14×"
+  },
+  {
+   "song": {
+    "uri": "spotify:track:paper-moons",
+    "number": 2,
+    "title": "Paper Moons",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "nora-quill",
+      "name": "Nora Quill"
+     }
+    ],
+    "artist-line": "Nora Quill",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+    },
+    "has-cover": true,
+    "liked": false,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "11×"
+  },
+  {
+   "song": {
+    "uri": "spotify:track:cinder-road",
+    "number": 3,
+    "title": "Cinder Road",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "glass-orchard",
+      "name": "Glass Orchard"
+     },
+     {
+      "id": "mirelle",
+      "name": "Mirelle"
+     }
+    ],
+    "artist-line": "Glass Orchard, Mirelle",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+    },
+    "has-cover": true,
+    "liked": true,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "9×"
+  },
+  {
+   "song": {
+    "uri": "spotify:track:late-bloom",
+    "number": 4,
+    "title": "Late Bloom",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "ostrava-lights",
+      "name": "Ostrava Lights"
+     }
+    ],
+    "artist-line": "Ostrava Lights",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+    },
+    "has-cover": true,
+    "liked": false,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "8×"
+  },
+  {
+   "song": {
+    "uri": "spotify:track:static-hearts",
+    "number": 5,
+    "title": "Static Hearts",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "velvet-harbor",
+      "name": "Velvet Harbor"
+     }
+    ],
+    "artist-line": "Velvet Harbor",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+    },
+    "has-cover": true,
+    "liked": false,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "7×"
+  },
+  {
+   "song": {
+    "uri": "spotify:track:harbor-lights",
+    "number": 6,
+    "title": "Harbor Lights",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "koda---the-tide",
+      "name": "Koda & the Tide"
+     }
+    ],
+    "artist-line": "Koda & the Tide",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+    },
+    "has-cover": true,
+    "liked": false,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "6×"
+  },
+  {
+   "song": {
+    "uri": "spotify:track:quiet-engines",
+    "number": 7,
+    "title": "Quiet Engines",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "lumen-fields",
+      "name": "Lumen Fields"
+     }
+    ],
+    "artist-line": "Lumen Fields",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+    },
+    "has-cover": true,
+    "liked": true,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "5×"
+  },
+  {
+   "song": {
+    "uri": "spotify:track:saltwater",
+    "number": 8,
+    "title": "Saltwater",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "sable-coast",
+      "name": "Sable Coast"
+     }
+    ],
+    "artist-line": "Sable Coast",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+    },
+    "has-cover": true,
+    "liked": false,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "4×"
+  },
+  {
+   "song": {
+    "uri": "spotify:track:golden-hour",
+    "number": 9,
+    "title": "Golden Hour",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "juniper-static",
+      "name": "Juniper Static"
+     }
+    ],
+    "artist-line": "Juniper Static",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+    },
+    "has-cover": true,
+    "liked": false,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "3×"
+  },
+  {
+   "song": {
+    "uri": "spotify:track:wire---wood",
+    "number": 10,
+    "title": "Wire & Wood",
+    "explicit": false,
+    "artists": [
+     {
+      "id": "ada-moreno",
+      "name": "Ada Moreno"
+     }
+    ],
+    "artist-line": "Ada Moreno",
+    "album": "",
+    "album-id": "",
+    "duration": "3:40",
+    "cover": {
+     "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+    },
+    "has-cover": true,
+    "liked": false,
+    "unplayable": false,
+    "local": false
+   },
+   "plays": "2×"
+  }
+ ],
+ "StatsData.range": 0,
+ "StatsData.connected": true,
+ "StatsData.ranking-state": {
+  "@enum": "LoadState.ready"
+ },
+ "StatsData.ranked-artists": [
+  {
+   "id": "velvet-harbor",
+   "uri": "spotify:artist:velvet-harbor",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Velvet Harbor",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "nora-quill",
+   "uri": "spotify:artist:nora-quill",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Nora Quill",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "glass-orchard",
+   "uri": "spotify:artist:glass-orchard",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Glass Orchard",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "ostrava-lights",
+   "uri": "spotify:artist:ostrava-lights",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Ostrava Lights",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "mirelle",
+   "uri": "spotify:artist:mirelle",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Mirelle",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "koda---the-tide",
+   "uri": "spotify:artist:koda---the-tide",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Koda & the Tide",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "lumen-fields",
+   "uri": "spotify:artist:lumen-fields",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Lumen Fields",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true
+  },
+  {
+   "id": "sable-coast",
+   "uri": "spotify:artist:sable-coast",
+   "kind": {
+    "@enum": "CardKind.artist"
+   },
+   "title": "Sable Coast",
+   "subtitle": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-navy.png"
+   },
+   "has-cover": true
+  }
+ ],
+ "StatsData.ranked-songs": [
+  {
+   "uri": "spotify:track:low-tide",
+   "number": 0,
+   "title": "Low Tide",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "velvet-harbor",
+     "name": "Velvet Harbor"
+    }
+   ],
+   "artist-line": "Velvet Harbor",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "liked": true,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:paper-moons",
+   "number": 0,
+   "title": "Paper Moons",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "nora-quill",
+     "name": "Nora Quill"
+    }
+   ],
+   "artist-line": "Nora Quill",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:cinder-road",
+   "number": 0,
+   "title": "Cinder Road",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "glass-orchard",
+     "name": "Glass Orchard"
+    },
+    {
+     "id": "mirelle",
+     "name": "Mirelle"
+    }
+   ],
+   "artist-line": "Glass Orchard, Mirelle",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "liked": true,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:late-bloom",
+   "number": 0,
+   "title": "Late Bloom",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "ostrava-lights",
+     "name": "Ostrava Lights"
+    }
+   ],
+   "artist-line": "Ostrava Lights",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-deep-red-detail.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:static-hearts",
+   "number": 0,
+   "title": "Static Hearts",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "velvet-harbor",
+     "name": "Velvet Harbor"
+    }
+   ],
+   "artist-line": "Velvet Harbor",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/faint-sepia.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:harbor-lights",
+   "number": 0,
+   "title": "Harbor Lights",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "koda---the-tide",
+     "name": "Koda & the Tide"
+    }
+   ],
+   "artist-line": "Koda & the Tide",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:quiet-engines",
+   "number": 0,
+   "title": "Quiet Engines",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "lumen-fields",
+     "name": "Lumen Fields"
+    }
+   ],
+   "artist-line": "Lumen Fields",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "liked": true,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:saltwater",
+   "number": 0,
+   "title": "Saltwater",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "sable-coast",
+     "name": "Sable Coast"
+    }
+   ],
+   "artist-line": "Sable Coast",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:golden-hour",
+   "number": 0,
+   "title": "Golden Hour",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "juniper-static",
+     "name": "Juniper Static"
+    }
+   ],
+   "artist-line": "Juniper Static",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:wire---wood",
+   "number": 0,
+   "title": "Wire & Wood",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "ada-moreno",
+     "name": "Ada Moreno"
+    }
+   ],
+   "artist-line": "Ada Moreno",
+   "album": "",
+   "album-id": "",
+   "duration": "3:40",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/b-w-photo-warm.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "unplayable": false,
+   "local": false
+  }
+ ],
+ "StatsData.can-show-more": true,
+ "Pages.playing-uri": "spotify:track:paper-moons"
+}

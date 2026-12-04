@@ -29,6 +29,7 @@ mod covers;
 mod library;
 mod pages;
 mod panels;
+mod stats;
 mod visuals;
 
 use library::Browser;
@@ -89,6 +90,8 @@ pub struct App {
     drowsy: Timer,
     visualizer: visuals::VisualizerState,
     panels: panels::Panels,
+    /// The listening history and the Stats page.
+    stats: stats::StatsState,
     // Last, so Soloist's tasks outlive everything that talks to them.
     runtime: Runtime,
 }
@@ -129,12 +132,14 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         drowsy: Timer::default(),
         visualizer: Default::default(),
         panels: Default::default(),
+        stats: Default::default(),
         runtime,
     };
     app.connect(window);
     app.bind_visuals(window);
     app.bind_library(window);
     app.bind_panels(window);
+    app.bind_stats(window);
     let key = app.vault.api_key();
     app.has_key = key.is_some();
     journal::note(&format!(
@@ -440,6 +445,9 @@ impl App {
         }
         if changes.intersects(Changes::PLAYING | Changes::SESSION) {
             self.pace();
+        }
+        if changes.intersects(Changes::TRACK | Changes::PLAYING | Changes::SESSION) {
+            self.track_listening();
         }
         if changes.contains(Changes::TRACK) {
             self.sync_artwork();

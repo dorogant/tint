@@ -1,0 +1,28 @@
+// Mix (Views/MixView.swift on the Mac) isn't ported to Windows yet. Until it
+// is, its place in the sidebar says so plainly rather than showing Home.
+import { Theme } from "../theme.slint";
+import { ShellIcons } from "../shell/icons.slint";
+import { Message, PageTitle, Scroller } from "parts.slint";
+
+export component MixPage inherits Rectangle {
+    in-out property <length> content-y <=> scroll.content-y;
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: Theme.section-gap;
+            PageTitle {
+                text: "Mix";
+            }
+            Message {
+                glyph: ShellIcons.sparkles;
+                title: "Coming to Windows";
+                message: "Mix makes a playlist to order from what you've been listening to. It works on the Mac today and comes to Tint for Windows in a later version.";
+            }
+        }
+    }
+}

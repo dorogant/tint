@@ -1,0 +1,20 @@
+// The Mix page in the stand-in panel. `scroll` draws it that far down.
+import { Theme } from "../../theme.slint";
+import { Playback } from "../../state.slint";
+import { Pages } from "../model.slint";
+import { MixPage } from "../mix.slint";
+import { Stage } from "panel.slint";
+
+export { Theme, Playback, Pages }
+
+export component Preview inherits Window {
+    in property <length> scroll;
+    in property <bool> as-mac-picture;
+    default-font-family: Theme.font;
+    Stage {
+        as-mac-picture: root.as-mac-picture;
+        MixPage {
+            content-y: -root.scroll;
+        }
+    }
+}

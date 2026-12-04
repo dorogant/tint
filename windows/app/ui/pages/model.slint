@@ -83,7 +83,7 @@ export struct PageHead {
     pinned: bool,
 }
 
-export enum PageKind { home, songs, albums, playlist, album, artist, search }
+export enum PageKind { home, songs, albums, playlist, album, artist, search, mix, stats }
 
 export enum LoadState { loading, ready, failed }
 
@@ -280,4 +280,75 @@ export global SearchData {
     // first lays out and again whenever either end changes (not on every pixel
     // of a scroll). Load covers for these and let the others go.
     callback rows-in-view(first: int, last: int);
+}
+
+// ---- Stats (Views/StatsView.swift on the Mac) ----
+
+// One bar of the listening chart.
+export struct StatBar {
+    // Its time listened against the period's busiest bar, 0 to 1; 0 is empty.
+    share: float,
+    // Its name under the chart, "" where only every few bars are named.
+    label: string,
+    // "Fri, Nov 20: 48 min", shown at the chart's head under the pointer.
+    tip: string,
+}
+
+// An artist of the listener's own top list.
+export struct StatArtist {
+    name: string,
+    // "1 hr 4 min"
+    time: string,
+    // Time listened against the first artist's, 0 to 1.
+    share: float,
+}
+
+// A song of the listener's own top list. `song.number` is its place.
+export struct StatSong {
+    song: TrackRow,
+    // "3×"
+    plays: string,
+}
+
+export global StatsData {
+    // False until the history has been read once; the In Tint part shows nothing till then.
+    in property <bool> ready;
+    // Anything counted at all. False shows "Nothing counted yet".
+    in property <bool> counted;
+    // "What you listened to in Tint on this PC, … Counting since 3 December 2026."
+    in property <string> note;
+    // 0 Today, 1 7 days, 2 30 days, 3 All time. The page writes it and tells `choose-period`.
+    in-out property <int> period: 1;
+    // Time listened, plays, different songs, different artists, as shown.
+    in property <[string]> tiles: ["0 min", "0", "0", "0"];
+    // "Listening by the day"
+    in property <string> chart-title;
+    // "Most: Fri, Nov 20, 48 min", or "" when nothing played.
+    in property <string> chart-most;
+    in property <[StatBar]> bars;
+    // "Nothing played in Tint today yet." when the period is empty, else "".
+    in property <string> nothing;
+    in property <[StatArtist]> top-artists;
+    in property <[StatSong]> top-songs;
+
+    // 0 4 weeks, 1 6 months, 2 About a year. Written by the page as `period`.
+    in-out property <int> range: 0;
+    // The Spotify library is connected; without it the ranking can't be asked for.
+    in property <bool> connected;
+    in property <LoadState> ranking-state: LoadState.loading;
+    in property <string> ranking-error;
+    in property <[Card]> ranked-artists;
+    in property <[TrackRow]> ranked-songs;
+    in property <bool> can-show-more;
+
+    callback choose-period(int);
+    callback choose-range(int);
+    // An artist of the own list: their page, or a search for a name stored without a link.
+    callback open-artist(index: int);
+    // Plays the own top songs from this one.
+    callback play-song(index: int);
+    // Plays Spotify's top songs from this one.
+    callback play-ranked(index: int);
+    callback show-more();
+    callback retry();
 }

@@ -1,0 +1,633 @@
+// Stats (Views/StatsView.swift on the Mac): the listener's own numbers, from
+// two sources kept apart and labelled. What played in Tint on this PC (the
+// listening history, which knows how long each song was listened to), and
+// Spotify's own ranking of the account, which covers every device and goes
+// back further than Tint does.
+//
+// Nothing here moves on its own: the chart is flat shapes laid out once per
+// change of the numbers.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { Cover } from "../kit/cover.slint";
+import { Icons } from "../kit/icons.slint";
+import { ShellIcons } from "../shell/icons.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { LoadState, Pages, StatsData, StatBar, StatArtist, StatSong, TrackRow } from "model.slint";
+import { Scroller, Message, SectionHeader, ShowMoreHeader, PageTitle, Badge, Tap, Loading } from "parts.slint";
+import { Shelf } from "cards.slint";
+import { TrackList, TrackMenu } from "track-list.slint";
+
+// The Mac's segmented picker, dark: a quiet capsule with the chosen part on a
+// lighter plate. Each part is as wide as its label, as on the Mac.
+component Segments inherits Rectangle {
+    in property <[string]> items;
+    in-out property <int> selected;
+    callback chosen(int);
+
+    width: strip.preferred-width;
+    height: 24px;
+    border-radius: 7px;
+    background: #ffffff14;
+    accessible-role: tab-list;
+
+    strip := HorizontalLayout {
+        padding: 2px;
+        for item[index] in root.items: Rectangle {
+            width: label.preferred-width + 28px;
+            border-radius: 5px;
+            background: index == root.selected ? #ffffff2e : transparent;
+            // The hairline between two parts neither of which is chosen.
+            if index > 0 && index != root.selected && index - 1 != root.selected: Rectangle {
+                x: 0px;
+                y: 5px;
+                width: 1px;
+                height: parent.height - 10px;
+                background: #ffffff2e;
+            }
+            label := Text {
+                text: item;
+                color: white;
+                opacity: index == root.selected || tap.lit ? 1 : 0.85;
+                font-size: 12px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            tap := Tap {
+                label: item;
+                accessible-item-selected: index == root.selected;
+                clicked => {
+                    if index != root.selected {
+                        root.selected = index;
+                        root.chosen(index);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Heads one source's part of the page: which source it is, what that means,
+// and the stretch of time it shows. On a quiet plate, so the two parts read as
+// two things. Where there's no room, the note goes under the badge and picker.
+component SourceBar inherits Rectangle {
+    in property <string> badge;
+    in property <string> note;
+    in property <bool> stacked;
+    in property <[string]> items;
+    in-out property <int> selected;
+    callback chosen(int);
+
+    border-radius: 12px;
+    background: #ffffff0d;
+    border-width: 1px;
+    border-color: #ffffff0d;
+    min-height: layout.preferred-height;
+
+    layout := VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: stretch;
+            VerticalLayout {
+                alignment: center;
+                Badge {
+                    text: root.badge;
+                }
+            }
+            if !root.stacked: Text {
+                horizontal-stretch: 1;
+                text: root.note;
+                color: PageTheme.secondary;
+                font-size: 12px;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            if root.stacked: Rectangle {
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                padding-left: root.stacked ? 0px : 12px;
+                Segments {
+                    items: root.items;
+                    selected <=> root.selected;
+                    chosen(index) => { root.chosen(index); }
+                }
+            }
+        }
+        if root.stacked: Text {
+            text: root.note;
+            color: PageTheme.secondary;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component StatTile inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    // Every tile of a row as wide as the others, whatever its number.
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 0px;
+    height: 14px + 15px + 6px + 31px + 14px;
+    border-radius: 12px;
+    background: #ffffff0d;
+    border-width: 1px;
+    border-color: #ffffff0d;
+    accessible-role: text;
+    accessible-label: root.title + ", " + root.value;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 6px;
+        Text {
+            text: root.title;
+            color: PageTheme.secondary;
+            font-size: 12px;
+            font-weight: 500;
+            overflow: elide;
+        }
+        Text {
+            text: root.value;
+            color: white;
+            font-size: 26px;
+            font-weight: 800;
+            letter-spacing: -0.4px;
+            overflow: elide;
+        }
+    }
+}
+
+// Time listened per hour, day, week or month as plain bars. Every step of the
+// period has its place, so a history of one day reads as a week that has just
+// begun. The pointer on a bar names it at the chart's head, where the Mac
+// shows a tooltip.
+component ListeningChart inherits Rectangle {
+    property <int> count: StatsData.bars.length;
+    property <length> slot: root.width / max(1, root.count);
+    property <length> gap: root.count > 40 ? 2px : 4px;
+    property <length> bar-width: min(48px, root.slot - root.gap);
+    property <length> tall: 112px;
+    property <int> hovered: -1;
+
+    height: 13px + 10px + root.tall + 6px + 12px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: StatsData.chart-title;
+
+    Text {
+        x: 0px;
+        y: 0px;
+        height: 16px;
+        text: StatsData.chart-title;
+        color: white;
+        font-size: 13px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.width - self.width;
+        y: 0px;
+        height: 16px;
+        text: root.hovered >= 0 ? StatsData.bars[root.hovered].tip : StatsData.chart-most;
+        color: PageTheme.tertiary;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    for bar[index] in StatsData.bars: Rectangle {
+        x: index * root.slot;
+        y: 23px;
+        width: root.slot;
+        height: root.tall;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            // A bar that has anything in it is tall enough to be seen as one.
+            height: bar.share > 0 ? max(6px, root.tall * bar.share) : 3px;
+            y: parent.height - self.height;
+            width: root.bar-width;
+            border-radius: 3px;
+            background: bar.share > 0 ? Theme.accent : #ffffff14;
+        }
+        TouchArea {
+            changed has-hover => {
+                if self.has-hover {
+                    root.hovered = index;
+                } else if root.hovered == index {
+                    root.hovered = -1;
+                }
+            }
+        }
+    }
+    // Wider than its bar where bars are thin; only every few are named then.
+    for bar[index] in StatsData.bars: Text {
+        visible: bar.label != "";
+        x: index * root.slot + root.slot / 2 - 40px;
+        y: 23px + root.tall + 6px;
+        width: 80px;
+        height: 12px;
+        text: bar.label;
+        color: PageTheme.tertiary;
+        font-size: 10px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A list's title, with how it is ranked at its other end ("By time listened").
+component ListHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    height: 24px;
+    Text {
+        x: 0px;
+        text: root.title;
+        color: white;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.3px;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.width - self.width;
+        y: 2px;
+        text: root.note;
+        color: PageTheme.tertiary;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+}
+
+// The plate a row of the own lists wears under the pointer.
+component HoverPlate inherits Rectangle {
+    in property <bool> lit;
+    border-radius: 6px;
+    background: PageTheme.hover;
+    opacity: root.lit ? 1 : 0;
+    animate opacity { duration: root.lit ? PageTheme.hover-in : PageTheme.hover-out; easing: ease-out; }
+}
+
+// An artist of the own top list: place, name, time, and a thin measure against
+// the first. Opens the artist.
+component ArtistStatRow inherits Rectangle {
+    in property <int> rank;
+    in property <StatArtist> artist;
+    callback clicked();
+
+    height: 36px;
+    accessible-role: list-item;
+
+    HoverPlate {
+        lit: tap.lit;
+    }
+    Text {
+        x: 0px;
+        width: 20px;
+        text: root.rank;
+        color: PageTheme.tertiary;
+        font-size: 12px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 32px;
+        y: 4px;
+        width: root.width - self.x - 8px - time.preferred-width - 8px;
+        height: 16px;
+        text: root.artist.name;
+        color: white;
+        font-size: 13px;
+        font-weight: 500;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    time := Text {
+        x: root.width - self.preferred-width - 8px;
+        y: 4px;
+        height: 16px;
+        text: root.artist.time;
+        color: white;
+        opacity: tap.lit ? 0.82 : 0.62;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: 32px;
+        y: 26px;
+        width: root.width - self.x - 8px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: #ffffff14;
+        clip: true;
+        Rectangle {
+            x: 0px;
+            width: parent.width * max(0.02, root.artist.share);
+            background: Theme.accent;
+        }
+    }
+    tap := Tap {
+        label: root.artist.name;
+        tab-stop: false;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A song of the own top list: place, cover, names and how many times it
+// played. A click plays it; the right button has the song's menu.
+component SongStatRow inherits Rectangle {
+    in property <StatSong> entry;
+    callback play();
+
+    property <TrackRow> song: root.entry.song;
+    property <bool> current: root.song.uri == Pages.playing-uri;
+    property <bool> lit: tap.has-hover;
+    height: 36px;
+    accessible-role: list-item;
+    accessible-label: root.song.title + ", " + root.song.artist-line;
+
+    menu := TrackMenu {
+        song: root.song;
+        HoverPlate {
+            lit: root.lit;
+        }
+        tap := Tap {
+            label: root.song.title;
+            tab-stop: false;
+            clicked => { root.play(); }
+        }
+        Text {
+            x: 0px;
+            width: 20px;
+            text: root.song.number;
+            color: PageTheme.tertiary;
+            font-size: 12px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Cover {
+            x: 32px;
+            y: 0px;
+            size: 36px;
+            radius: 6px;
+            picture: root.song.cover;
+            has-picture: root.song.has-cover;
+            name: root.song.title;
+        }
+        Rectangle {
+            x: 32px;
+            width: 36px;
+            height: 36px;
+            border-radius: 6px;
+            background: #00000066;
+            opacity: root.lit ? 1 : 0;
+            animate opacity { duration: root.lit ? PageTheme.hover-in : PageTheme.hover-out; }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph: Icons.play;
+                tint: white;
+                size: 14px;
+            }
+        }
+        VerticalLayout {
+            x: 32px + 36px + 12px;
+            width: root.width - self.x - 22px - 12px - 28px - 8px - 12px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.song.title;
+                color: root.current ? PageTheme.highlight : white;
+                font-size: 13px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                text: root.song.artist-line;
+                color: white;
+                opacity: root.lit ? 0.82 : 0.62;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        // A filled star always shows; an empty one only under the pointer.
+        if root.song.liked || root.lit: Tap {
+            x: root.width - 8px - 28px - 12px - 22px;
+            y: (root.height - self.height) / 2;
+            width: 22px;
+            height: 22px;
+            tab-stop: false;
+            label: root.song.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
+            clicked => { Pages.toggle-liked(root.song.uri); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph: root.song.liked ? PageIcons.star-fill : PageIcons.star;
+                tint: root.song.liked ? PageTheme.highlight : PageTheme.tertiary;
+                size: 17px;
+            }
+        }
+        Text {
+            x: root.width - 8px - 28px;
+            width: 28px;
+            text: root.entry.plays;
+            color: white;
+            opacity: root.lit ? 0.82 : 0.62;
+            font-size: 12px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component TopArtists inherits VerticalLayout {
+    spacing: Theme.header-gap;
+    alignment: start;
+    ListHeader {
+        title: "Top artists";
+        note: "By time listened";
+    }
+    VerticalLayout {
+        spacing: 2 * Theme.plate;
+        for artist[index] in StatsData.top-artists: ArtistStatRow {
+            rank: index + 1;
+            artist: artist;
+            clicked => { StatsData.open-artist(index); }
+        }
+    }
+}
+
+component TopSongs inherits VerticalLayout {
+    spacing: Theme.header-gap;
+    alignment: start;
+    ListHeader {
+        title: "Top songs";
+        note: "By plays";
+    }
+    VerticalLayout {
+        spacing: 2 * Theme.plate;
+        for entry[index] in StatsData.top-songs: SongStatRow {
+            entry: entry;
+            play => { StatsData.play-song(index); }
+        }
+    }
+}
+
+// The In Tint part under its bar.
+component OwnNumbers inherits VerticalLayout {
+    in property <bool> wide;
+    spacing: 20px;
+
+    if root.wide: HorizontalLayout {
+        spacing: 12px;
+        for tile[index] in StatsData.tiles: StatTile {
+            title: index == 0 ? "Time listened" : index == 1 ? "Plays" : index == 2 ? "Different songs" : "Different artists";
+            value: tile;
+        }
+    }
+    if !root.wide: VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            StatTile {
+                title: "Time listened";
+                value: StatsData.tiles[0];
+            }
+            StatTile {
+                title: "Plays";
+                value: StatsData.tiles[1];
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            StatTile {
+                title: "Different songs";
+                value: StatsData.tiles[2];
+            }
+            StatTile {
+                title: "Different artists";
+                value: StatsData.tiles[3];
+            }
+        }
+    }
+    ListeningChart { }
+    if StatsData.nothing != "": Text {
+        text: StatsData.nothing;
+        color: PageTheme.secondary;
+        font-size: 13px;
+    }
+    if StatsData.nothing == "" && root.wide: HorizontalLayout {
+        padding-top: 12px;
+        spacing: 40px;
+        TopArtists {
+            horizontal-stretch: 1;
+        }
+        TopSongs {
+            horizontal-stretch: 1;
+        }
+    }
+    if StatsData.nothing == "" && !root.wide: VerticalLayout {
+        padding-top: 12px;
+        spacing: Theme.section-gap;
+        TopArtists { }
+        TopSongs { }
+    }
+}
+
+export component StatsPage inherits Rectangle {
+    in-out property <length> content-y <=> scroll.content-y;
+
+    // Room for the top lists side by side and the tiles in one row (in Compact points).
+    property <bool> wide: (root.width - 2 * Theme.gutter) / Theme.factor >= 800px;
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: Theme.section-gap;
+
+            PageTitle {
+                text: "Stats";
+            }
+
+            VerticalLayout {
+                spacing: 20px;
+                SourceBar {
+                    badge: "IN TINT";
+                    note: StatsData.note;
+                    stacked: !root.wide;
+                    items: ["Today", "7 days", "30 days", "All time"];
+                    selected <=> StatsData.period;
+                    chosen(index) => { StatsData.choose-period(index); }
+                }
+                if StatsData.ready && !StatsData.counted: Message {
+                    glyph: ShellIcons.chart;
+                    title: "Nothing counted yet";
+                    message: "Tint counts a song once you've listened to it here for 30 seconds. Play something and your numbers start today.";
+                }
+                if StatsData.ready && StatsData.counted: OwnNumbers {
+                    wide: root.wide;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 20px;
+                SourceBar {
+                    badge: "ON SPOTIFY";
+                    note: "Spotify's own ranking of your account, from everything you play with it on any device.";
+                    stacked: !root.wide;
+                    items: ["4 weeks", "6 months", "About a year"];
+                    selected <=> StatsData.range;
+                    chosen(index) => { StatsData.choose-range(index); }
+                }
+                if !StatsData.connected: Message {
+                    glyph: ShellIcons.person-circle;
+                    message: "Connect your Spotify library to see how Spotify ranks your listening.";
+                }
+                if StatsData.connected && StatsData.ranking-state == LoadState.ready && StatsData.ranked-artists.length == 0 && StatsData.ranked-songs.length == 0: Message {
+                    glyph: ShellIcons.chart;
+                    message: "Spotify has no ranking for this stretch yet.";
+                }
+                if StatsData.connected && StatsData.ranking-state == LoadState.ready && StatsData.ranked-artists.length > 0: Shelf {
+                    title: "Top artists";
+                    cards: StatsData.ranked-artists;
+                    size: 128px;
+                    disc: true;
+                    open(card) => { Pages.open(card.kind, card.id); }
+                    play(card) => { Pages.play-context(card.uri); }
+                }
+                if StatsData.connected && StatsData.ranking-state == LoadState.ready && StatsData.ranked-songs.length > 0: VerticalLayout {
+                    spacing: Theme.header-gap;
+                    ShowMoreHeader {
+                        title: "Top songs";
+                        can-show-more: StatsData.can-show-more;
+                        show-more => { StatsData.show-more(); }
+                    }
+                    TrackList {
+                        rows: StatsData.ranked-songs;
+                        port-y: scroll.port-y;
+                        port-height: scroll.port-height;
+                        play(index) => { StatsData.play-ranked(index); }
+                    }
+                }
+                if StatsData.connected && StatsData.ranking-state == LoadState.failed: Message {
+                    glyph: PageIcons.warning;
+                    tint: PageTheme.warning;
+                    message: StatsData.ranking-error;
+                    action: "Try Again";
+                    acted => { StatsData.retry(); }
+                }
+                if StatsData.connected && StatsData.ranking-state == LoadState.loading: Loading { }
+            }
+        }
+    }
+}

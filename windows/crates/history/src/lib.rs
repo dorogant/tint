@@ -19,7 +19,7 @@ mod play;
 mod stats;
 mod store;
 
-pub use calendar::{Calendar, FixedZone, LocalZone, Zone};
+pub use calendar::{Calendar, FixedZone, LocalZone, Zone, civil};
 pub use format::{bar_label, duration, labelled};
 pub use play::{Credit, Play, Song, Tracker};
 pub use stats::{Bar, ListeningStats, Period, StatArtist, StatSong, Step, Summary, TOP_COUNT};

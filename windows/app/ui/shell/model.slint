@@ -243,6 +243,10 @@ export global Visuals {
     // What this PC's graphics can draw: a kind that can't be drawn is dimmed.
     in property <bool> scenes-available: true;
     in property <bool> chladni-available: true;
+    // Why, in a few words, shown on the dimmed tile ("Needs compute shaders,
+    // which this graphics driver doesn't offer."). Empty: a plain reason.
+    in property <string> scenes-reason;
+    in property <string> chladni-reason;
     in property <BackgroundPreset> preset: BackgroundPreset.balanced;
     in property <bool> auto-preset;
     // Under "Auto preset" while it is on, as the Mac words it: "Choosing a

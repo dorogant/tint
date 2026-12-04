@@ -12,7 +12,7 @@ import { ShellIcons } from "icons.slint";
 import { Shell, Panel, Visuals, BackgroundKind, BackgroundDial, Account, Setup, Preferences, SettingsSection } from "model.slint";
 import { PresetButton } from "visual-panels.slint";
 import { AboutSlint } from "std-widgets.slint";
-import { Switch, SliderRow, StepperRow, Segmented, TextButton, LinkButton, IconButton, Field, ScrollThumb } from "controls.slint";
+import { Switch, SliderRow, StepperRow, Segmented, TextButton, LinkButton, IconButton, Field, ScrollThumb, Tip } from "controls.slint";
 
 global Sections {
     public pure function title(section: SettingsSection) -> string {
@@ -46,6 +46,8 @@ global Sections {
 
 component SectionRow inherits Rectangle {
     in property <SettingsSection> section;
+    // Only the icon, in a sheet too narrow for the names.
+    in property <bool> compact;
     property <bool> selected: Preferences.section == root.section;
     height: 32px;
     accessible-role: list-item;
@@ -60,12 +62,13 @@ component SectionRow inherits Rectangle {
         animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
     }
     Icon {
-        x: 10px;
+        x: root.compact ? (root.width - self.width) / 2 : 10px;
         glyph: Sections.glyph(root.section);
         size: 17px;
         tint: root.selected ? ShellTokens.highlight : #ffffffcc;
     }
-    Text {
+    if root.compact: Tooltip { Tip { text: Sections.title(root.section); } }
+    if !root.compact: Text {
         x: 36px;
         width: parent.width - self.x - 8px;
         text: Sections.title(root.section);
@@ -178,6 +181,7 @@ component Slide inherits Rectangle {
     in property <float> value;
     in property <float> minimum;
     in property <float> maximum: 1;
+    in property <float> middle: (root.minimum + root.maximum) / 2;
     in property <string> readout: Math.round(root.value * 100) + "%";
     in property <bool> enabled: true;
     callback moved(float);
@@ -198,6 +202,7 @@ component Slide inherits Rectangle {
         value: root.value;
         minimum: root.minimum;
         maximum: root.maximum;
+        middle: root.middle;
         readout: root.readout;
         enabled: root.enabled;
         moved(value) => { root.moved(value); }
@@ -284,6 +289,11 @@ component VisualizerSection inherits VerticalLayout {
 
 component BackgroundSection inherits VerticalLayout {
     property <bool> live: Visuals.live;
+    // The form's width, from the sheet (its own would loop through the layout).
+    in property <length> room: 1000px;
+    // The kinds share what a narrow sheet leaves after the row's label, down
+    // to where "Highway" still fits.
+    property <length> kind-cell: clamp((root.room - 66px) / 5, 54px, 76px);
     Section {
         heading: "Motion";
         note: "Each kind splits the music into layers. Beams: kicks punch the outer beams, hi-hats light the middle ones, vocals fill the haze with color, and sweeps turn on the beat. Fluid swirls the cover's colors like ink and breathes with the bass. Bass punch sets how hard kicks move the light. The strobe never flashes more than three times a second.";
@@ -307,11 +317,15 @@ component BackgroundSection inherits VerticalLayout {
         }
         Row {
             text: "Kind";
+            // Said in words here; the panel's tiles say it as a tooltip.
+            detail: !Visuals.chladni-available ? (Visuals.chladni-reason != "" ? "Chladni: " + Visuals.chladni-reason : "Chladni can't be drawn by this PC's graphics.")
+                : !Visuals.scenes-available ? (Visuals.scenes-reason != "" ? Visuals.scenes-reason : "Only Fluid can be drawn by this PC's graphics.") : "";
             enabled: root.live;
             Segmented {
                 label: "Kind";
                 options: ["Fluid", "Beams", "Rain", "Highway", "Chladni"];
-                cell-width: 76px;
+                unavailable: [false, !Visuals.scenes-available, !Visuals.scenes-available, !Visuals.scenes-available, !Visuals.chladni-available];
+                cell-width: root.kind-cell;
                 enabled: root.live;
                 selected: Visuals.kind == BackgroundKind.beams ? 1 : Visuals.kind == BackgroundKind.rain ? 2
                     : Visuals.kind == BackgroundKind.highway ? 3 : Visuals.kind == BackgroundKind.chladni ? 4 : 0;
@@ -331,6 +345,7 @@ component BackgroundSection inherits VerticalLayout {
         Slide {
             text: "Speed";
             value: Visuals.speed;
+            middle: 1;
             minimum: 0.25;
             maximum: 2;
             enabled: root.live;
@@ -368,6 +383,7 @@ component BackgroundSection inherits VerticalLayout {
         Slide {
             text: "Figure size";
             value: Visuals.figure-size;
+            middle: 1;
             minimum: 0.75;
             maximum: 2;
             enabled: root.live && Visuals.kind == BackgroundKind.chladni;
@@ -775,18 +791,24 @@ export component SettingsSheet inherits Rectangle {
 
     TouchArea { }
 
+    // The Mac's Settings is a window of its own and never this narrow. In a
+    // small Tint window the sections keep only their icons, so the form keeps
+    // the room its widest row (the five kinds) needs.
+    property <bool> compact: root.width < 700px;
+
     sidebar := Rectangle {
         x: 0;
-        width: 190px;
+        width: root.compact ? 52px : 190px;
         background: #ffffff08;
         VerticalLayout {
-            padding: 10px;
+            padding: root.compact ? 8px : 10px;
             padding-top: 16px;
             spacing: 2px;
             alignment: start;
             HorizontalLayout {
-                padding-left: 10px;
+                padding-left: root.compact ? 0 : 10px;
                 Text {
+                    horizontal-alignment: root.compact ? center : left;
                     height: 26px;
                     text: "Tint";
                     color: ShellTokens.secondary;
@@ -798,6 +820,7 @@ export component SettingsSheet inherits Rectangle {
             for section in [SettingsSection.visualizer, SettingsSection.background, SettingsSection.playback, SettingsSection.downloads,
                 SettingsSection.appearance, SettingsSection.account, SettingsSection.about]: SectionRow {
                 section: section;
+                compact: root.compact;
             }
         }
         Rectangle {
@@ -814,8 +837,8 @@ export component SettingsSheet inherits Rectangle {
         header := HorizontalLayout {
             y: 0;
             height: self.preferred-height;
-            padding-left: 24px;
-            padding-right: 24px;
+            padding-left: root.compact ? 20px : 24px;
+            padding-right: root.compact ? 36px : 24px;
             padding-top: 24px;
             padding-bottom: 8px;
             spacing: 14px;
@@ -866,10 +889,10 @@ export component SettingsSheet inherits Rectangle {
             content-height: content.preferred-height;
             content := VerticalLayout {
                 height: self.preferred-height;
-                padding: 20px;
+                padding: root.compact ? 16px : 20px;
                 padding-top: 12px;
                 if Preferences.section == SettingsSection.visualizer: VisualizerSection { }
-                if Preferences.section == SettingsSection.background: BackgroundSection { }
+                if Preferences.section == SettingsSection.background: BackgroundSection { room: form.width - 2 * content.padding; }
                 if Preferences.section == SettingsSection.playback: PlaybackSection { }
                 if Preferences.section == SettingsSection.downloads: DownloadsSection { }
                 if Preferences.section == SettingsSection.appearance: AppearanceSection { }

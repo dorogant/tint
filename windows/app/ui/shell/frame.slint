@@ -212,6 +212,15 @@ export component Frame inherits Rectangle {
         image-fit: fill;
         accessible-role: none;
     }
+    // The Mac lays the accent over its backdrop as a glow from the top left
+    // (Components.swift `Backdrop`: the accent at 0.22, clear 700 points out).
+    // Its 28% black over everything is left out: the panes are the Mac's
+    // (white 0.11 at the glass intensity), and the live background already
+    // reads darker on a laptop's panel than on a Mac's.
+    Rectangle {
+        background: @radial-gradient(circle 700px at 0px 0px, Theme.accent.with-alpha(0.22) 0%, Theme.accent.with-alpha(0) 100%);
+        accessible-role: none;
+    }
 
     if !root.ready: SetupView { }
 
@@ -380,6 +389,17 @@ export component Frame inherits Rectangle {
             height: self.preferred-height;
             x: Shell.menu-x + self.width > root.width - Theme.margin ? max(Theme.margin, Shell.menu-x - self.width) : Shell.menu-x;
             y: Shell.menu-y + self.height > root.height - Theme.margin ? max(Theme.margin, Shell.menu-y - self.height) : Shell.menu-y;
+        }
+    }
+
+    // The search field open over the toolbar's buttons and still empty is
+    // put away by a click anywhere else, as a panel is. With words in it, it
+    // stays until the page leaves Search (Toolbar's SearchField).
+    if toolbar.search-open && Shell.search-text == "" && Shell.panel == Panel.none: TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                toolbar.put-search-away();
+            }
         }
     }
 

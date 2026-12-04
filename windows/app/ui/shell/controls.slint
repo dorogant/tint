@@ -25,6 +25,34 @@ export component Tip inherits Rectangle {
     }
 }
 
+// A tip drawn in the window, for buttons that open a panel. Slint's own
+// Tooltip hides only when the pointer leaves, so it stood over the top of the
+// panel its button opened and stayed after Escape closed it. This one waits
+// as the system's does, and the button hides it on a click (until the
+// pointer has left) and while a panel is open.
+export component HoverTip inherits Rectangle {
+    in property <string> text;
+    in property <bool> show;
+    background: #2c2c2ef5;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: #ffffff1f;
+    width: label.preferred-width + 16px;
+    height: 24px;
+    opacity: root.show ? 1 : 0;
+    visible: self.opacity > 0;
+    accessible-role: none;
+    animate opacity { delay: root.show ? 500ms : 0ms; duration: root.show ? ShellTokens.fade : 80ms; easing: ease-out; }
+    label := Text {
+        text: root.text;
+        color: #ffffffe0;
+        font-family: Theme.font;
+        font-size: 11.5px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
 // A round, quiet icon button: a soft well grows in under the pointer and the
 // icon brightens. `active` gives it the highlight colour and an accent well.
 export component IconButton inherits Rectangle {
@@ -330,13 +358,25 @@ export component SliderRow inherits Rectangle {
     // The label column, so stacked sliders start on one line.
     in property <length> label-width: 92px;
     in property <string> readout: Math.round(root.value * 100) + "%";
+    // The value at the track's centre. A dial whose range isn't even round
+    // its usual value (Speed is 0.25…2, as on the Mac) puts 1 here, so 100%
+    // lines up with the other dials' 100% instead of sitting at 43%; each
+    // half of the track is then linear.
+    in property <float> middle: (root.minimum + root.maximum) / 2;
     callback moved(float);
 
-    property <float> fraction: clamp((root.value - root.minimum) / max(root.maximum - root.minimum, 0.0001), 0, 1);
+    property <float> fraction: root.value <= root.middle
+        ? 0.5 * clamp((root.value - root.minimum) / max(root.middle - root.minimum, 0.0001), 0, 1)
+        : 0.5 + 0.5 * clamp((root.value - root.middle) / max(root.maximum - root.middle, 0.0001), 0, 1);
     // The knob stays inside the track's ends.
     property <length> travel: track.width - knob.width;
+    function along(x: length) -> float {
+        clamp((x - knob.width / 2) / root.travel, 0, 1)
+    }
     function at(x: length) -> float {
-        root.minimum + clamp((x - knob.width / 2) / root.travel, 0, 1) * (root.maximum - root.minimum)
+        root.along(x) <= 0.5
+            ? root.minimum + 2 * root.along(x) * (root.middle - root.minimum)
+            : root.middle + (2 * root.along(x) - 1) * (root.maximum - root.middle)
     }
 
     height: 16px;
@@ -439,6 +479,9 @@ export component Segmented inherits Rectangle {
     in property <string> label;
     // Each segment's width. Left at 0, the segments share the width given.
     in property <length> cell-width;
+    // Options that can't be chosen here (a background this PC can't draw),
+    // by index; dimmed and deaf to clicks.
+    in property <[bool]> unavailable;
     callback chosen(int);
 
     property <length> cell: root.cell-width > 0 ? root.cell-width : (root.width - 2px) / max(root.options.length, 1);
@@ -477,11 +520,12 @@ export component Segmented inherits Rectangle {
         accessible-role: tab;
         accessible-label: option;
         accessible-item-selected: index == root.selected;
-        accessible-action-default => { if root.enabled { root.chosen(index); } }
+        accessible-enabled: !root.unavailable[index];
+        accessible-action-default => { if root.enabled && !root.unavailable[index] { root.chosen(index); } }
         Text {
             text: option;
             color: white;
-            opacity: index == root.selected || touch.has-hover ? 1 : 0.85;
+            opacity: root.unavailable[index] ? 0.35 : index == root.selected || touch.has-hover ? 1 : 0.85;
             font-family: Theme.font;
             font-size: 13px;
             horizontal-alignment: center;
@@ -489,7 +533,7 @@ export component Segmented inherits Rectangle {
             overflow: elide;
         }
         touch := TouchArea {
-            enabled: root.enabled;
+            enabled: root.enabled && !root.unavailable[index];
             clicked => { root.chosen(index); }
         }
     }

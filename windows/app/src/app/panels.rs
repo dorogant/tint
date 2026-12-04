@@ -3,6 +3,7 @@
 //! panels (the port of Sources/Floe/Playback/ConnectModel.swift).
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,7 @@ use tint_artwork::{CoverColorExtractor, CoverPalette, OkLab, Rgb};
 use tint_web::{Access, ClientId, Connect, ConnectDevice, ConnectError, ConnectRequest, ConnectSection, Connection, Track};
 
 use super::{App, library, with};
+use crate::artwork::Cover;
 use crate::thumbs::Size;
 use crate::{journal, links, presence};
 
@@ -75,6 +77,10 @@ pub(super) struct Panels {
     pub(super) queue: Rc<VecModel<crate::QueueTrack>>,
     /// The playing cover's accent and highlight, for "Accent from cover".
     cover_accent: Option<CoverPalette>,
+    /// The playing cover, which the still backdrop is made from.
+    backdrop_cover: Option<Arc<Cover>>,
+    /// The cover and blur the still backdrop on the window was made from.
+    backdrop_made: Option<(Arc<Cover>, f32)>,
     /// Puts "Copied" back to "Copy".
     copied: Timer,
     /// The system's own scale, under the interface size laid over it.
@@ -185,6 +191,35 @@ impl App {
         preferences.set_check_updates(prefs.check_updates);
         self.show_accent();
         self.apply_interface_size();
+        self.show_cover_backdrop();
+    }
+
+    /// The playing cover arrived (or went).
+    pub(super) fn cover_backdrop(&mut self, cover: Option<Arc<Cover>>) {
+        self.panels.backdrop_cover = cover;
+        self.show_cover_backdrop();
+    }
+
+    /// The Mac's still backdrop while the live background is off: the cover
+    /// blurred by Settings' Cover backdrop slider. Made again only when the
+    /// cover or the blur changes; with the live background on it is let go.
+    pub(super) fn show_cover_backdrop(&mut self) {
+        let Some(window) = self.window.upgrade() else { return };
+        let blur = self.settings.frame.backdrop_blur;
+        let wanted = self.panels.backdrop_cover.clone().filter(|_| !self.settings.live_background());
+        let same = match (&wanted, &self.panels.backdrop_made) {
+            (Some(cover), Some((made, made_blur))) => Arc::ptr_eq(cover, made) && *made_blur == blur,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let image = wanted.as_ref().map_or_else(slint::Image::default, |cover| {
+            slint::Image::from_rgba8_premultiplied(crate::artwork::backdrop(&cover.small, blur))
+        });
+        self.panels.backdrop_made = wanted.map(|cover| (cover, blur));
+        window.global::<crate::Shell>().set_cover_backdrop(image);
     }
 
     /// The playing cover's colours arrived (or went): the accent follows them

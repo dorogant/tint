@@ -45,6 +45,10 @@ export global Shell {
     // window; it shows through around and under the panels. Until the first
     // frame arrives the window is its dark base colour.
     in property <image> backdrop;
+    // With the live background off: the playing cover, small and blurred
+    // (Settings' Cover backdrop), stretched over the window as the Mac's
+    // Backdrop lays it. Empty while the live background is on.
+    in property <image> cover-backdrop;
 
     // Open a panel by setting this; a click outside or Escape sets it to none.
     in-out property <Panel> panel: Panel.none;

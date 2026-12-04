@@ -15,6 +15,9 @@ pub struct Cover {
     pub palette: BackgroundConfiguration,
     /// The accent and highlight, for Settings' "Accent from cover".
     pub accent: CoverPalette,
+    /// The cover at 96 pixels, which the still backdrop is blurred from
+    /// (`backdrop`) when the live background is off.
+    pub small: tint_artwork::Image,
 }
 
 pub struct Artwork {
@@ -46,6 +49,10 @@ impl Artwork {
                     ..BackgroundConfiguration::default()
                 },
                 accent: palette,
+                small: {
+                    let (width, height) = tint_artwork::thumbnail_size(decoded.width, decoded.height, BACKDROP_PIXELS);
+                    tint_artwork::resize(&decoded, width, height)
+                },
             }
         });
         Self { cache, url: None, request: None, generation: 0, delivered: false }
@@ -82,6 +89,60 @@ impl Artwork {
         }
         self.delivered = true;
         true
+    }
+}
+
+/// The Mac blurs the backdrop from the cover's 96-pixel thumbnail
+/// (CoverAppearance), so the radius means the same on both.
+const BACKDROP_PIXELS: u32 = 96;
+
+/// The still backdrop: `small` blurred by `radius` pixels (Settings' Cover
+/// backdrop, 0 to 18), its edges carried outwards as Core Image's
+/// `clampedToExtent` does so they don't darken. Three box blurs stand in for
+/// the Gaussian: for a 96-pixel picture stretched over a window the two can't
+/// be told apart, and the whole takes well under a millisecond.
+pub fn backdrop(small: &tint_artwork::Image, radius: f32) -> SharedPixelBuffer<Rgba8Pixel> {
+    let (width, height) = (small.width as usize, small.height as usize);
+    let mut pixels = small.pixels.clone();
+    if width > 0 && height > 0 && radius >= 0.5 {
+        let mut scratch = vec![0u8; pixels.len()];
+        for box_radius in box_radii(radius) {
+            box_blur(&pixels, &mut scratch, width, height, box_radius, (4, width * 4));
+            box_blur(&scratch, &mut pixels, height, width, box_radius, (width * 4, 4));
+        }
+    }
+    SharedPixelBuffer::clone_from_slice(&pixels, small.width, small.height)
+}
+
+/// The radii of three box blurs whose sum is a Gaussian of standard deviation
+/// `sigma` (Kovesi's widths, halved).
+fn box_radii(sigma: f32) -> [usize; 3] {
+    let ideal = (12.0 * sigma * sigma / 3.0 + 1.0).sqrt();
+    let lower = { let lower = ideal.floor() as i32; if lower % 2 == 0 { lower - 1 } else { lower } }.max(1);
+    let upper = lower + 2;
+    let m = ((12.0 * sigma * sigma - (3 * lower * lower + 12 * lower + 9) as f32) / (-4 * lower - 4) as f32).round() as i32;
+    let width = |pass: i32| if pass < m { lower } else { upper };
+    [0, 1, 2].map(|pass| ((width(pass) - 1) / 2) as usize)
+}
+
+/// One box blur along `lines` lines of `length` pixels each, reading from
+/// `from` and writing to `to`. `(step, stride)`: bytes from one pixel to the
+/// next along a line, and from one line to the next. Pixels past the ends are
+/// the end pixels.
+fn box_blur(from: &[u8], to: &mut [u8], length: usize, lines: usize, radius: usize, (step, stride): (usize, usize)) {
+    let window = (2 * radius + 1) as u32;
+    let last = length - 1;
+    for line in 0..lines {
+        let base = line * stride;
+        let at = |index: usize, channel: usize| u32::from(from[base + index.min(last) * step + channel]);
+        for channel in 0..4 {
+            let mut sum: u32 = (0..=2 * radius).map(|offset| at(offset.saturating_sub(radius), channel)).sum();
+            for index in 0..length {
+                to[base + index * step + channel] = ((sum + window / 2) / window) as u8;
+                sum += at(index + radius + 1, channel);
+                sum -= at(index.saturating_sub(radius), channel);
+            }
+        }
     }
 }
 
@@ -206,6 +267,27 @@ mod tests {
         assert_eq!(at(99, 0)[3], 0);
         assert_eq!(at(9, 0)[3], middle[3]);
         assert_eq!(at(1, 9)[3], at(50, 9)[3], "the curve ends where the side starts");
+    }
+
+    #[test]
+    fn the_backdrop_blur_spreads_an_edge_and_keeps_flat_colour_flat() {
+        // 96 x 64, black on the left half and white on the right.
+        let (width, height) = (96u32, 64u32);
+        let pixels = (0..width * height)
+            .flat_map(|index| if index % width < width / 2 { [0, 0, 0, 255] } else { [255, 255, 255, 255] })
+            .collect();
+        let small = tint_artwork::Image { width, height, pixels };
+        let at = |image: &SharedPixelBuffer<Rgba8Pixel>, x: u32| image.as_slice()[(10 * width + x) as usize];
+        let sharp = backdrop(&small, 0.0);
+        assert_eq!(sharp.as_bytes(), &small.pixels[..]);
+        let soft = backdrop(&small, 8.0);
+        // The far edges stay what they were: no darkening from outside.
+        assert_eq!(at(&soft, 0).r, 0);
+        assert_eq!(at(&soft, width - 1).r, 255);
+        assert_eq!(at(&soft, width - 1).a, 255);
+        // Across the middle the step has become a slope, about half way at it.
+        assert!((100..156).contains(&at(&soft, width / 2).r), "{}", at(&soft, width / 2).r);
+        assert!(at(&soft, width / 2 - 8).r > 5 && at(&soft, width / 2 + 8).r < 250);
     }
 
     #[test]

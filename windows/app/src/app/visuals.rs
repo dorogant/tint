@@ -326,6 +326,7 @@ impl App {
         });
         playing.set_lyrics_beside(prefs.lyrics_beside);
         self.backdrop.set_settings(prefs);
+        self.show_cover_backdrop();
         // A cover or a style chosen while nothing plays gets its figure at rest
         // now; while the clock runs, the next frame brings it.
         if !self.visualizer.timer.running() {

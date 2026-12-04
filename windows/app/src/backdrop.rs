@@ -6,7 +6,8 @@
 //! a window that can be seen. After a pause it glides to a stop and the clock
 //! stops with it; minimised or covered, the clock stops at once. The interface
 //! redrawing for its own reasons (a button under the pointer) doesn't draw the
-//! background again: the texture keeps its last picture.
+//! background again: the texture keeps its last picture. With the live background
+//! turned off in Settings nothing is drawn at all and the texture is given back.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,6 +30,8 @@ struct State {
     clock: Timer,
     playing: Cell<bool>,
     visible: Cell<bool>,
+    /// Settings' Live background is on.
+    live: Cell<bool>,
     animated: Cell<bool>,
     restart: Cell<bool>,
     /// The glide after a pause has finished: nothing is moving.
@@ -55,6 +58,7 @@ impl Backdrop {
             clock: Timer::default(),
             playing: Cell::new(false),
             visible: Cell::new(true),
+            live: Cell::new(true),
             animated: Cell::new(true),
             restart: Cell::new(false),
             rested: Cell::new(true),
@@ -117,6 +121,18 @@ impl Backdrop {
                     if painter.gpu_report && painter.reported_gpu.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
                         painter.reported_gpu = Some(Instant::now());
                         report_gpu(&painter.device);
+                    }
+                    // Turned off, the background used to go on animating under the
+                    // window: Beams playing still took 71% of an Intel UHD 620.
+                    // Now its texture goes too, and the interface
+                    // shows the still cover backdrop instead.
+                    if !shared.live.get() {
+                        if painter.target.take().is_some() {
+                            painter.fitted = (0, 0, 0.0, BackgroundKind::default());
+                            painter.drawn = None;
+                            window.global::<Shell>().set_backdrop(slint::Image::default());
+                        }
+                        return;
                     }
                     if shared.restart.take() {
                         painter.drawn = None;
@@ -230,6 +246,13 @@ impl Backdrop {
 
     /// The kind and its dials, as the settings have them.
     pub fn set_settings(&self, prefs: &VisualPrefs) {
+        let live = prefs.live_background;
+        if self.state.live.replace(live) != live {
+            self.state.rested.set(true);
+            self.state.restart.set(true);
+            self.pace();
+            self.redraw();
+        }
         let mut look = BackgroundConfiguration::default();
         prefs.configure(&mut look);
         if *self.state.look.borrow() == look {
@@ -267,7 +290,7 @@ impl Backdrop {
     /// Runs the clock exactly while there is movement someone can see.
     fn pace(&self) {
         let state = &self.state;
-        let wanted = state.visible.get() && state.animated.get() && (state.playing.get() || !state.rested.get());
+        let wanted = state.live.get() && state.visible.get() && state.animated.get() && (state.playing.get() || !state.rested.get());
         if !wanted {
             state.clock.stop();
         } else if !state.clock.running() {

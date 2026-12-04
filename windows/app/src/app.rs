@@ -594,6 +594,7 @@ impl App {
         let playback = window.global::<Playback>();
         let playing = window.global::<Playing>();
         self.cover_accent(cover.as_ref().map(|cover| cover.accent.clone()));
+        self.cover_backdrop(cover.clone());
         let palette = if let Some(cover) = cover {
             playback.set_cover(slint::Image::from_rgba8_premultiplied(cover.pixels.clone()));
             playback.set_has_cover(true);

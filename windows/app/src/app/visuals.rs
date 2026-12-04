@@ -383,3 +383,58 @@ pub(super) struct VisualizerState {
     /// Reused for every frame's path.
     pub path: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{BALANCED, BackgroundPreset, Kind, Look, VisualPrefs};
+
+    fn highway() -> VisualPrefs {
+        let mut prefs = VisualPrefs::default();
+        prefs.look.kind = Kind::Highway;
+        prefs.edited();
+        prefs
+    }
+
+    // The Mac's `VisualSettings.apply` sets `backgroundKind = look.kind`: a
+    // preset is a whole look, kind included, and Custom brings back the look
+    // tuned by hand. Choosing Intense over Highway shows Beams there too.
+    #[test]
+    fn a_preset_brings_its_own_kind_and_custom_brings_the_tuned_one_back() {
+        let mut prefs = highway();
+        assert_eq!(prefs.preset(), BackgroundPreset::Custom);
+
+        prefs.apply(BackgroundPreset::Intense);
+        assert_eq!(prefs.preset(), BackgroundPreset::Intense);
+        assert_eq!(prefs.look, Look { kind: Kind::Beams, reactivity: 1.4, speed: 1.3, glow: 1.3, vividness: 1.25, punch: 1.8, beam_count: 8 });
+
+        prefs.apply(BackgroundPreset::Rainy);
+        assert_eq!(prefs.look.kind, Kind::Rain);
+
+        prefs.apply(BackgroundPreset::Custom);
+        assert_eq!(prefs.preset(), BackgroundPreset::Custom);
+        assert_eq!(prefs.look, Look { kind: Kind::Highway, ..BALANCED });
+    }
+
+    #[test]
+    fn leaving_a_preset_for_another_keeps_the_custom_look() {
+        let mut prefs = highway();
+        prefs.look.speed = 1.7;
+        prefs.apply(BackgroundPreset::Subtle);
+        prefs.apply(BackgroundPreset::Club);
+        prefs.apply(BackgroundPreset::Custom);
+        assert_eq!((prefs.look.kind, prefs.look.speed), (Kind::Highway, 1.7));
+    }
+
+    #[test]
+    fn choosing_a_kind_by_hand_after_a_preset_makes_it_custom_and_keeps_the_kind() {
+        let mut prefs = VisualPrefs::default();
+        prefs.apply(BackgroundPreset::Intense);
+        prefs.look.kind = Kind::Highway;
+        prefs.edited();
+        assert_eq!(prefs.preset(), BackgroundPreset::Custom);
+        // Custom is now this look: Intense's values on Highway.
+        prefs.apply(BackgroundPreset::Balanced);
+        prefs.apply(BackgroundPreset::Custom);
+        assert_eq!((prefs.look.kind, prefs.look.punch), (Kind::Highway, 1.8));
+    }
+}

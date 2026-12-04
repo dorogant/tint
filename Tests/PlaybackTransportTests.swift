@@ -362,8 +362,14 @@ import Foundation
         _ = SoloistProtocol.decode(
             json: Data(#"{"type":"playback_state","status":"paused","is_active":false}"#.utf8),
             state: &takeover, nowMs: 1000)
+        // Commands are compared by name: a dictionary's keys come out in any order.
+        func names(_ commands: [String]) -> [String] {
+            commands.compactMap { command in
+                (try? JSONSerialization.jsonObject(with: Data(command.utf8)) as? [String: Any])?["command"] as? String
+            }
+        }
         let firstPress = SoloistProtocol.takeOver(state: &takeover, nowMs: 2000)
-        precondition(firstPress == [SoloistProtocol.activate()], "A Play on an inactive device must activate it first")
+        precondition(names(firstPress) == ["activate"], "A Play on an inactive device must activate it first")
         let stillOther = SoloistProtocol.decode(
             json: Data(#"{"type":"device_changed","is_active":false}"#.utf8), state: &takeover, nowMs: 2300)
         precondition(!stillOther.shouldPlay, "No play before Soloist has taken over")
@@ -373,7 +379,7 @@ import Foundation
         let again = SoloistProtocol.decode(
             json: Data(#"{"type":"playback_state","status":"paused","is_active":true}"#.utf8), state: &takeover, nowMs: 2700)
         precondition(!again.shouldPlay, "One Play starts the music once")
-        precondition(SoloistProtocol.takeOver(state: &takeover, nowMs: 3000) == [SoloistProtocol.play()],
+        precondition(names(SoloistProtocol.takeOver(state: &takeover, nowMs: 3000)) == ["play"],
                      "On the active device a Play plays at once")
         _ = SoloistProtocol.decode(
             json: Data(#"{"type":"device_changed","is_active":false}"#.utf8), state: &takeover, nowMs: 4000)

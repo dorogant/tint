@@ -346,6 +346,13 @@ final class FloeCore {
         let generation = loadGeneration
         soloist.prepare(for: request)
         remoteStart = Task {
+            // Started through the Web API while another device held the session,
+            // the song played for about 130 ms and then the other device's pause
+            // was laid over it, so the first click after launch needed a second
+            // (the owner's log, 2026-12-04). Once Tint is the active device the
+            // same start plays, so it is made active first.
+            await soloist.becomeActive()
+            guard generation == loadGeneration, !Task.isCancelled else { return }
             do {
                 try await startRemotely(playback, SoloistBackend.deviceName)
                 guard generation == loadGeneration else { return }

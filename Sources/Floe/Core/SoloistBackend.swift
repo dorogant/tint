@@ -21,6 +21,8 @@ final class SoloistBackend {
     private var receiveTask: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
     private var protocolState = SoloistProtocol.State()
+    /// Waiting in `becomeActive` for Soloist to say it is the active device.
+    private var activationWaiters: [CheckedContinuation<Bool, Never>] = []
     private var generation = 0
     private var stopping = false
     private var stderrTail = ""
@@ -151,6 +153,7 @@ final class SoloistBackend {
         let gen = generation
         stopping = false
         protocolState = SoloistProtocol.State()
+        resumeActivationWaiters(false)
         stderrTail = ""
         onEvent?(.connecting)
 
@@ -238,6 +241,7 @@ final class SoloistBackend {
         process = nil
         processIdentifier = nil
         protocolState = SoloistProtocol.State()
+        resumeActivationWaiters(false)
     }
 
     func logOut() {
@@ -304,6 +308,29 @@ final class SoloistBackend {
         for cmd in SoloistProtocol.setRepeatCommands(mode) { send(cmd) }
     }
     func setVolume(_ volume: UInt16) { send(SoloistProtocol.setVolume(volume)) }
+    /// Makes Soloist the active Connect device and returns once it says it is:
+    /// true then, false after `timeout` or when Soloist goes away. At once when
+    /// it already is.
+    @discardableResult
+    func becomeActive(timeout: Duration = .seconds(5)) async -> Bool {
+        if protocolState.isActive { return true }
+        guard isReady else { return false }
+        send(SoloistProtocol.activate())
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            self?.resumeActivationWaiters(false)
+        }
+        defer { timer.cancel() }
+        return await withCheckedContinuation { activationWaiters.append($0) }
+    }
+
+    private func resumeActivationWaiters(_ active: Bool) {
+        let waiters = activationWaiters
+        activationWaiters = []
+        for waiter in waiters { waiter.resume(returning: active) }
+    }
+
     func transferPlayback() {
         for command in SoloistProtocol.takeOver(state: &protocolState) { send(command) }
     }
@@ -373,6 +400,9 @@ final class SoloistBackend {
                 }
                 if decoded.shouldPlay {
                     send(SoloistProtocol.play())
+                }
+                if protocolState.isActive, !activationWaiters.isEmpty {
+                    resumeActivationWaiters(true)
                 }
             } catch {
                 guard !Task.isCancelled, self.generation == gen, !stopping else { return }

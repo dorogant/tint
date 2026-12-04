@@ -1,0 +1,8 @@
+{
+ "MixData.phase": {
+  "@enum": "MixPhase.starting"
+ },
+ "MixData.progress": "0:00 / 30:00",
+ "MixData.choosing": true,
+ "MixData.nothing-next": "Looking for songs that fit."
+}

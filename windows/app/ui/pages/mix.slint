@@ -1,0 +1,645 @@
+// Mix (Views/MixView.swift on the Mac): a mix made to order. Before one
+// exists the page is a questionnaire: where to start from, whether liked and
+// already-heard songs may appear, the mood, the energy and the length. While
+// one plays, the page shows what's next and the controls that change it. The
+// mix itself belongs to the app (app/src/app/mix.rs), so it goes on with this
+// page closed.
+//
+// Nothing here moves on its own but the spinner while songs are being chosen.
+import { Theme } from "../theme.slint";
+import { Icon } from "../kit/icon.slint";
+import { Cover } from "../kit/cover.slint";
+import { ShellIcons } from "../shell/icons.slint";
+import { PageTheme } from "tokens.slint";
+import { PageIcons } from "icons.slint";
+import { MixData, MixPhase, MixRow, MixRowState, Pages, TrackRow } from "model.slint";
+import { Scroller, PageTitle, PlayPill, SectionHeader, Spinner, Tap, Badge, FocusRing } from "parts.slint";
+import { TrackMenu } from "track-list.slint";
+import { Segments } from "stats.slint";
+
+// The few outlines this page needs that no other has drawn yet, in the 24 by 24
+// box of kit/icons.slint.
+global MixIcons {
+    // plus
+    out property <string> plus: "M11.1 5.2h1.8v5.9h5.9v1.8h-5.9v5.9h-1.8v-5.9H5.2v-1.8h5.9z";
+    // minus
+    out property <string> minus: "M5.2 11.1h13.6v1.8H5.2z";
+    // stop.fill
+    out property <string> stop: "M7.4 6h9.2Q18 6 18 7.4v9.2Q18 18 16.6 18H7.4Q6 18 6 16.6V7.4Q6 6 7.4 6z";
+    // circle
+    out property <string> circle: "M2.2 12A9.8 9.8 0 1 1 21.8 12A9.8 9.8 0 1 1 2.2 12ZM4.2 12A7.8 7.8 0 1 0 19.8 12A7.8 7.8 0 1 0 4.2 12Z";
+}
+
+// The Mac's quiet panel behind the questions and the live controls.
+component Panel inherits Rectangle {
+    border-radius: 12px;
+    background: #ffffff0d;
+    border-width: 1px;
+    border-color: #ffffff0d;
+}
+
+// One question: its name and a word on it, then its answers, beside it where
+// there's room and under it where there isn't.
+component Question inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> wide;
+    in property <bool> last;
+    in property <[string]> items;
+    in-out property <int> selected;
+    callback chosen(int);
+
+    min-height: layout.preferred-height + 1px;
+
+    layout := VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 13px;
+        padding-bottom: 13px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 16px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.title;
+                    color: white;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.detail;
+                    color: PageTheme.secondary;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+            if root.wide: VerticalLayout {
+                alignment: center;
+                Segments {
+                    items: root.items;
+                    selected <=> root.selected;
+                    chosen(index) => { root.chosen(index); }
+                }
+            }
+        }
+        if !root.wide: HorizontalLayout {
+            alignment: start;
+            Segments {
+                items: root.items;
+                selected <=> root.selected;
+                chosen(index) => { root.chosen(index); }
+            }
+        }
+    }
+    if !root.last: Rectangle {
+        y: root.height - 1px;
+        height: 1px;
+        background: #ffffff0f;
+    }
+}
+
+// A line about the mix in a small panel: why the last one ended, what went
+// wrong, where this one started from.
+component Notice inherits Rectangle {
+    in property <string> glyph;
+    in property <color> tint: PageTheme.secondary;
+    in property <string> text;
+
+    border-radius: 10px;
+    background: #ffffff0d;
+    border-width: 1px;
+    border-color: #ffffff0d;
+    min-height: row.preferred-height;
+    horizontal-stretch: 1;
+
+    row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: root.glyph;
+                tint: root.tint;
+                size: 15px;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: PageTheme.secondary;
+            font-size: 12px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The Mac's glass capsule button, flat here: "Try again", "Stop mix", the steps.
+component MixButton inherits Rectangle {
+    in property <string> title;
+    in property <string> glyph;
+    in property <bool> enabled: true;
+    // Filled with the accent: a switch that is on.
+    in property <bool> on;
+    callback clicked();
+
+    width: row.preferred-width;
+    height: 28px;
+    border-radius: self.height / 2;
+    background: root.on ? Theme.accent : tap.lit ? #ffffff26 : #ffffff17;
+    opacity: root.enabled ? (tap.pressed ? 0.88 : 1) : 0.4;
+    transform-scale: tap.pressed ? 0.97 : tap.lit ? 1.03 : 1;
+    animate background { duration: tap.lit ? PageTheme.hover-in : PageTheme.hover-out; }
+    animate transform-scale { duration: tap.pressed ? PageTheme.press : PageTheme.release; easing: ease-out; }
+
+    row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 5px;
+        if root.glyph != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: root.glyph;
+                tint: root.on ? Theme.on-accent : white;
+                size: 12px;
+            }
+        }
+        Text {
+            text: root.title;
+            color: root.on ? Theme.on-accent : white;
+            font-size: 12.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    FocusRing {
+        border-radius: self.height / 2;
+        shown: tap.focused;
+    }
+    tap := Tap {
+        label: root.title;
+        enabled: root.enabled;
+        accessible-item-selected: root.on;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A label with a step down and a step up beside it: "Mood − Mellow +".
+component Stepper inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> value;
+    in property <string> down;
+    in property <string> up;
+    in property <bool> can-down;
+    in property <bool> can-up;
+    callback stepped(int);
+
+    spacing: 10px;
+    Text {
+        min-width: 52px;
+        text: root.title;
+        color: white;
+        font-size: 13px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    MixButton {
+        title: root.down;
+        glyph: MixIcons.minus;
+        enabled: root.can-down;
+        clicked => { root.stepped(-1); }
+    }
+    Text {
+        min-width: 74px;
+        text: root.value;
+        color: white;
+        font-size: 13px;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: text;
+        accessible-label: root.title + ": " + root.value;
+    }
+    MixButton {
+        title: root.up;
+        glyph: MixIcons.plus;
+        enabled: root.can-up;
+        clicked => { root.stepped(1); }
+    }
+}
+
+// A song of the mix. ReccoBeats gives its title, artists and length; the cover
+// and what liking and linking need are looked up on Spotify when it shows.
+component MixSongRow inherits Rectangle {
+    in property <MixRow> entry;
+    callback remove();
+
+    property <TrackRow> song: root.entry.song;
+    property <bool> lit: tap.has-hover;
+    height: 48px;
+    accessible-role: list-item;
+    accessible-label: root.song.title + ", " + root.song.artist-line;
+
+    menu := TrackMenu {
+        song: root.song;
+        Rectangle {
+            border-radius: 8px;
+            background: PageTheme.hover;
+            opacity: root.lit ? 1 : 0;
+            animate opacity { duration: root.lit ? PageTheme.hover-in : PageTheme.hover-out; easing: ease-out; }
+        }
+        tap := TouchArea { }
+        Cover {
+            x: 8px;
+            y: (root.height - self.height) / 2;
+            size: 40px;
+            radius: 6px;
+            picture: root.song.cover;
+            has-picture: root.song.has-cover;
+            name: root.song.title;
+        }
+        HorizontalLayout {
+            x: 8px + 40px + 12px;
+            width: root.width - self.x - 8px;
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.song.title;
+                    color: root.entry.state == MixRowState.playing ? PageTheme.highlight : white;
+                    font-size: 13px;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.song.artist-line;
+                    color: root.lit ? PageTheme.secondary-lit : PageTheme.secondary;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            if root.entry.state == MixRowState.queued: Text {
+                text: "In the queue";
+                color: PageTheme.tertiary;
+                font-size: 11px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+            // A filled star always shows; an empty one under the pointer and on the playing song.
+            Rectangle {
+                width: 22px;
+                if root.song.liked || root.lit || root.entry.state == MixRowState.playing: Tap {
+                    y: (root.height - 22px) / 2;
+                    height: 22px;
+                    tab-stop: false;
+                    label: root.song.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
+                    clicked => { Pages.toggle-liked(root.song.uri); }
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        glyph: root.song.liked ? PageIcons.star-fill : PageIcons.star;
+                        tint: root.song.liked ? PageTheme.highlight : PageTheme.tertiary;
+                        size: 17px;
+                    }
+                }
+            }
+            Text {
+                min-width: 36px;
+                text: root.song.duration;
+                color: root.lit ? PageTheme.secondary-lit : PageTheme.secondary;
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 22px;
+                if root.entry.state == MixRowState.upcoming: Tap {
+                    y: (root.height - 22px) / 2;
+                    height: 22px;
+                    tab-stop: false;
+                    label: "Take this song out of the mix";
+                    clicked => { root.remove(); }
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        glyph: ShellIcons.close;
+                        tint: white;
+                        opacity: root.lit ? 0.8 : 0.25;
+                        size: 12px;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component MixQuestions inherits VerticalLayout {
+    in property <bool> wide;
+
+    spacing: 20px;
+    if MixData.ending != "": Notice {
+        glyph: ShellIcons.check-circle;
+        text: MixData.ending;
+    }
+    if MixData.problem != "": Notice {
+        glyph: ShellIcons.warning;
+        tint: #ff9f0a;
+        text: MixData.problem;
+    }
+    Panel {
+        min-height: questions.preferred-height;
+        questions := VerticalLayout {
+            Question {
+                title: "Start from";
+                detail: "The songs the mix looks for neighbours of.";
+                wide: root.wide;
+                items: ["Today's listening", "This week's", "Liked songs"];
+                selected <=> MixData.source;
+                chosen => { MixData.answered(); }
+            }
+            Question {
+                title: "Liked songs";
+                detail: "Whether songs you've already saved may appear.";
+                wide: root.wide;
+                items: ["Leave out", "Allow", "Only liked"];
+                selected <=> MixData.liked;
+                chosen => { MixData.answered(); }
+            }
+            Question {
+                title: "Songs I've heard";
+                detail: "Anything already played in Tint on this PC.";
+                wide: root.wide;
+                items: ["Leave out", "Allow"];
+                selected <=> MixData.heard;
+                chosen => { MixData.answered(); }
+            }
+            Question {
+                title: "Mood";
+                detail: "From sad to happy.";
+                wide: root.wide;
+                items: ["Sad", "Mellow", "Any", "Bright", "Happy"];
+                selected <=> MixData.mood;
+                chosen => { MixData.answered(); }
+            }
+            Question {
+                title: "Energy";
+                detail: "From calm to driving.";
+                wide: root.wide;
+                items: ["Calm", "Any", "Energetic"];
+                selected <=> MixData.energy;
+                chosen => { MixData.answered(); }
+            }
+            Question {
+                title: "Length";
+                detail: "How long the mix runs.";
+                wide: root.wide;
+                last: true;
+                items: ["30 min", "1 hour", "2 hours", "Keep going"];
+                selected <=> MixData.length;
+                chosen => { MixData.answered(); }
+            }
+        }
+        // The answers hold while songs are being gathered for them.
+        if MixData.phase == MixPhase.preparing: TouchArea { }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 14px;
+        min-height: 38px;
+        if MixData.phase != MixPhase.preparing: VerticalLayout {
+            alignment: center;
+            PlayPill {
+                title: "Create mix";
+                clicked => { MixData.create(); }
+            }
+        }
+        if MixData.phase == MixPhase.preparing: Spinner {
+            y: (parent.height - self.height) / 2;
+        }
+        if MixData.phase == MixPhase.preparing: Text {
+            text: "Choosing songs…";
+            color: PageTheme.secondary;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        text: "Suggestions come from ReccoBeats, an independent service. The songs the mix starts from are sent there; nothing about your account is.";
+        color: PageTheme.tertiary;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}
+
+component RunningMix inherits VerticalLayout {
+    in property <bool> wide;
+    property <[string]> moods: ["Sad", "Mellow", "Any", "Bright", "Happy"];
+    property <[string]> energies: ["Calm", "Any", "Energetic"];
+
+    spacing: 20px;
+    if MixData.origin != "": Notice {
+        glyph: ShellIcons.info-circle;
+        text: MixData.origin;
+    }
+    if MixData.liked-unchecked: Notice {
+        glyph: ShellIcons.warning;
+        tint: #ff9f0a;
+        text: "Spotify couldn't say which of these songs you've liked, so some liked songs may appear.";
+    }
+    if MixData.problem != "": HorizontalLayout {
+        spacing: 12px;
+        Notice {
+            glyph: ShellIcons.warning;
+            tint: #ff9f0a;
+            text: MixData.problem;
+        }
+        VerticalLayout {
+            alignment: center;
+            MixButton {
+                title: "Try again";
+                clicked => { MixData.retry(); }
+            }
+        }
+    }
+
+    // The live controls: each press chooses again everything Spotify doesn't hold yet.
+    Panel {
+        min-height: controls.preferred-height;
+        controls := VerticalLayout {
+            padding: 14px;
+            spacing: 12px;
+            if root.wide: HorizontalLayout {
+                alignment: start;
+                spacing: 28px;
+                Stepper {
+                    title: "Mood";
+                    value: root.moods[MixData.live-mood];
+                    down: "Sadder";
+                    up: "Happier";
+                    can-down: MixData.live-mood > 0;
+                    can-up: MixData.live-mood < 4;
+                    stepped(step) => { MixData.steer-mood(step); }
+                }
+                Stepper {
+                    title: "Energy";
+                    value: root.energies[MixData.live-energy];
+                    down: "Calmer";
+                    up: "More energy";
+                    can-down: MixData.live-energy > 0;
+                    can-up: MixData.live-energy < 2;
+                    stepped(step) => { MixData.steer-energy(step); }
+                }
+            }
+            if !root.wide: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: start;
+                    Stepper {
+                        title: "Mood";
+                        value: root.moods[MixData.live-mood];
+                        down: "Sadder";
+                        up: "Happier";
+                        can-down: MixData.live-mood > 0;
+                        can-up: MixData.live-mood < 4;
+                        stepped(step) => { MixData.steer-mood(step); }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Stepper {
+                        title: "Energy";
+                        value: root.energies[MixData.live-energy];
+                        down: "Calmer";
+                        up: "More energy";
+                        can-down: MixData.live-energy > 0;
+                        can-up: MixData.live-energy < 2;
+                        stepped(step) => { MixData.steer-energy(step); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                if MixData.live-liked != 2: MixButton {
+                    title: "No liked songs";
+                    glyph: MixData.live-liked == 0 ? ShellIcons.check : MixIcons.circle;
+                    on: MixData.live-liked == 0;
+                    clicked => { MixData.set-no-liked(MixData.live-liked != 0); }
+                }
+                if MixData.live-liked == 2: VerticalLayout {
+                    alignment: center;
+                    Badge {
+                        text: "ONLY LIKED SONGS";
+                    }
+                }
+                MixButton {
+                    title: "Nothing I've heard";
+                    glyph: MixData.live-skip-heard ? ShellIcons.check : MixIcons.circle;
+                    on: MixData.live-skip-heard;
+                    clicked => { MixData.set-skip-heard(!MixData.live-skip-heard); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                MixButton {
+                    title: "Stop mix";
+                    glyph: MixIcons.stop;
+                    clicked => { MixData.stop(); }
+                }
+            }
+            Text {
+                text: "A change is heard after the songs Spotify already holds: two at most.";
+                color: PageTheme.tertiary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: Theme.header-gap;
+        SectionHeader {
+            title: "Now";
+            Text {
+                text: MixData.progress;
+                color: PageTheme.secondary;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+        }
+        if MixData.has-current: MixSongRow {
+            entry: MixData.current;
+        }
+        if !MixData.has-current: Text {
+            text: "Starting the first song…";
+            color: PageTheme.secondary;
+            font-size: 13px;
+        }
+    }
+
+    VerticalLayout {
+        spacing: Theme.header-gap;
+        SectionHeader {
+            title: "Next";
+            if MixData.choosing: HorizontalLayout {
+                spacing: 8px;
+                Spinner {
+                    size: 14px;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: "Finding more songs…";
+                    color: PageTheme.secondary;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if MixData.next.length == 0: Text {
+            text: MixData.nothing-next;
+            color: PageTheme.secondary;
+            font-size: 13px;
+        }
+        VerticalLayout {
+            spacing: 2px;
+            for row[index] in MixData.next: MixSongRow {
+                entry: row;
+                remove => { MixData.remove(index); }
+            }
+        }
+    }
+}
+
+export component MixPage inherits Rectangle {
+    in-out property <length> content-y <=> scroll.content-y;
+
+    // Room for a question and its answers on one line (in Compact points).
+    property <bool> wide: (root.width - 2 * Theme.gutter) / Theme.factor >= 760px;
+
+    scroll := Scroller {
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.gutter;
+            padding-bottom: 32px;
+            spacing: Theme.section-gap;
+            PageTitle {
+                text: "Mix";
+            }
+            if MixData.phase == MixPhase.idle || MixData.phase == MixPhase.preparing: MixQuestions {
+                wide: root.wide;
+            }
+            if MixData.phase == MixPhase.starting || MixData.phase == MixPhase.running: RunningMix {
+                wide: root.wide;
+            }
+        }
+    }
+}

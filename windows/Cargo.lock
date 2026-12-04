@@ -5360,6 +5360,8 @@ dependencies = [
  "tint-artwork",
  "tint-audio",
  "tint-backdrop",
+ "tint-history",
+ "tint-mix",
  "tint-player",
  "tint-signal",
  "tint-soloist",
@@ -5402,6 +5404,25 @@ dependencies = [
  "pollster",
  "tint-signal",
  "wgpu",
+]
+
+[[package]]
+name = "tint-history"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "tint-mix"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tint-web",
+ "ureq",
 ]
 
 [[package]]

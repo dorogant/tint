@@ -83,7 +83,7 @@ export struct PageHead {
     pinned: bool,
 }
 
-export enum PageKind { home, songs, albums, playlist, album, artist, search }
+export enum PageKind { home, songs, albums, playlist, album, artist, search, mix, stats }
 
 export enum LoadState { loading, ready, failed }
 
@@ -280,4 +280,140 @@ export global SearchData {
     // first lays out and again whenever either end changes (not on every pixel
     // of a scroll). Load covers for these and let the others go.
     callback rows-in-view(first: int, last: int);
+}
+
+// ---- Stats (Views/StatsView.swift on the Mac) ----
+
+// One bar of the listening chart.
+export struct StatBar {
+    // Its time listened against the period's busiest bar, 0 to 1; 0 is empty.
+    share: float,
+    // Its name under the chart, "" where only every few bars are named.
+    label: string,
+    // "Fri, Nov 20: 48 min", shown at the chart's head under the pointer.
+    tip: string,
+}
+
+// An artist of the listener's own top list.
+export struct StatArtist {
+    name: string,
+    // "1 hr 4 min"
+    time: string,
+    // Time listened against the first artist's, 0 to 1.
+    share: float,
+}
+
+// A song of the listener's own top list. `song.number` is its place.
+export struct StatSong {
+    song: TrackRow,
+    // "3×"
+    plays: string,
+}
+
+export global StatsData {
+    // False until the history has been read once; the In Tint part shows nothing till then.
+    in property <bool> ready;
+    // Anything counted at all. False shows "Nothing counted yet".
+    in property <bool> counted;
+    // "What you listened to in Tint on this PC, … Counting since 3 December 2026."
+    in property <string> note;
+    // 0 Today, 1 7 days, 2 30 days, 3 All time. The page writes it and tells `choose-period`.
+    in-out property <int> period: 1;
+    // Time listened, plays, different songs, different artists, as shown.
+    in property <[string]> tiles: ["0 min", "0", "0", "0"];
+    // "Listening by the day"
+    in property <string> chart-title;
+    // "Most: Fri, Nov 20, 48 min", or "" when nothing played.
+    in property <string> chart-most;
+    in property <[StatBar]> bars;
+    // "Nothing played in Tint today yet." when the period is empty, else "".
+    in property <string> nothing;
+    in property <[StatArtist]> top-artists;
+    in property <[StatSong]> top-songs;
+
+    // 0 4 weeks, 1 6 months, 2 About a year. Written by the page as `period`.
+    in-out property <int> range: 0;
+    // The Spotify library is connected; without it the ranking can't be asked for.
+    in property <bool> connected;
+    in property <LoadState> ranking-state: LoadState.loading;
+    in property <string> ranking-error;
+    in property <[Card]> ranked-artists;
+    in property <[TrackRow]> ranked-songs;
+    in property <bool> can-show-more;
+
+    callback choose-period(int);
+    callback choose-range(int);
+    // An artist of the own list: their page, or a search for a name stored without a link.
+    callback open-artist(index: int);
+    // Plays the own top songs from this one.
+    callback play-song(index: int);
+    // Plays Spotify's top songs from this one.
+    callback play-ranked(index: int);
+    callback show-more();
+    callback retry();
+}
+
+// ---- Mix (Views/MixView.swift on the Mac) ----
+
+// Where a mix is: the questionnaire, gathering songs, waiting for the first
+// to play, or playing.
+export enum MixPhase { idle, preparing, starting, running }
+
+// A song of the running mix: the one playing, one Spotify already holds, or
+// one still the mix's own (which can be taken out).
+export enum MixRowState { playing, queued, upcoming }
+
+export struct MixRow {
+    song: TrackRow,
+    state: MixRowState,
+}
+
+export global MixData {
+    // The questionnaire's answers, written by the page, which then tells `answered`.
+    // source: 0 today, 1 this week, 2 liked songs. liked: 0 leave out, 1 allow,
+    // 2 only liked. heard: 0 leave out, 1 allow. mood: 0 sad … 4 happy.
+    // energy: 0 calm, 1 any, 2 energetic. length: 0 30 min, 1 hour, 2 two hours, 3 keep going.
+    in-out property <int> source;
+    in-out property <int> liked;
+    in-out property <int> heard;
+    in-out property <int> mood: 2;
+    in-out property <int> energy: 1;
+    in-out property <int> length: 1;
+
+    in property <MixPhase> phase;
+    // A line about the last mix, or about what went wrong, "" for none.
+    in property <string> ending;
+    in property <string> problem;
+    // Said only when the running mix couldn't start from what was asked.
+    in property <string> origin;
+    in property <bool> liked-unchecked;
+    // A fetch is under way.
+    in property <bool> choosing;
+
+    // The running mix's live answers.
+    in property <int> live-mood: 2;
+    in property <int> live-energy: 1;
+    // 0 no liked songs, 1 liked allowed, 2 only liked songs.
+    in property <int> live-liked;
+    in property <bool> live-skip-heard: true;
+    // "12:40 / 1:00:00", or "Keeps going".
+    in property <string> progress;
+    in property <bool> has-current;
+    in property <MixRow> current;
+    // The queued songs, then the first of the upcoming ones.
+    in property <[MixRow]> next;
+    // Under "Next" when it's empty: why.
+    in property <string> nothing-next;
+
+    callback answered();
+    callback create();
+    callback stop();
+    callback retry();
+    // -1 one stop sadder or calmer, +1 happier or livelier.
+    callback steer-mood(int);
+    callback steer-energy(int);
+    callback set-no-liked(bool);
+    callback set-skip-heard(bool);
+    // Takes the row of `next` at this index out of the mix.
+    callback remove(index: int);
 }

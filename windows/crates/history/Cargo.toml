@@ -1,0 +1,15 @@
+[package]
+name = "tint-history"
+version = "0.1.0"
+description = "What Tint has played on this PC, and the listener's own numbers worked out from it (the Stats page)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Only for the listener's time zone (`LocalZone`): on Windows chrono asks the
+# system, so a day begins at the listener's midnight, across clock changes too.
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"

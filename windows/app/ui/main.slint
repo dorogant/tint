@@ -13,6 +13,8 @@ import { HomePage, ArtistPage } from "pages/discover.slint";
 import { PlaylistPage, AlbumPage, SongsPage } from "pages/collection.slint";
 import { AlbumsPage } from "pages/albums.slint";
 import { SearchPage } from "pages/search.slint";
+import { MixPage } from "pages/mix.slint";
+import { StatsPage } from "pages/stats.slint";
 import { Pages, PageKind } from "pages/model.slint";
 import { NowPlaying } from "playing/now-playing.slint";
 import { LyricsSurface } from "playing/lyrics.slint";
@@ -26,6 +28,7 @@ export {
 export {
     Pages, HomeData, PlaylistData, AlbumData, SongsData, ArtistData, AlbumsData, SearchData,
     TrackRow, Card, CardKind, PageHead, ArtistRef, PageKind, LoadState, TrackSort, SearchState,
+    StatsData, StatBar, StatArtist, StatSong, MixData, MixPhase, MixRow, MixRowState,
 } from "pages/model.slint";
 export { Playing, LyricLine, LyricsState, CoverShape, VisualizerShape, VisualizerStyle } from "playing/model.slint";
 
@@ -60,6 +63,8 @@ export component MainWindow inherits Window {
                 if Pages.current == PageKind.album: AlbumPage { }
                 if Pages.current == PageKind.artist: ArtistPage { }
                 if Pages.current == PageKind.search: SearchPage { }
+                if Pages.current == PageKind.mix: MixPage { }
+                if Pages.current == PageKind.stats: StatsPage { }
             }
             LyricsArea {
                 LyricsSurface { still: ShellTokens.still; }

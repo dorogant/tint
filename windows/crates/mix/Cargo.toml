@@ -1,0 +1,15 @@
+[package]
+name = "tint-mix"
+version = "0.1.0"
+description = "Mix for Tint: a playlist made to order from what was listened to, by ReccoBeats' neighbours and audio features, ported from the Mac"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The same HTTP client and TLS as tint-web, so nothing new is compiled for Windows.
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tint-web = { path = "../web" }
+ureq = { version = "3.5.2", default-features = false, features = ["native-tls-no-default"] }

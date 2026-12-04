@@ -15,7 +15,7 @@ bottom bar borrows. Ported from the Mac's `NowPlayingView`, `LyricsView`,
 | `Transport { compact }` | transport.slint | Shuffle, previous, play, next, repeat; `compact` for the bottom bar | `Playback`, `PlayingTheme` |
 | `ProgressTrack { compact }` | progress.slint | The seekable track with times and the hover readout | `Playback`, `PlayingTheme` |
 | `VolumeSlider` | progress.slint | Speaker (mutes) and slider | `Playback`, `PlayingTheme` |
-| `CoverStage { size, ring }` | cover.slint | Disc or card cover that lifts under the pointer; children go round it | `Playback`, `Playing` |
+| `CoverStage { size, ring, still }` | cover.slint | Disc or card cover that lifts under the pointer; the card sways while `Playing.in-motion`; children go round it | `Playback`, `Playing`, `Visuals`, `Window` |
 | `Visualizer { circular }` | visualizer.slint | One `Path` fed by `Playing.visualizer` ([VISUALIZER.md](VISUALIZER.md)) | `Playing`, `PlayingTheme` |
 | `TintButton`, `LikeStar`, `Spinner`, `Message`, `Panel`, `ShowControls`, `Pulse` | chrome.slint | Shared pieces | `Playing` (ShowControls) |
 
@@ -47,7 +47,8 @@ app/ui/playing/previews/draw.sh OUT_DIR [NAME_FILTER]
 ```
 
 draws every state at 2x: `now-playing-*` (default, lyrics, alone, hidden,
-hidden-awake, card, loud, nothing; and at 1220x800 and 940x600), `lyrics-*`
+hidden-awake, card, loud, nothing, long, card-long; and at 1220x800 and
+940x600; card-sway at three moments), `lyrics-*`
 (idle, synced, synced-gap, synced-start, plain, missing, instrumental, failed,
 loading, hidden, click), `transport`, `progress`, `icons`, `visualizer-*`.
 One by hand:
@@ -58,4 +59,5 @@ cargo run -q -p tint-preview -- app/ui/playing/previews/now-playing.slint out.pn
 ```
 
 `python3 previews/visualizer.py` rewrites the visualizer data;
+`python3 previews/reflection.py` rewrites the card's reflection for the previews;
 `python3 previews/draw-icons.py` rewrites icons.slint.

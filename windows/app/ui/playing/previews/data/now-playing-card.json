@@ -5,7 +5,7 @@
  "Playback.album": "Low Tide Hours",
  "Playback.progress": 0.1763,
  "Playback.elapsed": "1:04",
- "Playback.remaining": "\u22124:59",
+ "Playback.remaining": "−4:59",
  "Playback.length": 363000,
  "Playback.volume": 0.7,
  "Playing.song": "track:harbour",
@@ -27,5 +27,9 @@
   "@enum": "VisualizerShape.bars"
  },
  "Playback.liked": true,
- "Playback.playing": true
+ "Playback.playing": true,
+ "Playing.cover-reflection": {
+  "@image": "violet-haze-reflection.png"
+ },
+ "Playing.has-cover-reflection": true
 }

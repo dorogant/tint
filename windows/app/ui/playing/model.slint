@@ -44,11 +44,16 @@ export global Playing {
 
     // ---- Now Playing ----
     in property <CoverShape> cover-shape: CoverShape.disc;
-    // The card stands on its reflection: the cover turned upside down and
-    // already faded (a third as bright at the top, gone at the bottom), which a
-    // view cannot do to a picture here. Without it the card has no reflection.
+    // The card stands on its reflection: the strip of the cover nearest the
+    // card's foot, upside down, already faded (0.32 as bright at the top, gone
+    // at the bottom) and with the card's corners, which a view cannot do to a
+    // picture here (artwork.rs). Without it the card has no reflection.
     in property <image> cover-reflection;
     in property <bool> has-cover-reflection;
+    // A song plays in a window that is in front and in sight, without Reduce
+    // motion: the gate every clock here has (the visualizer's too). The card
+    // sways only while it is set, and stands where it was while it isn't.
+    in property <bool> in-motion;
     // The lyrics column beside the cover (the Mac's "nowPlayingLyrics", kept
     // between launches). The Lyrics button at the top right asks to turn it.
     in property <bool> lyrics-beside: true;

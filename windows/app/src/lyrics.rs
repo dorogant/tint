@@ -252,6 +252,14 @@ impl Lyrics {
     /// differs from the last time this was asked; else `None` at the outer level.
     /// A line is taken 150 ms early, as the Mac does, so the glide to it lands
     /// with the voice.
+    /// When `line_change` next has a new line for, after `position_ms`: the
+    /// progress clock wakes then rather than looking four times a second.
+    pub fn next_cue_ms(&self, position_ms: f64) -> Option<f64> {
+        let Content::Synced { lines, .. } = self.loaded.as_ref()?.as_ref().ok()?.as_ref() else { return None };
+        let next = lrc::active_index(lines, position_ms + 150.0).map_or(0, |index| index + 1);
+        lines.get(next).map(|line| line.ms as f64 - 150.0)
+    }
+
     pub fn line_change(&mut self, position_ms: f64) -> Option<Option<usize>> {
         let Content::Synced { lines, .. } = self.loaded.as_ref()?.as_ref().ok()?.as_ref() else { return None };
         let index = lrc::active_index(lines, position_ms + 150.0);
@@ -396,6 +404,11 @@ mod tests {
         assert_eq!(lyrics.line_change(5100.0), Some(Some(2)));
         assert_eq!(lyrics.line_change(2000.0), Some(Some(0)));
         assert_eq!(lyrics.lines()[2], (5000, "Last"));
+        // The progress clock wakes for each line's cue, and for none after the last.
+        assert_eq!(lyrics.next_cue_ms(0.0), Some(1850.0));
+        assert_eq!(lyrics.next_cue_ms(1850.0), Some(3850.0));
+        assert_eq!(lyrics.next_cue_ms(4000.0), Some(4850.0));
+        assert_eq!(lyrics.next_cue_ms(4900.0), None);
     }
 
     #[test]

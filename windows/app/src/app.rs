@@ -77,8 +77,13 @@ pub struct App {
     in_front: bool,
     /// Fires at the player's next deadline (a reconnect after a dropped session).
     deadline: Timer,
-    /// Moves the progress bar, four times a second, while a song plays in sight.
+    /// Moves the progress bar and the times while a song plays in sight, waking
+    /// when what they show changes (`progress_wait`).
     progress: Timer,
+    /// The progress clock is wanted (`pace`), and steps finely because the
+    /// window is drawn many times a second anyway.
+    progress_wanted: bool,
+    progress_fine: bool,
     /// Looks once a second whether the window can still be seen, while a song plays.
     presence: Timer,
     /// `TINT_WATCH` is set: look even with nothing playing. The run on GitHub's
@@ -131,6 +136,8 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         in_front: true,
         deadline: Timer::default(),
         progress: Timer::default(),
+        progress_wanted: false,
+        progress_fine: false,
         presence: Timer::default(),
         always_looking: std::env::var_os("TINT_WATCH").is_some(),
         saving: Timer::default(),
@@ -544,8 +551,16 @@ impl App {
         let playback = window.global::<Playback>();
         playback.set_progress(if length > 0.0 { (position / length).clamp(0.0, 1.0) as f32 } else { 0.0 });
         playback.set_elapsed(clock(position).into());
-        playback.set_remaining(format!("-{}", clock((length - position).max(0.0))).into());
+        // Whole seconds on both sides, as the Mac does (MiniPlayer.swift): the two
+        // times add up to the length and change at the same moment, once a second.
+        let remaining = ((length / 1000.0).floor() - (position.max(0.0) / 1000.0).floor()).max(0.0) * 1000.0;
+        playback.set_remaining(format!("-{}", clock(remaining)).into());
         self.show_lyric_line(position);
+        if self.progress_wanted {
+            let cue = if self.visible && self.lyrics_shown() { self.lyrics.next_cue_ms(position) } else { None };
+            let wait = progress_wait(position, cue, self.progress_fine);
+            self.progress.start(TimerMode::SingleShot, wait, || with(|app| app.show_position()));
+        }
     }
 
     /// Whether the lyrics can be seen: the Lyrics surface, or the column beside
@@ -577,6 +592,8 @@ impl App {
                 let _ = slint::invoke_from_event_loop(move || with(|app| {
                     app.lyrics.complete(done, Instant::now());
                     app.sync_lyrics();
+                    // The progress clock learns the new lines' cues.
+                    app.show_position();
                 }));
             });
         }
@@ -668,10 +685,19 @@ impl App {
         self.backdrop.set_playing(playing && self.in_front);
         self.sound.set_running(live && (self.settings.live_background() || self.visualizer_shown()));
         self.pace_visualizer(live);
+        // The whole window is drawn again for a changed time, about 7% of a core and
+        // 14% of an Intel UHD 620 at four times a second with the live background
+        // off (measured on the owner's laptop). Waking only when a time or a lyric
+        // line changes is once a second; with the window drawn many times a second
+        // anyway, the bar may as well move finely.
+        let fine = live && (self.settings.live_background() || self.visualizer_shown());
+        let was = (self.progress_wanted, self.progress_fine);
+        self.progress_wanted = shown;
+        self.progress_fine = fine;
         if !shown {
             self.progress.stop();
-        } else if !self.progress.running() {
-            self.progress.start(TimerMode::Repeated, Duration::from_millis(250), || with(|app| app.show_position()));
+        } else if !self.progress.running() || was != (shown, fine) {
+            self.show_position();
         }
         let waiting_for_lyrics = !self.visible && self.lyrics.is_selected();
         if !playing && !self.always_looking && !waiting_for_lyrics {
@@ -755,7 +781,38 @@ fn describe(session: &Session) -> String {
 }
 
 /// `m:ss`, as a player shows time.
+/// How long the progress clock sleeps from `position` (ms into the song): until
+/// the shown second changes or the next lyric line's cue, whichever is first,
+/// and no more than a quarter second when `fine`. A few milliseconds past the
+/// change, so the clock lands after it rather than just before.
+fn progress_wait(position: f64, cue: Option<f64>, fine: bool) -> Duration {
+    let to_second = 1000.0 - position.max(0.0).rem_euclid(1000.0);
+    let mut wait = cue.filter(|cue| *cue > position).map_or(to_second, |cue| (cue - position).min(to_second));
+    if fine {
+        wait = wait.min(250.0);
+    }
+    Duration::from_millis(wait.max(0.0) as u64 + 4)
+}
+
 fn clock(ms: f64) -> String {
     let seconds = (ms.max(0.0) / 1000.0) as u64;
     format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_progress_clock_wakes_when_the_shown_time_or_line_changes() {
+        let ms = |wait: Duration| wait.as_millis();
+        // Just past the next second, which both times change at.
+        assert_eq!(ms(progress_wait(12_300.0, None, false)), 704);
+        assert_eq!(ms(progress_wait(12_000.0, None, false)), 1004);
+        // A lyric line due sooner wins; one behind is ignored.
+        assert_eq!(ms(progress_wait(12_300.0, Some(12_500.0), false)), 204);
+        assert_eq!(ms(progress_wait(12_300.0, Some(11_000.0), false)), 704);
+        // While the window is drawn anyway the bar steps finely.
+        assert_eq!(ms(progress_wait(12_300.0, None, true)), 254);
+    }
 }

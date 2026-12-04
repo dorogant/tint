@@ -1,0 +1,12 @@
+{
+ "MixData.source": 0,
+ "MixData.liked": 0,
+ "MixData.heard": 0,
+ "MixData.mood": 4,
+ "MixData.energy": 1,
+ "MixData.length": 1,
+ "MixData.phase": {
+  "@enum": "MixPhase.idle"
+ },
+ "MixData.problem": "Songs came back, but none fit these answers. Loosen the mood or allow more songs."
+}

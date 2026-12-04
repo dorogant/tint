@@ -27,6 +27,7 @@ use crate::{
 
 mod covers;
 mod library;
+mod mix;
 mod pages;
 mod panels;
 mod stats;
@@ -92,6 +93,8 @@ pub struct App {
     panels: panels::Panels,
     /// The listening history and the Stats page.
     stats: stats::StatsState,
+    /// The mix made to order, which goes on with its page closed.
+    mix: mix::MixState,
     // Last, so Soloist's tasks outlive everything that talks to them.
     runtime: Runtime,
 }
@@ -133,6 +136,7 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         visualizer: Default::default(),
         panels: Default::default(),
         stats: Default::default(),
+        mix: Default::default(),
         runtime,
     };
     app.connect(window);
@@ -140,6 +144,7 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
     app.bind_library(window);
     app.bind_panels(window);
     app.bind_stats(window);
+    app.bind_mix(window);
     let key = app.vault.api_key();
     app.has_key = key.is_some();
     journal::note(&format!(
@@ -448,6 +453,9 @@ impl App {
         }
         if changes.intersects(Changes::TRACK | Changes::PLAYING | Changes::SESSION) {
             self.track_listening();
+        }
+        if changes.intersects(Changes::TRACK | Changes::PLAYING) {
+            self.mix_follow();
         }
         if changes.contains(Changes::TRACK) {
             self.sync_artwork();

@@ -352,3 +352,68 @@ export global StatsData {
     callback show-more();
     callback retry();
 }
+
+// ---- Mix (Views/MixView.swift on the Mac) ----
+
+// Where a mix is: the questionnaire, gathering songs, waiting for the first
+// to play, or playing.
+export enum MixPhase { idle, preparing, starting, running }
+
+// A song of the running mix: the one playing, one Spotify already holds, or
+// one still the mix's own (which can be taken out).
+export enum MixRowState { playing, queued, upcoming }
+
+export struct MixRow {
+    song: TrackRow,
+    state: MixRowState,
+}
+
+export global MixData {
+    // The questionnaire's answers, written by the page, which then tells `answered`.
+    // source: 0 today, 1 this week, 2 liked songs. liked: 0 leave out, 1 allow,
+    // 2 only liked. heard: 0 leave out, 1 allow. mood: 0 sad … 4 happy.
+    // energy: 0 calm, 1 any, 2 energetic. length: 0 30 min, 1 hour, 2 two hours, 3 keep going.
+    in-out property <int> source;
+    in-out property <int> liked;
+    in-out property <int> heard;
+    in-out property <int> mood: 2;
+    in-out property <int> energy: 1;
+    in-out property <int> length: 1;
+
+    in property <MixPhase> phase;
+    // A line about the last mix, or about what went wrong, "" for none.
+    in property <string> ending;
+    in property <string> problem;
+    // Said only when the running mix couldn't start from what was asked.
+    in property <string> origin;
+    in property <bool> liked-unchecked;
+    // A fetch is under way.
+    in property <bool> choosing;
+
+    // The running mix's live answers.
+    in property <int> live-mood: 2;
+    in property <int> live-energy: 1;
+    // 0 no liked songs, 1 liked allowed, 2 only liked songs.
+    in property <int> live-liked;
+    in property <bool> live-skip-heard: true;
+    // "12:40 / 1:00:00", or "Keeps going".
+    in property <string> progress;
+    in property <bool> has-current;
+    in property <MixRow> current;
+    // The queued songs, then the first of the upcoming ones.
+    in property <[MixRow]> next;
+    // Under "Next" when it's empty: why.
+    in property <string> nothing-next;
+
+    callback answered();
+    callback create();
+    callback stop();
+    callback retry();
+    // -1 one stop sadder or calmer, +1 happier or livelier.
+    callback steer-mood(int);
+    callback steer-energy(int);
+    callback set-no-liked(bool);
+    callback set-skip-heard(bool);
+    // Takes the row of `next` at this index out of the mix.
+    callback remove(index: int);
+}

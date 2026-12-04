@@ -20,7 +20,7 @@ import { TrackList, TrackMenu } from "track-list.slint";
 
 // The Mac's segmented picker, dark: a quiet capsule with the chosen part on a
 // lighter plate. Each part is as wide as its label, as on the Mac.
-component Segments inherits Rectangle {
+export component Segments inherits Rectangle {
     in property <[string]> items;
     in-out property <int> selected;
     callback chosen(int);

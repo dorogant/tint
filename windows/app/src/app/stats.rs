@@ -36,8 +36,10 @@ const FIRST_SONGS: usize = 10;
 const RANKED: usize = 50;
 
 /// The history's own thread. Jobs run in the order sent, so a play that goes
-/// on is never overtaken by its shorter self.
-struct Keeper {
+/// on is never overtaken by its shorter self. Mix reads the history through a
+/// copy of it.
+#[derive(Clone)]
+pub(super) struct Keeper {
     jobs: mpsc::Sender<Job>,
 }
 
@@ -58,6 +60,16 @@ impl Keeper {
 
     fn run(&self, job: impl FnOnce(&mut History) + Send + 'static) {
         let _ = self.jobs.send(Box::new(job));
+    }
+
+    /// Runs `job` in turn and waits for its answer. Only from a thread that
+    /// may wait: never the interface's.
+    pub(super) fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut History) -> T + Send + 'static) -> Option<T> {
+        let (answer, answered) = mpsc::channel();
+        self.run(move |history| {
+            let _ = answer.send(job(history));
+        });
+        answered.recv().ok()
     }
 }
 
@@ -143,6 +155,10 @@ impl StatsState {
             prefs,
             ..StatsState::default()
         }
+    }
+
+    pub(super) fn keeper(&self) -> Option<Keeper> {
+        self.keeper.clone()
     }
 
     fn save_prefs(&self) {
@@ -558,7 +574,7 @@ fn grouped(number: i64) -> String {
     let digits = number.abs().to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
     for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at) % 3 == 0 {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
             out.push(',');
         }
         out.push(digit);

@@ -1,0 +1,12 @@
+{
+ "MixData.source": 0,
+ "MixData.liked": 0,
+ "MixData.heard": 0,
+ "MixData.mood": 0,
+ "MixData.energy": 1,
+ "MixData.length": 3,
+ "MixData.phase": {
+  "@enum": "MixPhase.idle"
+ },
+ "MixData.ending": "The last mix played to its end."
+}

@@ -162,9 +162,12 @@ ICONS = [
     ("repeat", "repeat",
      arc(7.2, 11.2, 4.2, 180, 270, PEN) + line(7.2, 7, 17, 7, PEN) + shape([(16.4, 3.7), (20.8, 7), (16.4, 10.3)], 0.7)
      + arc(16.8, 12.8, 4.2, 0, 90, PEN) + line(16.8, 17, 7, 17, PEN) + shape([(7.6, 13.7), (3.2, 17), (7.6, 20.3)], 0.7)),
+    # The loop of "repeat" with its upper arrow drawn shorter, so a "1" fits in
+    # the corner it leaves, as the system's repeat.1 has it. An earlier "1" in
+    # place of the arrow head read as part of the arrow at 21 px.
     ("repeat-one", "repeat.1",
-     arc(7.2, 11.2, 4.2, 180, 270, PEN) + line(7.2, 7, 12.6, 7, PEN)
-     + lines([(16.6, 5.4), (19, 3.6), (19, 10.6)], PEN)
+     arc(7.2, 11.2, 4.2, 180, 270, PEN) + line(7.2, 7, 13, 7, PEN) + shape([(12.4, 3.7), (16.8, 7), (12.4, 10.3)], 0.7)
+     + lines([(18.9, 4.3), (20.7, 2.9), (20.7, 9.3)], 1.8)
      + arc(16.8, 13.4, 3.6, 0, 90, PEN) + line(16.8, 17, 7, 17, PEN) + shape([(7.6, 13.7), (3.2, 17), (7.6, 20.3)], 0.7)),
     ("speaker", "speaker.wave.3.fill, the speaker alone",
      shape([(1.6, 9.2), (5, 9.2), (9.8, 5), (9.8, 19), (5, 14.8), (1.6, 14.8)], [1, 0.4, 1.2, 1.2, 0.4, 1])),

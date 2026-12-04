@@ -336,9 +336,11 @@ impl SoloistBackend {
         self.send(protocol::set_volume(volume));
     }
 
-    /// Makes Tint the device that plays.
+    /// Makes Tint the device that plays, and plays (`protocol::take_over`).
     pub fn transfer_playback(&self) {
-        self.send(protocol::activate());
+        let mut inner = self.shared.lock();
+        let command = protocol::take_over(&mut inner.protocol, protocol::now_ms());
+        inner.send(command);
     }
 
     /// False when soloist isn't there to take it.
@@ -472,6 +474,9 @@ impl Shared {
         if decoded.should_fetch_state {
             inner.send(protocol::get_state());
             inner.send(protocol::get_queue(10));
+        }
+        if decoded.should_play {
+            inner.send(protocol::play(None));
         }
         true
     }

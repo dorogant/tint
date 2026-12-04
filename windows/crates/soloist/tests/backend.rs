@@ -300,10 +300,20 @@ async fn every_command_reaches_soloist_in_order() {
             with("set_repeat_context", json!({"enabled": false})),
             with("set_repeat_track", json!({"enabled": true})),
             with("set_volume", json!({"volume": 100})),
-            command("activate"),
+            // Logged in as the active device, a takeover is a plain play.
+            command("play"),
             with("add_to_queue", json!({"uri": "spotify:track:queued"})),
         ]
     );
+
+    // Another device has the session: the play waits until Soloist has taken over.
+    peer.say(r#"{"type":"device_changed","is_active":false}"#).await;
+    assert_eq!(rig.event().await, CoreEvent::DeviceInactive);
+    rig.backend.transfer_playback();
+    assert_eq!(peer.command().await, command("activate"));
+    peer.say(r#"{"type":"device_changed","is_active":true}"#).await;
+    assert_eq!(peer.command().await, command("play"));
+    let backend = &rig.backend;
 
     // A named song wins over its context, and the request's settings go first.
     assert!(backend.load(&PlayRequest {

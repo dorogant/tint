@@ -19,7 +19,17 @@ pub struct State {
     pub last_timestamp_ms: f64,
     pub last_speed: f64,
     pub is_logged_in: bool,
+    /// What Soloist last said about being the active Connect device.
+    pub is_active: bool,
+    /// A Play pressed while another device had the session: the play to send
+    /// once Soloist says it has taken over, until this time (ms since 1970).
+    pub play_when_active_until_ms: Option<f64>,
 }
+
+/// How long a Play pressed on an inactive device waits for the takeover.
+/// Spotify's cloud usually answers within a second; a takeover that arrives
+/// much later was probably someone else's doing and shouldn't start the music.
+pub const TAKEOVER_WAIT_MS: f64 = 10_000.0;
 
 // MARK: - Command encoding
 
@@ -101,6 +111,27 @@ pub fn activate() -> String {
     command("activate", Value::Null)
 }
 
+/// What a Play needs while Tint isn't known to hold the session. `activate`
+/// only makes Soloist the active device and keeps the paused state it took
+/// over, so the first Play after launch used to need a second press. The play
+/// goes out when Soloist reports it is active (`Decoded::should_play`).
+pub fn take_over(state: &mut State, now_ms: f64) -> String {
+    if state.is_active {
+        return play(None);
+    }
+    state.play_when_active_until_ms = Some(now_ms + TAKEOVER_WAIT_MS);
+    activate()
+}
+
+/// Notes an `is_active` Soloist sent, and whether a Play waits on it.
+fn note_active(active: Option<bool>, state: &mut State, result: &mut Decoded, now_ms: f64) {
+    let Some(active) = active else { return };
+    state.is_active = active;
+    if active && let Some(until) = state.play_when_active_until_ms.take() {
+        result.should_play = now_ms <= until;
+    }
+}
+
 /// 0…65535 as the whole percentage Soloist's `--initial-volume` and `set_volume` take.
 pub fn percent(raw_spotify_volume: u16) -> u8 {
     (f64::from(raw_spotify_volume) / 65535.0 * 100.0).round().clamp(0.0, 100.0) as u8
@@ -113,6 +144,8 @@ pub struct Decoded {
     pub events: Vec<CoreEvent>,
     /// True when Soloist just transitioned to logged in and Tint should query state and queue.
     pub should_fetch_state: bool,
+    /// Soloist has taken over after a Play on an inactive device: send `play`.
+    pub should_play: bool,
     pub error_message: Option<String>,
 }
 
@@ -142,6 +175,7 @@ pub fn decode(json: &[u8], state: &mut State, now_ms: f64) -> Decoded {
                 state.is_logged_in = false;
                 result.events.push(CoreEvent::AwaitingPairing { device_name });
             }
+            note_active(boolean(&obj, "is_active"), state, &mut result, now_ms);
         }
 
         "playback_state" => {
@@ -162,6 +196,7 @@ pub fn decode(json: &[u8], state: &mut State, now_ms: f64) -> Decoded {
             if boolean(&obj, "is_active") == Some(false) {
                 result.events.push(CoreEvent::DeviceInactive);
             }
+            note_active(boolean(&obj, "is_active"), state, &mut result, now_ms);
         }
 
         "track_changed" => {
@@ -207,6 +242,7 @@ pub fn decode(json: &[u8], state: &mut State, now_ms: f64) -> Decoded {
             if boolean(&obj, "is_active") == Some(false) {
                 result.events.push(CoreEvent::DeviceInactive);
             }
+            note_active(boolean(&obj, "is_active"), state, &mut result, now_ms);
         }
 
         "queue_changed" => {
@@ -527,6 +563,8 @@ mod tests {
                 last_timestamp_ms: 1000000.0,
                 last_speed: 1.0,
                 is_logged_in: false,
+                is_active: true,
+                play_when_active_until_ms: None,
             }
         );
     }
@@ -688,6 +726,27 @@ mod tests {
         assert_eq!(events(r#"{"type":"device_changed","is_active":false}"#, &mut state), vec![CoreEvent::DeviceInactive]);
         assert_eq!(events(r#"{"type":"device_changed","is_active":true}"#, &mut state), vec![]);
         assert_eq!(events(r#"{"type":"device_changed"}"#, &mut state), vec![]);
+    }
+
+    #[test]
+    fn the_first_play_on_an_inactive_device_takes_over_and_then_plays() {
+        // `activate` alone kept the paused session it took over, so the play goes
+        // out when Soloist says it is active, and only then.
+        let mut state = State::default();
+        decode_str(r#"{"type":"playback_state","status":"paused","is_active":false}"#, &mut state, 1000.0);
+        assert_eq!(take_over(&mut state, 2000.0), activate());
+        assert!(!decode_str(r#"{"type":"device_changed","is_active":false}"#, &mut state, 2300.0).should_play);
+        assert!(decode_str(r#"{"type":"device_changed","is_active":true}"#, &mut state, 2600.0).should_play);
+        assert!(
+            !decode_str(r#"{"type":"playback_state","status":"paused","is_active":true}"#, &mut state, 2700.0).should_play,
+            "one Play starts the music once"
+        );
+        assert_eq!(take_over(&mut state, 3000.0), play(None), "on the active device a Play plays at once");
+
+        decode_str(r#"{"type":"device_changed","is_active":false}"#, &mut state, 4000.0);
+        take_over(&mut state, 5000.0);
+        let late = decode_str(r#"{"type":"device_changed","is_active":true}"#, &mut state, 5000.0 + TAKEOVER_WAIT_MS + 1.0);
+        assert!(!late.should_play, "a takeover long after the Play must not start the music");
     }
 
     #[test]

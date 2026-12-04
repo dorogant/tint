@@ -113,6 +113,7 @@ impl Backdrop {
                         let visuals = window.global::<Visuals>();
                         visuals.set_kind(crate::BackgroundKind::Fluid);
                         visuals.set_chladni_available(false);
+                        visuals.set_chladni_reason(unavailable_reason(&error.to_string()).into());
                         kind = shared.fail(kind);
                     } else if matches!(kind, BackgroundKind::Beams | BackgroundKind::Rain | BackgroundKind::Highway)
                         && let Err(error) = painter.renderer.prepare(kind) {
@@ -120,6 +121,7 @@ impl Backdrop {
                         let visuals = window.global::<Visuals>();
                         visuals.set_kind(crate::BackgroundKind::Fluid);
                         visuals.set_scenes_available(false);
+                        visuals.set_scenes_reason(unavailable_reason(&error.to_string()).into());
                         kind = shared.fail(kind);
                     }
                     let switched = painter.animator.configuration().kind != kind;
@@ -265,6 +267,18 @@ impl Backdrop {
     }
 }
 
+/// A few words for the dimmed tile. The sand is moved by a compute shader, which
+/// some old or software drivers don't offer; anything else is the driver
+/// refusing a shader, which the listener can only fix by updating it.
+fn unavailable_reason(error: &str) -> &'static str {
+    let error = error.to_ascii_lowercase();
+    if error.contains("compute") || error.contains("workgroup") {
+        "Needs compute shaders, which this graphics driver doesn't offer."
+    } else {
+        "This graphics driver can't draw it. Updating the driver may help."
+    }
+}
+
 impl State {
     /// `kind` can't be drawn here: Fluid takes its place now, and the settings
     /// are told once this frame is done, so the failed kind isn't the saved one.
@@ -283,7 +297,9 @@ enum Motion {
 
 struct Painter {
     device: wgpu::Device,
+    queue: wgpu::Queue,
     renderer: Renderer,
+    opaque: wgpu::RenderPipeline,
     animator: BackgroundAnimator,
     target: Option<wgpu::TextureView>,
     /// The window's size the picture was last fitted to, in pixels, and its scale.
@@ -292,6 +308,46 @@ struct Painter {
     height: u32,
     drawn: Option<Instant>,
     frames: u64,
+}
+
+/// Every background writes its colour already multiplied by its alpha (about
+/// 0.9, as the Mac's Metal views present it), but the interface's renderer takes
+/// a texture's alpha as straight and multiplies again: Fluid came out at 81% of
+/// its brightness. Setting the alpha to one after each frame makes both readings
+/// agree. What the 10% left uncovered would have let through is the window's
+/// own near-black (#0c0d0f), under one code value. Measured on an M3 at
+/// 1752x913, back to back with its own submit: 0.10 ms a frame, against 0.49 ms
+/// for Fluid itself. Folding it into the backgrounds' own last passes would save
+/// that, at the price of changing the passes held to the Mac's pictures.
+const OPAQUE_SHADER: &str = "
+@vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let corner = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4<f32>(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fragment() -> @location(0) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+";
+
+fn opaque_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("backdrop opaque"),
+        source: wgpu::ShaderSource::Wgsl(OPAQUE_SHADER.into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("backdrop opaque"),
+        layout: None,
+        vertex: wgpu::VertexState { module: &module, entry_point: Some("vertex"), compilation_options: Default::default(), buffers: &[] },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fragment"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALPHA })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// The only format the interface accepts for a texture it is handed.
@@ -334,7 +390,10 @@ impl Painter {
         let mut animator = BackgroundAnimator::new();
         // An animator has no colours until it is given some, and draws black.
         animator.configure(BackgroundConfiguration::default(), false);
+        let opaque = opaque_pipeline(&device);
         Ok(Painter {
+            queue: queue.clone(),
+            opaque,
             device,
             renderer,
             animator,
@@ -382,6 +441,25 @@ impl Painter {
         }
     }
 
+    fn make_opaque(&self, target: &wgpu::TextureView) {
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("backdrop opaque") });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("backdrop opaque"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.opaque);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit([encoder.finish()]);
+    }
+
     fn draw(&mut self, motion: Motion) {
         let Some(target) = &self.target else { return };
         let now = Instant::now();
@@ -398,6 +476,7 @@ impl Painter {
             }
         }
         self.renderer.draw(target, &self.animator, self.width as f32, self.height as f32);
+        self.make_opaque(target);
         self.frames += 1;
     }
 }

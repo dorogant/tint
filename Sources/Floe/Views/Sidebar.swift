@@ -328,6 +328,7 @@ private struct PlaylistRow: View {
         .dropDestination(for: String.self) { texts, _ in
             let uris = TrackDrag.uris(in: texts)
             guard !uris.isEmpty, library.canEdit(playlist) else { return false }
+            TrackDrag.current = nil
             Task { await library.add(uris, to: playlist.id) }
             return true
         } isTargeted: { over in

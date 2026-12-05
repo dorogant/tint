@@ -14,10 +14,35 @@ enum TrackDrag {
 
     static var current: Current?
 
-    /// Called by SwiftUI when a drag begins, not when the row is drawn.
-    static func begin(_ entry: TrackEntry, list: ListMotion?) -> String {
+    /// Called by `onDrag` when a drag begins, not when the row is drawn.
+    static func begin(_ entry: TrackEntry, list: ListMotion?) -> NSItemProvider {
         current = Current(list: list.map(ObjectIdentifier.init), entryID: entry.id, uri: entry.track.uri)
-        return entry.track.uri
+        return NSItemProvider(object: entry.track.uri as NSString)
+    }
+
+    /// A reorder dropped and waiting for the drop's text.
+    private static var pendingDrop: (uri: String, gap: Int, perform: (Int) -> Void)?
+
+    /// Reorders once the drop's text proves it's the drag that began here: a
+    /// drag that ended outside any target leaves `current` behind.
+    static func finishDrop(_ provider: NSItemProvider, uri: String, gap: Int, perform: @escaping (Int) -> Void) {
+        pendingDrop = (uri, gap, perform)
+        load(provider)
+    }
+
+    /// Built outside the main actor: the item provider calls back on a queue of
+    /// its own, and only the text crosses back.
+    private nonisolated static func load(_ provider: NSItemProvider) {
+        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+            let text = (object as? NSString).map { $0 as String }
+            Task { @MainActor in dropped(text) }
+        }
+    }
+
+    private static func dropped(_ text: String?) {
+        if let pending = pendingDrop, text == pending.uri { pending.perform(pending.gap) }
+        pendingDrop = nil
+        current = nil
     }
 
     /// The songs named in dropped text: Spotify URIs, or open.spotify.com links
@@ -115,8 +140,9 @@ private struct ReorderDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         defer { set(nil) }
-        guard fromThisList else { return false }
-        perform(gap(at: info.location))
+        guard fromThisList, let current = TrackDrag.current,
+              let provider = info.itemProviders(for: [.utf8PlainText, .plainText]).first else { return false }
+        TrackDrag.finishDrop(provider, uri: current.uri, gap: gap(at: info.location), perform: perform)
         return true
     }
 

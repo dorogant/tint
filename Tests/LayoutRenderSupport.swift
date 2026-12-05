@@ -163,7 +163,7 @@ enum Fixture {
         let id = slug("pl-\(name)")
         return ["id": id, "uri": "spotify:playlist:\(id)", "name": name, "description": description,
                 "images": image("playlist-\(id)"), "owner": ["id": owner, "display_name": ownerName],
-                "collaborative": false, "items": ["total": count]]
+                "collaborative": false, "items": ["total": count], "snapshot_id": "snapshot-\(id)"]
     }
 
     // Albums
@@ -310,7 +310,12 @@ enum Fixture {
         }
         if parts.first == "playlists", let id = parts.dropFirst().first {
             let found = playlists.first { $0["id"] as? String == id } ?? playlists[4]
-            return parts.count == 3 ? json(paging(playlistTracks)) : json(found)
+            guard parts.count == 3 else { return json(found) }
+            // The page's playlist holds every fixture song; the others a share of
+            // them each, so the Add-to-playlist sheet has rows in both its sections.
+            if id == playlists[4]["id"] as? String { return json(paging(playlistTracks)) }
+            let seed = id.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+            return json(paging(playlistTracks.enumerated().filter { ($0.offset + seed) % 3 == 0 }.map(\.element)))
         }
         if parts.first == "artists", parts.count >= 2 {
             let found = topArtists.first { $0["id"] as? String == parts[1] } ?? topArtists[8]

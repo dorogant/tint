@@ -236,7 +236,7 @@ private struct TrackRow: View {
         // Onto a playlist in the sidebar to add it there, or within a playlist
         // to move it. The payload is the song's URI, so a drop into another app
         // gets something useful too.
-        .draggable(TrackDrag.begin(entry, list: motion)) { TrackDragPreview(track: track) }
+        .onDrag { TrackDrag.begin(entry, list: motion) } preview: { TrackDragPreview(track: track) }
         .onAppear { library.requestLikedState(track.uri) }
         // A row scrolled away under a resting pointer may never hear the exit.
         .onDisappear {

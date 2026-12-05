@@ -368,11 +368,14 @@ final class LibraryModel {
         noticeTask?.cancel()
         // One sleeping task per notice, not a clock: it ends when the notice goes.
         noticeTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(isError ? 6 : 2.5))
+            try? await Task.sleep(for: .seconds(isError ? 6 : Self.noticeSeconds))
             guard !Task.isCancelled else { return }
             self?.notice = nil
         }
     }
+
+    /// How long a confirmation stays; the layout harness lengthens it to capture one.
+    static var noticeSeconds: Double = 2.5
 
     func dismissNotice() {
         noticeTask?.cancel()
@@ -412,6 +415,16 @@ final class LibraryModel {
 
     /// Spotify rate-limits bursts; a library of thirty playlists still reads in a few seconds.
     private static let contentReadsAtOnce = 4
+
+    /// What the sheet opens with ticked: Liked Songs if the song is liked, and
+    /// every playlist whose songs, cached at its current snapshot, include it.
+    func savedTargets(for uri: String) -> Set<String> {
+        var saved = contents.playlists(containing: uri).filter { id in
+            playlist(id).map { contents.fresh(id, snapshot: $0.snapshotID) != nil } ?? false
+        }
+        if isLiked(uri) == true { saved.insert(PlaylistStaging.liked) }
+        return saved
+    }
 
     /// Brings every on-screen save button in line with the cache.
     private func contentsChanged() {

@@ -9,17 +9,25 @@ struct AddToPlaylistSheet: View {
     var songTitle: String?
     let dismiss: () -> Void
 
+    /// `saved` is what the library already knows holds the song, so the sheet's
+    /// first frame shows its ticks instead of filling them in a frame later.
+    init(uri: String, songTitle: String?, saved: Set<String>, dismiss: @escaping () -> Void) {
+        self.uri = uri
+        self.songTitle = songTitle
+        self.dismiss = dismiss
+        _staging = ViewState(initialValue: PlaylistStaging(saved: saved))
+    }
+
     @Environment(LibraryModel.self) private var library
     @Environment(\.coverPalette) private var palette
     @Environment(\.interfaceScale) private var scale
-    @ViewState private var staging: PlaylistStaging?
+    @ViewState private var staging: PlaylistStaging
     @ViewState private var query = ""
     @ViewState private var creating = false
     @ViewState private var applying = false
     @ViewState private var error: String?
 
     var body: some View {
-        let staging = staging ?? PlaylistStaging(saved: [])
         let editable = library.editablePlaylists.filter(matches)
         let savedIn = editable.filter { staging.isSavedIn($0.id) }
         let others = editable.filter { !staging.isSavedIn($0.id) }
@@ -58,14 +66,14 @@ struct AddToPlaylistSheet: View {
         .frame(width: scale(320))
         .disabled(applying)
         .task {
-            if self.staging == nil { self.staging = PlaylistStaging(saved: initiallySaved()) }
             library.requestLikedState(uri)
+            learn()
             await library.loadContents()
         }
         // Contents and liked state that arrive after opening tick their rows.
         .onChange(of: library.contentsRevision) { learn() }
         .onChange(of: library.isLiked(uri)) { _, liked in
-            if liked == true { self.staging?.learned(PlaylistStaging.liked, contains: true) }
+            if liked == true { staging.learned(PlaylistStaging.liked, contains: true) }
         }
     }
 
@@ -107,23 +115,15 @@ struct AddToPlaylistSheet: View {
         return text.isEmpty || name.localizedCaseInsensitiveContains(text)
     }
 
-    private func initiallySaved() -> Set<String> {
-        var saved = library.contents.playlists(containing: uri).filter { id in
-            library.playlist(id).map { library.contents.fresh(id, snapshot: $0.snapshotID) != nil } ?? false
-        }
-        if library.isLiked(uri) == true { saved.insert(PlaylistStaging.liked) }
-        return saved
-    }
-
     private func learn() {
         for playlist in library.editablePlaylists where library.contents.fresh(playlist.id, snapshot: playlist.snapshotID) != nil {
-            staging?.learned(playlist.id, contains: library.contents.contains(uri, in: playlist.id))
+            staging.learned(playlist.id, contains: library.contents.contains(uri, in: playlist.id))
         }
     }
 
     private func toggle(_ id: String) {
         error = nil
-        staging?.toggle(id)
+        staging.toggle(id)
     }
 
     private func createPlaylist() {
@@ -131,7 +131,7 @@ struct AddToPlaylistSheet: View {
         error = nil
         Task {
             if let created = await library.createPlaylist(with: uri, songTitle: songTitle) {
-                staging?.settled(created.id, contains: true)
+                staging.settled(created.id, contains: true)
             } else {
                 error = library.notice?.text
             }

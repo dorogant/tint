@@ -220,7 +220,8 @@ struct LayoutRender {
                 check(!(window.firstResponder is NSText), "leaving Search hands the keyboard back")
             }),
             ("playlist-notice", {
-                // A drop's confirmation, at the foot of the sidebar.
+                // A drop's confirmation, at the foot of the sidebar; held long enough to capture.
+                LibraryModel.noticeSeconds = 120
                 library.showNotice(L10n.string("Added to \(library.playlists[1].name)"))
             }),
             ("artist", { navigator.select(.artist("tame-impala")) }),
@@ -294,7 +295,7 @@ struct LayoutRender {
         )
         await renderStandalone(buttons, to: output.appendingPathComponent("save-buttons.png"))
         let sheet = environment(
-            AddToPlaylistSheet(uri: liked, songTitle: "Invented Song") {}
+            AddToPlaylistSheet(uri: liked, songTitle: "Invented Song", saved: library.savedTargets(for: liked)) {}
                 .background(Color(white: 0.16))
         )
         await renderStandalone(sheet, to: output.appendingPathComponent("save-sheet.png"))
@@ -311,6 +312,8 @@ struct LayoutRender {
         host.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -30_000, y: -30_000), size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
+        // ARC owns it; released on close as well, it was freed twice.
+        window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = host
         window.orderFrontRegardless()

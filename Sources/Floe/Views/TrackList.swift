@@ -475,7 +475,7 @@ struct LikeButton: View {
         .background {
             if showingSheet {
                 Color.clear.popover(isPresented: $showingSheet, arrowEdge: .bottom) {
-                    AddToPlaylistSheet(uri: uri, songTitle: title) { showingSheet = false }
+                    AddToPlaylistSheet(uri: uri, songTitle: title, saved: library.savedTargets(for: uri)) { showingSheet = false }
                         .environment(library)
                         .environment(\.coverPalette, palette)
                         .environment(\.interfaceScale, scale)

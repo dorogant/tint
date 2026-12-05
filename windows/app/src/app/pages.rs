@@ -29,12 +29,12 @@ pub(super) struct Open {
 /// A long list of songs as a page shows it: loaded a page at a time, then
 /// filtered and sorted.
 pub(super) struct Listing {
-    list: TrackList,
+    pub(super) list: TrackList,
     shown: ShownTracks,
-    filter: String,
-    sort: tint_web::TrackSort,
+    pub(super) filter: String,
+    pub(super) sort: tint_web::TrackSort,
     /// Where in `list` each row of the model is.
-    rows: Vec<usize>,
+    pub(super) rows: Vec<usize>,
     /// A row chosen near the end of what is loaded: played once the next page is in.
     pending_play: Option<i64>,
 }
@@ -46,11 +46,11 @@ impl Listing {
 }
 
 pub(super) struct PlaylistPage {
-    id: String,
-    playlist: Option<PlaylistRef>,
+    pub(super) id: String,
+    pub(super) playlist: Option<PlaylistRef>,
     /// Why it couldn't be opened, and whether Try Again could help.
     failed: Option<(String, bool)>,
-    listing: Listing,
+    pub(super) listing: Listing,
 }
 
 pub(super) struct ArtistView {
@@ -92,9 +92,17 @@ pub(super) fn track_row(track: &Track, number: i32, liked: Option<bool>) -> Trac
         cover: Default::default(),
         has_cover: false,
         liked: liked.unwrap_or(false),
+        saved: liked.unwrap_or(false),
         unplayable: track.is_playable == Some(false),
         local: track.is_local,
     }
+}
+
+/// A song's row with what the library knows of it: liked, and saved anywhere.
+pub(super) fn song_row(track: &Track, number: i32, library: &tint_web::Library) -> TrackRow {
+    let mut row = track_row(track, number, library.is_liked(&track.uri));
+    row.saved = library.is_saved(&track.uri);
+    row
 }
 
 pub(super) fn album_card(album: &AlbumRef) -> Card {
@@ -139,7 +147,7 @@ fn running_time(ms: u64) -> String {
     if total.hours > 0 { format!("{} hr {} min", total.hours, total.minutes) } else { format!("{} min", total.minutes) }
 }
 
-fn count(number: usize, one: &str, many: &str) -> String {
+pub(super) fn count(number: usize, one: &str, many: &str) -> String {
     let digits = number.to_string();
     let mut grouped = String::new();
     for (index, digit) in digits.chars().enumerate() {
@@ -365,6 +373,7 @@ impl App {
         let fresh = previous.title != head.title;
         data.set_head(head);
         data.set_can_list(self.browser.library.can_list_items(&playlist));
+        data.set_editable(self.browser.library.can_list_items(&playlist));
         data.set_state(LoadState::Ready);
         if fresh {
             let url = self.browser.thumbs.pick(&playlist.images, Size::Head).map(str::to_owned);
@@ -403,6 +412,9 @@ impl App {
     }
 
     fn page_arrived(&mut self, which: Which) {
+        if which == Which::Playlist {
+            self.remember_open_playlist();
+        }
         let showing = match which {
             Which::Songs => self.browser.route == Route::Songs,
             Which::Playlist => matches!(self.browser.route, Route::Playlist(_)),
@@ -422,6 +434,32 @@ impl App {
             }
         } else if wants_more {
             self.load_more(which);
+        }
+    }
+
+    /// A playlist loaded to its end says which songs it holds: their buttons
+    /// show saved without the sheet having to read it again.
+    fn remember_open_playlist(&mut self) {
+        let Some(page) = &self.browser.open.playlist else { return };
+        let Some(playlist) = &page.playlist else { return };
+        let list = &page.listing.list;
+        let library = &self.browser.library;
+        if list.has_more() || list.error().is_some() || !library.can_list_items(playlist) || library.membership().is_fresh(playlist) {
+            return;
+        }
+        // The library's copy has the snapshot later edits are made against.
+        let snapshot = library.playlist(&playlist.id).map_or(playlist.snapshot_id.clone(), |known| known.snapshot_id.clone());
+        let uris: Vec<String> = list.entries().iter().map(|entry| entry.track.uri.clone()).collect();
+        let id = playlist.id.clone();
+        self.browser.library.membership_mut().store(&id, snapshot, uris);
+        self.show_saved_everywhere();
+    }
+
+    /// The open playlist's rows written again from its list, after an edit.
+    pub(super) fn show_open_playlist(&mut self) {
+        self.show_listing(Which::Playlist, true);
+        if let Some(id) = self.browser.open.playlist.as_ref().map(|page| page.id.clone()) {
+            self.refresh_playlist_head(&id);
         }
     }
 
@@ -470,7 +508,7 @@ impl App {
         let rows = listing.shown.rows(entries, listing.list.revision(), &listing.filter, listing.sort).to_vec();
         let appended = !whole && rows.len() >= listing.rows.len() && rows[..listing.rows.len()] == listing.rows[..];
         let from = if appended { listing.rows.len() } else { 0 };
-        let made: Vec<TrackRow> = rows[from..].iter().map(|row| track_row(&entries[*row].track, 0, library.is_liked(&entries[*row].track.uri))).collect();
+        let made: Vec<TrackRow> = rows[from..].iter().map(|row| song_row(&entries[*row].track, 0, library)).collect();
         let urls: Vec<Option<String>> =
             rows[from..].iter().map(|row| entries[*row].track.album.as_ref().and_then(|album| thumbs.pick(&album.images, Size::Row)).map(str::to_owned)).collect();
         let uris: Vec<String> = rows[from..].iter().take(400).map(|row| entries[*row].track.uri.clone()).collect();
@@ -513,6 +551,7 @@ impl App {
         };
         match which {
             Which::Songs => {
+                self.browser.library.set_liked_total(total);
                 let data = window.global::<SongsData>();
                 data.set_detail(total.map(|total| count(total as usize, "song", "songs")).unwrap_or_default().into());
                 data.set_error(error);
@@ -638,7 +677,7 @@ impl App {
                     .entries
                     .iter()
                     .map(|entry| {
-                        let mut row = track_row(&entry.track, entry.track.track_number.unwrap_or(0) as i32, library.is_liked(&entry.track.uri));
+                        let mut row = song_row(&entry.track, entry.track.track_number.unwrap_or(0) as i32, library);
                         // An album's rows carry their numbers and no cover.
                         row.has_cover = false;
                         row
@@ -719,7 +758,7 @@ impl App {
                 let thumbs = &self.browser.thumbs;
                 let tracks = page.popular.tracks();
                 let shown = &tracks[..view.shown.min(tracks.len())];
-                let rows: Vec<TrackRow> = shown.iter().map(|track| track_row(track, 0, library.is_liked(&track.uri))).collect();
+                let rows: Vec<TrackRow> = shown.iter().map(|track| song_row(track, 0, library)).collect();
                 let row_urls = shown.iter().map(|track| track.album.as_ref().and_then(|album| thumbs.pick(&album.images, Size::Row)).map(str::to_owned)).collect();
                 let cards: Vec<Card> = page.albums.iter().map(album_card).collect();
                 let card_urls = page.albums.iter().map(|album| thumbs.pick(&album.images, Size::Card).map(str::to_owned)).collect();
@@ -835,7 +874,7 @@ impl App {
         let known = models.search_songs.row_count();
         let appended = known > 0 && songs.len() >= known && models.search_songs.iter().zip(songs).all(|(row, track)| row.uri.as_str() == track.uri);
         let from = if appended { known } else { 0 };
-        let rows: Vec<TrackRow> = songs[from..].iter().map(|track| track_row(track, 0, library.is_liked(&track.uri))).collect();
+        let rows: Vec<TrackRow> = songs[from..].iter().map(|track| song_row(track, 0, library)).collect();
         let row_urls: Vec<Option<String>> = songs[from..].iter().map(|track| track.album.as_ref().and_then(|album| thumbs.pick(&album.images, Size::Row)).map(str::to_owned)).collect();
         let uris: Vec<String> = songs[from..].iter().map(|track| track.uri.clone()).collect();
         let results = search.results();
@@ -894,6 +933,10 @@ impl App {
         let pages = window.global::<Pages>();
         pages.set_playing_uri(state.display_track().map(|track| track.uri.as_str()).unwrap_or_default().into());
         pages.set_playing_context(state.context_uri.as_deref().unwrap_or_default().into());
+        // The bar's and Now Playing's button: saved anywhere, as on the song's row.
+        if let Some(track) = state.display_track() {
+            window.global::<crate::Playback>().set_liked(self.browser.library.is_saved(&track.uri));
+        }
     }
 }
 

@@ -176,9 +176,10 @@ pub fn play_rows<'a>(rows: impl IntoIterator<Item = &'a TrackEntry>, from: &Trac
     }
 }
 
-/// A page as the list takes it in: the songs with when they were added,
-/// whether more follow, and the list's size when the page says it.
-type Rows = (Vec<(Track, Option<Timestamp>)>, bool, Option<u32>);
+/// A page as the list takes it in: the songs with when they were added and
+/// their places in Spotify's list, whether more follow, and the list's size
+/// when the page says it.
+type Rows = (Vec<(Track, Option<Timestamp>, usize)>, bool, Option<u32>);
 
 /// Which page of a list to fetch. Made by `TrackList::begin_page`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,6 +205,10 @@ pub struct PageRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackList {
     entries: Vec<TrackEntry>,
+    /// Each entry's place in Spotify's list, ascending. A playlist's entries
+    /// that aren't songs are left out of `entries` but keep their places,
+    /// which a move or a removal has to name.
+    positions: Vec<usize>,
     revision: u64,
     total: Option<u32>,
     next_offset: Option<usize>,
@@ -230,7 +235,7 @@ impl TrackList {
     }
 
     fn with_page_size(page_size: usize) -> TrackList {
-        TrackList { entries: Vec::new(), revision: 0, total: None, next_offset: Some(0), loading: false, error: None, page_size, epoch: 0, next_id: 0, added_id: 0 }
+        TrackList { entries: Vec::new(), positions: Vec::new(), revision: 0, total: None, next_offset: Some(0), loading: false, error: None, page_size, epoch: 0, next_id: 0, added_id: 0 }
     }
 
     pub fn entries(&self) -> &[TrackEntry] {
@@ -272,6 +277,7 @@ impl TrackList {
     /// "Try Again". A page already asked for is dropped when it arrives.
     pub fn reset(&mut self) {
         self.entries.clear();
+        self.positions.clear();
         self.revision += 1;
         self.total = None;
         self.next_offset = Some(0);
@@ -298,7 +304,8 @@ impl TrackList {
     /// end of `entries`; all of them are liked (`Library::mark_liked`).
     pub fn finish_saved(&mut self, request: PageRequest, page: Result<Paging<SavedTrack>, ApiError>) -> usize {
         self.finish(request, page.map(|page| {
-            let rows = page.items.into_iter().map(|saved| (saved.track, saved.added_at)).collect();
+            let start = page.offset.map_or(request.offset, |offset| offset as usize);
+            let rows = page.items.into_iter().enumerate().map(|(index, saved)| (saved.track, saved.added_at, start + index)).collect();
             (rows, page.next.is_some(), page.total)
         }))
     }
@@ -307,7 +314,8 @@ impl TrackList {
     /// Returns how many rows it added.
     pub fn finish_playlist(&mut self, request: PageRequest, page: Result<Paging<PlaylistItem>, ApiError>) -> usize {
         self.finish(request, page.map(|page| {
-            let rows = page.items.into_iter().filter_map(|item| Some((item.track?, item.added_at))).collect();
+            let start = page.offset.map_or(request.offset, |offset| offset as usize);
+            let rows = page.items.into_iter().enumerate().filter_map(|(index, item)| Some((item.track?, item.added_at, start + index))).collect();
             (rows, page.next.is_some(), None)
         }))
     }
@@ -323,8 +331,9 @@ impl TrackList {
                     self.total = total;
                 }
                 let added = rows.len();
-                for (track, added_at) in rows {
+                for (track, added_at, position) in rows {
                     self.entries.push(TrackEntry { id: self.next_id, track, added_at });
+                    self.positions.push(position);
                     self.next_id += 1;
                 }
                 self.revision += 1;
@@ -384,14 +393,186 @@ impl TrackList {
         }
         entries.extend(self.entries.drain(..).filter(|entry| is_liked(&entry.track.uri) != Some(false)));
         self.entries = entries;
+        // Liked Songs is never edited by place: plain numbering does.
+        self.positions = (0..self.entries.len()).collect();
         self.revision += 1;
         Some(uris)
     }
+
+    // MARK: Edits (a playlist the listener owns or collaborates on)
+
+    /// Each entry's place in Spotify's list.
+    pub fn positions(&self) -> &[usize] {
+        &self.positions
+    }
+
+    /// The list as it is, to put back if an edit made on it is refused.
+    pub fn checkpoint(&self) -> TrackListCheckpoint {
+        TrackListCheckpoint { entries: self.entries.clone(), positions: self.positions.clone(), next_offset: self.next_offset, epoch: self.epoch }
+    }
+
+    /// Puts back what `checkpoint` kept, unless the list was emptied since.
+    pub fn restore(&mut self, checkpoint: TrackListCheckpoint) {
+        if checkpoint.epoch != self.epoch {
+            return;
+        }
+        self.entries = checkpoint.entries;
+        self.positions = checkpoint.positions;
+        self.next_offset = checkpoint.next_offset;
+        self.revision += 1;
+    }
+
+    /// Moves the entry at `from` into the gap before entry `gap` (the entry
+    /// count for the end), as a drag drops it. Returns the move in Spotify's
+    /// terms, or `None` when the entry stays where it was.
+    pub fn move_entry(&mut self, from: usize, gap: usize) -> Option<crate::editing::Reorder> {
+        let reorder = crate::editing::Reorder::of_rows(&self.positions, from, gap)?;
+        let to = crate::editing::Reorder::row_after(from, gap);
+        let entry = self.entries.remove(from);
+        self.entries.insert(to, entry);
+        self.positions.remove(from);
+        self.positions.insert(to, reorder.range_start);
+        for position in &mut self.positions {
+            *position = reorder.shifted(*position);
+        }
+        self.revision += 1;
+        Some(reorder)
+    }
+
+    /// Takes every entry of this song out, as Spotify's removal by URI does.
+    /// Returns how many there were.
+    pub fn remove_uri(&mut self, uri: &str) -> usize {
+        let mut removed = 0;
+        let mut kept_entries = Vec::with_capacity(self.entries.len());
+        let mut kept_positions = Vec::with_capacity(self.positions.len());
+        for (entry, position) in self.entries.drain(..).zip(self.positions.drain(..)) {
+            if entry.track.uri == uri {
+                removed += 1;
+            } else {
+                kept_entries.push(entry);
+                kept_positions.push(position - removed);
+            }
+        }
+        self.entries = kept_entries;
+        self.positions = kept_positions;
+        if removed > 0 {
+            // Pages not loaded yet moved up by as many places.
+            if let Some(offset) = self.next_offset {
+                self.next_offset = Some(offset.saturating_sub(removed));
+            }
+            self.revision += 1;
+        }
+        removed
+    }
+
+    /// A song added at the end through Tint. Only taken while the whole list
+    /// is loaded; otherwise it arrives with the last page.
+    pub fn append(&mut self, track: Track, added_at: Option<Timestamp>) -> bool {
+        if self.next_offset.is_some() || self.loading {
+            return false;
+        }
+        let position = self.positions.last().map_or(0, |last| last + 1);
+        self.entries.push(TrackEntry { id: self.next_id, track, added_at });
+        self.positions.push(position);
+        self.next_id += 1;
+        self.revision += 1;
+        true
+    }
+}
+
+/// What `TrackList::checkpoint` keeps.
+#[derive(Clone, Debug)]
+pub struct TrackListCheckpoint {
+    entries: Vec<TrackEntry>,
+    positions: Vec<usize>,
+    next_offset: Option<usize>,
+    epoch: u64,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn song(name: &str) -> Track {
+        Track {
+            id: Some(name.into()),
+            uri: format!("spotify:track:{name}"),
+            name: name.into(),
+            duration_ms: 1000,
+            explicit: false,
+            artists: Vec::new(),
+            album: None,
+            track_number: None,
+            disc_number: None,
+            is_local: false,
+            is_playable: None,
+        }
+    }
+
+    fn loaded(names: &[Option<&str>]) -> TrackList {
+        let mut list = TrackList::playlist();
+        let request = list.begin_page().unwrap();
+        let items = names.iter().map(|name| PlaylistItem { added_at: None, track: name.map(song) }).collect();
+        list.finish_playlist(request, Ok(Paging { items, next: None, total: Some(names.len() as u32), offset: Some(0) }));
+        list
+    }
+
+    fn names(list: &TrackList) -> Vec<&str> {
+        list.entries().iter().map(|entry| entry.track.name.as_str()).collect()
+    }
+
+    #[test]
+    fn entries_keep_their_places_past_what_the_list_leaves_out() {
+        let list = loaded(&[Some("a"), None, Some("b"), Some("c"), None, Some("d")]);
+        assert_eq!(names(&list), ["a", "b", "c", "d"]);
+        assert_eq!(list.positions(), [0, 2, 3, 5]);
+    }
+
+    #[test]
+    fn a_move_is_made_here_and_told_in_spotifys_places() {
+        let mut list = loaded(&[Some("a"), None, Some("b"), Some("c"), Some("d")]);
+        let revision = list.revision();
+        // d before b: Spotify moves place 4 before place 2.
+        assert_eq!(list.move_entry(3, 1), Some(crate::editing::Reorder { range_start: 4, insert_before: 2 }));
+        assert_eq!(names(&list), ["a", "d", "b", "c"]);
+        assert_eq!(list.positions(), [0, 2, 3, 4], "the removed entry at 1 stays put");
+        assert!(list.revision() > revision);
+        // a to the end.
+        assert_eq!(list.move_entry(0, 4), Some(crate::editing::Reorder { range_start: 0, insert_before: 5 }));
+        assert_eq!(names(&list), ["d", "b", "c", "a"]);
+        assert_eq!(list.positions(), [1, 2, 3, 4]);
+        assert_eq!(list.move_entry(1, 2), None);
+        let mut positions = list.positions().to_vec();
+        positions.sort_unstable();
+        assert_eq!(positions, list.positions(), "always ascending");
+    }
+
+    #[test]
+    fn a_removal_takes_every_copy_and_can_be_put_back() {
+        let mut list = loaded(&[Some("a"), Some("b"), Some("a"), Some("c")]);
+        let before = list.checkpoint();
+        assert_eq!(list.remove_uri("spotify:track:a"), 2);
+        assert_eq!(names(&list), ["b", "c"]);
+        assert_eq!(list.positions(), [0, 1]);
+        assert_eq!(list.remove_uri("spotify:track:zz"), 0);
+        list.restore(before);
+        assert_eq!(names(&list), ["a", "b", "a", "c"]);
+        assert_eq!(list.positions(), [0, 1, 2, 3]);
+        // Emptied for another playlist since: nothing is put back.
+        let stale = list.checkpoint();
+        list.reset();
+        list.restore(stale);
+        assert!(list.entries().is_empty());
+    }
+
+    #[test]
+    fn a_song_is_appended_only_to_a_whole_list() {
+        let mut list = loaded(&[Some("a"), None]);
+        assert!(list.append(song("b"), None));
+        assert_eq!(list.positions(), [0, 1], "after the last song Tint shows");
+        let mut partial = TrackList::playlist();
+        assert!(!partial.append(song("b"), None));
+    }
 
     #[test]
     fn names_sort_as_a_person_reads_them() {

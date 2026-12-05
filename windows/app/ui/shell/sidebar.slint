@@ -12,6 +12,7 @@ import { ShellTokens } from "tokens.slint";
 import { ShellIcons } from "icons.slint";
 import { Shell, Panel, Sidebar, SidebarSection, SidebarPlaylist, Account } from "model.slint";
 import { ScrollThumb, Tip } from "controls.slint";
+import { Drag } from "../kit/drag.slint";
 
 global Guides {
     out property <length> inset: Theme.plate;
@@ -135,7 +136,21 @@ component PlaylistRow inherits Rectangle {
     in property <bool> in-pinned;
 
     property <bool> selected: Sidebar.section == SidebarSection.playlist && root.playlist.id == Sidebar.selected-playlist;
-    property <bool> lit: root.playlist.playing || root.selected || touch.has-hover;
+    // A song dragged from a list is over this row and can be dropped here.
+    // Read only while something is dragged.
+    property <bool> drop-target: Drag.active && root.playlist.editable
+        && Drag.x >= self.absolute-position.x && Drag.x < self.absolute-position.x + self.width
+        && Drag.y >= self.absolute-position.y && Drag.y < self.absolute-position.y + self.height;
+    changed drop-target => {
+        if self.drop-target {
+            Drag.target-id = root.playlist.id;
+            Drag.target-name = root.playlist.name;
+        } else if Drag.target-id == root.playlist.id {
+            Drag.target-id = "";
+            Drag.target-name = "";
+        }
+    }
+    property <bool> lit: root.playlist.playing || root.selected || touch.has-hover || root.drop-target;
     height: Guides.column + 2 * Guides.padding;
     accessible-role: list-item;
     accessible-label: root.playlist.name;
@@ -152,6 +167,13 @@ component PlaylistRow inherits Rectangle {
             animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
         }
         if root.selected && root.own-plate: SelectionPlate { }
+        // Where a dragged song would go: the accent's outline round the row.
+        if root.drop-target: Rectangle {
+            border-radius: Guides.radius;
+            background: Theme.accent.with-alpha(0.22);
+            border-width: 1.5px;
+            border-color: Theme.accent;
+        }
         Cover {
             x: Guides.padding;
             picture: root.playlist.cover;

@@ -15,6 +15,7 @@ import { PageIcons } from "icons.slint";
 import { MixData, MixPhase, MixRow, MixRowState, Pages, TrackRow } from "model.slint";
 import { Scroller, PageTitle, PlayPill, SectionHeader, Spinner, Tap, Badge, FocusRing } from "parts.slint";
 import { TrackMenu } from "track-list.slint";
+import { SaveButton } from "../kit/save.slint";
 import { Segments } from "stats.slint";
 
 // The few outlines this page needs that no other has drawn yet, in the 24 by 24
@@ -293,22 +294,16 @@ component MixSongRow inherits Rectangle {
                 font-weight: 500;
                 vertical-alignment: center;
             }
-            // A filled star always shows; an empty one under the pointer and on the playing song.
+            // The filled check always shows; the outlined plus under the pointer and on the playing song.
             Rectangle {
                 width: 22px;
-                if root.song.liked || root.lit || root.entry.state == MixRowState.playing: Tap {
+                if root.song.liked || root.lit || root.entry.state == MixRowState.playing: SaveButton {
                     y: (root.height - 22px) / 2;
                     height: 22px;
-                    tab-stop: false;
-                    label: root.song.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
-                    clicked => { Pages.toggle-liked(root.song.uri); }
-                    Icon {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        glyph: root.song.liked ? PageIcons.star-fill : PageIcons.star;
-                        tint: root.song.liked ? PageTheme.highlight : PageTheme.tertiary;
-                        size: 17px;
-                    }
+                    uri: root.song.uri;
+                    title: root.song.title;
+                    saved: root.song.liked;
+                    symbol: 16px;
                 }
             }
             Text {

@@ -3,13 +3,16 @@
 //
 // Three shapes share it. A playlist, Liked Songs, an artist's popular songs and
 // search results have every column: number, cover, title and artists, album,
-// star, length. An album leaves out the cover and the album column and numbers
+// save button, length. An album leaves out the cover and the album column and numbers
 // its rows by track number.
 import { Theme } from "../theme.slint";
 import { Playback } from "../state.slint";
 import { Icon } from "../kit/icon.slint";
 import { Icons } from "../kit/icons.slint";
 import { Cover } from "../kit/cover.slint";
+import { SaveButton } from "../kit/save.slint";
+import { Drag } from "../kit/drag.slint";
+import { ShellTokens } from "../shell/tokens.slint";
 import { PageTheme } from "tokens.slint";
 import { PageIcons } from "icons.slint";
 import { TrackRow, Pages } from "model.slint";
@@ -102,6 +105,8 @@ export component TrackHeader inherits Rectangle {
 // shows (`TrackMenuItems` on the Mac).
 export component TrackMenu inherits ContextMenuArea {
     in property <TrackRow> song;
+    // On a playlist the listener may change: the menu offers to take the song out.
+    in property <bool> removable;
     Menu {
         MenuItem {
             title: "Add to Queue";
@@ -111,6 +116,10 @@ export component TrackMenu inherits ContextMenuArea {
         if !root.song.local: MenuItem {
             title: root.song.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
             activated => { Pages.toggle-liked(root.song.uri); }
+        }
+        if root.removable: MenuItem {
+            title: "Remove from this playlist";
+            activated => { Pages.remove-from-playlist(root.song.uri); }
         }
         MenuSeparator { }
         if root.song.album-id != "": MenuItem {
@@ -134,15 +143,24 @@ export component TrackMenu inherits ContextMenuArea {
 }
 
 // One song. Under the pointer its plate fades in, its number gives way to a
-// play glyph, its secondary text brightens and an unfilled star and the "…"
-// menu appear. The playing song's row keeps a plate and wears the accent.
+// play glyph, its secondary text brightens and the outlined save button and the
+// "…" menu appear. The playing song's row keeps a plate and wears the accent.
+//
+// Pressed and moved a few points, the row starts a drag (`Drag`): onto a
+// playlist in the sidebar, or within its own list when that can be rearranged.
 export component TrackRowView inherits Rectangle {
     in property <TrackRow> song;
     // Its place in the list, from 0: what `play` is told.
     in property <int> index;
     in property <bool> show-cover: true;
     in property <bool> show-album: true;
+    // The list is a playlist the listener may change: Remove in the menu.
+    in property <bool> removable;
+    // A drag can drop it elsewhere in its own list.
+    in property <bool> reorderable;
     callback play();
+    // Let go after a drag: the list says where it landed.
+    callback dropped();
 
     property <bool> current: root.song.uri != "" && root.song.uri == Pages.playing-uri;
     property <bool> lit: area.has-hover;
@@ -161,9 +179,30 @@ export component TrackRowView inherits Rectangle {
 
     menu := TrackMenu {
         song: root.song;
+        removable: root.removable;
 
         area := TouchArea {
+            mouse-cursor: Drag.active ? MouseCursor.grabbing : MouseCursor.default;
             double-clicked => { if (!root.song.unplayable) { root.play(); } }
+            moved => {
+                if !Drag.active {
+                    if root.song.local || root.song.uri == "" || Math.abs((self.mouse-x - self.pressed-x) / 1px) + Math.abs((self.mouse-y - self.pressed-y) / 1px) < 6 {
+                        return;
+                    }
+                    Drag.uri = root.song.uri;
+                    Drag.title = root.song.title;
+                    Drag.from-row = root.reorderable ? root.index : -1;
+                    Drag.target-id = "";
+                    Drag.active = true;
+                }
+                Drag.x = self.absolute-position.x + self.mouse-x;
+                Drag.y = self.absolute-position.y + self.mouse-y;
+            }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && Drag.active {
+                    root.dropped();
+                }
+            }
 
             // The playing row's plate.
             Rectangle {
@@ -352,25 +391,16 @@ export component TrackRowView inherits Rectangle {
                     }
                 }
 
-                // A filled star always shows; an empty one only under the pointer.
-                if !root.song.local && (root.song.liked || root.lit): Tap {
+                // The filled check always shows; the outlined plus only under the pointer.
+                if !root.song.local && (root.song.saved || root.lit): SaveButton {
                     x: root.width - 8px - 22px - 12px - 44px - 12px - 22px;
                     y: (root.height - self.height) / 2;
                     width: 22px;
                     height: 22px;
-                    tab-stop: false;
-                    label: root.song.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
-                    clicked => { Pages.toggle-liked(root.song.uri); }
-                    Icon {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        glyph: root.song.liked ? PageIcons.star-fill : PageIcons.star;
-                        tint: root.song.liked ? PageTheme.highlight : PageTheme.tertiary;
-                        // SF's 13-point star measures 14 by 13.5 points on the Mac's picture, as this does at 20.
-                        size: 20px;
-                        transform-scale: parent.pressed ? 0.85 : 1;
-                        animate transform-scale { duration: PageTheme.press; }
-                    }
+                    uri: root.song.uri;
+                    title: root.song.title;
+                    saved: root.song.saved;
+                    symbol: 17px;
                 }
 
                 Text {
@@ -417,6 +447,12 @@ export component TrackRows inherits Rectangle {
     in property <[TrackRow]> rows;
     in property <bool> show-cover: true;
     in property <bool> show-album: true;
+    in property <bool> removable;
+    // Rows can be dragged to another place in this list.
+    in property <bool> reorderable;
+    // The row being taken out, -1 for none: it fades and the rows under it
+    // close up over it, before the app drops it from `rows`.
+    in property <int> collapsing: -1;
     // The scroll view's place in the window and its height (`Scroller.port-y`, `.port-height`).
     in property <length> port-y;
     in property <length> port-height;
@@ -426,8 +462,28 @@ export component TrackRows inherits Rectangle {
     callback near-end();
     // The rows built now, first to last; the app loads covers for these only.
     callback in-view(first: int, last: int);
+    // A row dragged from `from` was dropped into the gap before row `gap`
+    // (the row count for after the last).
+    callback move(from: int, gap: int);
 
     property <length> step: PageTheme.row-height;
+    // While one of these rows is dragged over the list, the gap it would drop
+    // into; -1 otherwise. Read only during a drag.
+    property <bool> over: Drag.active && root.reorderable && Drag.from-row >= 0 && Drag.target-id == ""
+        && Drag.x >= root.absolute-position.x && Drag.x <= root.absolute-position.x + root.width
+        && Drag.y >= root.absolute-position.y - root.step / 2 && Drag.y <= root.absolute-position.y + root.height + root.step / 2;
+    property <int> gap: root.over ? clamp(Math.round((Drag.y - root.absolute-position.y) / root.step), 0, root.rows.length) : -1;
+    property <bool> moves: root.gap >= 0 && root.gap != Drag.from-row && root.gap != Drag.from-row + 1;
+    // 0 to 1 while a row is taken out; jumps back to 0 the moment it is gone.
+    property <float> collapse: root.collapsing >= 0 ? 1 : 0;
+    animate collapse { duration: root.collapsing >= 0 && !ShellTokens.still ? 180ms : 0ms; easing: ease-out; }
+
+    function dropped() {
+        if root.moves {
+            root.move(Drag.from-row, root.gap);
+        }
+        Drag.finish();
+    }
     // How far the list's top is above the visible part's top.
     property <length> above: max(0px, root.port-y - self.absolute-position.y);
     out property <int> pool: min(root.rows.length, Math.ceil(root.port-height / root.step) + 1);
@@ -461,13 +517,28 @@ export component TrackRows inherits Rectangle {
         // The row this element shows: the one in the window whose place, counted
         // round the pool, is this element's.
         property <int> at: root.first + Math.mod(slot - Math.mod(root.first, root.pool) + root.pool, root.pool);
-        y: self.at * root.step;
         width: root.width;
         song: root.rows[self.at];
         index: self.at;
         show-cover: root.show-cover;
         show-album: root.show-album;
+        removable: root.removable;
+        reorderable: root.reorderable;
+        y: self.at * root.step - (root.collapsing >= 0 && self.at > root.collapsing ? root.collapse * root.step : 0px);
+        // The row being moved stays dim in its old place until it is dropped.
+        opacity: self.at == root.collapsing ? 1 - root.collapse : root.reorderable && Drag.active && Drag.from-row == self.at ? 0.4 : 1;
         play => { root.play(self.at); }
+        dropped => { root.dropped(); }
+    }
+
+    // Where the dragged row would land.
+    if root.moves: Rectangle {
+        x: 8px;
+        y: root.gap * root.step - 1px;
+        width: root.width - 16px;
+        height: 2px;
+        border-radius: 1px;
+        background: PageTheme.highlight;
     }
 }
 
@@ -480,9 +551,13 @@ export component TrackList inherits Rectangle {
     in property <length> port-y;
     in property <length> port-height;
     in property <bool> has-more;
+    in property <bool> removable;
+    in property <bool> reorderable;
+    in property <int> collapsing: -1;
     callback play(index: int);
     callback near-end();
     callback in-view(first: int, last: int);
+    callback move(from: int, gap: int);
 
     property <bool> album: root.show-album && Columns.album-fits(root.width + 16px, root.show-cover);
 
@@ -504,8 +579,12 @@ export component TrackList inherits Rectangle {
         port-y: root.port-y;
         port-height: root.port-height;
         has-more: root.has-more;
+        removable: root.removable;
+        reorderable: root.reorderable;
+        collapsing: root.collapsing;
         play(index) => { root.play(index); }
         near-end => { root.near-end(); }
         in-view(first, last) => { root.in-view(first, last); }
+        move(from, gap) => { root.move(from, gap); }
     }
 }

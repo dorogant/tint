@@ -1,0 +1,73 @@
+{
+ "SaveSheet.saved-in": [
+  {
+   "id": "",
+   "name": "Liked Songs",
+   "detail": "1,284 songs",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": false,
+   "ticked": true,
+   "loading": false
+  },
+  {
+   "id": "p1",
+   "name": "Night Bus Home",
+   "detail": "42 songs",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "ticked": true,
+   "loading": false
+  }
+ ],
+ "SaveSheet.others": [
+  {
+   "id": "p2",
+   "name": "Kitchen Radio",
+   "detail": "118 songs",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "ticked": true,
+   "loading": false
+  },
+  {
+   "id": "p3",
+   "name": "Slow Mornings",
+   "detail": "21 songs",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "ticked": false,
+   "loading": false
+  },
+  {
+   "id": "p4",
+   "name": "Run Club Tempo",
+   "detail": "",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "ticked": false,
+   "loading": true
+  },
+  {
+   "id": "p5",
+   "name": "Untitled Drafts",
+   "detail": "3 songs",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": false,
+   "ticked": false,
+   "loading": false
+  }
+ ],
+ "SaveSheet.changed": true
+}

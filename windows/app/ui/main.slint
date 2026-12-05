@@ -31,6 +31,9 @@ export {
     StatsData, StatBar, StatArtist, StatSong, MixData, MixPhase, MixRow, MixRowState,
 } from "pages/model.slint";
 export { Playing, LyricLine, LyricsState, CoverShape, VisualizerShape, VisualizerStyle } from "playing/model.slint";
+export { SaveSheet, SaveRow } from "kit/save.slint";
+export { Drag } from "kit/drag.slint";
+import { LibraryOverlay } from "kit/drag.slint";
 
 export component MainWindow inherits Window {
     title: "Tint";
@@ -80,4 +83,7 @@ export component MainWindow inherits Window {
             }
         }
     }
+
+    // Over everything: a dragged song's ghost and the short "Added to …" label.
+    LibraryOverlay { }
 }

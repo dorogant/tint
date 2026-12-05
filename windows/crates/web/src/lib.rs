@@ -15,6 +15,7 @@
 //! | `search`   | Library/SearchModel.swift                                           |
 //! | `tracks`   | `TrackSort`, and what the lists in Views/CollectionPages.swift do   |
 //! | `connect`  | Playback/ConnectModel.swift                                         |
+//! | `editing`  | playlist edits, recency, the Add to playlist sheet (LibraryModel)   |
 //! | `genres`   | Library/ArtistGenres.swift                                          |
 //! | `uri`, `format` | the small helpers kept beside those                            |
 //!
@@ -86,6 +87,7 @@
 pub mod auth;
 pub mod client;
 pub mod connect;
+pub mod editing;
 pub mod error;
 pub mod format;
 pub mod genres;
@@ -102,6 +104,7 @@ pub mod uri;
 
 pub use auth::{Access, BadRedirect, ClientId, Endpoints, authorize_url, code_challenge};
 pub use client::{AlbumPage, ArtistPage, Client, PopularSongs, TopRange};
+pub use editing::{Membership, Recents, Reorder, SaveSheet, SaveTarget, new_playlist_name};
 pub use connect::{Connect, ConnectError, ConnectLoaded, ConnectRequest, ConnectSection, TransferRequest};
 pub use error::{ApiError, SignInError, TokenError};
 pub use genres::{ArtistGenres, GenreAnswer};
@@ -115,4 +118,4 @@ pub use playback::{ConnectDevice, Offset, PlaybackQueue, PlaybackStart, Playback
 pub use redirect::Cancel;
 pub use search::{Search, SearchRequest};
 pub use tokens::{Grant, GrantStore, MemoryGrantStore, SIGN_IN_TIMEOUT, SignIn, Tokens};
-pub use tracks::{PageRequest, RowsPlayback, ShownTracks, TrackEntry, TrackList, TrackSort, matches_filter, natural_order, play_rows};
+pub use tracks::{PageRequest, RowsPlayback, ShownTracks, TrackEntry, TrackList, TrackListCheckpoint, TrackSort, matches_filter, natural_order, play_rows};

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::client::Client;
+use crate::editing::{Membership, Recents};
 use crate::error::{ApiError, SignInError};
 use crate::models::{AlbumRef, Artist, HiddenArtist, PlayHistory, PlaylistRef, UserProfile};
 use crate::uri;
@@ -250,6 +251,12 @@ pub struct Library {
     /// When the batches may start; `None` while nothing is waiting.
     liked_due: Option<Instant>,
     liked_checking: bool,
+    /// When each playlist was last used: the order `playlists` is kept in.
+    recents: Recents,
+    /// Which editable playlists hold which songs, as far as loaded.
+    membership: Membership,
+    /// How many songs Liked Songs has, once anything has said.
+    liked_total: Option<u32>,
 }
 
 impl Library {
@@ -285,6 +292,9 @@ impl Library {
             liked_asked: HashSet::new(),
             liked_due: None,
             liked_checking: false,
+            recents: Recents::default(),
+            membership: Membership::default(),
+            liked_total: None,
         }
     }
 
@@ -296,7 +306,8 @@ impl Library {
         self.profile.as_ref()
     }
 
-    /// Every playlist in the account's library, as Spotify orders them.
+    /// Every playlist in the account's library, most recently used first
+    /// (`Recents`); those never used after, as Spotify orders them.
     pub fn playlists(&self) -> &[PlaylistRef] {
         &self.playlists
     }
@@ -395,6 +406,8 @@ impl Library {
         self.liked_asked.clear();
         self.liked_due = None;
         self.liked_checking = false;
+        self.membership.clear();
+        self.liked_total = None;
     }
 
     // MARK: Loading
@@ -423,6 +436,7 @@ impl Library {
                         match playlists {
                             Ok(playlists) => {
                                 self.playlists = playlists;
+                                self.recents.sort(&mut self.playlists);
                                 changes |= LibraryChanges::PLAYLISTS;
                                 None
                             }
@@ -447,6 +461,10 @@ impl Library {
             // Home's shelves are optional: show what loads.
             Answer::Recent(recent) => {
                 self.recent = recent.unwrap_or_default();
+                // Where the listener played from elsewhere counts toward the order too.
+                if self.recents.note_history(&self.recent) && self.recents.sort(&mut self.playlists) {
+                    return LibraryChanges::RECENT | LibraryChanges::PLAYLISTS;
+                }
                 LibraryChanges::RECENT
             }
             Answer::TopArtists(artists) => {
@@ -475,6 +493,103 @@ impl Library {
     /// collaborates on.
     pub fn can_list_items(&self, playlist: &PlaylistRef) -> bool {
         self.profile.as_ref().is_some_and(|profile| profile.id == playlist.owner.id) || playlist.collaborative == Some(true)
+    }
+
+    /// What the listener may change: their own playlists and the ones they
+    /// collaborate on, newest use first. The same ones Development Mode lists.
+    pub fn editable_playlists(&self) -> Vec<&PlaylistRef> {
+        self.playlists.iter().filter(|playlist| self.can_list_items(playlist)).collect()
+    }
+
+    pub fn playlist(&self, id: &str) -> Option<&PlaylistRef> {
+        self.playlists.iter().find(|playlist| playlist.id == id)
+    }
+
+    // MARK: Recency
+
+    /// When each playlist was last used. Save it after `note_used` says so.
+    pub fn recents(&self) -> &Recents {
+        &self.recents
+    }
+
+    /// What was saved in an earlier run, before the playlists arrive.
+    pub fn set_recents(&mut self, recents: Recents) {
+        self.recents = recents;
+        self.recents.sort(&mut self.playlists);
+    }
+
+    /// The listener played from a playlist, or added to it, at `at` (seconds
+    /// since 1970). Returns `PLAYLISTS` when the order changed, and whether
+    /// the time is new (and worth saving).
+    pub fn note_used(&mut self, id: &str, at: i64) -> (LibraryChanges, bool) {
+        if !self.recents.note(id, at) {
+            return (LibraryChanges::NONE, false);
+        }
+        let moved = self.recents.sort(&mut self.playlists);
+        (if moved { LibraryChanges::PLAYLISTS } else { LibraryChanges::NONE }, true)
+    }
+
+    // MARK: Editing
+
+    /// Which playlists hold which songs, as far as loaded.
+    pub fn membership(&self) -> &Membership {
+        &self.membership
+    }
+
+    pub fn membership_mut(&mut self) -> &mut Membership {
+        &mut self.membership
+    }
+
+    /// Whether the song's button shows saved: in Liked Songs, or in an
+    /// editable playlist whose songs are known. Never asks Spotify.
+    pub fn is_saved(&self, uri: &str) -> bool {
+        self.is_liked(uri) == Some(true) || self.membership.saved_anywhere(uri, self.playlists.iter().filter(|playlist| self.can_list_items(playlist)))
+    }
+
+    /// How many songs Liked Songs has, once known.
+    pub fn liked_total(&self) -> Option<u32> {
+        self.liked_total
+    }
+
+    pub fn set_liked_total(&mut self, total: Option<u32>) {
+        if total.is_some() {
+            self.liked_total = total;
+        }
+    }
+
+    /// An edit went through: the playlist's new snapshot and song count, and
+    /// what is known of its songs carried forward. Returns `PLAYLISTS`.
+    pub fn playlist_edited(&mut self, id: &str, snapshot: &str, added: &[String], removed: &[String], count_change: i64) -> LibraryChanges {
+        let Some(playlist) = self.playlists.iter_mut().find(|playlist| playlist.id == id) else { return LibraryChanges::NONE };
+        let before = playlist.snapshot_id.replace(snapshot.to_owned());
+        if let Some(count) = playlist.item_count.as_mut() {
+            *count = (i64::from(*count) + count_change).max(0) as u32;
+        }
+        self.membership.edited(id, before.as_deref(), snapshot, added, removed);
+        LibraryChanges::PLAYLISTS
+    }
+
+    /// A playlist made in Tint joins the library at the top.
+    pub fn add_playlist(&mut self, playlist: PlaylistRef, at: i64) -> LibraryChanges {
+        self.recents.note(&playlist.id, at);
+        self.playlists.retain(|known| known.id != playlist.id);
+        self.playlists.insert(0, playlist);
+        self.recents.sort(&mut self.playlists);
+        LibraryChanges::PLAYLISTS
+    }
+
+    /// Likes or unlikes, from the sheet's Done: `None` when the song is
+    /// already so. Shown at once; run the change and hand its outcome to
+    /// `finish_like`.
+    pub fn set_like(&mut self, uri: &str, liked: bool) -> Option<LikeChange> {
+        if self.is_liked(uri) == Some(liked) {
+            return None;
+        }
+        self.set_liked(uri, liked);
+        if let Some(total) = self.liked_total.as_mut() {
+            *total = if liked { *total + 1 } else { total.saturating_sub(1) };
+        }
+        Some(LikeChange { uri: uri.to_owned(), liked, epoch: self.epoch })
     }
 
     // MARK: Pins

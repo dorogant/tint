@@ -16,6 +16,9 @@ use tint_web::{
 
 use super::covers::{Covers, List};
 use super::pages::Open;
+
+mod editing;
+pub(super) use editing::Editing;
 use super::{App, with};
 use crate::thumbs::{Size, Thumbs};
 use crate::vault::Vault;
@@ -76,6 +79,8 @@ pub(super) struct Browser {
     pub search_timer: Timer,
     /// Fires when liked states are due to be asked for.
     pub liked_timer: Timer,
+    /// Playlist edits, the "Add to playlist" sheet and the order by recency.
+    pub editing: Editing,
     vault: Vault,
 }
 
@@ -83,10 +88,12 @@ impl Browser {
     pub fn new(vault: &Vault) -> Browser {
         let tokens = Tokens::new(Endpoints::spotify(), vault.clone());
         let client = Client::new(&tokens);
+        let mut library = Library::new(vault.library_prefs());
+        library.set_recents(vault.recents());
         Browser {
             client,
             tokens,
-            library: Library::new(vault.library_prefs()),
+            library,
             search: Search::new(),
             route: Route::Home,
             history: Vec::new(),
@@ -97,6 +104,7 @@ impl Browser {
             sign_in: None,
             search_timer: Timer::default(),
             liked_timer: Timer::default(),
+            editing: Editing::default(),
             vault: vault.clone(),
         }
     }
@@ -109,6 +117,10 @@ impl Browser {
 
     fn save_prefs(&self) {
         self.vault.save_library_prefs(self.library.prefs());
+    }
+
+    fn save_recents(&self) {
+        self.vault.save_recents(self.library.recents());
     }
 }
 
@@ -189,6 +201,7 @@ impl App {
         shell.on_search_cleared(|| with(|app| app.search_cleared()));
 
         self.bind_pages(window);
+        self.bind_editing(window);
 
         // Spotify stopped honouring the sign-in: say so where the listener looks.
         self.browser.tokens.on_authorization_expired(|| {
@@ -334,7 +347,7 @@ impl App {
         }
     }
 
-    fn show_sidebar(&mut self) {
+    pub(super) fn show_sidebar(&mut self) {
         let playing_context = self.player.state().context_uri.clone().filter(|_| self.player.state().is_playing);
         let library = &self.browser.library;
         let row = |playlist: &tint_web::PlaylistRef| SidebarPlaylist {
@@ -344,6 +357,7 @@ impl App {
             has_cover: false,
             playing: playing_context.as_deref() == Some(playlist.uri.as_str()),
             pinned: library.is_pinned(&playlist.id),
+            editable: library.can_list_items(playlist),
         };
         let pinned: Vec<_> = library.pinned_playlists().into_iter().collect();
         let pinned_urls = pinned.iter().map(|playlist| self.browser.thumbs.pick(&playlist.images, Size::Sidebar).map(str::to_owned)).collect();
@@ -377,8 +391,10 @@ impl App {
         sidebar.set_selected_row(row.map_or(-1, |row| row as i32));
     }
 
-    /// Marks the playing playlist in the sidebar, as the Mac's bars do.
-    pub(super) fn show_sidebar_playing(&self) {
+    /// Marks the playing playlist in the sidebar, as the Mac's bars do, and
+    /// dates the playlist when playing from it starts (playlists by recency).
+    pub(super) fn show_sidebar_playing(&mut self) {
+        self.note_playing_context();
         let state = self.player.state();
         let context = state.context_uri.as_deref().filter(|_| state.is_playing);
         for model in [&self.browser.models.sidebar_pinned, &self.browser.models.sidebar_all] {
@@ -438,7 +454,7 @@ impl App {
             .iter()
             .map(|item| {
                 recent_urls.push(item.track.album.as_ref().and_then(|album| thumbs.pick(&album.images, Size::Row)).map(str::to_owned));
-                super::pages::track_row(&item.track, 0, library.is_liked(&item.track.uri))
+                super::pages::song_row(&item.track, 0, library)
             })
             .collect();
         let mut artist_urls = Vec::new();
@@ -676,7 +692,13 @@ impl App {
             return;
         }
         let change = self.browser.library.toggle_like(uri);
-        self.show_liked(&[uri.to_owned()]);
+        self.run_like(change);
+    }
+
+    /// Sends a like or an unlike that is already shown, and takes it back if
+    /// Spotify refuses.
+    pub(super) fn run_like(&mut self, change: tint_web::LikeChange) {
+        self.show_liked(&[change.uri().to_owned()]);
         let asked = change.clone();
         ask(self, move |client| change.run(client), move |app, result| {
             let uri = asked.uri().to_owned();
@@ -706,8 +728,10 @@ impl App {
             for (index, mut row) in model.iter().enumerate() {
                 if uris.iter().any(|uri| uri.as_str() == row.uri.as_str()) {
                     let liked = library.is_liked(&row.uri).unwrap_or(false);
-                    if row.liked != liked {
+                    let saved = library.is_saved(&row.uri);
+                    if row.liked != liked || row.saved != saved {
                         row.liked = liked;
+                        row.saved = saved;
                         model.set_row_data(index, row);
                     }
                 }
@@ -717,7 +741,29 @@ impl App {
             && let Some(track) = self.player.state().display_track()
             && uris.contains(&track.uri)
         {
-            window.global::<crate::Playback>().set_liked(library.is_liked(&track.uri).unwrap_or(false));
+            // The playing song's button: saved anywhere, as on its row.
+            window.global::<crate::Playback>().set_liked(library.is_saved(&track.uri));
+        }
+    }
+
+    /// What is known of which playlists hold which songs has grown: every
+    /// row's button and the playing song's are brought in line.
+    pub(super) fn show_saved_everywhere(&mut self) {
+        let library = &self.browser.library;
+        let models = &self.browser.models;
+        for model in [&models.recent, &models.playlist_rows, &models.songs_rows, &models.album_rows, &models.popular, &models.search_songs] {
+            for (index, mut row) in model.iter().enumerate() {
+                let saved = library.is_saved(&row.uri);
+                if row.saved != saved {
+                    row.saved = saved;
+                    model.set_row_data(index, row);
+                }
+            }
+        }
+        if let Some(window) = self.window.upgrade()
+            && let Some(track) = self.player.state().display_track()
+        {
+            window.global::<crate::Playback>().set_liked(library.is_saved(&track.uri));
         }
     }
 }

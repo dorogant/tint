@@ -1,0 +1,28 @@
+// The save button in both states and the "Add to playlist" sheet, open, with
+// invented playlists: one being read, one ticked since the sheet opened.
+import { Theme } from "../../theme.slint";
+import { ShellTokens } from "../../shell/tokens.slint";
+import { SaveButton, SheetPanel, SaveSheet } from "../../kit/save.slint";
+
+export { Theme, SaveSheet }
+
+component Caption inherits Text {
+    color: ShellTokens.secondary;
+    font-family: Theme.font;
+    font-size: 12px;
+    vertical-alignment: center;
+}
+
+export component Preview inherits Window {
+    background: #241c26;
+    default-font-family: Theme.font;
+    width: 620px;
+    height: 600px;
+
+    Caption { x: 24px; y: 24px; height: 22px; text: "Saved nowhere"; }
+    SaveButton { x: 140px; y: 24px; width: 22px; height: 22px; uri: "spotify:track:a"; saved: false; }
+    Caption { x: 24px; y: 60px; height: 22px; text: "Saved"; }
+    SaveButton { x: 140px; y: 60px; width: 22px; height: 22px; uri: "spotify:track:b"; saved: true; }
+
+    SheetPanel { x: 270px; y: 24px; }
+}

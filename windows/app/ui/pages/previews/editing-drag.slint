@@ -1,0 +1,30 @@
+// A song being dragged: within its playlist (the insertion line, the row left
+// dim, the ghost) or onto a playlist in the sidebar, which lights up, and the
+// short label after a drop. Invented data in editing-*.json.
+import { Theme } from "../../theme.slint";
+import { Playback } from "../../state.slint";
+import { ShellTokens } from "../../shell/tokens.slint";
+import { SidebarView } from "../../shell/sidebar.slint";
+import { Pages, PlaylistData } from "../model.slint";
+import { PlaylistPage } from "../collection.slint";
+import { Drag, LibraryOverlay } from "../../kit/drag.slint";
+import { Stage } from "panel.slint";
+
+export { Shell, Sidebar, Account } from "../../shell/model.slint";
+export { Theme, Playback, Pages, PlaylistData, Drag, ShellTokens }
+
+export component Preview inherits Window {
+    default-font-family: Theme.font;
+    Stage {
+        PlaylistPage { }
+    }
+    Rectangle {
+        x: 8px; y: 8px; width: 240px; height: root.height - 16px;
+        border-radius: Theme.corner;
+        background: ShellTokens.panel;
+        border-width: 1px;
+        border-color: ShellTokens.edge;
+        SidebarView { }
+    }
+    LibraryOverlay { }
+}

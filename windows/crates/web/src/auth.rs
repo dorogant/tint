@@ -47,6 +47,9 @@ pub enum Access {
     /// As `Library`, with the queue and the devices. Asked for only when the
     /// listener connects Queue and Devices, never on a restore.
     LibraryAndPlayback,
+    /// As `Library`, with changing the listener's playlists. Asked for on the
+    /// first edit (a song added, removed or moved), never at launch.
+    LibraryAndEditing,
 }
 
 impl Access {
@@ -60,12 +63,29 @@ impl Access {
         "user-follow-read",
     ];
     const PLAYBACK: [&'static str; 3] = ["user-read-playback-state", "user-read-currently-playing", "user-modify-playback-state"];
+    const EDITING: [&'static str; 2] = ["playlist-modify-public", "playlist-modify-private"];
 
     /// The scopes, in the order the Mac sends them.
     pub fn scopes(self) -> Vec<&'static str> {
         let mut scopes = Self::LIBRARY.to_vec();
-        if self == Access::LibraryAndPlayback {
-            scopes.extend(Self::PLAYBACK);
+        match self {
+            Access::Library => {}
+            Access::LibraryAndPlayback => scopes.extend(Self::PLAYBACK),
+            Access::LibraryAndEditing => scopes.extend(Self::EDITING),
+        }
+        scopes
+    }
+
+    /// These scopes, and those of the extras (`PLAYBACK`, `EDITING`) that
+    /// `granted` already has. A new consent replaces the old grant, so asking
+    /// for editing must not drop the queue and the devices, nor the reverse.
+    pub(crate) fn scopes_keeping(self, granted: Option<&str>) -> Vec<&'static str> {
+        let mut scopes = self.scopes();
+        if grants_playback(granted) {
+            scopes.extend(Self::PLAYBACK.iter().filter(|scope| !scopes.contains(scope)).collect::<Vec<_>>());
+        }
+        if grants_editing(granted) {
+            scopes.extend(Self::EDITING.iter().filter(|scope| !scopes.contains(scope)).collect::<Vec<_>>());
         }
         scopes
     }
@@ -76,6 +96,12 @@ impl Access {
 pub(crate) fn grants_playback(scope: Option<&str>) -> bool {
     let has = |wanted: &str| scope.unwrap_or("").split(' ').any(|granted| granted == wanted);
     has("user-read-playback-state") && has("user-modify-playback-state")
+}
+
+/// Whether a granted scope string lets Tint change the listener's playlists.
+pub(crate) fn grants_editing(scope: Option<&str>) -> bool {
+    let has = |wanted: &str| scope.unwrap_or("").split(' ').any(|granted| granted == wanted);
+    has("playlist-modify-public") && has("playlist-modify-private")
 }
 
 /// The addresses Tint talks to. Spotify's, or a server on this machine for the
@@ -171,6 +197,11 @@ pub(crate) fn random_url_safe(bytes: usize) -> Result<String, getrandom::Error> 
 /// The page the browser is sent to for consent. Parameters go in the order
 /// the Mac sends them.
 pub fn authorize_url(endpoints: &Endpoints, client_id: &ClientId, redirect_uri: &str, access: Access, challenge: &str, state: &str) -> String {
+    authorize_url_for(endpoints, client_id, redirect_uri, &access.scopes(), challenge, state)
+}
+
+/// As `authorize_url`, for a list of scopes worked out beforehand.
+pub(crate) fn authorize_url_for(endpoints: &Endpoints, client_id: &ClientId, redirect_uri: &str, scopes: &[&str], challenge: &str, state: &str) -> String {
     let mut url = endpoints.authorize.clone();
     url.query_pairs_mut()
         .append_pair("client_id", client_id.as_str())
@@ -179,7 +210,7 @@ pub fn authorize_url(endpoints: &Endpoints, client_id: &ClientId, redirect_uri: 
         .append_pair("code_challenge_method", "S256")
         .append_pair("code_challenge", challenge)
         .append_pair("state", state)
-        .append_pair("scope", &access.scopes().join(" "));
+        .append_pair("scope", &scopes.join(" "));
     url.into()
 }
 
@@ -290,6 +321,24 @@ mod tests {
         assert!(!grants_playback(Some("user-read-playback-state")));
         assert!(!grants_playback(Some("user-read-playback-state-x user-modify-playback-state")));
         assert!(!grants_playback(None));
+    }
+
+    #[test]
+    fn editing_is_asked_for_without_losing_what_was_granted() {
+        let editing = Access::LibraryAndEditing.scopes();
+        assert_eq!(&editing[7..], ["playlist-modify-public", "playlist-modify-private"]);
+        assert!(grants_editing(Some(&editing.join(" "))));
+        assert!(!grants_editing(Some("playlist-modify-public")));
+        assert!(!grants_playback(Some(&editing.join(" "))));
+        // Widening for editing keeps the queue and the devices, and the reverse.
+        let playback = Access::LibraryAndPlayback.scopes().join(" ");
+        let widened = Access::LibraryAndEditing.scopes_keeping(Some(&playback));
+        assert!(grants_editing(Some(&widened.join(" "))) && grants_playback(Some(&widened.join(" "))));
+        let back = Access::LibraryAndPlayback.scopes_keeping(Some(&widened.join(" ")));
+        assert!(grants_editing(Some(&back.join(" "))) && grants_playback(Some(&back.join(" "))));
+        // Nothing is asked for twice, and a first sign-in asks only for the library.
+        assert_eq!(widened.len(), 12);
+        assert_eq!(Access::Library.scopes_keeping(None), Access::Library.scopes());
     }
 
     #[test]

@@ -19,6 +19,8 @@ import { ShellTokens } from "tokens.slint";
 import { ShellIcons } from "icons.slint";
 import { Shell, Panel } from "model.slint";
 import { Tip } from "controls.slint";
+import { SaveButton } from "../kit/save.slint";
+import { Pages } from "../pages/model.slint";
 
 // Words that open something: underlined under the pointer.
 component Link inherits Rectangle {
@@ -263,13 +265,17 @@ export component BottomBar inherits Rectangle {
                     }
                 }
             }
-            MiniAction {
+            // Spotify's save button; its sheet opens above the bar.
+            SaveButton {
                 x: parent.width - 22px;
-                glyph: Playback.liked ? ShellIcons.star-filled : ShellIcons.star;
-                active: Playback.liked;
-                icon-size: 15px;
-                label: Playback.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
-                clicked => { Playback.toggle-liked(); }
+                width: 22px;
+                height: 22px;
+                uri: Pages.playing-uri;
+                title: Playback.title;
+                saved: Playback.liked;
+                symbol: 16px;
+                idle: ShellTokens.secondary;
+                upward: true;
             }
         }
 

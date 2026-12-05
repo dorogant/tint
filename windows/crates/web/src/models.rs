@@ -306,6 +306,9 @@ pub struct PlaylistRef {
     pub collaborative: Option<bool>,
     /// From `{ total }` under `items` (2026 on) or `tracks` (before).
     pub item_count: Option<u32>,
+    /// The playlist's version: every edit names the one it was made against,
+    /// and what Tint knows of the songs in it is kept per version.
+    pub snapshot_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -324,6 +327,8 @@ struct RawPlaylist {
     items: Option<Count>,
     #[serde(default, deserialize_with = "lossy")]
     tracks: Option<Count>,
+    #[serde(default, deserialize_with = "lossy")]
+    snapshot_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -344,6 +349,7 @@ impl From<RawPlaylist> for PlaylistRef {
             owner: raw.owner,
             collaborative: raw.collaborative,
             item_count: count(raw.items).or(count(raw.tracks)),
+            snapshot_id: raw.snapshot_id,
         }
     }
 }
@@ -457,6 +463,9 @@ pub struct PlayHistory {
     /// `None` when the song was played by itself (from search, say).
     #[serde(default, deserialize_with = "lossy")]
     pub context: Option<PlayContext>,
+    /// When it was played; what orders the playlists by recency at launch.
+    #[serde(default, deserialize_with = "lossy")]
+    pub played_at: Option<Timestamp>,
 }
 
 /// One page of a list. `items` is without the entries that were `null` or

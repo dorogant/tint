@@ -135,6 +135,8 @@ type Fetched<T> = Result<Vec<T>, ApiError>;
 const PAGES_AT_ONCE: usize = 4;
 /// The library endpoints take this many URIs a call.
 const URIS_AT_ONCE: usize = 40;
+/// A playlist's songs are added or removed this many a call.
+const ITEMS_AT_ONCE: usize = 100;
 /// A wait Spotify asks for is sat through when it is this short.
 const LONGEST_WAIT: f64 = 15.0;
 
@@ -481,6 +483,90 @@ impl Client {
     /// Takes them out again. `DELETE me/library?uris=…`
     pub fn remove_from_library(&self, uris: &[String]) -> Result<(), ApiError> {
         self.send(Method::Delete, &self.url(&["me", "library"], &[("uris", &uris.join(","))]), None).map(drop)
+    }
+
+    // MARK: Editing playlists
+
+    /// Whether the sign-in may change playlists. Without it the calls below
+    /// answer 403; sign in again with `Access::LibraryAndEditing`.
+    pub fn has_editing_permission(&self) -> bool {
+        self.inner.tokens.has_playlist_editing()
+    }
+
+    /// Every song URI in a playlist, in order, for knowing which playlists
+    /// hold a song. Development Mode lists only the account's own and
+    /// collaborative playlists. `GET playlists/{id}/items`, all pages
+    pub fn playlist_uris(&self, id: &str) -> Result<Vec<String>, ApiError> {
+        // Spotify's own `next` links are followed: they carry whatever page
+        // size it settled on, and count the null entries `items` leaves out.
+        let first = self.playlist_items(id, 0)?;
+        let items = self.following(first, usize::MAX)?;
+        Ok(items.into_iter().filter_map(|item| item.track).map(|track| track.uri).collect())
+    }
+
+    /// How many songs Liked Songs has. `GET me/tracks?limit=1`
+    pub fn liked_count(&self) -> Result<Option<u32>, ApiError> {
+        let page: Paging<SavedTrack> = self.get(&["me", "tracks"], &[("limit", "1")])?;
+        Ok(page.total)
+    }
+
+    /// Adds songs to a playlist, at its end or at `position`, a hundred a
+    /// call. Returns the playlist's new snapshot. `POST playlists/{id}/items`
+    pub fn add_to_playlist(&self, id: &str, uris: &[String], position: Option<usize>) -> Result<String, ApiError> {
+        let mut snapshot = String::new();
+        for (index, chunk) in uris.chunks(ITEMS_AT_ONCE).enumerate() {
+            let mut body = serde_json::json!({ "uris": chunk });
+            if let Some(position) = position {
+                body["position"] = serde_json::json!(position + index * ITEMS_AT_ONCE);
+            }
+            snapshot = self.edit(Method::Post, id, &body)?;
+        }
+        Ok(snapshot)
+    }
+
+    /// Takes songs out of a playlist: every place each one stands, as
+    /// Spotify does it by URI. Returns the new snapshot.
+    /// `DELETE playlists/{id}/items` with `{ items: [{ uri }], snapshot_id }`
+    pub fn remove_from_playlist(&self, id: &str, uris: &[String], snapshot: Option<&str>) -> Result<String, ApiError> {
+        let mut snapshot = snapshot.map(str::to_owned);
+        for chunk in uris.chunks(ITEMS_AT_ONCE) {
+            let items: Vec<serde_json::Value> = chunk.iter().map(|uri| serde_json::json!({ "uri": uri })).collect();
+            let mut body = serde_json::json!({ "items": items });
+            if let Some(snapshot) = &snapshot {
+                body["snapshot_id"] = serde_json::json!(snapshot);
+            }
+            snapshot = Some(self.edit(Method::Delete, id, &body)?);
+        }
+        Ok(snapshot.unwrap_or_default())
+    }
+
+    /// Moves one song: the one at `range_start` goes before the one that is at
+    /// `insert_before` now (the list's length for its end). Returns the new
+    /// snapshot. `PUT playlists/{id}/items` with `{ range_start, insert_before, range_length: 1, snapshot_id }`
+    pub fn reorder_playlist(&self, id: &str, range_start: usize, insert_before: usize, snapshot: Option<&str>) -> Result<String, ApiError> {
+        let mut body = serde_json::json!({ "range_start": range_start, "insert_before": insert_before, "range_length": 1 });
+        if let Some(snapshot) = snapshot {
+            body["snapshot_id"] = serde_json::json!(snapshot);
+        }
+        self.edit(Method::Put, id, &body)
+    }
+
+    /// Makes a playlist in the account. `POST me/playlists` with `{ name }`
+    pub fn create_playlist(&self, name: &str) -> Result<PlaylistRef, ApiError> {
+        let body = serde_json::json!({ "name": name }).to_string();
+        let bytes = self.send(Method::Post, &self.url(&["me", "playlists"], &[]), Some(body.as_bytes()))?;
+        serde_json::from_slice(&bytes).map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    /// One change to a playlist's songs; Spotify answers with the new snapshot.
+    fn edit(&self, method: Method, id: &str, body: &serde_json::Value) -> Result<String, ApiError> {
+        #[derive(Deserialize)]
+        struct Snapshot {
+            snapshot_id: String,
+        }
+        let body = body.to_string();
+        let bytes = self.send(method, &self.url(&["playlists", id, "items"], &[]), Some(body.as_bytes()))?;
+        serde_json::from_slice::<Snapshot>(&bytes).map(|answer| answer.snapshot_id).map_err(|error| ApiError::Decode(error.to_string()))
     }
 
     // MARK: Queue and devices (the Mac's `PlaybackAPI`)

@@ -519,6 +519,7 @@ fn stat_row(song: &tint_history::StatSong, number: i32, liked: Option<bool>) -> 
         cover: Default::default(),
         has_cover: false,
         liked: liked.unwrap_or(false),
+        saved: liked.unwrap_or(false),
         unplayable: false,
         local: !tint_web::uri::is_catalog_track(&song.uri),
     }

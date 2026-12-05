@@ -40,9 +40,15 @@ export component MainWindow inherits Window {
     preferred-height: ShellTokens.default-height;
     background: #0c0d0f;
     default-font-family: "Inter";
+    // A text field has the caret: the window's own keys (Space, Down, Escape,
+    // taken in app.rs before Slint sees them) are left to it.
+    out property <bool> typing: TextInputInterface.text-input-focused;
+    // Something must have the keyboard for a key to reach any scope at all:
+    // Slint drops keys while nothing does.
+    forward-focus: shortcuts;
 
     // Ctrl+F from anywhere: what the focused control doesn't take bubbles up here.
-    FocusScope {
+    shortcuts := FocusScope {
         focus-on-click: false;
         key-pressed(event) => {
             if event.modifiers.control && (event.text == "f" || event.text == "F") {

@@ -23,7 +23,11 @@ whole window: preferred 1220x800, minimum 940x600 (`ShellTokens.default-*`,
 everything else. `frame.focus-search()` puts the caret in the toolbar's search.
 
 Escape closes the open panel. With no panel open and the controls put away, it
-brings them back. A click outside a panel closes it.
+brings them back, as Down does and as a move of the pointer into the window's
+bottom quarter does (`Shell.pointer-stirred` gives the height; the app decides).
+A click outside a panel closes it. Space, Down and Escape are taken by the app
+before Slint sees them unless a text field has the caret (`app/src/app/keys.rs`);
+the frame's own Escape scope is what still answers from inside a panel's field.
 
 ## Exported components
 

@@ -255,8 +255,8 @@ export component Frame inherits Rectangle {
         y: root.top + root.banner-room;
         width: root.width - 2 * Theme.margin;
         height: root.height - self.y - Theme.margin;
-        changed mouse-x => { if root.hidden-controls { Shell.pointer-stirred(); } }
-        changed mouse-y => { if root.hidden-controls { Shell.pointer-stirred(); } }
+        changed mouse-x => { if root.hidden-controls { Shell.pointer-stirred((self.y + self.mouse-y) / root.height); } }
+        changed mouse-y => { if root.hidden-controls { Shell.pointer-stirred((self.y + self.mouse-y) / root.height); } }
 
         GlassPanel {
             x: 0;
@@ -423,8 +423,11 @@ export component Frame inherits Rectangle {
         opacity: root.hidden-controls ? 0 : 1;
         animate opacity { duration: ShellTokens.fade; easing: ease-out; }
     }
+    // Takes the hidden toolbar's clicks; a move over it stirs as one below does.
     if root.hidden-controls: TouchArea {
         y: 0;
         height: ShellTokens.toolbar-height;
+        changed mouse-x => { Shell.pointer-stirred(self.mouse-y / root.height); }
+        changed mouse-y => { Shell.pointer-stirred(self.mouse-y / root.height); }
     }
 }

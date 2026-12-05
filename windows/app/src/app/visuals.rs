@@ -269,13 +269,7 @@ impl App {
             app.edit_visuals(|prefs| prefs.lyrics_beside = !prefs.lyrics_beside);
             app.sync_lyrics();
         }));
-        playing.on_toggle_controls(|| with(|app| {
-            let Some(window) = app.window.upgrade() else { return };
-            let playing = window.global::<Playing>();
-            playing.set_controls_hidden(!playing.get_controls_hidden());
-            playing.set_controls_awake(false);
-            window.global::<crate::Shell>().set_controls_awake(false);
-        }));
+        playing.on_toggle_controls(|| with(|app| app.toggle_tv()));
         playing.on_open_cover_options(|| with(|app| {
             if let Some(window) = app.window.upgrade() {
                 window.global::<crate::Shell>().set_panel(crate::Panel::Cover);

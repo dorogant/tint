@@ -26,6 +26,7 @@ use crate::{
 };
 
 mod covers;
+mod keys;
 mod library;
 mod mix;
 mod pages;
@@ -94,6 +95,10 @@ pub struct App {
     /// Puts the controls away again 2.5 s after the pointer last moved, while
     /// Now Playing shows with its controls hidden.
     drowsy: Timer,
+    /// TV mode (the controls put away on Now Playing or Lyrics): the pointer
+    /// rule that ends it, and the full screen it brings.
+    tv_pointer: keys::TvPointer,
+    tv_screen: keys::TvScreen,
     visualizer: visuals::VisualizerState,
     panels: panels::Panels,
     /// The listening history and the Stats page.
@@ -142,6 +147,8 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         always_looking: std::env::var_os("TINT_WATCH").is_some(),
         saving: Timer::default(),
         drowsy: Timer::default(),
+        tv_pointer: Default::default(),
+        tv_screen: Default::default(),
         visualizer: Default::default(),
         panels: Default::default(),
         stats: Default::default(),
@@ -155,6 +162,7 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
     app.bind_panels(window);
     app.bind_stats(window);
     app.bind_mix(window);
+    listen_to_keys(window);
     let key = app.vault.api_key();
     app.has_key = key.is_some();
     journal::note(&format!(
@@ -208,6 +216,55 @@ pub fn close() {
         // takes longer, Windows ends Soloist with Tint anyway (they share a job).
         runtime.shutdown_timeout(Duration::from_secs(2));
     }
+}
+
+/// Space, Down and Escape, taken from winit before Slint sees them (keys.rs says
+/// why). A key the window takes is kept from Slint on its release too.
+fn listen_to_keys(window: &MainWindow) {
+    use slint::winit_030::winit::event::{ElementState, WindowEvent};
+    use slint::winit_030::winit::keyboard::{Key as Pressed, NamedKey};
+    use slint::winit_030::{EventResult, WinitWindowAccessor};
+
+    let mut modified = false;
+    let mut taken: Option<keys::Key> = None;
+    window.window().on_winit_window_event(move |_, event| match event {
+        WindowEvent::ModifiersChanged(modifiers) => {
+            let state = modifiers.state();
+            modified = state.control_key() || state.alt_key() || state.shift_key() || state.super_key();
+            EventResult::Propagate
+        }
+        // Keys let go of in another window are never heard of.
+        WindowEvent::Focused(false) => {
+            modified = false;
+            taken = None;
+            EventResult::Propagate
+        }
+        // Synthetic presses are keys already held when the window came to the front.
+        WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
+            let key = match event.logical_key {
+                Pressed::Named(NamedKey::Space) => keys::Key::Space,
+                Pressed::Named(NamedKey::ArrowDown) => keys::Key::Down,
+                Pressed::Named(NamedKey::Escape) => keys::Key::Escape,
+                _ => return EventResult::Propagate,
+            };
+            if event.state == ElementState::Released {
+                if taken == Some(key) {
+                    taken = None;
+                    return EventResult::PreventDefault;
+                }
+                return EventResult::Propagate;
+            }
+            let mut took = false;
+            with(|app| took = app.press(key, modified, event.repeat));
+            if took {
+                taken = Some(key);
+                EventResult::PreventDefault
+            } else {
+                EventResult::Propagate
+            }
+        }
+        _ => EventResult::Propagate,
+    });
 }
 
 /// A player over a fresh Soloist, whose events come back as number `generation`.
@@ -289,7 +346,7 @@ impl App {
                 library::copy_song_link(&track.uri);
             }
         }));
-        shell.on_pointer_stirred(|| with(|app| app.stir()));
+        shell.on_pointer_stirred(|at| with(|app| app.stir(at)));
 
         let playing = window.global::<Playing>();
         playing.on_seek_to_line(|index| with(|app| {
@@ -356,6 +413,8 @@ impl App {
         }
         surfaces.set_surface(surface);
         surfaces.set_can_go_back(surface != Surface::Library || !self.browser.history.is_empty());
+        // The controls stay put away under the Library, but TV mode is only theirs there.
+        self.follow_tv();
         self.sync_artwork();
         self.sync_lyrics();
         self.pace();
@@ -750,11 +809,80 @@ impl App {
         self.show_visuals();
     }
 
-    /// The pointer moved over the window. With the controls put away, they
-    /// show again for 2.5 s, as on the Mac.
-    fn stir(&mut self) {
+    /// One of the window's own keys was pressed: true when the window took it.
+    /// A held key's repeats are taken but do nothing, so holding Escape doesn't
+    /// close a panel, leave TV mode and then Now Playing in one go.
+    fn press(&mut self, key: keys::Key, modified: bool, repeat: bool) -> bool {
+        let Some(window) = self.window.upgrade() else { return false };
+        let shell = window.global::<Shell>();
+        let context = keys::Context {
+            typing: window.get_typing(),
+            modified,
+            ready: window.global::<Setup>().get_stage() == SetupStage::Ready,
+            shown: match window.global::<Surfaces>().get_surface() {
+                Surface::Library => keys::Shown::Library,
+                Surface::NowPlaying => keys::Shown::NowPlaying,
+                Surface::Lyrics => keys::Shown::Lyrics,
+            },
+            controls_hidden: window.global::<Playing>().get_controls_hidden(),
+            panel_open: shell.get_panel() != crate::Panel::None,
+        };
+        let Some(action) = keys::route(key, &context) else { return false };
+        if repeat {
+            return true;
+        }
+        match action {
+            keys::Action::TogglePlay => self.change(|player| player.toggle_play_pause(Instant::now())),
+            keys::Action::ClosePanel => shell.set_panel(crate::Panel::None),
+            keys::Action::LeaveTv => self.toggle_tv(),
+            keys::Action::GoBack => self.go_back(),
+        }
+        true
+    }
+
+    /// The controls put away or brought back: "Hide controls", "Show controls",
+    /// Escape or Down, or the pointer moving into the bottom of the window.
+    fn toggle_tv(&mut self) {
+        let Some(window) = self.window.upgrade() else { return };
+        let playing = window.global::<Playing>();
+        playing.set_controls_hidden(!playing.get_controls_hidden());
+        playing.set_controls_awake(false);
+        window.global::<Shell>().set_controls_awake(false);
+        self.drowsy.stop();
+        self.follow_tv();
+    }
+
+    /// TV mode is the controls put away on Now Playing or Lyrics. While it is on
+    /// the window covers its screen, title bar and taskbar too, as the Mac's
+    /// full screen does; leaving it puts the window back as it was.
+    fn follow_tv(&mut self) {
+        let Some(window) = self.window.upgrade() else { return };
+        let tv = window.global::<Playing>().get_controls_hidden() && window.global::<Surfaces>().get_surface() != Surface::Library;
+        if tv && !self.tv_screen.is_on() {
+            self.tv_pointer.began();
+        }
+        let Some(full) = self.tv_screen.follow(tv, window.window().is_fullscreen()) else { return };
+        journal::note(if full { "app: TV mode, full screen" } else { "app: TV mode left, the window as it was" });
+        // Going full screen resizes the window at once, and Windows sends its
+        // messages from inside the call; they are let in once this event is done.
+        let weak = self.window.clone();
+        Timer::single_shot(Duration::ZERO, move || {
+            if let Some(window) = weak.upgrade() {
+                window.window().set_fullscreen(full);
+            }
+        });
+    }
+
+    /// The pointer moved over the window, `at` its height in it (0 top, 1
+    /// bottom). With the controls put away, they show again for 2.5 s, as on
+    /// the Mac; a move into the bottom, where they sit, brings them back.
+    fn stir(&mut self, at: f32) {
         let Some(window) = self.window.upgrade() else { return };
         if !window.global::<Playing>().get_controls_hidden() {
+            return;
+        }
+        if window.global::<Shell>().get_panel() == crate::Panel::None && self.tv_pointer.moved(at) {
+            self.toggle_tv();
             return;
         }
         window.global::<Shell>().set_controls_awake(true);

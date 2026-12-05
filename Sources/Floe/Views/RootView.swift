@@ -231,10 +231,13 @@ struct MainView: View {
     }
 }
 
-/// What the window shows while Now Playing's controls are away: nothing,
-/// until the pointer moves. Then the button that brings them back and the
-/// window's own buttons show, and go again once the pointer has rested, with
-/// the pointer itself. Escape brings the controls back at any time.
+/// What the window shows while Now Playing's or Lyrics' controls are away:
+/// nothing, until the pointer moves. Then the button that brings them back and
+/// the window's own buttons show, and go again once the pointer has rested,
+/// with the pointer itself. Escape (or Down, `DownToLeave`) brings the controls
+/// back at any time, and so does moving the pointer into the bottom quarter of
+/// the window, where the transport controls are (`TVMode.BottomZone`). The
+/// window goes full screen for as long as they're away (`TVMode.FullScreen`).
 private struct HiddenControlsChrome: ViewModifier {
     @Environment(Navigator.self) private var navigator
     @Environment(\.interfaceScale) private var scale
@@ -256,18 +259,33 @@ private struct HiddenControlsChrome: ViewModifier {
                         .transition(.opacity)
                 }
             }
-            .background(WindowChrome(toolbarHidden: hidden, buttonsHidden: hidden && !awake))
+            .background(WindowChrome(toolbarHidden: hidden, buttonsHidden: hidden && !awake, tvMode: hidden))
+            // Read only by the hover below, so it's kept where a resize redraws nothing.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                rest.height = height
+                rest.zone.resized()
+            }
             .onContinuousHover { phase in
                 guard navigator.controlsHidden else { return }
                 switch phase {
-                case .active: rest.inside = true; wake()
-                case .ended: rest.inside = false
+                case let .active(location):
+                    rest.inside = true
+                    if rest.zone.moved(toY: location.y, height: rest.height) {
+                        navigator.controlsHidden = false
+                        return
+                    }
+                    wake()
+                case .ended:
+                    rest.inside = false
+                    rest.zone.left()
                 }
             }
             .onChange(of: hidden) {
                 if hidden {
-                    // The pointer is on the button that was just pressed.
+                    // The pointer is on the button that was just pressed, or,
+                    // after ⇧⌘H, wherever it was; the bottom only counts once entered.
                     rest.inside = true
+                    rest.zone.begin()
                     wake()
                 } else {
                     rest.wait?.cancel()
@@ -295,13 +313,16 @@ private struct HiddenControlsChrome: ViewModifier {
     }
 }
 
-/// When the pointer last moved and the task waiting for it to rest. A plain
-/// class: moving the pointer redraws nothing.
+/// When the pointer last moved and the task waiting for it to rest, and
+/// whether it has earned the bottom of the window. A plain class: moving the
+/// pointer redraws nothing.
 @MainActor
 private final class PointerRest {
     var deadline = ContinuousClock.now
     var inside = false
     var wait: Task<Void, Never>?
+    var height: CGFloat = 0
+    var zone = TVMode.BottomZone()
 }
 
 /// Hides the toolbar's items and fades the window's close, minimise and zoom
@@ -320,9 +341,14 @@ private final class PointerRest {
 /// long as full screen lasts, so the toolbar floats on the backdrop as it
 /// does in a window; while the controls are away the whole titlebar window
 /// is invisible.
+///
+/// TV mode (`tvMode`) also takes the window to full screen, and back out if it
+/// was what took it there (`TVMode.FullScreen` keeps that account): in a
+/// window the menu bar and the Dock stayed in view around the cover.
 private struct WindowChrome: NSViewRepresentable {
     let toolbarHidden: Bool
     let buttonsHidden: Bool
+    let tvMode: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -337,7 +363,10 @@ private struct WindowChrome: NSViewRepresentable {
         context.coordinator.toolbarHidden = toolbarHidden
         context.coordinator.buttonsHidden = buttonsHidden
         // The first update comes before the view has joined its window.
-        DispatchQueue.main.async { [coordinator = context.coordinator] in coordinator.apply() }
+        DispatchQueue.main.async { [coordinator = context.coordinator, tvMode] in
+            coordinator.setTVMode(tvMode)
+            coordinator.apply()
+        }
     }
 
     @MainActor
@@ -352,23 +381,57 @@ private struct WindowChrome: NSViewRepresentable {
         private weak var hiddenTitlebar: NSView?
         private weak var hiddenBackground: NSView?
         private var watchers: [Task<Void, Never>] = []
+        /// Whose full screen this window is in, TV mode's or the person's.
+        private var fullScreen = TVMode.FullScreen()
 
         /// Entering full screen makes the titlebar's window anew, and leaving
-        /// it brings the titlebar home, so both set things up again.
+        /// it brings the titlebar home, so both set things up again. The
+        /// account of whose full screen it is follows this window only.
         func watchFullScreen() {
-            let events: [(Notification.Name, @MainActor (Coordinator) -> Void)] = [
-                (NSWindow.willEnterFullScreenNotification, { $0.handBackButtons() }),
-                (NSWindow.didEnterFullScreenNotification, { $0.entering = false; $0.apply() }),
-                (NSWindow.didExitFullScreenNotification, { $0.entering = false; $0.apply() }),
+            let events: [(Notification.Name, @MainActor (Coordinator, Bool) -> Void)] = [
+                (NSWindow.willEnterFullScreenNotification, { coordinator, ours in
+                    coordinator.handBackButtons()
+                    if ours { coordinator.fullScreen.willEnter() }
+                }),
+                (NSWindow.didEnterFullScreenNotification, { coordinator, ours in
+                    coordinator.entering = false
+                    if ours, coordinator.fullScreen.didEnter() { coordinator.toggleFullScreen() }
+                    coordinator.apply()
+                }),
+                (NSWindow.willExitFullScreenNotification, { coordinator, ours in
+                    if ours { coordinator.fullScreen.willExit() }
+                }),
+                (NSWindow.didExitFullScreenNotification, { coordinator, ours in
+                    coordinator.entering = false
+                    if ours, coordinator.fullScreen.didExit() { coordinator.toggleFullScreen() }
+                    coordinator.apply()
+                }),
             ]
             watchers = events.map { name, react in
                 Task { [weak self] in
-                    for await _ in NotificationCenter.default.notifications(named: name).map({ _ in () }) {
+                    let windows = NotificationCenter.default.notifications(named: name)
+                        .map { $0.object.map { ObjectIdentifier($0 as AnyObject) } }
+                    for await window in windows {
                         guard let self else { return }
-                        react(self)
+                        react(self, window != nil && window == self.view?.window.map(ObjectIdentifier.init))
                     }
                 }
             }
+        }
+
+        /// TV mode began or ended (asked on every update; only a change does anything).
+        func setTVMode(_ on: Bool) {
+            // Only a window someone can see: the layout renders put an
+            // offscreen window into TV mode, and it mustn't fill the screen.
+            guard let window = view?.window, window.screen != nil,
+                  NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) })
+            else { return }
+            fullScreen.sync(fullScreen: window.styleMask.contains(.fullScreen))
+            if fullScreen.setTVMode(on) { toggleFullScreen() }
+        }
+
+        private func toggleFullScreen() {
+            view?.window?.toggleFullScreen(nil)
         }
 
         deinit { for watcher in watchers { watcher.cancel() } }

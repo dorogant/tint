@@ -293,7 +293,8 @@ struct ControlsToggle: View {
 /// The way back from Now Playing, in the corner the eye starts from: the mini
 /// player's cover brings a person here with a chevron pointing up, and this
 /// one points back down. It goes where the toolbar's Back goes (to Lyrics, if
-/// that is where they came from), and Escape presses it.
+/// that is where they came from), and Escape or the Down arrow (`DownToLeave`
+/// in FloeApp.swift) presses it.
 private struct LeaveButton: View {
     /// Whether Escape is this button's: not while it belongs to the hidden controls.
     let escapes: Bool

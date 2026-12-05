@@ -125,6 +125,7 @@ struct FloeApp: App {
                         NSApp.terminate(nil)
                     }
                     SpaceToPlay.install(player)
+                    DownToLeave.install(navigator)
                     Snapshot.canCapture = { navigator.surface == .library || lyrics.isSynthetic }
                     Snapshot.installTrigger()
                     await player.restoreSession()
@@ -209,6 +210,37 @@ enum SpaceToPlay {
             else { return event }
             player.togglePlayPause()
             return nil
+        }
+    }
+}
+
+/// The bare Down arrow presses Now Playing's Leave button, as Escape does, and
+/// brings hidden controls back first (`TVMode.DownArrow` has the rules). A
+/// local monitor like `SpaceToPlay`'s, so a text field being edited keeps its
+/// arrows and ⌘↓ still reaches the Playback menu's Volume Down.
+@MainActor
+enum DownToLeave {
+    private static var installed = false
+
+    static func install(_ navigator: Navigator) {
+        guard !installed else { return }
+        installed = true
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Arrow keys carry the function and numeric-pad flags themselves.
+            guard event.keyCode == 125, NSApp.keyWindow?.title == "Tint" else { return event }
+            let outcome = TVMode.DownArrow.outcome(
+                nowPlaying: navigator.surface == .nowPlaying,
+                lyrics: navigator.surface == .lyrics,
+                controlsHidden: navigator.controlsHidden,
+                otherModifiers: !event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                editingText: NSApp.keyWindow?.firstResponder is NSText,
+                isRepeat: event.isARepeat)
+            switch outcome {
+            case .pass: return event
+            case .swallow: return nil
+            case .showControls: navigator.controlsHidden = false; return nil
+            case .leave: navigator.back(); return nil
+            }
         }
     }
 }

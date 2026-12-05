@@ -50,6 +50,11 @@ pub enum Access {
     /// As `Library`, with changing the listener's playlists. Asked for on the
     /// first edit (a song added, removed or moved), never at launch.
     LibraryAndEditing,
+    /// All of the above, asked for at the first sign-in: starting a song
+    /// inside its playlist or album goes through the Web API and needs the
+    /// playback scopes, so without them every song started alone and Spotify
+    /// queued recommendations after it.
+    Everything,
 }
 
 impl Access {
@@ -72,6 +77,10 @@ impl Access {
             Access::Library => {}
             Access::LibraryAndPlayback => scopes.extend(Self::PLAYBACK),
             Access::LibraryAndEditing => scopes.extend(Self::EDITING),
+            Access::Everything => {
+                scopes.extend(Self::PLAYBACK);
+                scopes.extend(Self::EDITING);
+            }
         }
         scopes
     }
@@ -336,9 +345,13 @@ mod tests {
         assert!(grants_editing(Some(&widened.join(" "))) && grants_playback(Some(&widened.join(" "))));
         let back = Access::LibraryAndPlayback.scopes_keeping(Some(&widened.join(" ")));
         assert!(grants_editing(Some(&back.join(" "))) && grants_playback(Some(&back.join(" "))));
-        // Nothing is asked for twice, and a first sign-in asks only for the library.
+        // Nothing is asked for twice.
         assert_eq!(widened.len(), 12);
         assert_eq!(Access::Library.scopes_keeping(None), Access::Library.scopes());
+        // The first sign-in asks for everything, so songs start inside their playlist.
+        let everything = Access::Everything.scopes().join(" ");
+        assert!(grants_playback(Some(&everything)) && grants_editing(Some(&everything)));
+        assert_eq!(Access::Everything.scopes_keeping(Some(&everything)).len(), 12);
     }
 
     #[test]

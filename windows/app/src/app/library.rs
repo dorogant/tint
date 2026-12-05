@@ -252,7 +252,7 @@ impl App {
         if self.browser.sign_in.is_some() {
             return;
         }
-        let sign_in = match self.browser.tokens.begin_sign_in(&id, Access::Library) {
+        let sign_in = match self.browser.tokens.begin_sign_in(&id, Access::Everything) {
             Ok(sign_in) => sign_in,
             Err(error) => {
                 setup.set_library_notice(sign_in_message(&error).into());

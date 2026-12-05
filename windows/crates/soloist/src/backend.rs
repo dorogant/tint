@@ -35,6 +35,10 @@ pub const DASHBOARD_URL: &str = "https://developer.spotify.com/dashboard";
 /// Soloist's exit code for a build past its 90 days.
 pub const EXPIRED_EXIT_CODE: i32 = 10;
 
+/// How long a start through the Web API waits for Soloist to say it is the
+/// active device, as the Mac's `becomeActive`.
+pub const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Loopback either answers at once or not at all. Without a limit, a port that
 /// accepts and then says nothing would hold the connection up for good.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -146,6 +150,23 @@ impl Default for PlayRequest {
 /// Where the backend's events come out, in the order they happened.
 pub type Events = mpsc::UnboundedReceiver<CoreEvent>;
 
+/// Starts, through Spotify's Web API on Tint's own Connect device, what
+/// Soloist's one-URI `play` can't say: an album or a playlist from a chosen
+/// song, and a list of songs. Played by Soloist alone, such a song is a lone
+/// track and Spotify fills the queue after it with recommendations. The app
+/// gives one with `set_remote_start`, as it sets `FloeCore.startRemotely` on
+/// the Mac; without one every request goes to Soloist.
+pub trait RemoteStart: Send + Sync {
+    /// Whether `request` needs the Web API. False for what one URI says (a
+    /// whole context, a single song): Soloist plays that by itself. Asked
+    /// under the backend's lock, so it must not block.
+    fn takes(&self, request: &PlayRequest) -> bool;
+
+    /// Starts `request` on the Connect device called `device_name`. Blocks;
+    /// it runs on a blocking thread. An error makes Soloist play the song alone.
+    fn start(&self, request: &PlayRequest, device_name: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+}
+
 /// The running soloist and the socket to it. Every method returns at once; what
 /// came of it arrives as a `CoreEvent`. May be used from any thread. Dropping it
 /// stops soloist.
@@ -180,6 +201,16 @@ struct Inner {
     /// after it: two of them in one data directory would fight over its files, and
     /// Windows won't delete what the old one still holds open.
     winding_down: Option<JoinHandle<()>>,
+    remote: Option<Arc<dyn RemoteStart>>,
+    /// A start through the Web API under way.
+    remote_start: Option<JoinHandle<()>>,
+    /// Goes up with every load and every stop, so what a start through the Web
+    /// API comes back with after a newer load is dropped.
+    load_generation: u64,
+    /// A pause arrived while the Web API was still starting the song.
+    paused_while_starting: bool,
+    /// Waiting in `become_active` for Soloist to say it is the active device.
+    activation_waiters: Vec<oneshot::Sender<bool>>,
 }
 
 impl SoloistBackend {
@@ -201,6 +232,11 @@ impl SoloistBackend {
             running: false,
             stop_child: None,
             winding_down: None,
+            remote: None,
+            remote_start: None,
+            load_generation: 0,
+            paused_while_starting: false,
+            activation_waiters: Vec::new(),
         };
         (SoloistBackend { shared: Arc::new(Shared { config, runtime, inner: Mutex::new(inner) }) }, receiver)
     }
@@ -292,20 +328,56 @@ impl SoloistBackend {
         self.shared.lock().prepare(request);
     }
 
-    /// Soloist's `play` takes one URI: the song to start if the request names one,
-    /// else its context. A list of songs is for the caller to start through the
-    /// Web API, as `FloeCore` does on the Mac: queueing the rest here would leave
-    /// them ahead of every context played later. False when nothing was sent.
+    /// Where requests Soloist's one-URI `play` can't say are started from now
+    /// on; `None` leaves every request to Soloist.
+    pub fn set_remote_start(&self, remote: Option<Arc<dyn RemoteStart>>) {
+        self.shared.lock().remote = remote;
+    }
+
+    /// Plays `request`: through the `RemoteStart` when it takes it, once Tint
+    /// is the active device, and otherwise, or if Spotify refuses, with
+    /// Soloist's `play`, which takes one URI: the song to start if the request
+    /// names one, else its context. Queueing the rest of a list here would leave
+    /// it ahead of every context played later. `FloeCore.loadSoloist` on the
+    /// Mac. False when nothing was sent.
     pub fn load(&self, request: &PlayRequest) -> bool {
-        self.shared.lock().load(request)
+        let shared = &self.shared;
+        let mut inner = shared.lock();
+        if let Some(task) = inner.remote_start.take() {
+            task.abort();
+        }
+        inner.load_generation += 1;
+        inner.paused_while_starting = false;
+        if !inner.is_ready() {
+            return false;
+        }
+        let Some(remote) = inner.remote.clone().filter(|remote| remote.takes(request)) else {
+            return inner.load(request);
+        };
+        inner.prepare(request);
+        let task = remote_start(shared.clone(), inner.load_generation, request.clone(), remote);
+        inner.remote_start = Some(shared.runtime.spawn(task));
+        true
+    }
+
+    /// Asks Soloist to become the active device and waits, up to `wait`, for it
+    /// to say so. True at once when it already is, false when no session is up.
+    pub async fn become_active(&self, wait: Duration) -> bool {
+        Shared::become_active(&self.shared, wait).await
     }
 
     pub fn play(&self) {
-        self.send(protocol::play(None));
+        let mut inner = self.shared.lock();
+        inner.paused_while_starting = false;
+        inner.send(protocol::play(None));
     }
 
     pub fn pause(&self) {
-        self.send(protocol::pause());
+        let mut inner = self.shared.lock();
+        if inner.remote_start.is_some() {
+            inner.paused_while_starting = true;
+        }
+        inner.send(protocol::pause());
     }
 
     pub fn next(&self) {
@@ -388,6 +460,11 @@ impl Inner {
     fn stop(&mut self) {
         self.stopping = true;
         self.generation += 1;
+        if let Some(task) = self.remote_start.take() {
+            task.abort();
+        }
+        self.load_generation += 1;
+        self.resume_activation_waiters(false);
         // Dropping the sender is what closes the socket.
         self.socket = None;
         if let Some(stop_child) = self.stop_child.take() {
@@ -396,6 +473,12 @@ impl Inner {
         self.running = false;
         self.process_id = None;
         self.protocol = protocol::State::default();
+    }
+
+    fn resume_activation_waiters(&mut self, active: bool) {
+        for waiter in self.activation_waiters.drain(..) {
+            let _ = waiter.send(active);
+        }
     }
 
     fn prepare(&self, request: &PlayRequest) {
@@ -478,7 +561,28 @@ impl Shared {
         if decoded.should_play {
             inner.send(protocol::play(None));
         }
+        if inner.protocol.is_active {
+            inner.resume_activation_waiters(true);
+        }
         true
+    }
+
+    async fn become_active(&self, wait: Duration) -> bool {
+        let answer = {
+            let mut inner = self.lock();
+            if inner.protocol.is_active {
+                return true;
+            }
+            if !inner.is_ready() {
+                return false;
+            }
+            inner.send(protocol::activate());
+            let (waiter, answer) = oneshot::channel();
+            inner.activation_waiters.push(waiter);
+            answer
+        };
+        // A stop drops the waiter, which reads as not active.
+        matches!(timeout(wait, answer).await, Ok(Ok(true)))
     }
 
     /// Soloist quit by itself. Recorded the moment it happens, apart from the
@@ -516,6 +620,45 @@ impl Shared {
             inner.emit(login_failed(hint, refused));
         }
     }
+}
+
+// MARK: - Starting through the Web API
+
+/// The rest of a `load` that the `RemoteStart` takes. Started on an inactive
+/// device, the Mac's song played for about 130 ms and then the other device's
+/// pause was laid over it (the owner's log, 2026-12-04), so Tint is made the
+/// active device first. Whatever the Web API answers after a newer load or a
+/// stop is dropped.
+async fn remote_start(shared: Arc<Shared>, load_generation: u64, request: PlayRequest, remote: Arc<dyn RemoteStart>) {
+    let active = shared.become_active(ACTIVATION_TIMEOUT).await;
+    log::info!("Web API start: Tint active {active}");
+    let current = |inner: &Inner| inner.load_generation == load_generation;
+    if !current(&*shared.lock()) {
+        return;
+    }
+    let asked = request.clone();
+    let answer = tokio::task::spawn_blocking(move || remote.start(&asked, process::DEVICE_NAME).map_err(|error| error.to_string())).await;
+    let mut inner = shared.lock();
+    if !current(&*inner) {
+        return;
+    }
+    match answer.unwrap_or_else(|error| Err(error.to_string())) {
+        Ok(()) => {
+            log::info!("Web API start accepted");
+            if !request.start_playing || inner.paused_while_starting {
+                inner.send(protocol::pause());
+            }
+        }
+        Err(error) => {
+            log::info!("Web API start failed ({error}); playing the song alone");
+            let mut alone = request;
+            if inner.paused_while_starting {
+                alone.start_playing = false;
+            }
+            inner.load(&alone);
+        }
+    }
+    inner.remote_start = None;
 }
 
 // MARK: - One soloist, from launch to exit

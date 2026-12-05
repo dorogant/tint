@@ -28,7 +28,7 @@ pub mod paths;
 mod process;
 pub mod protocol;
 
-pub use backend::{DASHBOARD_URL, DOWNLOADS_URL, EXPIRED_EXIT_CODE, Events, PlayRequest, SoloistBackend, SoloistConfig};
+pub use backend::{ACTIVATION_TIMEOUT, DASHBOARD_URL, DOWNLOADS_URL, EXPIRED_EXIT_CODE, Events, PlayRequest, RemoteStart, SoloistBackend, SoloistConfig};
 pub use event::{Artist, CoreEvent, RepeatMode, TrackInfo};
 pub use paths::Environment;
 pub use process::DEVICE_NAME;

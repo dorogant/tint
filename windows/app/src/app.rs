@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 use tint_backdrop::BackgroundConfiguration;
-use tint_player::{Changes, DEFAULT_VOLUME, Player, Session};
+use tint_player::{Changes, DEFAULT_VOLUME, Player, Session, WebStart};
 use tint_soloist::{CoreEvent, Events, RepeatMode, SoloistBackend, SoloistConfig};
 use tokio::runtime::Runtime;
 
@@ -118,7 +118,8 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
     let sound = Rc::new(Sound::new());
     let backdrop = Backdrop::attach(window, sound.clone()).map_err(|error| format!("the backdrop could not be attached: {error:?}"))?;
     let volume = settings.volume.unwrap_or(DEFAULT_VOLUME);
-    let player = engine(&runtime, &settings, volume, 0);
+    let browser = Browser::new(&vault);
+    let player = engine(&runtime, &settings, &browser.client, volume, 0);
     let covers = std::env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("Tint").join("covers")).or_else(|| vault.path("covers"));
     let mut app = App {
         window: window.as_weak(),
@@ -127,7 +128,7 @@ pub fn start(window: &MainWindow, vault: Vault) -> Result<(), Box<dyn std::error
         backdrop,
         artwork: Artwork::new(covers),
         lyrics: Lyrics::new(),
-        browser: Browser::new(&vault),
+        browser,
         sound,
         vault,
         settings,
@@ -211,9 +212,12 @@ pub fn close() {
 }
 
 /// A player over a fresh Soloist, whose events come back as number `generation`.
-fn engine(runtime: &Runtime, settings: &Settings, volume: f64, generation: u64) -> Player<SoloistBackend> {
+/// A song chosen in an album, a playlist or a list starts through the Web API
+/// with `client`, so the songs after it follow it rather than recommendations.
+fn engine(runtime: &Runtime, settings: &Settings, client: &tint_web::Client, volume: f64, generation: u64) -> Player<SoloistBackend> {
     let config = SoloistConfig { binary: settings.soloist.clone(), ..SoloistConfig::default() };
     let (backend, events) = SoloistBackend::with_runtime(config, runtime.handle().clone());
+    backend.set_remote_start(Some(Arc::new(WebStart::new(client.clone()))));
     runtime.spawn(forward(events, generation));
     Player::new(backend, volume, Instant::now())
 }
@@ -341,7 +345,7 @@ impl App {
         self.settings.soloist = Some(path);
         self.vault.save(&self.settings);
         self.engine += 1;
-        self.player = engine(&self.runtime, &self.settings, self.player.state().volume, self.engine);
+        self.player = engine(&self.runtime, &self.settings, &self.browser.client, self.player.state().volume, self.engine);
         let key = self.vault.api_key();
         let changes = self.player.restore_session(key.as_deref());
         self.show(Changes::ALL | changes);

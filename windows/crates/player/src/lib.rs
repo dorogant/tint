@@ -7,6 +7,7 @@
 //! | `state`   | what Sources/Floe/Playback/PlayerModel.swift publishes to the views       |
 //! | `player`  | PlayerModel.swift: the state machine over `CoreEvent`s and the transport  |
 //! | `engine`  | Sources/Floe/Core/FloeCore.swift: where commands go, here a trait         |
+//! | `remote`  | FloeCore.swift's `startRemotely`: lists and chosen songs via the Web API  |
 //! | `changes` | what SwiftUI's observation does on the Mac: which properties to redraw    |
 //!
 //! No interface toolkit and no clock: every call that depends on time is handed
@@ -45,11 +46,13 @@
 mod changes;
 mod engine;
 mod player;
+mod remote;
 mod state;
 
 pub use changes::Changes;
 pub use engine::{Engine, soloist_echo};
 pub use player::{DEFAULT_VOLUME, Player};
+pub use remote::{WebStart, playback_start};
 pub use state::{Navigation, PlayerError, PlayerState, Session};
 // What the `Player` takes and hands out, so an interface needs this crate alone.
 pub use tint_soloist::{Artist, CoreEvent, PlayRequest, RepeatMode, TrackInfo};

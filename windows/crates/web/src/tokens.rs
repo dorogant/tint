@@ -179,6 +179,11 @@ impl Tokens {
         auth::grants_playback(self.loaded().grant.as_ref().and_then(|grant| grant.scope.as_deref()))
     }
 
+    /// Whether the sign-in lets Tint change the listener's playlists.
+    pub fn has_playlist_editing(&self) -> bool {
+        auth::grants_editing(self.loaded().grant.as_ref().and_then(|grant| grant.scope.as_deref()))
+    }
+
     /// The Client ID of the sign-in in use.
     pub fn client_id(&self) -> Option<String> {
         self.loaded().grant.as_ref().map(|grant| grant.client_id.clone())
@@ -203,11 +208,12 @@ impl Tokens {
     /// open in a browser. Any refresh under way is dropped. The sign-in in
     /// use, if there is one, stays until the new one finishes.
     pub fn begin_sign_in(&self, client_id: &ClientId, access: Access) -> Result<SignIn, SignInError> {
-        let epoch = {
-            let mut state = lock(&self.inner.state);
+        let (epoch, granted) = {
+            let mut state = self.loaded();
             self.supersede(&mut state);
-            state.generation
+            (state.generation, state.grant.as_ref().filter(|grant| grant.client_id == client_id.as_str()).and_then(|grant| grant.scope.clone()))
         };
+        let scopes = access.scopes_keeping(granted.as_deref());
         let listener = RedirectListener::bind(&self.inner.endpoints.redirect)?;
         let mut redirect = self.inner.endpoints.redirect.clone();
         // Only a redirect that asked for any port (a test's) is changed by this.
@@ -215,8 +221,9 @@ impl Tokens {
         let verifier = auth::random_url_safe(64).map_err(|_| SignInError::NoRandomness)?;
         let state = auth::random_url_safe(16).map_err(|_| SignInError::NoRandomness)?;
         let redirect_uri = String::from(redirect);
-        let url = auth::authorize_url(&self.inner.endpoints, client_id, &redirect_uri, access, &auth::code_challenge(&verifier), &state);
-        Ok(SignIn { tokens: self.clone(), epoch, client_id: client_id.clone(), access, redirect_uri, url, verifier, state, listener, cancel: Cancel::new() })
+        let url = auth::authorize_url_for(&self.inner.endpoints, client_id, &redirect_uri, &scopes, &auth::code_challenge(&verifier), &state);
+        let scopes = scopes.join(" ");
+        Ok(SignIn { tokens: self.clone(), epoch, client_id: client_id.clone(), access, scopes, redirect_uri, url, verifier, state, listener, cancel: Cancel::new() })
     }
 
     /// A token good for at least a minute. Refreshes first when it has to;
@@ -359,6 +366,8 @@ pub struct SignIn {
     epoch: u64,
     client_id: ClientId,
     access: Access,
+    /// What was asked for, space-separated, in case the answer doesn't say.
+    scopes: String,
     redirect_uri: String,
     url: String,
     verifier: String,
@@ -388,7 +397,7 @@ impl SignIn {
     /// saves the grant. Blocks for as long as the person takes, up to
     /// `timeout` (`SIGN_IN_TIMEOUT` is the Mac's).
     pub fn finish(self, timeout: Duration) -> Result<(), SignInError> {
-        let SignIn { tokens, epoch, client_id, access, redirect_uri, verifier, state, listener, cancel, .. } = self;
+        let SignIn { tokens, epoch, client_id, scopes, redirect_uri, verifier, state, listener, cancel, .. } = self;
         let code = listener.wait(&state, &cancel, timeout)?;
         let inner = &tokens.inner;
         let token = auth::exchange(&inner.http.agent, &inner.endpoints, client_id.as_str(), &code, &redirect_uri, &verifier).map_err(SignInError::Token)?;
@@ -398,7 +407,7 @@ impl SignIn {
         }
         let Some(refresh_token) = token.refresh_token.clone().filter(|token| !token.is_empty()) else { return Err(SignInError::NoRefreshToken) };
         // A token answer may leave the scope out when all that was asked for was granted.
-        let scope = token.scope.clone().unwrap_or_else(|| access.scopes().join(" "));
+        let scope = token.scope.clone().unwrap_or(scopes);
         let grant = Grant { client_id: client_id.as_str().to_owned(), refresh_token, scope: Some(scope) };
         inner.store.save(&grant);
         state.loaded = true;

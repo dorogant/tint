@@ -72,7 +72,9 @@ export global Shell {
     // button that brings the controls back shows. The app keeps the time (no
     // timers in the interface) and is told of every move the frame sees.
     in property <bool> controls-awake;
-    callback pointer-stirred();
+    // The pointer moved, at this height in the window (0 top, 1 bottom): a
+    // move into the bottom quarter, where the controls sit, brings them back.
+    callback pointer-stirred(float);
 
     in property <Banner> banner: Banner.none;
     in property <string> banner-text;

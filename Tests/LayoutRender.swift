@@ -219,6 +219,11 @@ struct LayoutRender {
                 await settle(window, steps: 5)
                 check(!(window.firstResponder is NSText), "leaving Search hands the keyboard back")
             }),
+            ("playlist-notice", {
+                // A drop's confirmation, at the foot of the sidebar; held long enough to capture.
+                LibraryModel.noticeSeconds = 120
+                library.showNotice(L10n.string("Added to \(library.playlists[1].name)"))
+            }),
             ("artist", { navigator.select(.artist("tame-impala")) }),
             ("album", { navigator.select(.album("currents")) }),
             ("songs", { navigator.select(.songs) }),
@@ -251,12 +256,77 @@ struct LayoutRender {
             guard name != "status-banner" else { continue }
             check(scrollViewsAtRest(window.contentView!), "\(name): pages and shelves rest unscrolled, on the guides")
         }
+        if only?.contains("save") ?? true {
+            await renderSaveControls(library: library, settings: settings, output: output, check: check)
+        }
         if environment["FLOE_LAYOUT_PERF"] == "1" {
             await measure(window: window, host: host, player: player, navigator: navigator, playlist: playlist)
         }
         window.close()
         print(failures == 0 ? "PASS: layout renders written to \(output.path)" : "FAIL: \(failures) check(s)")
         if failures > 0 { exit(1) }
+    }
+
+    /// FLOE_LAYOUT_ONLY=save: the save button's three looks and the
+    /// Add-to-playlist sheet, drawn on their own (a popover is a window of its
+    /// own, which the window capture doesn't include).
+    static func renderSaveControls(library: LibraryModel, settings: AppSettings, output: URL,
+                                   check: (Bool, String) -> Void) async {
+        let liked = (Fixture.playlistTracks[0]["item"] as! [String: Any])["uri"] as! String
+        let inPlaylist = (Fixture.playlistTracks[1]["item"] as! [String: Any])["uri"] as! String
+        library.markLiked([liked])
+        await library.loadContents()
+        func environment(_ view: some View) -> some View {
+            view
+                .environment(library)
+                .environment(settings)
+                .environment(\.interfaceScale, settings.interfaceSize.scale)
+                .environment(\.coverPalette, CoverPalette.fixed(settings.fixedAccent))
+                .preferredColorScheme(.dark)
+        }
+        let buttons = environment(
+            HStack(spacing: 24) {
+                LikeButton(uri: "spotify:track:fixture-unsaved", size: 18, side: 34)
+                LikeButton(uri: liked, size: 18, side: 34)
+                LikeButton(uri: inPlaylist, size: 18, side: 34)
+            }
+            .padding(16)
+            .background(Color(white: 0.12))
+        )
+        await renderStandalone(buttons, to: output.appendingPathComponent("save-buttons.png"))
+        let sheet = environment(
+            AddToPlaylistSheet(uri: liked, songTitle: "Invented Song", saved: library.savedTargets(for: liked)) {}
+                .background(Color(white: 0.16))
+        )
+        await renderStandalone(sheet, to: output.appendingPathComponent("save-sheet.png"))
+        check(library.isSaved(liked) == true, "a liked song's button shows it saved")
+        check(library.isSaved(inPlaylist) == true, "a song in a cached playlist shows saved")
+        check(library.isSaved("spotify:track:fixture-unsaved") != true, "a song saved nowhere shows ⊕")
+        check(library.loadingContents.isEmpty && !library.contents.entries.isEmpty, "the sheet read the editable playlists")
+    }
+
+    static func renderStandalone(_ view: some View, to url: URL) async {
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let size = host.fittingSize
+        host.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -30_000, y: -30_000), size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        // ARC owns it; released on close as well, it was freed twice.
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.orderFrontRegardless()
+        // Covers and the sheet's contents arrive over the fixture.
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(100))
+            host.layoutSubtreeIfNeeded()
+        }
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            write(rep, to: url)
+        }
+        window.close()
     }
 
     /// FLOE_LAYOUT_PERF=1: CPU and SwiftUI window layouts per second on each

@@ -48,15 +48,25 @@ actor UserTokenProvider: TokenProvider {
         return stored != nil
     }
 
-    /// Opens the browser for consent (one time) and stores the tokens.
-    func authorize(playbackControls: Bool = false) async throws {
+    /// Opens the browser for consent (one time) and stores the tokens. Scopes
+    /// granted before are asked for again, so adding playlist editing doesn't
+    /// take Queue and Devices away, nor the other way round.
+    func authorize(playbackControls: Bool = false, playlistEditing: Bool = false) async throws {
+        loadIfNeeded()
+        let granted = grantedScopes
+        var extra: [String] = []
+        if playbackControls || granted.isSuperset(of: SpotifyOAuth.Config.playbackScopes) {
+            extra += SpotifyOAuth.Config.playbackScopes
+        }
+        if playlistEditing || granted.isSuperset(of: SpotifyOAuth.Config.playlistEditScopes) {
+            extra += SpotifyOAuth.Config.playlistEditScopes
+        }
         generation += 1
         let epoch = generation
         refreshTask?.cancel()
         refreshTask = nil
         guard let clientID = SpotifyClientID.current else { throw TokenError.noClientID }
-        let token = try await SpotifyOAuth.authorize(playbackControls
-            ? .playbackControls(clientID: clientID) : .webAPI(clientID: clientID))
+        let token = try await SpotifyOAuth.authorize(.webAPI(clientID: clientID, extra: extra))
         guard epoch == generation else { throw CancellationError() }
         guard let refresh = token.refreshToken else { throw TokenError.notAuthorized }
         save(Stored(accessToken: token.accessToken, refreshToken: refresh,
@@ -64,10 +74,19 @@ actor UserTokenProvider: TokenProvider {
                     clientID: clientID))
     }
 
+    private var grantedScopes: Set<String> {
+        Set((stored?.scope ?? "").split(separator: " ").map(String.init))
+    }
+
     var hasPlaybackControls: Bool {
         loadIfNeeded()
-        let scopes = Set((stored?.scope ?? "").split(separator: " ").map(String.init))
-        return scopes.isSuperset(of: ["user-read-playback-state", "user-modify-playback-state"])
+        return grantedScopes.isSuperset(of: ["user-read-playback-state", "user-modify-playback-state"])
+    }
+
+    /// Whether the login may change the user's playlists.
+    var hasPlaylistEditing: Bool {
+        loadIfNeeded()
+        return grantedScopes.isSuperset(of: SpotifyOAuth.Config.playlistEditScopes)
     }
 
     func setAuthorizationExpiredHandler(_ handler: @escaping @MainActor @Sendable () -> Void) {

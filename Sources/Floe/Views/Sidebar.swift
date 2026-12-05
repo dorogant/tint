@@ -3,6 +3,7 @@ import SwiftUI
 struct SidebarView: View {
     @Environment(Navigator.self) private var navigator
     @Environment(LibraryModel.self) private var library
+    @Environment(PlayerModel.self) private var player
     @Environment(\.interfaceScale) private var scale
     /// Optional: the offscreen harnesses draw the sidebar without one.
     @Environment(UpdateModel.self) private var updates: UpdateModel?
@@ -46,6 +47,15 @@ struct SidebarView: View {
             .floeGlide(value: navigator.section)
             // A pin makes room for its row instead of the list jumping.
             .floeGlide(value: library.pinnedIDs)
+            // A playlist played or added to rises to the top the same way.
+            .floeGlide(value: library.playlists.map(\.id))
+            .overlay(alignment: .bottom) {
+                if let notice = library.notice {
+                    NoticeLabel(notice: notice)
+                        .padding(.horizontal, metrics.inset)
+                        .padding(.bottom, metrics.inset)
+                }
+            }
             if let updates, updates.isEnabled, let release = updates.release {
                 UpdateRow(version: release.version)
                     .padding(.horizontal, metrics.inset)
@@ -56,6 +66,42 @@ struct SidebarView: View {
                 .padding(.horizontal, metrics.inset + metrics.padding)
                 .padding(.vertical, scale(12))
         }
+        // Playback starting from a playlist counts as using it, for the order
+        // above. The sidebar is always mounted, under Now Playing too.
+        .onChange(of: player.contextURI) { _, uri in library.notePlayed(contextURI: uri) }
+    }
+}
+
+/// "Added to …" after a drop, or an edit's error, for a few seconds.
+private struct NoticeLabel: View {
+    let notice: LibraryNotice
+    @Environment(LibraryModel.self) private var library
+    @Environment(\.coverPalette) private var palette
+    @Environment(\.interfaceScale) private var scale
+    @ReducedMotion private var still
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: scale(6)) {
+            Image(systemName: notice.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(notice.isError ? Color.orange : palette.highlight)
+            Text(notice.text)
+                .foregroundStyle(.white)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .floeFont(size: 12, weight: .medium)
+        .padding(.horizontal, scale(10))
+        .padding(.vertical, scale(7))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: SidebarMetrics(scale).radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: SidebarMetrics(scale).radius, style: .continuous).strokeBorder(.white.opacity(0.08)))
+        .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+        .onTapGesture { library.dismissNotice() }
+        .id(notice.id)
+        .transition(still ? .opacity : .opacity.combined(with: .offset(y: scale(8))).combined(with: .scale(scale: 0.97)))
+        .animation(still ? FloeMotion.fade : FloeMotion.enter, value: notice.id)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
@@ -124,19 +170,25 @@ private struct SelectionIndicator: View {
     }
 }
 
-/// Hover highlight, or the shared selection indicator when selected.
+/// Hover highlight, or the shared selection indicator when selected; an
+/// accent ring while a dragged song is over the row.
 private struct RowBackground: View {
     let selected: Bool
     let hovering: Bool
     let namespace: Namespace.ID
+    var dropTarget = false
+    @Environment(\.coverPalette) private var palette
     @Environment(\.interfaceScale) private var scale
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: SidebarMetrics(scale).radius, style: .continuous)
         ZStack {
-            RoundedRectangle(cornerRadius: SidebarMetrics(scale).radius, style: .continuous)
+            shape
                 .fill(Theme.hover)
-                .opacity(hovering && !selected ? 1 : 0)
+                .opacity((hovering || dropTarget) && !selected ? 1 : 0)
             if selected { SelectionIndicator(namespace: namespace) }
+            shape.strokeBorder(palette.highlight, lineWidth: 1.5)
+                .opacity(dropTarget ? 1 : 0)
         }
     }
 }
@@ -230,6 +282,8 @@ private struct PlaylistRow: View {
     @Environment(Navigator.self) private var navigator
     @Environment(\.interfaceScale) private var scale
     @ViewState private var hovering = false
+    /// A song is being dragged over this row.
+    @ViewState private var dropTarget = false
 
     var body: some View {
         let selected = navigator.section == .playlist(playlist.id)
@@ -260,13 +314,26 @@ private struct PlaylistRow: View {
                 }
             }
             .padding(metrics.padding)
-            .background(RowBackground(selected: selected && showsSelection, hovering: hovering, namespace: selection))
+            .background(RowBackground(selected: selected && showsSelection, hovering: hovering, namespace: selection,
+                                      dropTarget: dropTarget))
             .contentShape(Rectangle())
         }
         .buttonStyle(.floeRow)
         .onHover { hovering = $0 }
         .floeHover(hovering)
+        .floeHover(dropTarget)
         .floeState(value: playing, duration: 0.3)
+        // Songs dragged from any list (or Spotify links from a browser) go into
+        // playlists the user may edit; other rows don't light up and refuse them.
+        .dropDestination(for: String.self) { texts, _ in
+            let uris = TrackDrag.uris(in: texts)
+            guard !uris.isEmpty, library.canEdit(playlist) else { return false }
+            TrackDrag.current = nil
+            Task { await library.add(uris, to: playlist.id) }
+            return true
+        } isTargeted: { over in
+            dropTarget = over && library.canEdit(playlist)
+        }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             Button("Play") { player.play(PlayRequest(contextURI: playlist.uri)) }

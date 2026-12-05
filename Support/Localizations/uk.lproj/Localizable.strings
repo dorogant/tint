@@ -439,3 +439,17 @@
 "No saved albums yet" = "Ще немає збережених альбомів";
 "Albums you save in Spotify show here." = "Тут з'являються альбоми, які ви зберегли в Spotify.";
 "Your albums couldn't be loaded." = "Не вдалося завантажити ваші альбоми.";
+
+/* Playlist editing: the save button's sheet, removing and dragging songs. */
+"Add to playlist" = "Додати до плейлиста";
+"Find a playlist" = "Знайти плейлист";
+"New playlist" = "Новий плейлист";
+"Saved in" = "Збережено в";
+"Recently updated" = "Нещодавно оновлені";
+"Done" = "Готово";
+"Remove from this playlist" = "Видалити з цього плейлиста";
+"Added to %@" = "Додано до «%@»";
+"My Playlist #%lld" = "Мій плейлист №%lld";
+"Couldn't change the playlist: %@" = "Не вдалося змінити плейлист: %@";
+"Spotify didn't allow this change to the playlist." = "Spotify не дозволив цю зміну плейлиста.";
+"Tint needs your permission to change playlists. Allow it in the browser, then try again." = "Tint потрібен ваш дозвіл, щоб змінювати плейлисти. Дозвольте це в браузері й спробуйте ще раз.";

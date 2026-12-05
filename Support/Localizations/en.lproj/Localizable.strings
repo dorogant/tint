@@ -439,3 +439,17 @@
 "No saved albums yet" = "No saved albums yet";
 "Albums you save in Spotify show here." = "Albums you save in Spotify show here.";
 "Your albums couldn't be loaded." = "Your albums couldn't be loaded.";
+
+/* Playlist editing: the save button's sheet, removing and dragging songs. */
+"Add to playlist" = "Add to playlist";
+"Find a playlist" = "Find a playlist";
+"New playlist" = "New playlist";
+"Saved in" = "Saved in";
+"Recently updated" = "Recently updated";
+"Done" = "Done";
+"Remove from this playlist" = "Remove from this playlist";
+"Added to %@" = "Added to %@";
+"My Playlist #%lld" = "My Playlist #%lld";
+"Couldn't change the playlist: %@" = "Couldn't change the playlist: %@";
+"Spotify didn't allow this change to the playlist." = "Spotify didn't allow this change to the playlist.";
+"Tint needs your permission to change playlists. Allow it in the browser, then try again." = "Tint needs your permission to change playlists. Allow it in the browser, then try again.";

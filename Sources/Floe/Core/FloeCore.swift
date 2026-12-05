@@ -351,10 +351,12 @@ final class FloeCore {
             // was laid over it, so the first click after launch needed a second
             // (the owner's log, 2026-12-04). Once Tint is the active device the
             // same start plays, so it is made active first.
-            await soloist.becomeActive()
+            let active = await soloist.becomeActive()
+            log.notice("Web API start: Tint active \(active, privacy: .public)")
             guard generation == loadGeneration, !Task.isCancelled else { return }
             do {
                 try await startRemotely(playback, SoloistBackend.deviceName)
+                log.notice("Web API start accepted")
                 guard generation == loadGeneration else { return }
                 if !request.startPlaying || pausedWhileStarting { soloist.pause() }
             } catch {

@@ -388,6 +388,7 @@ final class SoloistBackend {
                 @unknown default: continue
                 }
                 let decoded = SoloistProtocol.decode(json: data, state: &protocolState)
+                Self.trace(received: data, log: log)
                 if let err = decoded.errorMessage {
                     log.warning("Soloist error: \(err, privacy: .public)")
                 }
@@ -420,8 +421,24 @@ final class SoloistBackend {
         }
     }
 
+    /// What went to and came from Soloist, a line each, without the position
+    /// updates that come every second: how a takeover that needed a second click
+    /// is followed on the owner's Mac, where nothing else can watch the socket.
+    private nonisolated static func trace(received data: Data, log: Logger) {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = object["type"] as? String, type != "position_sync", type != "queue_changed" else { return }
+        let status = object["status"] as? String ?? "-"
+        let active = (object["is_active"] as? Bool).map { $0 ? "active" : "inactive" } ?? "-"
+        let command = object["command"] as? String ?? ""
+        log.notice("Soloist → \(type, privacy: .public) \(command, privacy: .public) status \(status, privacy: .public), \(active, privacy: .public)")
+    }
+
     private func send(_ text: String?) {
         guard let text, let socket else { return }
+        if let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+           let command = object["command"] as? String, command != "get_queue" {
+            log.notice("Soloist ← \(command, privacy: .public)")
+        }
         socket.send(.string(text)) { [log] error in
             if let error { log.warning("Soloist send failed: \(error.localizedDescription, privacy: .public)") }
         }

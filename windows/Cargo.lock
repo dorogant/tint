@@ -5431,9 +5431,11 @@ dependencies = [
 name = "tint-player"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tint-soloist",
  "tint-web",
  "tokio",
+ "url",
 ]
 
 [[package]]

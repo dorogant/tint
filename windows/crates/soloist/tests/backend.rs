@@ -800,3 +800,232 @@ async fn the_installed_version_is_the_first_line_soloist_prints() {
     let rig = Rig::new("").await;
     assert_eq!(rig.backend.config().installed_version().await.as_deref(), Some("soloist 0.0.0-stub"));
 }
+
+// MARK: Starting through the Web API
+
+/// What the fake Web API does with a start.
+#[derive(Clone, Copy, PartialEq)]
+enum Answer {
+    Accept,
+    Refuse,
+}
+
+/// Stands in for the app's `WebStart`. It takes a request that names both a
+/// context and a song; the real rule is `tint_player::playback_start`'s,
+/// pinned in tint-player's tests/web_start.rs.
+struct FakeRemote {
+    answer: Answer,
+    started: std::sync::Mutex<Vec<(PlayRequest, String)>>,
+    /// Told when a start arrives, before it is answered.
+    arrived: tokio::sync::mpsc::UnboundedSender<()>,
+    /// While set, a start waits for a word on it before answering.
+    gate: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl FakeRemote {
+    fn new(answer: Answer) -> (std::sync::Arc<FakeRemote>, tokio::sync::mpsc::UnboundedReceiver<()>) {
+        let (arrived, arrivals) = tokio::sync::mpsc::unbounded_channel();
+        let remote = FakeRemote { answer, started: Default::default(), arrived, gate: Default::default() };
+        (std::sync::Arc::new(remote), arrivals)
+    }
+
+    /// Holds starts until the sender says go.
+    fn hold(&self) -> std::sync::mpsc::Sender<()> {
+        let (go, gate) = std::sync::mpsc::channel();
+        *self.gate.lock().unwrap() = Some(gate);
+        go
+    }
+
+    fn started(&self) -> Vec<(PlayRequest, String)> {
+        self.started.lock().unwrap().clone()
+    }
+}
+
+impl tint_soloist::RemoteStart for FakeRemote {
+    fn takes(&self, request: &PlayRequest) -> bool {
+        request.context_uri.is_some() && request.start_uri.is_some()
+    }
+
+    fn start(&self, request: &PlayRequest, device_name: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.started.lock().unwrap().push((request.clone(), device_name.to_owned()));
+        let _ = self.arrived.send(());
+        if let Some(gate) = self.gate.lock().unwrap().take() {
+            gate.recv().unwrap();
+        }
+        match self.answer {
+            Answer::Accept => Ok(()),
+            Answer::Refuse => Err("the sign-in doesn't cover playback".into()),
+        }
+    }
+}
+
+async fn arrival(arrivals: &mut tokio::sync::mpsc::UnboundedReceiver<()>) {
+    timeout(PATIENCE, arrivals.recv()).await.expect("a start in time").unwrap();
+}
+
+/// A playlist at a chosen song, as the playlist page asks for it.
+fn song_in_playlist() -> PlayRequest {
+    PlayRequest { context_uri: Some("spotify:playlist:made-up-list".into()), start_uri: Some("spotify:track:chosen".into()), ..PlayRequest::default() }
+}
+
+/// What every load sends first: shuffle and repeat as the request has them.
+fn settings() -> [Value; 3] {
+    [with("set_shuffle", json!({"enabled": false})), with("set_repeat_track", json!({"enabled": false})), with("set_repeat_context", json!({"enabled": false}))]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_song_chosen_in_a_playlist_starts_through_the_web_api_once_tint_is_active() {
+    let mut rig = Rig::new("ws={ws}\n").await;
+    let mut peer = rig.logged_in().await;
+    peer.say(r#"{"type":"device_changed","is_active":false}"#).await;
+    assert_eq!(rig.event().await, CoreEvent::DeviceInactive);
+    let (remote, mut arrivals) = FakeRemote::new(Answer::Accept);
+    rig.backend.set_remote_start(Some(remote.clone()));
+
+    // Another device has the session: Tint takes it over before the start, or
+    // the other device's pause would be laid over the song.
+    assert!(rig.backend.load(&song_in_playlist()));
+    let mut expected = settings().to_vec();
+    expected.push(command("activate"));
+    assert_eq!(peer.commands(4).await, expected);
+    sleep(QUIET).await;
+    assert!(remote.started().is_empty(), "nothing is started before Soloist says it is active");
+    peer.say(r#"{"type":"device_changed","is_active":true}"#).await;
+    arrival(&mut arrivals).await;
+    assert_eq!(remote.started(), [(song_in_playlist(), "Tint".to_owned())]);
+
+    // Soloist plays nothing of its own, and holds no pause: the next command
+    // to reach it is the one after.
+    sleep(QUIET).await;
+    rig.backend.next();
+    assert_eq!(peer.command().await, command("skip_next"));
+
+    // Already the active device: the start goes out at once.
+    assert!(rig.backend.load(&song_in_playlist()));
+    assert_eq!(peer.commands(3).await, settings());
+    arrival(&mut arrivals).await;
+    assert_eq!(remote.started().len(), 2);
+    sleep(QUIET).await;
+    rig.backend.next();
+    assert_eq!(peer.command().await, command("skip_next"), "no activate when Tint already plays");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lone_context_goes_straight_to_soloist() {
+    let mut rig = Rig::new("ws={ws}\n").await;
+    let mut peer = rig.logged_in().await;
+    let (remote, _arrivals) = FakeRemote::new(Answer::Accept);
+    rig.backend.set_remote_start(Some(remote.clone()));
+
+    assert!(rig.backend.load(&PlayRequest { context_uri: Some("spotify:playlist:made-up-list".into()), ..PlayRequest::default() }));
+    let mut expected = settings().to_vec();
+    expected.push(with("play", json!({"uri": "spotify:playlist:made-up-list"})));
+    assert_eq!(peer.commands(4).await, expected);
+    assert!(remote.started().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_start_plays_the_chosen_song_alone() {
+    let mut rig = Rig::new("ws={ws}\n").await;
+    let mut peer = rig.logged_in().await;
+    let (remote, mut arrivals) = FakeRemote::new(Answer::Refuse);
+    rig.backend.set_remote_start(Some(remote.clone()));
+
+    assert!(rig.backend.load(&song_in_playlist()));
+    assert_eq!(peer.commands(3).await, settings());
+    arrival(&mut arrivals).await;
+    let mut expected = settings().to_vec();
+    expected.push(with("play", json!({"uri": "spotify:track:chosen"})));
+    assert_eq!(peer.commands(4).await, expected, "as on the Mac, Soloist then plays the song by itself");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_while_the_web_api_starts_the_song_keeps_it_paused() {
+    let mut rig = Rig::new("ws={ws}\n").await;
+    let mut peer = rig.logged_in().await;
+    let (remote, mut arrivals) = FakeRemote::new(Answer::Accept);
+    rig.backend.set_remote_start(Some(remote.clone()));
+
+    let go = remote.hold();
+    assert!(rig.backend.load(&song_in_playlist()));
+    assert_eq!(peer.commands(3).await, settings());
+    arrival(&mut arrivals).await;
+    rig.backend.pause();
+    assert_eq!(peer.command().await, command("pause"));
+    go.send(()).unwrap();
+    // The song Spotify starts after the pause is paused again.
+    assert_eq!(peer.command().await, command("pause"));
+
+    // A Play in between lets it play.
+    let go = remote.hold();
+    assert!(rig.backend.load(&song_in_playlist()));
+    assert_eq!(peer.commands(3).await, settings());
+    arrival(&mut arrivals).await;
+    rig.backend.pause();
+    rig.backend.play();
+    assert_eq!(peer.commands(2).await, [command("pause"), command("play")]);
+    go.send(()).unwrap();
+    sleep(QUIET).await;
+    rig.backend.next();
+    assert_eq!(peer.command().await, command("skip_next"));
+
+    // Refused while paused: the song alone, paused.
+    let (remote, mut arrivals) = FakeRemote::new(Answer::Refuse);
+    rig.backend.set_remote_start(Some(remote.clone()));
+    let go = remote.hold();
+    assert!(rig.backend.load(&song_in_playlist()));
+    assert_eq!(peer.commands(3).await, settings());
+    arrival(&mut arrivals).await;
+    rig.backend.pause();
+    assert_eq!(peer.command().await, command("pause"));
+    go.send(()).unwrap();
+    let mut expected = settings().to_vec();
+    expected.extend([with("play", json!({"uri": "spotify:track:chosen"})), command("pause")]);
+    assert_eq!(peer.commands(5).await, expected);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_newer_load_drops_the_start_still_waiting_for_tint_to_be_active() {
+    let mut rig = Rig::new("ws={ws}\n").await;
+    let mut peer = rig.logged_in().await;
+    peer.say(r#"{"type":"device_changed","is_active":false}"#).await;
+    assert_eq!(rig.event().await, CoreEvent::DeviceInactive);
+    let (remote, _arrivals) = FakeRemote::new(Answer::Accept);
+    rig.backend.set_remote_start(Some(remote.clone()));
+
+    assert!(rig.backend.load(&song_in_playlist()));
+    assert_eq!(peer.commands(4).await.last(), Some(&command("activate")));
+    assert!(rig.backend.load(&PlayRequest { context_uri: Some("spotify:album:made-up-album".into()), ..PlayRequest::default() }));
+    assert_eq!(peer.commands(4).await.last(), Some(&with("play", json!({"uri": "spotify:album:made-up-album"}))));
+    peer.say(r#"{"type":"device_changed","is_active":true}"#).await;
+    sleep(QUIET).await;
+    assert!(remote.started().is_empty(), "the playlist was replaced before it could start");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn becoming_active_waits_for_soloist_to_say_so() {
+    let mut rig = Rig::new("ws={ws}\n").await;
+    assert!(!rig.backend.become_active(PATIENCE).await, "no session, nothing to become");
+    let mut peer = rig.logged_in().await;
+    assert!(rig.backend.become_active(PATIENCE).await, "logged in as the active device");
+
+    peer.say(r#"{"type":"device_changed","is_active":false}"#).await;
+    assert_eq!(rig.event().await, CoreEvent::DeviceInactive);
+    let (active, ()) = tokio::join!(rig.backend.become_active(PATIENCE), async {
+        assert_eq!(peer.command().await, command("activate"));
+        peer.say(r#"{"type":"device_changed","is_active":true}"#).await;
+    });
+    assert!(active);
+
+    peer.say(r#"{"type":"device_changed","is_active":false}"#).await;
+    assert_eq!(rig.event().await, CoreEvent::DeviceInactive);
+    assert!(!rig.backend.become_active(Duration::from_millis(200)).await, "Soloist never said so");
+    assert_eq!(peer.command().await, command("activate"));
+
+    // A stop answers whoever waits.
+    let (active, ()) = tokio::join!(rig.backend.become_active(PATIENCE), async {
+        assert_eq!(peer.command().await, command("activate"));
+        rig.backend.stop();
+    });
+    assert!(!active);
+}

@@ -342,7 +342,9 @@
  "Drag.title": "Glass Orchard",
  "Drag.from-row": 1,
  "Drag.x": 120,
- "Drag.y": 0,
+ "Drag.y": 283,
+ "Drag.target-id": "p2",
+ "Drag.target-name": "Kitchen Radio",
  "Drag.toast": "Added to Slow Mornings",
  "Drag.toast-shown": true
 }

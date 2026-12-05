@@ -86,8 +86,11 @@ def write(name, data):
         f.write("\n")
 
 write("editing-sheet.json", sheet)
-# Within the playlist: row 1 dragged down to the gap before row 5.
-write("editing-drag-move.json", dict(base, **{"Drag.from-row": 1, "Drag.x": 700, "Drag.y": 0}))
-# Onto "Kitchen Radio" in the sidebar, with the label from an earlier drop.
-write("editing-drag-sidebar.json", dict(base, **{"Drag.from-row": 1, "Drag.x": 120, "Drag.y": 0,
+# Within the playlist (drawn at 1220x800): row 1 dragged down to the gap before row 4.
+write("editing-drag-move.json", dict(base, **{"Drag.from-row": 1, "Drag.x": 700, "Drag.y": 600}))
+# Onto "Kitchen Radio" in the sidebar, with the label from an earlier drop. The
+# sidebar names its row in `Drag.target-*` as the pointer crosses into it; a
+# still picture has no crossing, so they are given here.
+write("editing-drag-sidebar.json", dict(base, **{"Drag.from-row": 1, "Drag.x": 120, "Drag.y": 283,
+       "Drag.target-id": "p2", "Drag.target-name": "Kitchen Radio",
        "Drag.toast": "Added to Slow Mornings", "Drag.toast-shown": True}))

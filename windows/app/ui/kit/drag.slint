@@ -36,6 +36,11 @@ export global Drag {
     // The message says something went wrong: it takes the warning colour.
     in property <bool> toast-error;
 
+    // The window's size, written by `LibraryOverlay`, so a popup anchored to a
+    // control (the save button's sheet) can keep inside it. 0 until known.
+    in-out property <length> room-width;
+    in-out property <length> room-height;
+
     // A song was dropped on a sidebar playlist.
     callback dropped-on-playlist(id: string, uri: string);
 
@@ -55,6 +60,13 @@ export global Drag {
 export component LibraryOverlay inherits Rectangle {
     // Where the bottom bar's top is, so the label sits above it.
     in property <length> bottom-room: ShellTokens.bar-room + 12px;
+
+    init => {
+        Drag.room-width = root.width;
+        Drag.room-height = root.height;
+    }
+    changed width => { Drag.room-width = root.width; }
+    changed height => { Drag.room-height = root.height; }
 
     // A drag whose row lost the pointer ends at the next press or release
     // anywhere; while the row keeps it, this never sees an event.

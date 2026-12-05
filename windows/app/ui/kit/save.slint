@@ -15,6 +15,7 @@ import { Icon } from "icon.slint";
 import { Cover } from "cover.slint";
 import { ShellTokens } from "../shell/tokens.slint";
 import { Field, TextButton, Spinner } from "../shell/controls.slint";
+import { Drag } from "drag.slint";
 
 // The button's and the sheet's glyphs, drawn for Tint in a 24-point box.
 export global SaveIcons {
@@ -183,6 +184,8 @@ component SheetRow inherits Rectangle {
 export component SheetPanel inherits Rectangle {
     callback close();
     width: 320px;
+    // As tall as what it holds, wherever it is put.
+    height: column.preferred-height;
     border-radius: 12px;
     background: ShellTokens.popover;
     border-width: 1px;
@@ -207,7 +210,7 @@ export component SheetPanel inherits Rectangle {
             return reject;
         }
 
-        VerticalLayout {
+        column := VerticalLayout {
             padding: 12px;
             padding-bottom: 10px;
             spacing: 8px;
@@ -329,6 +332,10 @@ export component SaveButton inherits Rectangle {
 
     // The press bounce, on the listener's own click only.
     property <bool> pop;
+    // Where the button is in the window, for placing the sheet (read inside
+    // the popup, its own position would be the popup's).
+    property <length> at-x: self.absolute-position.x;
+    property <length> at-y: self.absolute-position.y;
 
     accessible-role: button;
     accessible-label: root.saved ? "Add to playlist" : "Save to Liked Songs";
@@ -385,11 +392,20 @@ export component SaveButton inherits Rectangle {
     }
 
     sheet := PopupWindow {
-        // Right edges in line; Slint keeps a popup inside the window.
-        x: root.width - 320px;
-        y: root.upward ? -self.height - 8px : root.height + 6px;
+        // Right edges in line, kept off the window's left edge. Below the
+        // button unless it would run out of the window (or `upward`), then
+        // above it, never past the window's top.
+        property <bool> above: root.upward || (Drag.room-height > 0 && root.at-y + root.height + 6px + self.height > Drag.room-height - 8px);
+        x: max(root.width - 320px, 8px - root.at-x);
+        y: self.above ? max(8px - root.at-y, -self.height - 8px) : root.height + 6px;
+        // Its own size is the panel's, or the panel would sit centred in a
+        // popup of some other width, off from where `x` puts it.
+        width: panel.width;
+        height: panel.height;
         close-policy: close-on-click-outside;
-        SheetPanel {
+        panel := SheetPanel {
+            x: 0px;
+            y: 0px;
             close => { sheet.close(); }
         }
     }

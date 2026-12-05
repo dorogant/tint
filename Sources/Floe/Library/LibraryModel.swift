@@ -11,7 +11,11 @@ final class LibraryModel {
 
     private(set) var connection: Connection = .checking
     private(set) var profile: UserProfile?
+    /// The user's playlists, most recent first (`PlaylistOrder.recent`).
     private(set) var playlists: [PlaylistRef] = []
+    /// As the Web API listed them; `playlists` is this re-sorted.
+    @ObservationIgnored private var listedPlaylists: [PlaylistRef] = []
+    @ObservationIgnored private var recency: PlaylistRecency
     private(set) var pinnedIDs: [String]
     private(set) var recent: [PlayHistory] = []
     /// Top artists as Spotify ranks them, hidden ones included.
@@ -26,6 +30,20 @@ final class LibraryModel {
     private(set) var loadError: String?
     /// Bumped when Liked Songs changes, so its page reloads.
     private(set) var likedRevision = 0
+    /// Songs in Liked Songs, for the Add-to-playlist sheet; asked for when it first opens.
+    private(set) var likedCount: Int?
+    /// A short confirmation or error after an edit ("Added to …").
+    private(set) var notice: LibraryNotice?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    /// Bumped when the cached contents of a playlist change; only the sheet reads it.
+    private(set) var contentsRevision = 0
+    /// Playlists whose songs are being read for the sheet.
+    private(set) var loadingContents: Set<String> = []
+    /// Which songs each editable playlist holds, read when the sheet first
+    /// opens and kept per `snapshot_id`, in memory only.
+    @ObservationIgnored private(set) var contents = PlaylistContentsCache()
+    /// Every song of every cached playlist, so a save button can show a song as saved.
+    @ObservationIgnored private var memberURIs: Set<String> = []
 
     @ObservationIgnored let api: WebAPI
     /// Liked state per track URI, each observed on its own: a batch of answers
@@ -42,8 +60,9 @@ final class LibraryModel {
     @ObservationIgnored private var likedFlush: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: "com.antonchurchyn.floe", category: "library")
 
-    init(api: WebAPI) {
+    init(api: WebAPI, recencyFile: URL? = PlaylistRecency.defaultFile) {
         self.api = api
+        recency = PlaylistRecency(file: recencyFile)
         pinnedIDs = UserDefaults.standard.stringArray(forKey: Self.pinnedKey) ?? []
         hiddenArtists = UserDefaults.standard.data(forKey: Self.hiddenArtistsKey)
             .flatMap { try? JSONDecoder().decode([HiddenArtist].self, from: $0) } ?? []
@@ -81,6 +100,12 @@ final class LibraryModel {
         connection = .disconnected
         profile = nil
         playlists = []
+        listedPlaylists = []
+        contents.clear()
+        memberURIs = []
+        contentsRevision += 1
+        loadingContents = []
+        likedCount = nil
         recent = []
         topArtists = []
         savedAlbums = []
@@ -107,7 +132,10 @@ final class LibraryModel {
         }
     }
 
-    private func loadRecent() async { recent = (try? await api.recentlyPlayed()) ?? [] }
+    private func loadRecent() async {
+        recent = (try? await api.recentlyPlayed()) ?? []
+        noteRecentContexts(recent)
+    }
     private func loadTopArtists() async { topArtists = (try? await api.topArtists()) ?? [] }
     /// A refresh that fails keeps the albums already shown.
     private func loadSavedAlbums() async {
@@ -126,7 +154,7 @@ final class LibraryModel {
         async let lists = api.myPlaylists()
         do {
             profile = try await me
-            playlists = try await lists
+            setListedPlaylists(try await lists)
         } catch TokenError.notAuthorized {
             connection = .disconnected
         } catch {
@@ -137,6 +165,52 @@ final class LibraryModel {
     /// Development Mode lists tracks only for playlists the user owns or collaborates on.
     func canListItems(of playlist: PlaylistRef) -> Bool {
         playlist.owner.id == profile?.id || playlist.collaborative == true
+    }
+
+    /// The same playlists are the ones the user may change.
+    func canEdit(_ playlist: PlaylistRef) -> Bool { canListItems(of: playlist) }
+
+    /// The playlists the user may add songs to, most recent first.
+    var editablePlaylists: [PlaylistRef] { playlists.filter(canEdit) }
+
+    func playlist(_ id: String) -> PlaylistRef? { listedPlaylists.first { $0.id == id } }
+
+    // MARK: - Recency
+
+    private func setListedPlaylists(_ list: [PlaylistRef]) {
+        listedPlaylists = list
+        resort()
+    }
+
+    /// Writes `playlists` only when the order or a playlist changed.
+    private func resort() {
+        let ordered = PlaylistOrder.recent(listedPlaylists, dates: recency.dates)
+        if ordered != playlists { playlists = ordered }
+    }
+
+    private func noteRecency(_ id: String, at date: Date = Date()) {
+        guard recency.note(id, at: date) else { return }
+        recency.save()
+        resort()
+    }
+
+    /// Playback started with a context; a playlist of the user's moves to the top.
+    func notePlayed(contextURI: String?) {
+        guard let id = PlaylistOrder.playlistID(of: contextURI), playlist(id) != nil else { return }
+        noteRecency(id)
+    }
+
+    /// `me/player/recently-played` names the playlists songs were played from, with when.
+    private func noteRecentContexts(_ plays: [PlayHistory]) {
+        var changed = false
+        for play in plays {
+            guard let context = play.context, context.type == "playlist", let date = play.playedAt,
+                  let id = PlaylistOrder.playlistID(of: context.uri) else { continue }
+            changed = recency.note(id, at: date) || changed
+        }
+        guard changed else { return }
+        recency.save()
+        resort()
     }
 
     // MARK: - Pins
@@ -232,24 +306,44 @@ final class LibraryModel {
 
     /// Optimistic toggle; reverts if Spotify refuses.
     func toggleLike(_ uri: String) async {
-        let newValue = !(isLiked(uri) ?? false)
-        setLiked(uri, newValue)
         do {
-            if newValue {
+            try await setLike(uri, !(isLiked(uri) ?? false))
+        } catch {
+            showNotice(error.localizedDescription, isError: true)
+        }
+    }
+
+    /// Saves or unsaves a song, showing the change at once and taking it back
+    /// if Spotify refuses.
+    private func setLike(_ uri: String, _ value: Bool) async throws {
+        setLiked(uri, value)
+        likedCount = likedCount.map { max(0, $0 + (value ? 1 : -1)) }
+        do {
+            if value {
                 try await api.saveToLibrary([uri])
             } else {
                 try await api.removeFromLibrary([uri])
             }
             likedRevision += 1
         } catch {
-            setLiked(uri, !newValue)
-            loadError = error.localizedDescription
+            setLiked(uri, !value)
+            likedCount = likedCount.map { max(0, $0 + (value ? -1 : 1)) }
+            throw error
         }
+    }
+
+    /// Whether the song is saved anywhere Tint knows of: Liked Songs, or a
+    /// playlist whose songs are already cached. nil until its liked state is
+    /// known and no cached playlist holds it. Reading it observes this track only.
+    func isSaved(_ uri: String) -> Bool? {
+        let state = likedState(uri)
+        return state.inPlaylist ? true : state.value
     }
 
     private func likedState(_ uri: String) -> LikedState {
         if let state = liked[uri] { return state }
         let state = LikedState()
+        state.inPlaylist = memberURIs.contains(uri)
         liked[uri] = state
         likedOrder.append(uri)
         if liked.count > Self.likedCapacity {
@@ -266,13 +360,253 @@ final class LibraryModel {
         let state = likedState(uri)
         if state.value != value { state.value = value }
     }
+
+    // MARK: - Notices
+
+    func showNotice(_ text: String, isError: Bool = false) {
+        notice = LibraryNotice(text: text, isError: isError)
+        noticeTask?.cancel()
+        // One sleeping task per notice, not a clock: it ends when the notice goes.
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(isError ? 6 : 2.5))
+            guard !Task.isCancelled else { return }
+            self?.notice = nil
+        }
+    }
+
+    func dismissNotice() {
+        noticeTask?.cancel()
+        notice = nil
+    }
+
+    // MARK: - Playlist contents (for the Add-to-playlist sheet)
+
+    /// Reads the songs of every editable playlist not cached at its current
+    /// snapshot, four at a time, and the size of Liked Songs. The sheet calls
+    /// it when it opens; rows never do, so drawing a list asks for nothing.
+    func loadContents() async {
+        if likedCount == nil { likedCount = try? await api.savedTrackCount() }
+        let targets = editablePlaylists.filter {
+            contents.fresh($0.id, snapshot: $0.snapshotID) == nil && !loadingContents.contains($0.id)
+        }
+        guard !targets.isEmpty else { return }
+        loadingContents.formUnion(targets.map(\.id))
+        var pending = targets.makeIterator()
+        await withTaskGroup(of: (PlaylistRef, [String]?).self) { group in
+            func ask(_ playlist: PlaylistRef) {
+                let api = self.api
+                group.addTask { (playlist, try? await api.playlistURIs(playlist.id)) }
+            }
+            for _ in 0..<Self.contentReadsAtOnce { if let next = pending.next() { ask(next) } }
+            while let (playlist, uris) = await group.next() {
+                loadingContents.remove(playlist.id)
+                // A playlist that changed while it was read is read again next time.
+                if let uris, self.playlist(playlist.id)?.snapshotID == playlist.snapshotID {
+                    contents.store(playlist.id, PlaylistContents(snapshotID: playlist.snapshotID ?? "", uris: uris))
+                    contentsChanged()
+                }
+                if let next = pending.next() { ask(next) }
+            }
+        }
+    }
+
+    /// Spotify rate-limits bursts; a library of thirty playlists still reads in a few seconds.
+    private static let contentReadsAtOnce = 4
+
+    /// Brings every on-screen save button in line with the cache.
+    private func contentsChanged() {
+        memberURIs = contents.allURIs
+        contentsRevision += 1
+        for (uri, state) in liked {
+            let member = memberURIs.contains(uri)
+            if state.inPlaylist != member { state.inPlaylist = member }
+        }
+    }
+
+    /// The playlist page read the playlist itself: its snapshot is the newest known.
+    func noteListed(_ playlist: PlaylistRef) {
+        guard let index = listedPlaylists.firstIndex(where: { $0.id == playlist.id }) else { return }
+        var listed = listedPlaylists[index]
+        guard listed.snapshotID != playlist.snapshotID || listed.itemCount != playlist.itemCount else { return }
+        listed.snapshotID = playlist.snapshotID
+        listed.itemCount = playlist.itemCount
+        listedPlaylists[index] = listed
+        resort()
+    }
+
+    private func updateListed(_ id: String, snapshot: String?, countChange: Int) {
+        guard let index = listedPlaylists.firstIndex(where: { $0.id == id }) else { return }
+        if let snapshot, !snapshot.isEmpty { listedPlaylists[index].snapshotID = snapshot }
+        if countChange != 0 { listedPlaylists[index].itemCount = max(0, (listedPlaylists[index].itemCount ?? 0) + countChange) }
+        resort()
+    }
+
+    func snapshot(of id: String) -> String? {
+        playlist(id)?.snapshotID.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    // MARK: - Editing playlists
+
+    /// Editing needs two scopes the first login didn't ask for. Asked for on
+    /// the first edit, never at launch; false (with a notice) if the user says no.
+    func ensureEditing() async -> Bool {
+        if await api.user.hasPlaylistEditing { return true }
+        do {
+            try await api.user.authorize(playlistEditing: true)
+            return true
+        } catch {
+            showNotice(Self.permissionMessage, isError: true)
+            return false
+        }
+    }
+
+    static var permissionMessage: String {
+        L10n.string("Tint needs your permission to change playlists. Allow it in the browser, then try again.")
+    }
+
+    private func editFailed(_ error: Error) -> String {
+        if let failure = error as? WebAPI.Failure, failure.status == 403 {
+            return L10n.string("Spotify didn't allow this change to the playlist.")
+        }
+        return L10n.string("Couldn't change the playlist: \(error.localizedDescription)")
+    }
+
+    /// Appends songs to a playlist: the count moves at once, the cached songs
+    /// and snapshot when Spotify answers, and the playlist rises to the top.
+    @discardableResult
+    func add(_ uris: [String], to id: String, announce: Bool = true) async -> Bool {
+        guard !uris.isEmpty, let playlist = playlist(id), await ensureEditing() else { return false }
+        let old = snapshot(of: id)
+        updateListed(id, snapshot: nil, countChange: uris.count)
+        do {
+            let new = try await api.addToPlaylist(id, uris: uris)
+            contents.added(uris, to: id, from: old, to: new)
+            contentsChanged()
+            updateListed(id, snapshot: new, countChange: 0)
+            noteRecency(id)
+            if announce { showNotice(L10n.string("Added to \(playlist.name)")) }
+            return true
+        } catch {
+            updateListed(id, snapshot: nil, countChange: -uris.count)
+            showNotice(editFailed(error), isError: true)
+            return false
+        }
+    }
+
+    /// Removes every occurrence of the songs. The page has already taken the
+    /// rows away; false tells it to put them back.
+    func remove(_ uris: [String], from id: String, removedCount: Int, showsError: Bool = true) async -> Bool {
+        guard !uris.isEmpty, playlist(id) != nil, await ensureEditing() else { return false }
+        let old = snapshot(of: id)
+        updateListed(id, snapshot: nil, countChange: -removedCount)
+        do {
+            let new = try await api.removeFromPlaylist(id, uris: uris, snapshot: old)
+            contents.removed(Set(uris), from: id, from: old, to: new)
+            contentsChanged()
+            updateListed(id, snapshot: new, countChange: 0)
+            return true
+        } catch {
+            updateListed(id, snapshot: nil, countChange: removedCount)
+            if showsError { showNotice(editFailed(error), isError: true) }
+            return false
+        }
+    }
+
+    /// One reorder request; the page has already moved the row.
+    func move(_ move: PlaylistMove, in id: String) async -> Bool {
+        guard playlist(id) != nil, await ensureEditing() else { return false }
+        let old = snapshot(of: id)
+        do {
+            let new = try await api.reorderPlaylist(id, move, snapshot: old)
+            contents.moved(move, in: id, from: old, to: new)
+            contentsChanged()
+            updateListed(id, snapshot: new, countChange: 0)
+            return true
+        } catch {
+            showNotice(editFailed(error), isError: true)
+            return false
+        }
+    }
+
+    /// A new private playlist holding `uri`, named after the song. Nil (with a
+    /// notice) if it couldn't be made.
+    func createPlaylist(with uri: String, songTitle: String?) async -> PlaylistRef? {
+        guard await ensureEditing() else { return nil }
+        var title = songTitle
+        if title == nil, let id = uri.split(separator: ":").last.map(String.init) {
+            title = try? await api.track(id).name
+        }
+        let mine = listedPlaylists.filter { $0.owner.id == profile?.id }.map(\.name)
+        do {
+            var created = try await api.createPlaylist(named: NewPlaylistName.make(songTitle: title, existing: mine))
+            let snapshot = try await api.addToPlaylist(created.id, uris: [uri])
+            created.snapshotID = snapshot
+            created.itemCount = 1
+            listedPlaylists.insert(created, at: 0)
+            contents.store(created.id, PlaylistContents(snapshotID: snapshot, uris: [uri]))
+            contentsChanged()
+            noteRecency(created.id)
+            resort()
+            return created
+        } catch {
+            showNotice(editFailed(error), isError: true)
+            // A playlist made before the song failed to go in still shows after a reload.
+            return nil
+        }
+    }
+
+    /// Done in the Add-to-playlist sheet: every staged add and remove. Returns
+    /// the first failure's message; the changes that went through stay.
+    func apply(_ staging: PlaylistStaging, for uri: String) async -> String? {
+        let liked = PlaylistStaging.liked
+        let playlistChanges = staging.adds.union(staging.removes).subtracting([liked])
+        if !playlistChanges.isEmpty, !(await api.user.hasPlaylistEditing) {
+            do { try await api.user.authorize(playlistEditing: true) } catch { return Self.permissionMessage }
+        }
+        var failure: String?
+        func fail(_ error: Error) { if failure == nil { failure = editFailed(error) } }
+        if staging.adds.contains(liked) || staging.removes.contains(liked) {
+            do { try await setLike(uri, staging.adds.contains(liked)) } catch { fail(error) }
+        }
+        // In the order the sidebar lists them, so the same edits always go out alike.
+        for playlist in playlists where playlistChanges.contains(playlist.id) {
+            let id = playlist.id
+            let old = snapshot(of: id)
+            do {
+                if staging.adds.contains(id) {
+                    let new = try await api.addToPlaylist(id, uris: [uri])
+                    contents.added([uri], to: id, from: old, to: new)
+                    updateListed(id, snapshot: new, countChange: 1)
+                    noteRecency(id)
+                } else {
+                    let held = contents.entries[id]?.uris.filter { $0 == uri }.count ?? 1
+                    let new = try await api.removeFromPlaylist(id, uris: [uri], snapshot: old)
+                    contents.removed([uri], from: id, from: old, to: new)
+                    updateListed(id, snapshot: new, countChange: -held)
+                }
+            } catch {
+                fail(error)
+            }
+        }
+        if !playlistChanges.isEmpty { contentsChanged() }
+        return failure
+    }
 }
 
-/// One track's liked state; nil until checked.
+/// One track's liked state; nil until checked. `inPlaylist` is set while a
+/// cached playlist of the user's holds it.
 @MainActor
 @Observable
 final class LikedState {
     var value: Bool?
+    var inPlaylist = false
+}
+
+/// A line the window shows for a moment after an edit.
+struct LibraryNotice: Equatable, Identifiable {
+    let id = UUID()
+    let text: String
+    let isError: Bool
 }
 
 #if SCROLL_BENCHMARK

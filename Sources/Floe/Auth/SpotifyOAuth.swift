@@ -15,8 +15,9 @@ enum SpotifyOAuth {
         static let webAPIRedirectURI = URL(string: "http://127.0.0.1:8898/callback")!
 
         /// The user's developer app (see `SpotifyClientID`), used for the Web API.
-        /// The client ID is public; PKCE needs no secret.
-        static func webAPI(clientID: String) -> Config {
+        /// The client ID is public; PKCE needs no secret. `extra` adds scopes the
+        /// user agreed to later (`playbackScopes`, `playlistEditScopes`).
+        static func webAPI(clientID: String, extra: [String] = []) -> Config {
             Config(
                 clientID: clientID,
                 redirectURI: webAPIRedirectURI,
@@ -24,15 +25,19 @@ enum SpotifyOAuth {
                     "playlist-read-private", "playlist-read-collaborative",
                     "user-library-read", "user-library-modify",
                     "user-read-recently-played", "user-top-read", "user-follow-read",
-                ]
+                ] + extra
             )
         }
 
         /// Added only when the user connects Queue and Devices; never requested on restore.
+        static let playbackScopes = ["user-read-playback-state", "user-read-currently-playing", "user-modify-playback-state"]
+
+        /// Added on the first playlist edit (remove, reorder, add, a new playlist);
+        /// never requested at launch, so an existing login keeps working until then.
+        static let playlistEditScopes = ["playlist-modify-public", "playlist-modify-private"]
+
         static func playbackControls(clientID: String) -> Config {
-            let base = webAPI(clientID: clientID)
-            return Config(clientID: clientID, redirectURI: base.redirectURI,
-                scopes: base.scopes + ["user-read-playback-state", "user-read-currently-playing", "user-modify-playback-state"])
+            webAPI(clientID: clientID, extra: playbackScopes)
         }
 
         /// librespot's session login: Spotify's own client ID, `streaming` scope.

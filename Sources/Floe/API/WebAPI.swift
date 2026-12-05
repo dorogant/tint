@@ -112,7 +112,7 @@ extension WebAPI {
     /// Playlist metadata. Spotify-made playlists 404 for Development Mode apps.
     func playlist(_ id: String) async throws -> PlaylistRef {
         try await get("playlists/\(id)", [
-            "fields": "id,uri,name,description,images,owner(id,display_name),collaborative,items(total),tracks(total)",
+            "fields": "id,uri,name,description,images,owner(id,display_name),collaborative,snapshot_id,items(total),tracks(total)",
         ])
     }
 
@@ -228,6 +228,69 @@ extension WebAPI {
 
     func removeFromLibrary(_ uris: [String]) async throws {
         try await send("DELETE", "me/library", ["uris": uris.joined(separator: ",")])
+    }
+
+    // Playlist editing (scopes `playlist-modify-public` and `playlist-modify-private`).
+    // The `…/items` paths replaced `…/tracks` in February 2026; each answers
+    // with the playlist's new `snapshot_id`.
+
+    /// The songs of a playlist, in order, as URIs: what the Add-to-playlist
+    /// sheet needs to tick the playlists that hold a song. Only playlists the
+    /// user owns or collaborates on answer in Development Mode.
+    func playlistURIs(_ id: String) async throws -> [String] {
+        let items: [PlaylistItem] = try await all("playlists/\(id)/items", ["limit": "50", "additional_types": "track"])
+        return items.compactMap { $0.track?.uri }
+    }
+
+    /// Appends songs (or inserts them at `position`), at most 100 per call.
+    func addToPlaylist(_ id: String, uris: [String], position: Int? = nil) async throws -> String {
+        var snapshot = ""
+        for (index, chunk) in uris.chunked(into: 100).enumerated() {
+            var body: [String: Any] = ["uris": chunk]
+            if let position { body["position"] = position + index * 100 }
+            snapshot = try await snapshotID(send("POST", "playlists/\(id)/items", body: json(body)))
+        }
+        return snapshot
+    }
+
+    /// Spotify drops every occurrence of each song.
+    func removeFromPlaylist(_ id: String, uris: [String], snapshot: String?) async throws -> String {
+        var current = snapshot
+        for chunk in uris.chunked(into: 100) {
+            var body: [String: Any] = ["items": chunk.map { ["uri": $0] }]
+            if let current { body["snapshot_id"] = current }
+            current = try await snapshotID(send("DELETE", "playlists/\(id)/items", body: json(body)))
+        }
+        return current ?? ""
+    }
+
+    /// Moves `move.rangeLength` songs from `move.rangeStart` to before `move.insertBefore`.
+    func reorderPlaylist(_ id: String, _ move: PlaylistMove, snapshot: String?) async throws -> String {
+        var body: [String: Any] = ["range_start": move.rangeStart, "insert_before": move.insertBefore,
+                                   "range_length": move.rangeLength]
+        if let snapshot { body["snapshot_id"] = snapshot }
+        return try await snapshotID(send("PUT", "playlists/\(id)/items", body: json(body)))
+    }
+
+    /// A new private playlist owned by the user (`POST me/playlists` since February 2026).
+    func createPlaylist(named name: String) async throws -> PlaylistRef {
+        let data = try await send("POST", "me/playlists", body: json(["name": name, "public": false]))
+        return try decoder.decode(PlaylistRef.self, from: data)
+    }
+
+    /// How many songs are in Liked Songs, for the sheet's Liked Songs row.
+    func savedTrackCount() async throws -> Int {
+        let page: Paging<SavedTrack> = try await get("me/tracks", ["limit": "1"])
+        return page.total ?? page.items.count
+    }
+
+    private func json(_ object: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    private func snapshotID(_ data: Data) -> String {
+        struct Answer: Decodable { let snapshotId: String? }
+        return (try? decoder.decode(Answer.self, from: data))?.snapshotId ?? ""
     }
 
     /// Every page, or pages until `max` items. The first page's `total` says

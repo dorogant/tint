@@ -69,11 +69,13 @@ struct PlaylistRef: Decodable, Hashable, Sendable, Identifiable {
     let images: [SpotifyImage]?
     let owner: PlaylistOwner
     let collaborative: Bool?
-    /// `{ total }` under `items` (2026+) or `tracks` (before).
-    let itemCount: Int?
+    /// `{ total }` under `items` (2026+) or `tracks` (before). Moves with Tint's own edits.
+    var itemCount: Int?
+    /// The playlist's version; every edit changes it, and edits name the one they apply to.
+    var snapshotID: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, uri, name, description, images, owner, collaborative, items, tracks
+        case id, uri, name, description, images, owner, collaborative, items, tracks, snapshotId
     }
 
     private struct Count: Decodable { let total: Int? }
@@ -90,6 +92,7 @@ struct PlaylistRef: Decodable, Hashable, Sendable, Identifiable {
         let count = (try? c.decodeIfPresent(Count.self, forKey: .items))
             ?? (try? c.decodeIfPresent(Count.self, forKey: .tracks))
         itemCount = count?.total
+        snapshotID = try? c.decodeIfPresent(String.self, forKey: .snapshotId)
     }
 }
 
@@ -157,6 +160,7 @@ struct PlayHistory: Decodable, Sendable {
 
     let track: Track
     let context: Context?
+    let playedAt: Date?
 }
 
 struct Paging<Item: Decodable & Sendable>: Decodable, Sendable {

@@ -123,7 +123,20 @@ struct PlaylistView: View {
     @ViewState private var retryable = true
     @ViewState private var filter = ""
     @ViewState private var sort = TrackSort.custom
+    /// Row identities, never reused: rows that leave or move keep theirs, and
+    /// the next page's rows don't collide with them.
+    @ViewState private var nextID = 0
+    /// A loaded entry Spotify couldn't describe (an episode, a broken item):
+    /// then a row's place in the list isn't its place in the playlist, and
+    /// dragging to reorder is off.
+    @ViewState private var hasGaps = false
+    @ReducedMotion private var still
     @Environment(\.interfaceScale) private var scale
+
+    private var editable: Bool { playlist.map(library.canEdit) ?? false }
+    /// Only in the playlist's own order: a sorted or filtered list has no
+    /// place to drop that means anything in the playlist.
+    private var reorderable: Bool { editable && sort == .custom && filter.isEmpty && !hasGaps }
 
     var body: some View {
         VStack(alignment: .leading, spacing: scale(24)) {
@@ -151,7 +164,9 @@ struct PlaylistView: View {
             if !entries.isEmpty {
                 ListTools(filter: $filter, sort: $sort).reveal("tools", order: 1)
                 TrackListView(entries: shown.rows(of: entries, revision: revision, filter: filter, sort: sort),
-                              play: play, onReachEnd: { Task { await loadNextPage() } })
+                              play: play, onReachEnd: { Task { await loadNextPage() } },
+                              remove: editable ? { remove($0) } : nil,
+                              reorder: reorderable ? { reorder($0, toGap: $1) } : nil)
                     .reveal("tracks", order: 2)
             } else if let playlist, library.canListItems(of: playlist), nextOffset == nil, error == nil {
                 MessageView(systemImage: "music.note.list", message: L10n.string("This playlist is empty."))
@@ -202,11 +217,13 @@ struct PlaylistView: View {
         entries = []
         revision += 1
         nextOffset = 0
+        hasGaps = false
         error = nil
         retryable = true
         do {
             let loaded = try await library.api.playlist(id)
             playlist = loaded
+            library.noteListed(loaded)
             if library.canListItems(of: loaded) {
                 await loadNextPage()
             } else {
@@ -227,10 +244,12 @@ struct PlaylistView: View {
         defer { loadingPage = false }
         do {
             let page = try await library.api.playlistItems(playlist.id, offset: offset)
-            let start = entries.count
+            let start = nextID
             entries += page.items.enumerated().compactMap { index, item in
                 item.track.map { TrackEntry(id: start + index, track: $0, addedAt: item.addedAt) }
             }
+            nextID += page.items.count
+            if page.items.contains(where: { $0.track == nil }) { hasGaps = true }
             revision += 1
             nextOffset = page.next == nil ? nil : offset + 100
         } catch {
@@ -254,6 +273,52 @@ struct PlaylistView: View {
     private func playFromStart(shuffled: Bool) {
         guard let playlist else { return }
         player.playContext(playlist.uri, shuffled: shuffled)
+    }
+
+    // MARK: Editing
+
+    /// Spotify removes a song by URI, every occurrence at once, so every row
+    /// of it leaves together, closing up at once; they come back if Spotify refuses.
+    private func remove(_ entry: TrackEntry) {
+        let uri = entry.track.uri
+        let removed = entries.enumerated().filter { $0.element.track.uri == uri }
+        guard !removed.isEmpty else { return }
+        withAnimation(still ? FloeMotion.fade : FloeMotion.glide) {
+            entries.removeAll { $0.track.uri == uri }
+            revision += 1
+        }
+        // Pages not loaded yet start that many places earlier now.
+        if let offset = nextOffset { nextOffset = max(0, offset - removed.count) }
+        playlist?.itemCount = playlist?.itemCount.map { max(0, $0 - removed.count) }
+        Task {
+            guard !(await library.remove([uri], from: id, removedCount: removed.count)) else { return }
+            withAnimation(still ? FloeMotion.fade : FloeMotion.glide) {
+                for (index, entry) in removed where !entries.contains(where: { $0.id == entry.id }) {
+                    entries.insert(entry, at: min(index, entries.count))
+                }
+                revision += 1
+            }
+            if let offset = nextOffset { nextOffset = offset + removed.count }
+            playlist?.itemCount = playlist?.itemCount.map { $0 + removed.count }
+        }
+    }
+
+    /// The row moves at once, one request goes out, and the row moves back if
+    /// Spotify refuses.
+    private func reorder(_ entry: TrackEntry, toGap gap: Int) {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }),
+              let move = PlaylistMove.dragging(from: index, toGap: gap, count: entries.count) else { return }
+        withAnimation(still ? FloeMotion.fade : FloeMotion.glide) {
+            move.apply(to: &entries)
+            revision += 1
+        }
+        Task {
+            guard !(await library.move(move, in: id)) else { return }
+            withAnimation(still ? FloeMotion.fade : FloeMotion.glide) {
+                move.inverse.apply(to: &entries)
+                revision += 1
+            }
+        }
     }
 }
 
@@ -521,6 +586,8 @@ struct LikedCover: View {
     let size: CGFloat
     /// Defaults to the radius artwork of this size uses.
     var cornerRadius: CGFloat?
+    /// The Add-to-playlist sheet shows Spotify's heart.
+    var symbol = "star.fill"
     static let violet = Color(red: 0.27, green: 0.2, blue: 0.75)
 
     var body: some View {
@@ -528,7 +595,7 @@ struct LikedCover: View {
         LinearGradient(colors: [Self.violet, palette.accent.opacity(0.85)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
             .clipShape(shape)
-            .overlay(Image(systemName: "star.fill").font(.system(size: size * 0.32)).foregroundStyle(.white))
+            .overlay(Image(systemName: symbol).font(.system(size: size * 0.32)).foregroundStyle(.white))
             .frame(width: size, height: size)
     }
 }

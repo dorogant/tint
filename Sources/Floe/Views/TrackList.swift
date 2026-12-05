@@ -45,8 +45,15 @@ struct TrackListView: View {
     let play: (TrackEntry) -> Void
     /// Called when the last row appears (load the next page).
     var onReachEnd: (() -> Void)?
+    /// Set on a playlist the user may edit: rows get "Remove from this playlist".
+    var remove: ((TrackEntry) -> Void)?
+    /// Set while the rows are in the playlist's own order: a row dragged within
+    /// the list lands in the gap the insertion line shows (0…count).
+    var reorder: ((TrackEntry, Int) -> Void)?
     @Environment(\.interfaceScale) private var scale
     @ViewState private var motion = ListMotion()
+    /// Where a dragged row would land; only the insertion line reads it.
+    @ViewState private var drop = ReorderDrop()
 
     var body: some View {
         LazyVStack(spacing: 0) {
@@ -59,7 +66,8 @@ struct TrackListView: View {
                     number: numbering == .trackNumber ? (entry.track.trackNumber ?? index + 1) : index + 1,
                     showCover: showCover,
                     showAlbum: showAlbum,
-                    play: { play(entry) }
+                    play: { play(entry) },
+                    remove: remove.map { remove in { remove(entry) } }
                 )
                 .onAppear {
                     if entry.id == entries.last?.id { onReachEnd?() }
@@ -71,6 +79,11 @@ struct TrackListView: View {
         // The list moving in the window is the page scrolling.
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { _ in motion.moved() }
         .environment(\.listMotion, motion)
+        .modifier(ReorderTarget(enabled: reorder != nil, drop: drop, list: ObjectIdentifier(motion),
+                                rowHeight: scale(56), count: entries.count) { gap in
+            guard let dragged = TrackDrag.current, let entry = entries.first(where: { $0.id == dragged.entryID }) else { return }
+            reorder?(entry, gap)
+        })
     }
 
     private var header: some View {
@@ -90,6 +103,8 @@ struct TrackListView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.panelStroke).frame(height: 1) }
         .padding(.horizontal, scale.plate)
         .padding(.bottom, scale(4))
+        // Rows start below it; a drop's gap is counted from here.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { drop.headerHeight = $0 }
     }
 }
 
@@ -100,6 +115,7 @@ private struct TrackRow: View {
     let showCover: Bool
     let showAlbum: Bool
     let play: () -> Void
+    let remove: (() -> Void)?
 
     @Environment(PlayerModel.self) private var player
     @Environment(LibraryModel.self) private var library
@@ -165,7 +181,7 @@ private struct TrackRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            LikeButton(uri: track.uri, revealed: hovering)
+            LikeButton(uri: track.uri, title: track.name, revealed: hovering)
             Text(Format.duration(ms: Double(track.durationMs)))
                 .monospacedDigit().floeFont(size: 12)
                 .secondaryText(lit: hovering)
@@ -174,7 +190,7 @@ private struct TrackRow: View {
                 // Built only while hovered: a menu per visible row costs layout.
                 if hovering {
                     Menu {
-                        TrackMenuItems(track: track)
+                        TrackMenuItems(track: track, remove: remove)
                     } label: {
                         Image(systemName: "ellipsis")
                     }
@@ -216,7 +232,11 @@ private struct TrackRow: View {
         .floeHover(hovering)
         .floeAnimation(value: isCurrent, duration: 0.2)
         .onTapGesture(count: 2) { if playable { play() } }
-        .contextMenu { TrackMenuItems(track: track) }
+        .contextMenu { TrackMenuItems(track: track, remove: remove) }
+        // Onto a playlist in the sidebar to add it there, or within a playlist
+        // to move it. The payload is the song's URI, so a drop into another app
+        // gets something useful too.
+        .draggable(TrackDrag.begin(entry, list: motion)) { TrackDragPreview(track: track) }
         .onAppear { library.requestLikedState(track.uri) }
         // A row scrolled away under a resting pointer may never hear the exit.
         .onDisappear {
@@ -398,52 +418,79 @@ struct TitleLink: View {
     }
 }
 
+/// Spotify's save button. A song saved nowhere shows an outlined ⊕, and a click
+/// saves it to Liked Songs. A song in Liked Songs, or in a playlist whose songs
+/// are cached, shows a filled check, and a click opens the Add-to-playlist
+/// sheet instead of unsaving. (The name stays from when this was a star.)
 struct LikeButton: View {
     @Environment(\.coverPalette) private var palette
     let uri: String
+    /// For naming a playlist made from the sheet; looked up when not given.
+    var title: String? = nil
     /// The symbol's size in Compact points; the button scales it.
     var size: CGFloat = 13
     /// The side of the square that takes the click, in Compact points.
     var side: CGFloat = 22
-    /// Track rows keep an empty star out of sight until hovered; a filled one
-    /// always shows. Their menus carry the same action for keyboard and VoiceOver.
+    /// Track rows keep an empty ⊕ out of sight until hovered; a check always
+    /// shows. Their menus carry the same action for keyboard and VoiceOver.
     var revealed = true
     @Environment(LibraryModel.self) private var library
+    @Environment(AppSettings.self) private var settings: AppSettings?
     @ReducedMotion private var reduceMotion
     /// Bounces on the user's click, not when liked state arrives or the track changes.
     @ViewState private var presses = 0
+    @ViewState private var showingSheet = false
     @Environment(\.interfaceScale) private var scale
     @Environment(\.listMotion) private var listMotion
 
     var body: some View {
-        let liked = library.isLiked(uri) ?? false
+        let saved = library.isSaved(uri) ?? false
         #if SCROLL_BENCHMARK
         let _ = ScrollProbe.likes += 1
         #endif
         Button {
-            presses += 1
-            Task { await library.toggleLike(uri) }
+            if saved {
+                showingSheet = true
+            } else {
+                presses += 1
+                Task { await library.toggleLike(uri) }
+            }
         } label: {
-            Image(systemName: liked ? "star.fill" : "star")
+            Image(systemName: saved ? "checkmark.circle.fill" : "plus.circle")
                 .floeFont(size: size)
                 // A symbol swap animates whatever the transaction says; mid-scroll,
                 // liked state arriving for each new row would start one per row.
                 .contentTransition(listMotion?.isMoving == true ? .identity : .symbolEffect(.replace))
                 .symbolEffect(.bounce, value: reduceMotion ? 0 : presses)
-                .foregroundStyle(liked ? palette.highlight : Theme.tertiary)
+                .foregroundStyle(saved ? palette.highlight : Theme.tertiary)
                 .frame(width: scale(side), height: scale(side))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(liked || revealed ? 1 : 0)
+        .opacity(saved || revealed || showingSheet ? 1 : 0)
         .disabled(!uri.hasPrefix("spotify:track:"))
-        .help(liked ? "Remove from Liked Songs" : "Save to Liked Songs")
+        .help(saved ? "Add to playlist" : "Save to Liked Songs")
+        // The popover's anchor exists only while it's open: a `.popover` on every
+        // row of a long list would be built and measured for each row scrolled in.
+        .background {
+            if showingSheet {
+                Color.clear.popover(isPresented: $showingSheet, arrowEdge: .bottom) {
+                    AddToPlaylistSheet(uri: uri, songTitle: title) { showingSheet = false }
+                        .environment(library)
+                        .environment(\.coverPalette, palette)
+                        .environment(\.interfaceScale, scale)
+                        .environment(\.locale, settings?.locale ?? L10n.locale)
+                }
+            }
+        }
     }
 }
 
 /// Shared by the row "…" menu and the context menu.
 struct TrackMenuItems: View {
     let track: Track
+    /// Set on a playlist the user may edit.
+    var remove: (() -> Void)? = nil
     @Environment(PlayerModel.self) private var player
     @Environment(LibraryModel.self) private var library
     @Environment(Navigator.self) private var navigator
@@ -466,6 +513,10 @@ struct TrackMenuItems: View {
         if let id = track.id {
             Divider()
             CopySongLinkButton(id: id)
+        }
+        if let remove {
+            Divider()
+            Button("Remove from this playlist", role: .destructive, action: remove)
         }
     }
 }

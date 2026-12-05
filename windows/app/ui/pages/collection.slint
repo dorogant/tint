@@ -5,7 +5,7 @@
 import { Theme } from "../theme.slint";
 import { PageTheme } from "tokens.slint";
 import { PageIcons } from "icons.slint";
-import { LoadState, PlaylistData, AlbumData, SongsData } from "model.slint";
+import { LoadState, PlaylistData, AlbumData, SongsData, TrackSort } from "model.slint";
 import { Scroller, Message, Loading, PlayPill } from "parts.slint";
 import { PageHeader, PagePlaceholder, HeadCover } from "page-header.slint";
 import { ListTools } from "list-tools.slint";
@@ -64,6 +64,11 @@ export component PlaylistPage inherits Rectangle {
                 port-y: scroll.port-y;
                 port-height: scroll.port-height;
                 has-more: PlaylistData.has-more;
+                removable: PlaylistData.editable;
+                // Only in the playlist's own order: a sort or a filter shows another.
+                reorderable: PlaylistData.editable && PlaylistData.sort == TrackSort.custom && PlaylistData.filter == "";
+                collapsing: PlaylistData.collapsing;
+                move(from, gap) => { PlaylistData.move(from, gap); }
                 play(index) => { PlaylistData.play(index); }
                 near-end => { PlaylistData.more(); }
                 in-view(first, last) => { PlaylistData.rows-in-view(first, last); }

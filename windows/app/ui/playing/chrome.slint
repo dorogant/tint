@@ -6,6 +6,9 @@ import { Icon } from "../kit/icon.slint";
 import { PlayingIcons } from "icons.slint";
 import { PlayingTheme, Curve } from "tokens.slint";
 import { Playing } from "model.slint";
+import { Playback } from "../state.slint";
+import { Pages } from "../pages/model.slint";
+import { SaveButton } from "../kit/save.slint";
 
 // Plays one short movement per `fire()`, with one animation and no timer.
 // `phase` runs from the old count of firings to the new one in `length`, so
@@ -105,8 +108,10 @@ export component TintButton inherits Rectangle {
     }
 }
 
-// The star that keeps a song in Liked Songs. It bounces on the listener's own
-// click, not when the liked state arrives.
+// The playing song's save button (Spotify's): an outlined plus that saves to
+// Liked Songs, or the filled check that opens "Add to playlist" (kit/save.slint).
+// Its name stays from when it was a star. `liked` is whether the song is saved
+// anywhere; `clicked` is no longer called.
 export component LikeStar inherits Rectangle {
     in property <bool> liked;
     // The Mac's symbol size and the side of the square that takes the click.
@@ -116,28 +121,15 @@ export component LikeStar inherits Rectangle {
 
     width: root.side;
     height: root.side;
-    accessible-role: button;
-    accessible-label: root.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
-    accessible-checkable: true;
-    accessible-checked: root.liked;
-    accessible-action-default => { root.press(); }
 
-    function press() {
-        bounce.fire();
-        root.clicked();
-    }
-
-    bounce := Pulse { length: 340ms; }
-
-    Icon {
-        glyph: root.liked ? PlayingIcons.star-filled : PlayingIcons.star;
-        size: root.symbol * 1.31px;
-        tint: root.liked ? PlayingTheme.highlight : PlayingTheme.tertiary;
-        transform-scale: 1 + 0.2 * sin(180deg * bounce.beat);
-    }
-
-    TouchArea {
-        clicked => { root.press(); }
+    SaveButton {
+        width: root.side;
+        height: root.side;
+        uri: Pages.playing-uri;
+        title: Playback.title;
+        saved: root.liked;
+        symbol: root.symbol * 1.25px;
+        idle: PlayingTheme.tertiary;
     }
 }
 

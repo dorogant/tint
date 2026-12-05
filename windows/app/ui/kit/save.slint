@@ -1,0 +1,396 @@
+// Spotify's save button and its "Add to playlist" sheet, which stand where the
+// star stood: on every song row, in Now Playing and in the bottom bar.
+//
+// A song saved nowhere shows an outlined circle with a plus; a click saves it
+// to Liked Songs and fills the circle with the accent and a check. A song saved
+// somewhere (Liked Songs, or a playlist whose songs are known) shows the filled
+// check, and a click opens the sheet anchored to the button. The sheet's ticks
+// are only staged: Done sends them, Cancel, Escape or a click outside drop them.
+//
+// The sheet is a PopupWindow: it exists only while open, holds no state of its
+// own, and reads everything from `SaveSheet`, which the app fills when
+// `SaveSheet.open` is called.
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+import { Cover } from "cover.slint";
+import { ShellTokens } from "../shell/tokens.slint";
+import { Field, TextButton, Spinner } from "../shell/controls.slint";
+
+// The button's and the sheet's glyphs, drawn for Tint in a 24-point box.
+export global SaveIcons {
+    // plus.circle: a ring with a plus in it (even-odd fill).
+    out property <string> add: "M12 2.6a9.4 9.4 0 1 1 0 18.8 9.4 9.4 0 1 1 0-18.8z M12 4.2a7.8 7.8 0 1 0 0 15.6 7.8 7.8 0 1 0 0-15.6z M11.2 7.6h1.6v3.6h3.6v1.6h-3.6v3.6h-1.6v-3.6H7.6v-1.6h3.6z";
+    // The disc of checkmark.circle.fill, and its check, drawn over it in the
+    // colour that is written on the accent.
+    out property <string> disc: "M12 2.6a9.4 9.4 0 1 1 0 18.8 9.4 9.4 0 1 1 0-18.8z";
+    out property <string> check: "M10.6 16.2l-4-4 1.15-1.15 2.85 2.85 5.65-5.65 1.15 1.15z";
+    // An empty circle, for a playlist the song isn't in.
+    out property <string> ring: "M12 2.6a9.4 9.4 0 1 1 0 18.8 9.4 9.4 0 1 1 0-18.8z M12 4.2a7.8 7.8 0 1 0 0 15.6 7.8 7.8 0 1 0 0-15.6z";
+    // plus, for "New playlist".
+    out property <string> plus: "M11.1 5h1.8v6.1H19v1.8h-6.1V19h-1.8v-6.1H5v-1.8h6.1z";
+    // heart.fill, on Liked Songs' cover in the sheet, as in Spotify's.
+    out property <string> heart: "M12 20.6l-1.3-1.2C6 15.2 3 12.4 3 8.9 3 6.1 5.1 4 7.8 4c1.6 0 3.1.7 4.2 1.9C13.1 4.7 14.6 4 16.2 4 18.9 4 21 6.1 21 8.9c0 3.5-3 6.3-7.7 10.5z";
+}
+
+// One row of the sheet.
+export struct SaveRow {
+    // "" for Liked Songs, else the playlist's id: what `SaveSheet.toggle` is told.
+    id: string,
+    name: string,
+    // "21 songs"; empty until known.
+    detail: string,
+    cover: image,
+    has-cover: bool,
+    ticked: bool,
+    // The playlist's songs are still being read: a quiet spinner stands in for
+    // the tick, and the row can't be ticked yet.
+    loading: bool,
+}
+
+export global SaveSheet {
+    // "Saved in": Liked Songs first, then the playlists that hold the song.
+    in property <[SaveRow]> saved-in;
+    // "Recently updated": the listener's other editable playlists, newest first.
+    in property <[SaveRow]> others;
+    // Something is ticked differently from when the sheet opened: Done shows.
+    in property <bool> changed;
+    // A playlist is being made: "New playlist" waits.
+    in property <bool> busy;
+    // The find field's text; the app empties it when the sheet opens.
+    in-out property <string> filter;
+
+    // The outlined button: save the song to Liked Songs.
+    callback save(uri: string);
+    // The filled button: the sheet opened for this song.
+    callback open(uri: string, title: string);
+    callback toggle(id: string);
+    callback find(text: string);
+    // "New playlist": a playlist named after the song, with the song in it.
+    callback create();
+    // Done: send what is staged. The sheet closes itself.
+    callback done();
+}
+
+// The filled check in the accent, or the empty ring.
+component Tick inherits Rectangle {
+    in property <bool> ticked;
+    in property <length> size: 20px;
+    in property <brush> idle: #ffffff66;
+    width: root.size;
+    height: root.size;
+    if root.ticked: Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: SaveIcons.disc;
+        fill: Theme.accent;
+    }
+    if root.ticked: Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: SaveIcons.check;
+        fill: Theme.on-accent;
+    }
+    if !root.ticked: Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: SaveIcons.ring;
+        fill: root.idle;
+        fill-rule: evenodd;
+    }
+}
+
+component SheetHeading inherits Text {
+    color: ShellTokens.tertiary;
+    font-family: Theme.font;
+    font-size: 11px;
+    font-weight: 600;
+    height: 24px;
+    vertical-alignment: center;
+}
+
+component SheetRow inherits Rectangle {
+    in property <SaveRow> entry;
+    height: 48px;
+    accessible-role: checkbox;
+    accessible-label: root.entry.name;
+    accessible-checkable: true;
+    accessible-checked: root.entry.ticked;
+    accessible-action-default => { if !root.entry.loading { SaveSheet.toggle(root.entry.id); } }
+
+    Rectangle {
+        border-radius: 8px;
+        background: ShellTokens.hover;
+        opacity: touch.has-hover ? 1 : 0;
+        animate opacity { duration: touch.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+    }
+    if root.entry.id == "": Rectangle {
+        x: 6px;
+        width: 36px;
+        height: 36px;
+        border-radius: 5px;
+        background: @linear-gradient(135deg, #4533bf 0%, Theme.accent.with-alpha(0.85) 100%);
+        Icon {
+            glyph: SaveIcons.heart;
+            size: 17px;
+        }
+    }
+    if root.entry.id != "": Cover {
+        x: 6px;
+        size: 36px;
+        radius: 5px;
+        picture: root.entry.cover;
+        has-picture: root.entry.has-cover;
+        name: root.entry.name;
+    }
+    VerticalLayout {
+        x: 52px;
+        width: root.width - self.x - 40px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.entry.name;
+            color: white;
+            font-family: Theme.font;
+            font-size: 13px;
+            font-weight: 500;
+            overflow: elide;
+        }
+        if root.entry.detail != "": Text {
+            text: root.entry.detail;
+            color: ShellTokens.secondary;
+            font-family: Theme.font;
+            font-size: 11.5px;
+            overflow: elide;
+        }
+    }
+    if root.entry.loading: Spinner {
+        x: root.width - 10px - self.width;
+        size: 14px;
+        tint: #ffffff59;
+    }
+    if !root.entry.loading: Tick {
+        x: root.width - 8px - self.width;
+        ticked: root.entry.ticked;
+    }
+    touch := TouchArea {
+        enabled: !root.entry.loading;
+        clicked => { SaveSheet.toggle(root.entry.id); }
+    }
+}
+
+// What the popup shows: title, find field, New playlist, the two lists and the
+// footer. Its own height follows what it holds, the lists scrolling past 300.
+export component SheetPanel inherits Rectangle {
+    callback close();
+    width: 320px;
+    border-radius: 12px;
+    background: ShellTokens.popover;
+    border-width: 1px;
+    border-color: ShellTokens.popover-edge;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000066;
+    accessible-role: groupbox;
+    accessible-label: "Add to playlist";
+
+    // Clicks between the controls stop here.
+    TouchArea { }
+
+    property <length> list-height: rows.preferred-height;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            padding-bottom: 10px;
+            spacing: 8px;
+
+            Text {
+                text: "Add to playlist";
+                color: white;
+                font-family: Theme.font;
+                font-size: 14px;
+                font-weight: 700;
+            }
+            find := Field {
+                placeholder: "Find a playlist";
+                label: "Find a playlist";
+                text <=> SaveSheet.filter;
+                edited(text) => { SaveSheet.find(text); }
+            }
+            Rectangle {
+                height: 44px;
+                opacity: SaveSheet.busy ? 0.5 : 1;
+                accessible-role: button;
+                accessible-label: "New playlist";
+                accessible-action-default => { if !SaveSheet.busy { SaveSheet.create(); } }
+                Rectangle {
+                    border-radius: 8px;
+                    background: ShellTokens.hover;
+                    opacity: create.has-hover ? 1 : 0;
+                    animate opacity { duration: create.has-hover ? ShellTokens.hover-in : ShellTokens.hover-out; easing: ease-out; }
+                }
+                Rectangle {
+                    x: 6px;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 5px;
+                    background: ShellTokens.well;
+                    Icon {
+                        glyph: SaveIcons.plus;
+                        size: 18px;
+                    }
+                }
+                Text {
+                    x: 52px;
+                    text: "New playlist";
+                    color: white;
+                    font-family: Theme.font;
+                    font-size: 13px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+                if SaveSheet.busy: Spinner {
+                    x: parent.width - 10px - self.width;
+                    size: 14px;
+                }
+                create := TouchArea {
+                    enabled: !SaveSheet.busy;
+                    clicked => { SaveSheet.create(); }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: ShellTokens.popover-edge;
+            }
+            list := Flickable {
+                height: min(root.list-height, 300px);
+                content-height: root.list-height;
+                interactive: root.list-height > 300px;
+                rows := VerticalLayout {
+                    alignment: start;
+                    if SaveSheet.saved-in.length > 0: SheetHeading { text: "Saved in"; }
+                    for row in SaveSheet.saved-in: SheetRow { entry: row; }
+                    if SaveSheet.others.length > 0: SheetHeading { text: "Recently updated"; }
+                    for row in SaveSheet.others: SheetRow { entry: row; }
+                    if SaveSheet.saved-in.length == 0 && SaveSheet.others.length == 0: Text {
+                        height: 40px;
+                        text: "No playlists match.";
+                        color: ShellTokens.secondary;
+                        font-family: Theme.font;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                padding-top: 2px;
+                TextButton {
+                    text: "Cancel";
+                    clicked => { root.close(); }
+                }
+                if SaveSheet.changed: TextButton {
+                    text: "Done";
+                    prominent: true;
+                    clicked => {
+                        SaveSheet.done();
+                        root.close();
+                    }
+                }
+            }
+        }
+    }
+    init => { find.focus(); }
+}
+
+// The button. `saved` is the app's answer for the song (Liked Songs, or a
+// playlist whose songs are known); the button never asks for more.
+export component SaveButton inherits Rectangle {
+    in property <string> uri;
+    // The song's title, for naming a playlist made from the sheet.
+    in property <string> title;
+    in property <bool> saved;
+    // The glyph's size, and the tint of the outlined circle.
+    in property <length> symbol: 18px;
+    in property <brush> idle: #ffffff66;
+    // The sheet opens above the button (the bottom bar) instead of below it.
+    in property <bool> upward;
+    in property <bool> enabled: true;
+
+    // The press bounce, on the listener's own click only.
+    property <bool> pop;
+
+    accessible-role: button;
+    accessible-label: root.saved ? "Add to playlist" : "Save to Liked Songs";
+    accessible-action-default => { root.press(); }
+
+    function press() {
+        if !root.enabled || root.uri == "" {
+            return;
+        }
+        if root.saved {
+            SaveSheet.filter = "";
+            SaveSheet.open(root.uri, root.title);
+            sheet.show();
+        } else {
+            root.pop = true;
+            SaveSheet.save(root.uri);
+        }
+    }
+
+    Rectangle {
+        width: root.symbol;
+        height: root.symbol;
+        transform-scale: touch.pressed ? 0.85 : root.pop && !ShellTokens.still ? 1.2 : 1;
+        animate transform-scale { duration: 160ms; easing: ease-out; }
+        if root.saved: Path {
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: SaveIcons.disc;
+            fill: Theme.accent;
+        }
+        if root.saved: Path {
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: SaveIcons.check;
+            fill: Theme.on-accent;
+        }
+        if !root.saved: Path {
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: SaveIcons.add;
+            fill: touch.has-hover ? white : root.idle;
+            fill-rule: evenodd;
+        }
+    }
+    // Runs only for the moment of a bounce.
+    Timer {
+        interval: 170ms;
+        running: root.pop;
+        triggered => { root.pop = false; }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.press(); }
+    }
+
+    sheet := PopupWindow {
+        // Right edges in line; Slint keeps a popup inside the window.
+        x: root.width - 320px;
+        y: root.upward ? -self.height - 8px : root.height + 6px;
+        close-policy: close-on-click-outside;
+        SheetPanel {
+            close => { sheet.close(); }
+        }
+    }
+}

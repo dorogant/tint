@@ -131,6 +131,8 @@ export struct SidebarPlaylist {
     playing: bool,
     // It is also under Pinned Playlists: its menu offers to unpin it.
     pinned: bool,
+    // The listener owns or collaborates on it: a dragged song can be dropped on it.
+    editable: bool,
 }
 
 export global Sidebar {

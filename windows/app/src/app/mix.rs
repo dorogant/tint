@@ -387,6 +387,7 @@ fn mix_row(song: &Song, details: Option<&Track>, liked: Option<bool>) -> TrackRo
                 cover: Default::default(),
                 has_cover: false,
                 liked: liked.unwrap_or(false),
+                saved: liked.unwrap_or(false),
                 unplayable: false,
                 local: false,
             }

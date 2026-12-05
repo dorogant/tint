@@ -1,0 +1,129 @@
+// Dragging a song: out of a list onto a playlist in the sidebar, or within a
+// playlist's own list to move it. Slint has no drag and drop between elements,
+// so the row that was pressed keeps the pointer (a pressed TouchArea gets every
+// move until release), writes where it is into `Drag` in window coordinates,
+// and whatever can take a drop reads that: the sidebar's rows light up when it
+// falls on them, a playlist's list draws its insertion line.
+//
+// Nothing here runs while nobody drags: every binding that reads the pointer
+// starts with `Drag.active`.
+//
+// `LibraryOverlay` goes last in the window, over everything: the ghost that
+// follows the pointer and the short label that says where a song went.
+import { Theme } from "../theme.slint";
+import { ShellTokens } from "../shell/tokens.slint";
+
+export global Drag {
+    // A row is being dragged.
+    in-out property <bool> active;
+    // The pointer, in window coordinates.
+    in-out property <length> x;
+    in-out property <length> y;
+    // What is dragged: its uri, its title for the ghost, and its row in the
+    // list it came from (-1 when that list can't be rearranged).
+    in-out property <string> uri;
+    in-out property <string> title;
+    in-out property <int> from-row: -1;
+    // The sidebar playlist under the pointer, "" for none. The sidebar's rows
+    // write it as the pointer crosses them.
+    in-out property <string> target-id;
+    in-out property <string> target-name;
+
+    // The app's short message after a drop or an edit: "Added to Road Trip".
+    // `toast-shown` fades it; the text stays while it fades out.
+    in property <string> toast;
+    in property <bool> toast-shown;
+    // The message says something went wrong: it takes the warning colour.
+    in property <bool> toast-error;
+
+    // A song was dropped on a sidebar playlist.
+    callback dropped-on-playlist(id: string, uri: string);
+
+    // Ends a drag: called by the row on release, and by the overlay if the row
+    // lost the pointer (it scrolled out of the pool) before it was released.
+    public function finish() {
+        if self.active && self.target-id != "" {
+            self.dropped-on-playlist(self.target-id, self.uri);
+        }
+        self.active = false;
+        self.target-id = "";
+        self.target-name = "";
+        self.from-row = -1;
+    }
+}
+
+export component LibraryOverlay inherits Rectangle {
+    // Where the bottom bar's top is, so the label sits above it.
+    in property <length> bottom-room: ShellTokens.bar-room + 12px;
+
+    // A drag whose row lost the pointer ends at the next press or release
+    // anywhere; while the row keeps it, this never sees an event.
+    if Drag.active: TouchArea {
+        mouse-cursor: grabbing;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up || event.kind == PointerEventKind.down {
+                Drag.active = false;
+                Drag.target-id = "";
+                Drag.from-row = -1;
+            }
+        }
+    }
+
+    if Drag.active: Rectangle {
+        x: Drag.x + 14px;
+        y: Drag.y + 10px;
+        width: min(260px, ghost.preferred-width + 24px);
+        height: 30px;
+        border-radius: 8px;
+        background: Drag.target-id != "" ? Theme.accent : #2c2c2ef2;
+        border-width: 1px;
+        border-color: #ffffff24;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000059;
+        ghost := Text {
+            x: 12px;
+            width: parent.width - 24px;
+            text: Drag.target-id != "" ? "Add to " + Drag.target-name : Drag.title;
+            color: Drag.target-id != "" ? Theme.on-accent : white;
+            font-family: Theme.font;
+            font-size: 12.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // The label fades in and out; the app hides it after a moment.
+    toast := Rectangle {
+        property <bool> shown: Drag.toast-shown && Drag.toast != "";
+        x: (root.width - self.width) / 2;
+        y: root.height - root.bottom-room - self.height + (self.shown || ShellTokens.still ? 0px : 8px);
+        width: min(root.width - 48px, label.preferred-width + 32px);
+        height: 34px;
+        border-radius: 17px;
+        background: #2c2c2ef5;
+        border-width: 1px;
+        border-color: #ffffff24;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000066;
+        opacity: self.shown ? 1 : 0;
+        visible: self.opacity > 0;
+        accessible-role: AccessibleRole.text;
+        accessible-label: Drag.toast;
+        animate opacity, y { duration: ShellTokens.fade; easing: ease-out; }
+        label := Text {
+            x: 16px;
+            width: parent.width - 32px;
+            text: Drag.toast;
+            color: Drag.toast-error ? ShellTokens.orange : white;
+            font-family: Theme.font;
+            font-size: 12.5px;
+            font-weight: 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}

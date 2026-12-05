@@ -35,7 +35,11 @@ export struct TrackRow {
     cover: image,
     // False until the picture has arrived; the row shows a placeholder.
     has-cover: bool,
+    // In Liked Songs: what the menu's "Save to / Remove from Liked Songs" says.
     liked: bool,
+    // In Liked Songs or in a playlist of the listener's whose songs are known:
+    // the save button shows its filled check and opens "Add to playlist".
+    saved: bool,
     // Greyed and not playable: Spotify no longer has it in this market.
     unplayable: bool,
     // A file of the listener's own: it can't be liked, queued or linked to.
@@ -113,6 +117,9 @@ export global Pages {
     // A song's own actions, from its row and its menu.
     callback add-to-queue(uri: string);
     callback toggle-liked(uri: string);
+    // "Remove from this playlist" in a song's menu on the open playlist: every
+    // copy of the song leaves it.
+    callback remove-from-playlist(uri: string);
     // "Copy Song Link": put https://open.spotify.com/track/<id> on the clipboard.
     callback copy-song-link(uri: string);
 }
@@ -153,6 +160,11 @@ export global PlaylistData {
     // False for a playlist the listener neither owns nor collaborates on:
     // Spotify's Development Mode won't list its songs, and the page says so.
     in property <bool> can-list: true;
+    // The listener owns or collaborates on it: songs can be removed, and
+    // dragged into another order while no sort or filter is on.
+    in property <bool> editable;
+    // A row being taken out, -1 for none (`TrackRows.collapsing`).
+    in property <int> collapsing: -1;
     // Why it failed, or why a page of songs did. With `state` failed and
     // `retryable` false it is Spotify hiding the playlist (its own playlists):
     // the page offers Play and no Try Again.
@@ -177,6 +189,8 @@ export global PlaylistData {
     callback play-all();
     callback shuffle-all();
     callback toggle-pin();
+    // A row dragged from `from` was dropped before row `gap` of `rows`.
+    callback move(from: int, gap: int);
     callback find(text: string);
     callback sort-by(order: TrackSort);
     // The end of the loaded rows is near.

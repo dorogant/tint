@@ -81,6 +81,20 @@ mod tests {
     }
 
     #[test]
+    fn recents_are_kept_in_a_file_of_their_own() {
+        let folder = std::env::temp_dir().join(format!("tint-recents-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&folder).unwrap();
+        let vault = super::Vault { folder: Some(folder.clone()) };
+        assert_eq!(vault.recents(), tint_web::Recents::default());
+        let mut recents = tint_web::Recents::default();
+        recents.note("p1", 1_700_000_000);
+        vault.save_recents(&recents);
+        assert_eq!(vault.recents(), recents);
+        assert!(folder.join("recents.json").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_grant_from_tint_0_1_is_taken_over_and_forgotten_on_disconnect() {
         use tint_web::GrantStore;
         let folder = std::env::temp_dir().join(format!("tint-grant-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
@@ -160,6 +174,18 @@ impl Vault {
     pub fn save_library_prefs(&self, prefs: &tint_web::LibraryPrefs) {
         if let Ok(bytes) = serde_json::to_vec_pretty(prefs) {
             self.write("library.json", &bytes);
+        }
+    }
+
+    /// When each playlist was last used, for ordering them by recency. A file
+    /// of its own: it changes with every play, and the pins don't.
+    pub fn recents(&self) -> tint_web::Recents {
+        self.read("recents.json").and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    }
+
+    pub fn save_recents(&self, recents: &tint_web::Recents) {
+        if let Ok(bytes) = serde_json::to_vec(recents) {
+            self.write("recents.json", &bytes);
         }
     }
 

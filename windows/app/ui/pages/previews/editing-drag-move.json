@@ -1,0 +1,346 @@
+{
+ "Account.name": "Sam Rivera",
+ "Account.connected": true,
+ "Account.has-avatar": false,
+ "Sidebar.section": {
+  "@enum": "SidebarSection.playlist"
+ },
+ "Sidebar.selected-playlist": "p1",
+ "Sidebar.playlists": [
+  {
+   "id": "p1",
+   "name": "Night Bus Home",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "playing": true,
+   "pinned": false,
+   "editable": true
+  },
+  {
+   "id": "p2",
+   "name": "Kitchen Radio",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false,
+   "editable": true
+  },
+  {
+   "id": "p3",
+   "name": "Slow Mornings",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false,
+   "editable": true
+  },
+  {
+   "id": "p6",
+   "name": "Made For You: Weekly",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false,
+   "editable": false
+  },
+  {
+   "id": "p4",
+   "name": "Run Club Tempo",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false,
+   "editable": true
+  },
+  {
+   "id": "p5",
+   "name": "Untitled Drafts",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "playing": false,
+   "pinned": false,
+   "editable": true
+  }
+ ],
+ "PlaylistData.state": {
+  "@enum": "LoadState.ready"
+ },
+ "PlaylistData.head": {
+  "title": "Night Bus Home",
+  "subtitle": "For the last ride back.",
+  "detail": "Sam Rivera · 10 songs · 39 min",
+  "cover": {
+   "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+  },
+  "has-cover": true,
+  "glow": {
+   "@color": "#4e6ab9"
+  }
+ },
+ "PlaylistData.rows": [
+  {
+   "uri": "spotify:track:invented0",
+   "number": 0,
+   "title": "Paper Lanterns",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "ola-brenner",
+     "name": "Ola Brenner"
+    }
+   ],
+   "artist-line": "Ola Brenner",
+   "album": "Harbour Lights",
+   "album-id": "harbour-lights",
+   "duration": "3:41",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "liked": true,
+   "saved": true,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:invented1",
+   "number": 0,
+   "title": "Glass Orchard",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "the-quiet-engines",
+     "name": "The Quiet Engines"
+    }
+   ],
+   "artist-line": "The Quiet Engines",
+   "album": "Orchard",
+   "album-id": "orchard",
+   "duration": "4:02",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "saved": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:invented2",
+   "number": 0,
+   "title": "Lowtide",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "mira-vey",
+     "name": "Mira Vey"
+    }
+   ],
+   "artist-line": "Mira Vey",
+   "album": "Salt & Static",
+   "album-id": "salt-&-static",
+   "duration": "2:58",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/sepia.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "saved": true,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:invented3",
+   "number": 0,
+   "title": "Corduroy Sun",
+   "explicit": true,
+   "artists": [
+    {
+     "id": "felix-arden",
+     "name": "Felix Arden"
+    },
+    {
+     "id": "nadi",
+     "name": "Nadi"
+    }
+   ],
+   "artist-line": "Felix Arden, Nadi",
+   "album": "Corduroy Sun",
+   "album-id": "corduroy-sun",
+   "duration": "3:17",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/navy-bands.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "saved": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:invented4",
+   "number": 0,
+   "title": "Tin Roof Rain",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "ola-brenner",
+     "name": "Ola Brenner"
+    }
+   ],
+   "artist-line": "Ola Brenner",
+   "album": "Harbour Lights",
+   "album-id": "harbour-lights",
+   "duration": "3:55",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/violet-haze.png"
+   },
+   "has-cover": true,
+   "liked": true,
+   "saved": true,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:invented5",
+   "number": 0,
+   "title": "Second Platform",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "kestrel-lane",
+     "name": "Kestrel Lane"
+    }
+   ],
+   "artist-line": "Kestrel Lane",
+   "album": "Commuter",
+   "album-id": "commuter",
+   "duration": "4:26",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/dark-forest.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "saved": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:invented6",
+   "number": 0,
+   "title": "Mosaic",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "june-okoro",
+     "name": "June Okoro"
+    }
+   ],
+   "artist-line": "June Okoro",
+   "album": "Tiles",
+   "album-id": "tiles",
+   "duration": "3:03",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/grey-photo-cool.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "saved": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:invented7",
+   "number": 0,
+   "title": "Small Hours",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "the-quiet-engines",
+     "name": "The Quiet Engines"
+    }
+   ],
+   "artist-line": "The Quiet Engines",
+   "album": "Orchard",
+   "album-id": "orchard",
+   "duration": "5:12",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/black-brown.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "saved": true,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:invented8",
+   "number": 0,
+   "title": "Neon Fern",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "mira-vey",
+     "name": "Mira Vey"
+    }
+   ],
+   "artist-line": "Mira Vey",
+   "album": "Salt & Static",
+   "album-id": "salt-&-static",
+   "duration": "3:33",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/vivid.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "saved": false,
+   "unplayable": false,
+   "local": false
+  },
+  {
+   "uri": "spotify:track:invented9",
+   "number": 0,
+   "title": "Long Way Round",
+   "explicit": false,
+   "artists": [
+    {
+     "id": "kestrel-lane",
+     "name": "Kestrel Lane"
+    }
+   ],
+   "artist-line": "Kestrel Lane",
+   "album": "Commuter",
+   "album-id": "commuter",
+   "duration": "4:48",
+   "cover": {
+    "@image": "../../../../crates/artwork/tests/fixtures/synthetic/pastel.png"
+   },
+   "has-cover": true,
+   "liked": false,
+   "saved": false,
+   "unplayable": false,
+   "local": false
+  }
+ ],
+ "PlaylistData.has-songs": true,
+ "PlaylistData.editable": true,
+ "Drag.active": true,
+ "Drag.uri": "spotify:track:invented1",
+ "Drag.title": "Glass Orchard",
+ "Drag.from-row": 1,
+ "Drag.x": 700,
+ "Drag.y": 0
+}

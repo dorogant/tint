@@ -62,6 +62,19 @@ component LyricRow inherits Rectangle {
     private property <float> edge: root.window <= 0 ? 1
         : clamp(root.middle / (root.window * 0.1), 0, 1) * clamp((root.window - root.middle) / (root.window * 0.12), 0, 1);
 
+    // How strongly the words show, carried in their colour rather than an
+    // `opacity` over the row: Slint draws anything under an opacity below 1
+    // with more than one item in it into a layer of its own, so every dimmed
+    // line was a separate offscreen picture on each frame of a glide, about a
+    // dozen at once, and the glide stuttered on the owner's Intel laptop. The
+    // dimming eases on the glide; the edge fade follows the scroll at once.
+    private property <float> fade: root.dim * root.soften * (touch.pressed ? 0.85 : 1);
+    animate fade {
+        duration: root.hovering ? PlayingTheme.hover-in : PlayingTheme.lyric-glide;
+        easing: ease-in-out;
+    }
+    private property <color> ink: rgba(255, 255, 255, root.fade * root.edge);
+
     accessible-role: button;
     accessible-label: root.gap ? "Instrumental" : root.line.text;
     accessible-description: "Seek to this line";
@@ -88,7 +101,6 @@ component LyricRow inherits Rectangle {
     height: inner.preferred-height;
 
     body := Rectangle {
-        opacity: root.edge;
         // The press: a little smaller toward the leading edge, and dimmer.
         transform-origin: { x: 0, y: self.height / 2 };
         transform-scale: touch.pressed ? 0.98 : 1;
@@ -98,12 +110,11 @@ component LyricRow inherits Rectangle {
         }
 
         Rectangle {
-            opacity: root.dim * root.soften * (touch.pressed ? 0.85 : 1);
             transform-origin: { x: 0, y: self.height / 2 };
             // Lines other than the current one are drawn at 94% (95.5% under
             // the pointer), so the current one stands a size larger.
             transform-scale: root.current ? 1 : root.hovering ? 0.955 : 0.94;
-            animate opacity, transform-scale {
+            animate transform-scale {
                 duration: root.hovering ? PlayingTheme.hover-in : PlayingTheme.lyric-glide;
                 easing: ease-in-out;
             }
@@ -116,7 +127,7 @@ component LyricRow inherits Rectangle {
 
                 if !root.gap: Text {
                     text: root.line.text;
-                    color: white;
+                    color: root.ink;
                     font-size: root.font-size;
                     font-weight: 700;
                     wrap: word-wrap;
@@ -134,7 +145,7 @@ component LyricRow inherits Rectangle {
                             width: root.font-size * 0.19;
                             height: self.width;
                             border-radius: self.width / 2;
-                            background: white;
+                            background: root.ink;
                         }
                     }
                 }

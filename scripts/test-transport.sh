@@ -14,4 +14,5 @@ swiftc -swift-version 6 -O \
     "$ROOT/Tests/PlaybackTransportTestSupport.swift" \
     "$ROOT/Tests/PlaybackTransportTests.swift" \
     -o "$TEMP/transport-tests"
-"$TEMP/transport-tests"
+mkdir -p "$TEMP/home"
+CFFIXED_USER_HOME="$TEMP/home" "$TEMP/transport-tests"

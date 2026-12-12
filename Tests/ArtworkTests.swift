@@ -80,6 +80,23 @@ struct ArtworkTests {
         precondition(cover?.width == 720 && ArtworkHTTP.requestCount() == 1,
                      "a disappearing row must not cancel the shared cover download")
 
+        precondition(cache.cached(cancelURL, pixels: 80) == nil,
+                     "the abandoned thumbnail must skip the decode")
+        let retried = await cache.image(for: cancelURL, pixels: 80)
+        precondition(retried?.width == 80, "a reappearing row must be able to retry")
+
+        ArtworkHTTP.reset(data as Data)
+        let sharedURL = URL(string: "https://artwork.invalid/overlap.png")!
+        let rows = (0..<24).map { _ in Task { await cache.image(for: sharedURL, pixels: 80) } }
+        try await Task.sleep(for: .milliseconds(20))
+        for row in rows.dropLast() { row.cancel() }
+        let last = await rows.last!.value
+        for row in rows { _ = await row.value }
+        precondition(last?.width == 80 && ArtworkHTTP.requestCount() == 1,
+                     "one interested row must keep its shared decode alive")
+        precondition(cache.cached(sharedURL, pixels: 80) === last,
+                     "the cache must be populated before the first waiter resumes")
+
         // Playing covers (1.6 MB each) keep to a few in a cache of their own, so a
         // long session can't fill the browsing cache with them; trimming drops the
         // browsing covers and keeps the playing ones.

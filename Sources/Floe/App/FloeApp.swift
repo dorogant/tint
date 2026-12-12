@@ -17,7 +17,7 @@ struct FloeApp: App {
     @ViewState private var presence = WindowPresence()
     @ViewState private var listening = ListeningRecorder()
     @ViewState private var mix: MixModel
-    @ViewState private var stats = StatsModel()
+    @ViewState private var stats: StatsModel
     @ViewState private var updates = UpdateModel()
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("reduceMotion") private var reduceMotion = false
@@ -26,7 +26,9 @@ struct FloeApp: App {
 
     init() {
         let api = WebAPI(user: UserTokenProvider())
-        _library = ViewState(wrappedValue: LibraryModel(api: api))
+        let stats = StatsModel()
+        _stats = ViewState(wrappedValue: stats)
+        _library = ViewState(wrappedValue: LibraryModel(api: api, onAccountReset: stats.clearRankings))
         _mix = ViewState(wrappedValue: MixModel(catalog: ReccoBeats(), library: MixSpotifyLibrary(api: api, history: .shared)))
         _connect = ViewState(wrappedValue: ConnectModel(api: api))
         let starter = PlaybackStarter(api: api)

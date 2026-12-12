@@ -53,22 +53,30 @@ final class WebAPI: Sendable {
 
     @discardableResult
     func send(_ method: String, _ path: String, _ query: [String: String] = [:], body: Data? = nil) async throws -> Data {
-        var components = URLComponents(
-            url: path.hasPrefix("https://") ? URL(string: path)! : base.appendingPathComponent(path),
-            resolvingAgainstBaseURL: false
-        )!
+        // A paging URL comes from the response. Validate its origin before
+        // asking for an access token or attaching it to a request.
+        let url = path.contains("://") ? URL(string: path) : base.appendingPathComponent(path)
+        guard let url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https", components.host?.lowercased() == base.host,
+              components.port == nil || components.port == 443,
+              components.user == nil, components.password == nil, components.path.hasPrefix(base.path)
+        else { throw URLError(.badURL) }
         if !query.isEmpty {
             components.queryItems = (components.queryItems ?? [])
                 + query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         }
-        var request = URLRequest(url: components.url!)
+        guard let destination = components.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: destination)
         request.httpMethod = method
         request.httpBody = body
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
 
         for attempt in 0..<3 {
+            try Task.checkCancellation()
             request.setValue("Bearer \(try await tokens.accessToken())", forHTTPHeaderField: "Authorization")
+            try Task.checkCancellation()
             let (data, response) = try await http.data(for: request)
+            try Task.checkCancellation()
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             switch status {
             case 200..<300:
@@ -78,14 +86,15 @@ final class WebAPI: Sendable {
             case 401:
                 await user.reportAuthorizationExpired()
                 throw TokenError.notAuthorized
-            case 429 where attempt < 2:
-                let retryAfter = (response as? HTTPURLResponse)?
-                    .value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 2
-                guard retryAfter <= 15 else { throw Failure.rateLimited(retryAfter: retryAfter) }
-                log.notice("429 on \(path, privacy: .public); retrying in \(retryAfter) s")
-                try await Task.sleep(for: .seconds(retryAfter))
             case 429:
-                throw Failure.rateLimited(retryAfter: 0)
+                // Invalid or non-finite delays cannot safely be converted to
+                // a Duration or the integer in the localized message.
+                let retryAfter = (response as? HTTPURLResponse)?
+                    .value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
+                    .flatMap { $0 >= 0 && $0 < Double(Int.max) ? $0 : nil } ?? 2
+                guard attempt < 2, retryAfter <= 15 else { throw Failure.rateLimited(retryAfter: retryAfter) }
+                log.notice("429 on \(path, privacy: .private); retrying in \(retryAfter) s")
+                try await Task.sleep(for: .seconds(retryAfter))
             default:
                 throw Failure.http(status: status, message: Self.message(in: data))
             }
@@ -327,7 +336,9 @@ extension WebAPI {
     private func following<T: Decodable & Sendable>(_ first: Paging<T>, max: Int) async throws -> [T] {
         var page = first
         var items = page.items
+        var visited = Set<String>()
         while let next = page.next, items.count < max {
+            guard visited.insert(next).inserted else { throw URLError(.badServerResponse) }
             page = try await get(next)
             items += page.items
         }

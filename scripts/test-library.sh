@@ -8,9 +8,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEMP="$(mktemp -d)"
 trap 'rm -rf "$TEMP"' EXIT
 swiftc -swift-version 6 -O \
+    "$ROOT/Sources/Floe/Library/LibraryModel.swift" \
     "$ROOT/Sources/Floe/Library/PlaylistEditing.swift" "$ROOT/Sources/Floe/API/Models.swift" "$ROOT/Sources/Floe/API/WebAPI.swift" \
-    "$ROOT/Sources/Floe/Auth/TokenProviders.swift" "$ROOT/Sources/Floe/Auth/SpotifyOAuth.swift" "$ROOT/Sources/Floe/Auth/SpotifyClientID.swift" \
-    "$ROOT/Sources/Floe/Auth/CredentialStore.swift" "$ROOT/Sources/Floe/Auth/LoopbackRedirectServer.swift" \
+    "$ROOT/Sources/Floe/Library/ListeningHistory.swift" "$ROOT/Sources/Floe/Core/CoreEvent.swift" \
+    "$ROOT/Sources/Floe/Stats/StatsModel.swift" "$ROOT/Sources/Floe/Stats/ListeningStats.swift" \
+    "$ROOT/Tests/TestDefaults.swift" \
     "$ROOT/Sources/Floe/Support/Localization.swift" \
     "$ROOT/Tests/LibraryEditTests.swift" -o "$TEMP/library-tests"
-"$TEMP/library-tests"
+mkdir -p "$TEMP/home"
+CFFIXED_USER_HOME="$TEMP/home" "$TEMP/library-tests"

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // Only the I/O boundary is synthetic: PlayerModel and its event/metadata types
 // are compiled from production. No login, saved credentials, audio engine or network.
@@ -28,7 +29,8 @@ struct PlayRequest: Sendable {
 
     func reset() { commands = []; loads = []; onEvent = nil }
     func deliver(_ event: CoreEvent) { onEvent?(event) }
-    func startSoloist(apiKey: String, volume: UInt16) { preconditionFailure("Unexpected soloist start") }
+    private(set) var keys: [String] = []
+    func startSoloist(apiKey: String, volume: UInt16) { keys.append(apiKey) }
     func stopSoloist() {}
     func setSoloistTapRunning(_ running: Bool) {}
     func previous() { commands.append(.previous) }
@@ -45,7 +47,7 @@ struct PlayRequest: Sendable {
     func addToQueue(_ uri: String) -> Bool { true }
     func logIn(accessToken: String, volume: UInt16) { preconditionFailure("Unexpected login") }
     func logIn(storedCredentials: Data, volume: UInt16) { preconditionFailure("Unexpected login") }
-    func logOut() { preconditionFailure("Unexpected logout") }
+    func logOut() { deliver(.loggedOut) }
 }
 
 @MainActor final class AudioOutput {
@@ -64,20 +66,33 @@ struct PlayRequest: Sendable {
 }
 
 final class CredentialStore: Sendable {
-    enum Account { case playbackSession, soloistAPIKey }
+    enum Account: Sendable { case playbackSession, soloistAPIKey }
     static let shared = CredentialStore()
-    func read(_ account: Account) -> Data? { preconditionFailure("Unexpected credential read") }
-    func write(_ data: Data, account: Account) { preconditionFailure("Unexpected credential write") }
-    func delete(_ account: Account) { preconditionFailure("Unexpected credential delete") }
+    let reading = Mutex(false)
+    let resume = DispatchSemaphore(value: 0)
+    private let files = Mutex<[Account: Data]>([.soloistAPIKey: Data("old".utf8)])
+
+    func read(_ account: Account) -> Data? {
+        let data = files.withLock { $0[account] }
+        if data == Data("old".utf8) {
+            reading.withLock { $0 = true }
+            precondition(resume.wait(timeout: .now() + 5) == .success)
+        }
+        return data
+    }
+    func write(_ data: Data, account: Account) { files.withLock { $0[account] = data } }
+    func delete(_ account: Account) { files.withLock { $0[account] = nil } }
 }
 
+@MainActor
 enum SpotifyOAuth {
     struct Config: Sendable {
         static func playbackSession(clientID: String) -> Self { Self() }
     }
     struct Token: Sendable { let accessToken: String }
+    static var reply: CheckedContinuation<Token, Never>?
     static func authorize(_ config: Config) async throws -> Token {
-        preconditionFailure("Unexpected authorization")
+        await withCheckedContinuation { reply = $0 }
     }
 }
 

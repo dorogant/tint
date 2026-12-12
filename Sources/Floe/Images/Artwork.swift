@@ -15,11 +15,13 @@ actor ArtworkCache {
     private nonisolated(unsafe) let covers = NSCache<NSString, CGImage>()
     /// From this size up an image is a playing cover, not a row or a card.
     private static let coverPixels = 600
-    private var inFlight: [String: Task<CGImage?, Never>] = [:]
-    /// Active (non-cancelled) callers per decoded size key. If every caller for
-    /// a size scrolls away before the download returns, we skip downsampling so
-    /// fast scrolling doesn't decode bitmaps nobody will display.
-    private var waiters: [String: Int] = [:]
+    /// Keep the count with its decode. A late cancellation must never
+    /// decrement the count for a retry of the same URL and size.
+    private struct Request {
+        let task: Task<CGImage?, Never>
+        var waiters = 1
+    }
+    private var inFlight: [String: Request] = [:]
     private var downloads: [URL: Task<Data?, Never>] = [:]
     private let session: URLSession
 
@@ -59,45 +61,35 @@ actor ArtworkCache {
     func image(for url: URL, pixels: Int) async -> CGImage? {
         let key = Self.key(url, pixels), memory = store(pixels)
         if let hit = memory.object(forKey: key) { return hit }
+        guard !Task.isCancelled else { return nil }
         let keyString = key as String
-        waiters[keyString, default: 0] += 1
         let task: Task<CGImage?, Never>
-        let owner: Bool
         if let running = inFlight[keyString] {
-            task = running
-            owner = false
+            inFlight[keyString]?.waiters += 1
+            task = running.task
         } else {
-            let created = Task<CGImage?, Never> {
-                guard let data = await self.data(for: url) else { return nil }
-                guard self.hasWaiters(for: keyString) else { return nil }
-                return await Self.downsample(data, maxPixels: pixels)
+            task = Task {
+                // Publish and retire on the actor before returning to any
+                // caller. A new row cannot join an already abandoned decode.
+                defer { inFlight[keyString] = nil }
+                guard let data = await data(for: url),
+                      let request = inFlight[keyString], request.waiters > 0,
+                      let image = await Self.downsample(data, maxPixels: pixels) else { return nil }
+                store(pixels).setObject(image, forKey: keyString as NSString, cost: image.bytesPerRow * image.height)
+                return image
             }
-            inFlight[keyString] = created
-            task = created
-            owner = true
+            inFlight[keyString] = Request(task: task)
         }
-        let image = await withTaskCancellationHandler {
+        return await withTaskCancellationHandler {
             await task.value
         } onCancel: {
-            Task { await self.dropWaiter(for: keyString) }
+            Task { await self.dropWaiter(for: keyString, task: task) }
         }
-        if !Task.isCancelled { dropWaiter(for: keyString) }
-        if owner {
-            inFlight[keyString] = nil
-            if let image {
-                memory.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
-            }
-        }
-        return image
     }
 
-    private func hasWaiters(for key: String) -> Bool {
-        waiters[key, default: 0] > 0
-    }
-
-    private func dropWaiter(for key: String) {
-        let remaining = (waiters[key] ?? 0) - 1
-        if remaining > 0 { waiters[key] = remaining } else { waiters[key] = nil }
+    private func dropWaiter(for key: String, task: Task<CGImage?, Never>) {
+        guard inFlight[key]?.task == task else { return }
+        inFlight[key]?.waiters -= 1
     }
 
     /// All sizes share the same HTTP request. Retain bytes only while downloading;

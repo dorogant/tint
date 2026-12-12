@@ -1,30 +1,70 @@
 import Foundation
+import Synchronization
 
 // Playlist editing without a window or network: the recency order and its
 // file, the Add-to-playlist sheet's staged changes, the reorder index math,
 // the snapshot-keyed contents cache, and the bodies the edit endpoints send.
 // Every playlist, song and ID here is invented.
 
-private struct TestTokens: TokenProvider {
+// Disconnect deletes persisted login data in production. Never link the real
+// store or browser consent flow into a test that switches accounts.
+protocol TokenProvider: Sendable {
+    func accessToken() async throws -> String
+    func invalidate() async
+}
+enum TokenError: Error { case notAuthorized }
+actor UserTokenProvider: TokenProvider {
+    var isAuthorized = true
+    var hasPlaylistEditing: Bool { isAuthorized }
+    func setAuthorizationExpiredHandler(_ handler: @escaping @MainActor @Sendable () -> Void) {}
+    func reportAuthorizationExpired() {}
+    func authorize(playlistEditing: Bool = false) async throws { isAuthorized = true }
+    func signOut() { isAuthorized = false }
     func accessToken() async throws -> String { "synthetic-test-token" }
     func invalidate() async {}
 }
 
 /// Records each request with its body and answers with a fixed JSON body.
 private final class EditStub: URLProtocol, @unchecked Sendable {
-    static let lock = NSLock()
-    nonisolated(unsafe) static var requests: [URLRequest] = []
-    nonisolated(unsafe) static var answer = Data(#"{"snapshot_id":"snap-new"}"#.utf8)
-    nonisolated(unsafe) static var status = 200
+    private struct Fixture {
+        var requests: [URLRequest] = []
+        var answer = Data()
+        var status = 200
+        var includeSharedPlaylist = false
+        var hold = false
+        var pending: [ObjectIdentifier: @Sendable () -> Void] = [:]
+    }
+    private static let fixture = Mutex(Fixture())
 
-    static func reset(answer: String = #"{"snapshot_id":"snap-new"}"#, status: Int = 200) {
-        lock.lock(); defer { lock.unlock() }
-        requests = []
-        self.answer = Data(answer.utf8)
-        self.status = status
+    static func reset(answer: String = #"{"snapshot_id":"snap-new"}"#, status: Int = 200,
+                      hold: Bool = false, includeSharedPlaylist: Bool = false) {
+        fixture.withLock {
+            $0.requests = []
+            $0.answer = Data(answer.utf8)
+            $0.status = status
+            $0.hold = hold
+            $0.includeSharedPlaylist = includeSharedPlaylist
+        }
     }
 
-    static func captured() -> [URLRequest] { lock.lock(); defer { lock.unlock() }; return requests }
+    static func captured() -> [URLRequest] { fixture.withLock { $0.requests } }
+
+    static func waitForRequests(_ count: Int) async throws {
+        for _ in 0..<400 {
+            if captured().count == count { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        preconditionFailure("Expected \(count) fixture requests, got \(captured().count)")
+    }
+
+    static func releaseReplies() {
+        let replies = fixture.withLock {
+            let replies = $0.pending
+            $0.pending = [:]
+            return replies
+        }
+        for reply in replies.values { reply() }
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -41,16 +81,30 @@ private final class EditStub: URLProtocol, @unchecked Sendable {
             stream.close()
             captured.httpBody = data
         }
-        Self.lock.lock()
-        Self.requests.append(captured)
-        let (answer, status) = (Self.answer, Self.status)
-        Self.lock.unlock()
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: [:])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: answer)
-        client?.urlProtocolDidFinishLoading(self)
+        let immediate = Self.fixture.withLock { fixture -> (@Sendable () -> Void)? in
+            fixture.requests.append(captured)
+            let status = fixture.status
+            let answer: Data
+            if fixture.includeSharedPlaylist, request.httpMethod == "GET", request.url?.path == "/v1/me/playlists" {
+                answer = Data(#"{"items":[{"id":"p1","uri":"spotify:playlist:p1","name":"Shared","owner":{"id":"owner"},"collaborative":true,"snapshot_id":"fresh","items":{"total":3}}]}"#.utf8)
+            } else {
+                answer = fixture.answer
+            }
+            let reply: @Sendable () -> Void = { [self] in
+                let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: [:])!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: answer)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            guard fixture.hold else { return reply }
+            fixture.pending[ObjectIdentifier(self)] = reply
+            return nil
+        }
+        immediate?()
     }
-    override func stopLoading() {}
+    override func stopLoading() {
+        Self.fixture.withLock { $0.pending[ObjectIdentifier(self)] = nil }
+    }
 }
 
 private func playlist(_ id: String, owner: String = "owner-a", snapshot: String? = nil) -> PlaylistRef {
@@ -77,6 +131,8 @@ struct LibraryEditTests {
         newPlaylistNames()
         try decoding()
         try await editRequests()
+        try await overlappingRefreshes()
+        try await accountChanges()
         print("PASS: library editing: recency order and file, staged changes, reorder math, snapshot cache, names, decoding, edit requests")
     }
 
@@ -269,10 +325,111 @@ struct LibraryEditTests {
         print("PASS: decoding: a playlist's snapshot_id, a recent play's played_at")
     }
 
+    @MainActor static func overlappingRefreshes() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [EditStub.self]
+        let api = WebAPI(user: UserTokenProvider(), http: URLSession(configuration: config))
+        let library = LibraryModel(api: api, recencyFile: nil)
+        EditStub.reset(answer: #"{"id":"old-account","items":[]}"#, hold: true)
+        let old = Task { await library.refresh() }
+        try await EditStub.waitForRequests(5)
+        EditStub.reset(answer: #"{"id":"current-account","items":[]}"#)
+        await library.refresh()
+        EditStub.releaseReplies()
+        await old.value
+        precondition(library.profile?.id == "current-account" && library.loadError == nil)
+        print("PASS: an older refresh cannot overwrite the current library")
+    }
+
+    @MainActor static func accountChanges() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [EditStub.self]
+        let api = WebAPI(user: UserTokenProvider(), http: URLSession(configuration: config))
+        let stats = StatsModel(defaults: TestDefaults.make())
+        let library = LibraryModel(api: api, recencyFile: nil, onAccountReset: stats.clearRankings)
+        let uri = "spotify:track:local"
+        let history = ListeningHistory(file: nil)
+        await history.record(Play(uri: uri, name: "Local", artists: [], artistURIs: [], album: nil,
+                                  cover: nil, durationMs: 120_000, playedAt: Date(), listenedSeconds: 42))
+        await stats.load(history)
+
+        EditStub.reset(answer: #"{"id":"first","items":[]}"#, includeSharedPlaylist: true)
+        await library.start()
+        precondition(library.profile?.id == "first" && library.playlist("p1")?.itemCount == 3)
+        await stats.loadRanking(.weeks, api: api)
+        EditStub.reset(status: 403)
+        await stats.loadRanking(.months, api: api)
+        precondition(stats.rankings[.weeks] != nil && stats.rankingErrors[.months] != nil)
+
+        // Hold both the ranking and writes until the next account owns the
+        // same playlist. A stale rollback is just as wrong as a stale success.
+        EditStub.reset(answer: #"{"items":[],"snapshot_id":"stale"}"#, hold: true)
+        let ranking = Task { await stats.loadRanking(.year, api: api) }
+        let add = Task { await library.add(Array(repeating: uri, count: 101), to: "p1") }
+        let move = Task { await library.move(PlaylistMove(rangeStart: 0, insertBefore: 2), in: "p1") }
+        let remove = Task { await library.remove([uri], from: "p1", removedCount: 1) }
+        var staged = PlaylistStaging(saved: [])
+        staged.toggle(PlaylistStaging.liked)
+        staged.toggle("p1")
+        let apply = Task { await library.apply(staged, for: uri) }
+        try await EditStub.waitForRequests(6)
+        precondition(library.isLiked(uri) == true && library.playlist("p1")?.itemCount == 103)
+        EditStub.reset(answer: #"{"id":"new","uri":"spotify:playlist:new","name":"Old","owner":{"id":"first"}}"#, hold: true)
+        let create = Task { await library.createPlaylist(with: uri, songTitle: "Old") }
+        try await EditStub.waitForRequests(1)
+        await library.disconnect()
+        precondition(stats.rankings.isEmpty && stats.rankingErrors.isEmpty && stats.loadingRanges.isEmpty)
+        precondition(library.isLiked(uri) == nil && library.playlists.isEmpty && library.notice == nil)
+        EditStub.reset(answer: #"{"id":"second","items":[]}"#, includeSharedPlaylist: true)
+        await library.connect()
+        precondition(library.profile?.id == "second")
+        precondition(EditStub.captured().allSatisfy { $0.httpMethod == "GET" })
+        library.markLiked([uri])
+        let revision = library.contentsRevision
+        EditStub.reset(answer: #"{"items":[{"id":"b","uri":"spotify:track:b","name":"B","duration_ms":120000,"artists":[]}]}"#)
+        await stats.loadRanking(.year, api: api)
+        EditStub.releaseReplies()
+        await ranking.value
+        let outcomes = await (add.value, move.value, remove.value, create.value, apply.value)
+        precondition(!outcomes.0 && !outcomes.1 && !outcomes.2 && outcomes.3 == nil && outcomes.4 == nil)
+        precondition(EditStub.captured().count == 2 && EditStub.captured().allSatisfy { $0.httpMethod == "GET" })
+        precondition(stats.rankings[.year]?.tracks.first?.id == "b" && stats.rankingErrors.isEmpty)
+        precondition(stats.summary?[.all].seconds == 42)
+        let plays = await history.plays()
+        precondition(plays.map(\.uri) == [uri])
+        precondition(library.isLiked(uri) == true && library.likedRevision == 0 && library.notice == nil)
+        precondition(library.contentsRevision == revision && library.contents.entries.isEmpty)
+        precondition(library.playlists.count == 1 && library.playlist("p1")?.itemCount == 3 && library.snapshot(of: "p1") == "fresh")
+
+        // A refusal in the *current* account must still roll back and explain itself.
+        EditStub.reset(status: 403)
+        await library.toggleLike(uri)
+        precondition(library.isLiked(uri) == true && library.notice?.isError == true)
+        EditStub.reset()
+        let added = await library.add([uri], to: "p1")
+        precondition(added && library.playlist("p1")?.itemCount == 4 && library.snapshot(of: "p1") == "snap-new")
+        print("PASS: account changes stop playlist and like writes, discard Spotify rankings and retain Mac history")
+    }
+
     static func editRequests() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [EditStub.self]
-        let api = WebAPI(user: UserTokenProvider(), tokens: TestTokens(), http: URLSession(configuration: config))
+        let api = WebAPI(user: UserTokenProvider(), http: URLSession(configuration: config))
+        for url in ["https://outside.invalid/v1/me", "https://api.spotify.com:444/v1/me", "https://[broken"] {
+            EditStub.reset()
+            do {
+                try await api.send("GET", url)
+                preconditionFailure("an invalid page must be refused")
+            } catch let error as URLError { precondition(error.code == .badURL) }
+            precondition(EditStub.captured().isEmpty)
+        }
+        EditStub.reset(answer: #"{"items":[],"next":"https://api.spotify.com/v1/me/playlists?offset=50"}"#)
+        do {
+            _ = try await api.myPlaylists()
+            preconditionFailure("a repeated page must not be followed indefinitely")
+        } catch let error as URLError { precondition(error.code == .badServerResponse) }
+        precondition(EditStub.captured().count == 2)
+        print("PASS: paging validates the origin and stops repeated links")
 
         EditStub.reset()
         let added = try await api.addToPlaylist("p1", uris: ["spotify:track:a", "spotify:track:b"])

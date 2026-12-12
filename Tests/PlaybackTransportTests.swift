@@ -442,7 +442,43 @@ import Foundation
         precondition(repeatCmds.count == 2 && repeatCmds[0].contains("set_repeat_context") && repeatCmds[1].contains("set_repeat_track"),
                      "Soloist repeat mode must coordinate set_repeat_context and set_repeat_track")
         print("PASS: Spotify Soloist WebSocket protocol decoding and command encoding")
-        print("PASS: 29 production playback transport regressions")
+        try await sessionRaces()
+        print("PASS: playback transport regressions")
+    }
+
+    @MainActor private static func sessionRaces() async throws {
+        let model = PlayerModel(), core = FloeCore.shared, store = CredentialStore.shared
+        let restore = Task { await model.restoreSession() }
+        for _ in 0..<200 where !store.reading.withLock({ $0 }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        precondition(store.reading.withLock { $0 })
+        model.logOut()
+        store.resume.signal()
+        await restore.value
+        precondition(core.keys.isEmpty && model.session == .loggedOut,
+                     "a saved login read before logout must not restart playback")
+
+        for i in 0..<40 {
+            model.connectSoloist(apiKey: "test-\(i)")
+            model.logOut()
+        }
+        await model.restoreSession()
+        precondition(core.keys.count == 40 && model.session == .loggedOut,
+                     "the last sign-out must win over all queued writes")
+
+        model.switchEngine(to: .librespot)
+        model.logIn()
+        precondition(model.session == .authorizing)
+        for _ in 0..<200 where SpotifyOAuth.reply == nil { try await Task.sleep(for: .milliseconds(5)) }
+        guard let reply = SpotifyOAuth.reply else { preconditionFailure("OAuth did not start") }
+        SpotifyOAuth.reply = nil
+        model.connectSoloist(apiKey: "new")
+        reply.resume(returning: .init(accessToken: "stale"))
+        try await Task.sleep(for: .milliseconds(20))
+        precondition(core.keys.last == "new" && model.engine == .soloist && model.session == .connecting,
+                     "a late OAuth result must not supersede the selected engine")
+        print("PASS: playback credential ordering, logout during restore and stale OAuth completion")
     }
 
     @MainActor private static func playing(_ track: TrackInfo, at position: Double) -> PlayerModel {

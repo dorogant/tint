@@ -46,6 +46,11 @@ final class PlayerModel {
     /// Spirc stops at an empty history. Recover only the just-issued local
     /// Previous for this exact track, without restarting after a Connect takeover.
     @ObservationIgnored private var previousRestart: (uri: String, request: PlayRequest, date: Date)?
+    // A lock in the store protects the files, but detached jobs can reach
+    // that lock in the wrong order. Read, write and sign out in FIFO order.
+    private static let credentials = DispatchQueue(label: "com.antonchurchyn.floe.playback-credentials", qos: .utility)
+    @ObservationIgnored private var sessionRevision = 0
+    @ObservationIgnored private var authorization: Task<Void, Never>?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
 
     var isConnected: Bool {
@@ -103,50 +108,49 @@ final class PlayerModel {
 
     /// Restores the previous session from `CredentialStore`, if there is one.
     func restoreSession() async {
-        let currentEngine = engine
+        let revision = sessionRevision
         defer { hasCheckedStoredSession = true }
         guard session == .loggedOut else { return }
-        switch currentEngine {
+        let account: CredentialStore.Account = engine == .soloist ? .soloistAPIKey : .playbackSession
+        let stored = await withCheckedContinuation { continuation in
+            Self.credentials.async { continuation.resume(returning: CredentialStore.shared.read(account)) }
+        }
+        // A migration prompt can outlast a logout or even two engine switches.
+        guard !Task.isCancelled, revision == sessionRevision, session == .loggedOut, let stored else { return }
+        switch engine {
         case .soloist:
-            let keyData = await Self.readStoredSoloistKey()
-            guard let keyData,
-                  let key = String(data: keyData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            guard let key = String(data: stored, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !key.isEmpty else { return }
             soloistAPIKey = key
             session = .connecting
             core.startSoloist(apiKey: key, volume: spotifyVolume)
         case .librespot:
-            let stored = await Self.readStoredSession()
-            guard let stored else { return }
             storedCredentials = stored
-            // Now, rather than when the core's first event arrives a moment later.
             session = .connecting
             startSession(using: stored)
         }
     }
 
-    /// File I/O, and once a Keychain migration prompt: never on the main actor.
-    @concurrent private nonisolated static func readStoredSession() async -> Data? {
-        CredentialStore.shared.read(.playbackSession)
-    }
-
-    @concurrent private nonisolated static func readStoredSoloistKey() async -> Data? {
-        CredentialStore.shared.read(.soloistAPIKey)
+    private func supersedeSession() {
+        sessionRevision += 1
+        authorization?.cancel()
+        authorization = nil
+        reconnectTask?.cancel()
+        previousRestart = nil
     }
 
     /// Starts Spotify Soloist with `apiKey` (saving the key securely to `CredentialStore`).
     func connectSoloist(apiKey: String) {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        previousRestart = nil
-        reconnectTask?.cancel()
+        supersedeSession()
         rememberPlayback()
         engine = .soloist
         core.engine = .soloist
         UserDefaults.standard.set(PlaybackEngine.soloist.rawValue, forKey: "playbackEngine")
         soloistAPIKey = trimmed
         let data = Data(trimmed.utf8)
-        Task.detached { CredentialStore.shared.write(data, account: .soloistAPIKey) }
+        Self.credentials.async { CredentialStore.shared.write(data, account: .soloistAPIKey) }
         session = .connecting
         core.startSoloist(apiKey: trimmed, volume: spotifyVolume)
     }
@@ -154,9 +158,8 @@ final class PlayerModel {
     /// Switches between Spotify Soloist and librespot cleanly.
     func switchEngine(to target: PlaybackEngine) {
         guard target != engine else { return }
-        previousRestart = nil
+        supersedeSession()
         navigation = nil
-        reconnectTask?.cancel()
         pendingPlayback = nil
         audio.pause()
         if engine == .soloist {
@@ -174,7 +177,11 @@ final class PlayerModel {
         contextURI = nil
         isLoading = false
         setAnchor(0, playing: false)
-        Task { await restoreSession() }
+        let revision = sessionRevision
+        Task {
+            guard revision == sessionRevision else { return }
+            await restoreSession()
+        }
     }
 
     func logIn() {
@@ -188,38 +195,33 @@ final class PlayerModel {
             return
         }
         guard session != .authorizing else { return }
-        previousRestart = nil
-        reconnectTask?.cancel()
+        supersedeSession()
         rememberPlayback()
-        Task {
-            session = .authorizing
+        session = .authorizing
+        authorization = Task {
+            guard !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { authorization = nil } }
             do {
                 let token = try await SpotifyOAuth.authorize(.playbackSession(clientID: core.sessionClientID))
+                try Task.checkCancellation()
                 connectingConfiguration = requestedConfiguration
                 core.logIn(accessToken: token.accessToken, volume: spotifyVolume)
-            } catch is CancellationError {
-                session = .loggedOut
             } catch {
-                session = .failed(error.localizedDescription)
+                guard !Task.isCancelled else { return }
+                session = error is CancellationError ? .loggedOut : .failed(error.localizedDescription)
             }
         }
     }
 
     func logOut() {
-        previousRestart = nil
+        supersedeSession()
         navigation = nil
-        reconnectTask?.cancel()
         pendingPlayback = nil
         storedCredentials = nil
         soloistAPIKey = nil
-        let activeEngine = engine
+        let account: CredentialStore.Account = engine == .soloist ? .soloistAPIKey : .playbackSession
         core.logOut()
-        Task.detached {
-            switch activeEngine {
-            case .soloist: CredentialStore.shared.delete(.soloistAPIKey)
-            case .librespot: CredentialStore.shared.delete(.playbackSession)
-            }
-        }
+        Self.credentials.async { CredentialStore.shared.delete(account) }
     }
 
     // MARK: - Transport
@@ -455,7 +457,7 @@ final class PlayerModel {
             }
         case let .credentials(blob):
             storedCredentials = blob
-            Task.detached { CredentialStore.shared.write(blob, account: .playbackSession) }
+            Self.credentials.async { CredentialStore.shared.write(blob, account: .playbackSession) }
         case let .loginFailed(message, refused):
             log.error("Login failed: \(message, privacy: .public)")
             if refused {

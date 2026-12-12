@@ -46,6 +46,10 @@ final class LibraryModel {
     @ObservationIgnored private var memberURIs: Set<String> = []
 
     @ObservationIgnored let api: WebAPI
+    @ObservationIgnored private var refreshID = 0
+    @ObservationIgnored private var accountID = 0
+    @ObservationIgnored private let onAccountReset: () -> Void
+    @ObservationIgnored private var pendingWrites: [UUID: () -> Void] = [:]
     /// Liked state per track URI, each observed on its own: a batch of answers
     /// redraws only the rows whose star changed, not every visible row.
     /// Bounded so multi-day browsing sessions don't retain every track ever seen.
@@ -60,8 +64,9 @@ final class LibraryModel {
     @ObservationIgnored private var likedFlush: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: "com.antonchurchyn.floe", category: "library")
 
-    init(api: WebAPI, recencyFile: URL? = PlaylistRecency.defaultFile) {
+    init(api: WebAPI, recencyFile: URL? = PlaylistRecency.defaultFile, onAccountReset: @escaping () -> Void = {}) {
         self.api = api
+        self.onAccountReset = onAccountReset
         recency = PlaylistRecency(file: recencyFile)
         pinnedIDs = UserDefaults.standard.stringArray(forKey: Self.pinnedKey) ?? []
         hiddenArtists = UserDefaults.standard.data(forKey: Self.hiddenArtistsKey)
@@ -77,27 +82,45 @@ final class LibraryModel {
         await api.user.setAuthorizationExpiredHandler { [weak self] in
             self?.connection = .failed(L10n.string("Spotify authorization expired. Reconnect your library."))
         }
-        connection = await api.user.isAuthorized ? .connected : .disconnected
+        let authorized = await api.user.isAuthorized
+        guard connection == .checking else { return }
+        connection = authorized ? .connected : .disconnected
         if connection == .connected { await refresh() }
     }
 
     /// One-time browser consent for Tint's own developer app (the Web API client).
     func connect() async {
+        resetAccount()
+        let account = accountID
         connection = .connecting
         do {
             try await api.user.authorize()
+            guard account == accountID else { return }
             connection = .connected
             await refresh()
         } catch is CancellationError {
-            connection = .disconnected
+            if account == accountID { connection = .disconnected }
         } catch {
-            connection = .failed(error.localizedDescription)
+            if account == accountID { connection = .failed(error.localizedDescription) }
         }
     }
 
     func disconnect() async {
-        await api.user.signOut()
+        resetAccount()
         connection = .disconnected
+        await api.user.signOut()
+    }
+
+    // Reconnecting after authorization expires can select another account
+    // without an explicit disconnect. Invalidate both paths before suspending.
+    private func resetAccount() {
+        accountID += 1
+        refreshID += 1
+        for cancel in pendingWrites.values { cancel() }
+        pendingWrites.removeAll()
+        onAccountReset()
+        loadError = nil
+        dismissNotice()
         profile = nil
         playlists = []
         listedPlaylists = []
@@ -114,51 +137,85 @@ final class LibraryModel {
         likedFlush = nil
         likedQueue = []
         likedAsked = []
-        for state in liked.values { state.value = nil }
+        for state in liked.values {
+            state.value = nil
+            state.inPlaylist = false
+        }
         liked = [:]
         likedOrder = []
+    }
+
+    // One edit can span several HTTP requests (100 songs per page, or a
+    // rate-limit retry). Stop those too, not just the final UI update.
+    private func write<T: Sendable>(_ operation: @escaping @Sendable (WebAPI) async throws -> T) async throws -> T {
+        let id = UUID()
+        let task = Task { [api] in try await operation(api) }
+        pendingWrites[id] = { task.cancel() }
+        defer { pendingWrites[id] = nil }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     /// Everything loads at once and shows as it arrives: Home's shelves don't
     /// wait for the last page of a long playlist list.
     func refresh() async {
+        refreshID += 1
+        let request = refreshID
         loadError = nil
         await withDiscardingTaskGroup { group in
-            group.addTask { await self.loadAccount() }
+            group.addTask { await self.loadAccount(request) }
             // Home shelves are optional: show what loads.
-            group.addTask { await self.loadRecent() }
-            group.addTask { await self.loadTopArtists() }
-            group.addTask { await self.loadSavedAlbums() }
+            group.addTask { await self.loadRecent(request) }
+            group.addTask { await self.loadTopArtists(request) }
+            group.addTask { await self.loadSavedAlbums(request) }
         }
     }
 
-    private func loadRecent() async {
-        recent = (try? await api.recentlyPlayed()) ?? []
-        noteRecentContexts(recent)
+    private func loadRecent(_ request: Int) async {
+        guard let plays = try? await api.recentlyPlayed(), current(request) else { return }
+        recent = plays
+        noteRecentContexts(plays)
     }
-    private func loadTopArtists() async { topArtists = (try? await api.topArtists()) ?? [] }
+    /// A refresh may outlive a sign-out or be overtaken by a newer refresh.
+    private func current(_ request: Int) -> Bool { request == refreshID && !Task.isCancelled }
+
+    private func loadTopArtists(_ request: Int) async {
+        guard let artists = try? await api.topArtists(), current(request) else { return }
+        topArtists = artists
+    }
+
     /// A refresh that fails keeps the albums already shown.
-    private func loadSavedAlbums() async {
+    private func loadSavedAlbums(_ request: Int) async {
         do {
-            savedAlbums = try await api.savedAlbums()
+            let albums = try await api.savedAlbums()
+            guard current(request) else { return }
+            savedAlbums = albums
             savedAlbumsState = .loaded
         } catch {
+            guard current(request) else { return }
             log.error("Saved albums failed: \(error.localizedDescription, privacy: .public)")
             // With albums from an earlier load on screen there is nothing to report.
             if savedAlbums.isEmpty { savedAlbumsState = .failed }
         }
     }
 
-    private func loadAccount() async {
+    private func loadAccount(_ request: Int) async {
         async let me = api.me()
         async let lists = api.myPlaylists()
         do {
-            profile = try await me
-            setListedPlaylists(try await lists)
+            let account = try await me
+            guard current(request) else { return }
+            profile = account
+            let playlists = try await lists
+            guard current(request) else { return }
+            setListedPlaylists(playlists)
         } catch TokenError.notAuthorized {
-            connection = .disconnected
+            if current(request) { connection = .disconnected }
         } catch {
-            loadError = error.localizedDescription
+            if current(request) { loadError = error.localizedDescription }
         }
     }
 
@@ -296,9 +353,13 @@ final class LibraryModel {
     }
 
     private func checkLiked(_ uris: [String]) async {
-        defer { likedAsked.subtract(uris) }
+        let account = accountID
+        defer { if account == accountID { likedAsked.subtract(uris) } }
         do {
-            for (uri, flag) in try await api.libraryContains(uris) { setLiked(uri, flag) }
+            let answer = try await api.libraryContains(uris)
+            guard account == accountID, !Task.isCancelled else { return }
+            // A tap on the heart while this batch was in flight is newer.
+            for (uri, flag) in answer where liked[uri]?.value == nil { setLiked(uri, flag) }
         } catch {
             log.error("Liked check failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -306,9 +367,11 @@ final class LibraryModel {
 
     /// Optimistic toggle; reverts if Spotify refuses.
     func toggleLike(_ uri: String) async {
+        let account = accountID
         do {
             try await setLike(uri, !(isLiked(uri) ?? false))
         } catch {
+            guard account == accountID else { return }
             showNotice(error.localizedDescription, isError: true)
         }
     }
@@ -316,16 +379,19 @@ final class LibraryModel {
     /// Saves or unsaves a song, showing the change at once and taking it back
     /// if Spotify refuses.
     private func setLike(_ uri: String, _ value: Bool) async throws {
+        let account = accountID
         setLiked(uri, value)
         likedCount = likedCount.map { max(0, $0 + (value ? 1 : -1)) }
         do {
             if value {
-                try await api.saveToLibrary([uri])
+                try await write { try await $0.saveToLibrary([uri]) }
             } else {
-                try await api.removeFromLibrary([uri])
+                try await write { try await $0.removeFromLibrary([uri]) }
             }
+            guard account == accountID else { return }
             likedRevision += 1
         } catch {
+            guard account == accountID else { return }
             setLiked(uri, !value)
             likedCount = likedCount.map { max(0, $0 + (value ? -1 : 1)) }
             throw error
@@ -388,7 +454,12 @@ final class LibraryModel {
     /// snapshot, four at a time, and the size of Liked Songs. The sheet calls
     /// it when it opens; rows never do, so drawing a list asks for nothing.
     func loadContents() async {
-        if likedCount == nil { likedCount = try? await api.savedTrackCount() }
+        let account = accountID
+        if likedCount == nil {
+            let count = try? await api.savedTrackCount()
+            guard account == accountID, !Task.isCancelled else { return }
+            if likedCount == nil { likedCount = count }
+        }
         let targets = editablePlaylists.filter {
             contents.fresh($0.id, snapshot: $0.snapshotID) == nil && !loadingContents.contains($0.id)
         }
@@ -402,9 +473,14 @@ final class LibraryModel {
             }
             for _ in 0..<Self.contentReadsAtOnce { if let next = pending.next() { ask(next) } }
             while let (playlist, uris) = await group.next() {
+                guard account == accountID else { group.cancelAll(); return }
                 loadingContents.remove(playlist.id)
+                if Task.isCancelled {
+                    while let next = pending.next() { loadingContents.remove(next.id) }
+                    continue
+                }
                 // A playlist that changed while it was read is read again next time.
-                if let uris, self.playlist(playlist.id)?.snapshotID == playlist.snapshotID {
+                if let uris, let current = self.playlist(playlist.id), current.snapshotID == playlist.snapshotID {
                     contents.store(playlist.id, PlaylistContents(snapshotID: playlist.snapshotID ?? "", uris: uris))
                     contentsChanged()
                 }
@@ -462,13 +538,16 @@ final class LibraryModel {
 
     /// Editing needs two scopes the first login didn't ask for. Asked for on
     /// the first edit, never at launch; false (with a notice) if the user says no.
-    func ensureEditing() async -> Bool {
-        if await api.user.hasPlaylistEditing { return true }
+    private func ensureEditing(announce: Bool = true) async -> Bool {
+        let account = accountID
+        let granted = await api.user.hasPlaylistEditing
+        guard account == accountID, !Task.isCancelled else { return false }
+        if granted { return true }
         do {
             try await api.user.authorize(playlistEditing: true)
-            return true
+            return account == accountID && !Task.isCancelled
         } catch {
-            showNotice(Self.permissionMessage, isError: true)
+            if announce, account == accountID { showNotice(Self.permissionMessage, isError: true) }
             return false
         }
     }
@@ -488,11 +567,13 @@ final class LibraryModel {
     /// and snapshot when Spotify answers, and the playlist rises to the top.
     @discardableResult
     func add(_ uris: [String], to id: String, announce: Bool = true) async -> Bool {
-        guard !uris.isEmpty, let playlist = playlist(id), await ensureEditing() else { return false }
+        let account = accountID
+        guard !uris.isEmpty, let playlist = playlist(id), await ensureEditing(), account == accountID else { return false }
         let old = snapshot(of: id)
         updateListed(id, snapshot: nil, countChange: uris.count)
         do {
-            let new = try await api.addToPlaylist(id, uris: uris)
+            let new = try await write { try await $0.addToPlaylist(id, uris: uris) }
+            guard account == accountID else { return false }
             contents.added(uris, to: id, from: old, to: new)
             contentsChanged()
             updateListed(id, snapshot: new, countChange: 0)
@@ -500,6 +581,7 @@ final class LibraryModel {
             if announce { showNotice(L10n.string("Added to \(playlist.name)")) }
             return true
         } catch {
+            guard account == accountID else { return false }
             updateListed(id, snapshot: nil, countChange: -uris.count)
             showNotice(editFailed(error), isError: true)
             return false
@@ -509,16 +591,19 @@ final class LibraryModel {
     /// Removes every occurrence of the songs. The page has already taken the
     /// rows away; false tells it to put them back.
     func remove(_ uris: [String], from id: String, removedCount: Int, showsError: Bool = true) async -> Bool {
-        guard !uris.isEmpty, playlist(id) != nil, await ensureEditing() else { return false }
+        let account = accountID
+        guard !uris.isEmpty, playlist(id) != nil, await ensureEditing(), account == accountID else { return false }
         let old = snapshot(of: id)
         updateListed(id, snapshot: nil, countChange: -removedCount)
         do {
-            let new = try await api.removeFromPlaylist(id, uris: uris, snapshot: old)
+            let new = try await write { try await $0.removeFromPlaylist(id, uris: uris, snapshot: old) }
+            guard account == accountID else { return false }
             contents.removed(Set(uris), from: id, from: old, to: new)
             contentsChanged()
             updateListed(id, snapshot: new, countChange: 0)
             return true
         } catch {
+            guard account == accountID else { return false }
             updateListed(id, snapshot: nil, countChange: removedCount)
             if showsError { showNotice(editFailed(error), isError: true) }
             return false
@@ -527,15 +612,18 @@ final class LibraryModel {
 
     /// One reorder request; the page has already moved the row.
     func move(_ move: PlaylistMove, in id: String) async -> Bool {
-        guard playlist(id) != nil, await ensureEditing() else { return false }
+        let account = accountID
+        guard playlist(id) != nil, await ensureEditing(), account == accountID else { return false }
         let old = snapshot(of: id)
         do {
-            let new = try await api.reorderPlaylist(id, move, snapshot: old)
+            let new = try await write { try await $0.reorderPlaylist(id, move, snapshot: old) }
+            guard account == accountID else { return false }
             contents.moved(move, in: id, from: old, to: new)
             contentsChanged()
             updateListed(id, snapshot: new, countChange: 0)
             return true
         } catch {
+            guard account == accountID else { return false }
             showNotice(editFailed(error), isError: true)
             return false
         }
@@ -544,17 +632,23 @@ final class LibraryModel {
     /// A new private playlist holding `uri`, named after the song. Nil (with a
     /// notice) if it couldn't be made.
     func createPlaylist(with uri: String, songTitle: String?) async -> PlaylistRef? {
-        guard await ensureEditing() else { return nil }
+        let account = accountID
+        guard await ensureEditing(), account == accountID else { return nil }
         var title = songTitle
         if title == nil, let id = uri.split(separator: ":").last.map(String.init) {
             title = try? await api.track(id).name
+            guard account == accountID, !Task.isCancelled else { return nil }
         }
         let mine = listedPlaylists.filter { $0.owner.id == profile?.id }.map(\.name)
+        let name = NewPlaylistName.make(songTitle: title, existing: mine)
         do {
-            var created = try await api.createPlaylist(named: NewPlaylistName.make(songTitle: title, existing: mine))
-            let snapshot = try await api.addToPlaylist(created.id, uris: [uri])
-            created.snapshotID = snapshot
-            created.itemCount = 1
+            let created = try await write { api in
+                var playlist = try await api.createPlaylist(named: name)
+                playlist.snapshotID = try await api.addToPlaylist(playlist.id, uris: [uri])
+                playlist.itemCount = 1
+                return playlist
+            }
+            guard account == accountID, let snapshot = created.snapshotID else { return nil }
             listedPlaylists.insert(created, at: 0)
             contents.store(created.id, PlaylistContents(snapshotID: snapshot, uris: [uri]))
             contentsChanged()
@@ -562,6 +656,7 @@ final class LibraryModel {
             resort()
             return created
         } catch {
+            guard account == accountID else { return nil }
             showNotice(editFailed(error), isError: true)
             // A playlist made before the song failed to go in still shows after a reload.
             return nil
@@ -571,15 +666,19 @@ final class LibraryModel {
     /// Done in the Add-to-playlist sheet: every staged add and remove. Returns
     /// the first failure's message; the changes that went through stay.
     func apply(_ staging: PlaylistStaging, for uri: String) async -> String? {
+        let account = accountID
         let liked = PlaylistStaging.liked
         let playlistChanges = staging.adds.union(staging.removes).subtracting([liked])
-        if !playlistChanges.isEmpty, !(await api.user.hasPlaylistEditing) {
-            do { try await api.user.authorize(playlistEditing: true) } catch { return Self.permissionMessage }
+        if !playlistChanges.isEmpty {
+            let allowed = await ensureEditing(announce: false)
+            guard account == accountID else { return nil }
+            guard allowed else { return Self.permissionMessage }
         }
         var failure: String?
         func fail(_ error: Error) { if failure == nil { failure = editFailed(error) } }
         if staging.adds.contains(liked) || staging.removes.contains(liked) {
             do { try await setLike(uri, staging.adds.contains(liked)) } catch { fail(error) }
+            guard account == accountID else { return nil }
         }
         // In the order the sidebar lists them, so the same edits always go out alike.
         for playlist in playlists where playlistChanges.contains(playlist.id) {
@@ -587,17 +686,20 @@ final class LibraryModel {
             let old = snapshot(of: id)
             do {
                 if staging.adds.contains(id) {
-                    let new = try await api.addToPlaylist(id, uris: [uri])
+                    let new = try await write { try await $0.addToPlaylist(id, uris: [uri]) }
+                    guard account == accountID else { return nil }
                     contents.added([uri], to: id, from: old, to: new)
                     updateListed(id, snapshot: new, countChange: 1)
                     noteRecency(id)
                 } else {
                     let held = contents.entries[id]?.uris.filter { $0 == uri }.count ?? 1
-                    let new = try await api.removeFromPlaylist(id, uris: [uri], snapshot: old)
+                    let new = try await write { try await $0.removeFromPlaylist(id, uris: [uri], snapshot: old) }
+                    guard account == accountID else { return nil }
                     contents.removed([uri], from: id, from: old, to: new)
                     updateListed(id, snapshot: new, countChange: -held)
                 }
             } catch {
+                guard account == accountID else { return nil }
                 fail(error)
             }
         }

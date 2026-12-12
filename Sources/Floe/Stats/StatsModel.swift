@@ -24,6 +24,7 @@ final class StatsModel {
     var range: TopRange { didSet { defaults.set(range.rawValue, forKey: "statsSpotifyRange") } }
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var rankingSession = 0
     /// Spotify refreshes its ranking about once a day.
     private static let rankingLife: TimeInterval = 3600
 
@@ -44,18 +45,31 @@ final class StatsModel {
         ListeningSummary(plays: await history.plays(), now: now, calendar: calendar)
     }
 
+    /// Only the Spotify half belongs to the account. The local history and
+    /// the listener's selected periods belong to this Mac.
+    func clearRankings() {
+        rankingSession += 1
+        rankings = [:]
+        rankingErrors = [:]
+        loadingRanges = []
+    }
+
     /// Spotify's ranking over `range`, unless it was loaded within the hour.
     func loadRanking(_ range: TopRange, api: WebAPI, again: Bool = false) async {
         if !again, let known = rankings[range], Date().timeIntervalSince(known.loaded) < Self.rankingLife { return }
         guard loadingRanges.insert(range).inserted else { return }
-        defer { loadingRanges.remove(range) }
+        let session = rankingSession
+        defer { if session == rankingSession { loadingRanges.remove(range) } }
         rankingErrors[range] = nil
         do {
             async let artists = api.topArtists(over: range)
             async let tracks = api.topTracks(over: range)
-            rankings[range] = Ranking(artists: try await artists, tracks: try await tracks, loaded: Date())
+            let ranking = Ranking(artists: try await artists, tracks: try await tracks, loaded: Date())
+            guard session == rankingSession, !Task.isCancelled else { return }
+            rankings[range] = ranking
         } catch is CancellationError {
         } catch {
+            guard session == rankingSession, !Task.isCancelled else { return }
             rankingErrors[range] = error.localizedDescription
         }
     }

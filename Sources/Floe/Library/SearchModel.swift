@@ -27,7 +27,7 @@ final class SearchModel {
     @ObservationIgnored private var revision = 0
     private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    func search(_ api: WebAPI) async {
+    func search(_ api: any MusicCatalog) async {
         let query = query
         let revision = revision
         guard !query.isEmpty else { isSearching = false; return }
@@ -46,7 +46,7 @@ final class SearchModel {
         }
     }
 
-    func loadMoreSongs(_ api: WebAPI) async {
+    func loadMoreSongs(_ api: any MusicCatalog) async {
         guard canLoadMoreSongs, !isLoadingMore, !isSearching else { return }
         let revision = revision
         isLoadingMore = true

@@ -346,40 +346,18 @@ extension WebAPI {
     }
 }
 
-/// The stretches Spotify ranks an account's top artists and songs over: about
-/// the last four weeks, about the last six months, and about a year.
-enum TopRange: String, CaseIterable, Identifiable, Sendable {
-    case weeks = "short_term", months = "medium_term", year = "long_term"
-    var id: Self { self }
-}
-
-/// An artist's best-known songs, gathered from search a few pages at a time.
-struct PopularSongs: Sendable {
-    /// Development Mode's largest search page.
-    static let pageSize = 10
-    /// The list stops here: further down, search's ranking is mostly noise.
-    static let most = 50
-
-    private(set) var tracks: [Track] = []
-    private(set) var nextOffset = 0
-    /// False once a load brought nothing new, or the list is full.
-    private(set) var hasMore = true
-    private var names: Set<String> = []
-
-    /// Appends what's new. The same song from an album and from its deluxe
-    /// edition has two URIs, so a name counts once.
-    mutating func add(_ found: [Track], pages: Int) {
-        let before = tracks.count
-        for track in found where tracks.count < Self.most && names.insert(track.name.lowercased()).inserted {
-            tracks.append(track)
-        }
-        nextOffset += pages * Self.pageSize
-        hasMore = tracks.count > before && tracks.count < Self.most
-    }
-}
-
 extension Array {
     func chunked(into size: Int) -> [[Element]] {
         stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
+    }
+}
+
+extension WebAPI: MusicCatalog {
+    var service: MusicService { .spotify }
+    var isAuthorized: Bool { get async { await user.isAuthorized } }
+    func authorize() async throws { try await user.authorize() }
+    func signOut() async { await user.signOut() }
+    func setAuthorizationExpiredHandler(_ handler: @escaping @MainActor @Sendable () -> Void) async {
+        await user.setAuthorizationExpiredHandler(handler)
     }
 }

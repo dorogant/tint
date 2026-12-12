@@ -55,7 +55,7 @@ final class StatsModel {
     }
 
     /// Spotify's ranking over `range`, unless it was loaded within the hour.
-    func loadRanking(_ range: TopRange, api: WebAPI, again: Bool = false) async {
+    func loadRanking(_ range: TopRange, api: any MusicCatalog, again: Bool = false) async {
         if !again, let known = rankings[range], Date().timeIntervalSince(known.loaded) < Self.rankingLife { return }
         guard loadingRanges.insert(range).inserted else { return }
         let session = rankingSession

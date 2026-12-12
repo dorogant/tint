@@ -127,9 +127,9 @@ struct MiniPlayerView: View {
                 }
             }
         }
-        if track.uri.hasPrefix("spotify:track:"), let id = track.uri.split(separator: ":").last {
+        if let link = CopySongLinkButton(uri: track.uri) {
             Divider()
-            CopySongLinkButton(id: String(id))
+            link
         }
     }
 

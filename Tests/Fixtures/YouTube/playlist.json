@@ -1,0 +1,196 @@
+{
+ "owned": false,
+ "id": "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+ "privacy": "PUBLIC",
+ "description": null,
+ "views": 1,
+ "duration": "13 hours",
+ "trackCount": 182,
+ "title": "Popular Music Videos",
+ "thumbnails": [
+  {
+   "url": "https://yt3.googleusercontent.com/GTWqbcdi7GVyB1cqQR2Py2CBnoLHUC77nudcHL-Ms09wxLytVps8rXD8lBN8UxArQxc5vgIwPPdn=s192",
+   "width": 192,
+   "height": 192
+  },
+  {
+   "url": "https://yt3.googleusercontent.com/GTWqbcdi7GVyB1cqQR2Py2CBnoLHUC77nudcHL-Ms09wxLytVps8rXD8lBN8UxArQxc5vgIwPPdn=s576",
+   "width": 576,
+   "height": 576
+  },
+  {
+   "url": "https://yt3.googleusercontent.com/GTWqbcdi7GVyB1cqQR2Py2CBnoLHUC77nudcHL-Ms09wxLytVps8rXD8lBN8UxArQxc5vgIwPPdn=s1200",
+   "width": 1200,
+   "height": 1200
+  }
+ ],
+ "author": {
+  "name": "Music",
+  "id": "UC-9-kyTW8ZkZNDHQJ6FgpwQ"
+ },
+ "year": "2026",
+ "tracks": [
+  {
+   "videoId": "fOT0BUpITw8",
+   "title": "BELLAKEO",
+   "artists": [
+    {
+     "name": "Peso Pluma",
+     "id": "UCzmabbKsmXlWnI9N2kKQ4lA"
+    },
+    {
+     "name": "Anitta",
+     "id": "UCI99G32byWj1aH13pbxnTEw"
+    }
+   ],
+   "album": null,
+   "likeStatus": "INDIFFERENT",
+   "inLibrary": false,
+   "pinnedToListenAgain": false,
+   "thumbnails": [
+    {
+     "url": "https://i.ytimg.com/vi/fOT0BUpITw8/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3lQxUm6qlQgfTVJOZ69azKFd_rx-Q",
+     "width": 400,
+     "height": 225
+    }
+   ],
+   "isAvailable": true,
+   "isExplicit": false,
+   "videoType": "MUSIC_VIDEO_TYPE_OMV",
+   "views": null,
+   "communityVoteStatus": null,
+   "duration": "3:55",
+   "duration_seconds": 235
+  },
+  {
+   "videoId": "NFvDHYMzj9U",
+   "title": "FN8",
+   "artists": [
+    {
+     "name": "Arcangel",
+     "id": "UCVcAt8IIKIeubRSigcYXgtA"
+    }
+   ],
+   "album": null,
+   "likeStatus": "INDIFFERENT",
+   "inLibrary": false,
+   "pinnedToListenAgain": false,
+   "thumbnails": [
+    {
+     "url": "https://i.ytimg.com/vi/NFvDHYMzj9U/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3kuggSz9AVzvMV1a33giFKuJMuCag",
+     "width": 400,
+     "height": 225
+    }
+   ],
+   "isAvailable": true,
+   "isExplicit": false,
+   "videoType": "MUSIC_VIDEO_TYPE_OMV",
+   "views": null,
+   "communityVoteStatus": null,
+   "duration": "10:50",
+   "duration_seconds": 650
+  },
+  {
+   "videoId": "8c7KOGxeY3w",
+   "title": "POR EL CONTRARIO with Leonardo Aguilar & Ángela Aguilar (Perf...",
+   "artists": [
+    {
+     "name": "Becky G",
+     "id": "UC3UkDuAQjoRvTH7OEWm3cHQ"
+    },
+    {
+     "name": "Leonardo Aguilar",
+     "id": "UCaN-L38rGjcRJzNa1VeRg9Q"
+    },
+    {
+     "name": "Ángela Aguilar",
+     "id": "UC4cu15Vfy2VLuqV-pQSXSug"
+    }
+   ],
+   "album": null,
+   "likeStatus": "INDIFFERENT",
+   "inLibrary": false,
+   "pinnedToListenAgain": false,
+   "thumbnails": [
+    {
+     "url": "https://i.ytimg.com/vi/8c7KOGxeY3w/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3nwgXXKdJ7tLlHME5iLEVOJa3xiaA",
+     "width": 400,
+     "height": 225
+    }
+   ],
+   "isAvailable": true,
+   "isExplicit": false,
+   "videoType": "MUSIC_VIDEO_TYPE_OMV",
+   "views": null,
+   "communityVoteStatus": null,
+   "duration": "3:55",
+   "duration_seconds": 235
+  },
+  {
+   "videoId": "jWdxXdp8sZI",
+   "title": "The Type (feat. YTB Fatt)",
+   "artists": [
+    {
+     "name": "Real Boston Richey",
+     "id": "UCWWWnXWBXxF1RUMqQpo_A5g"
+    }
+   ],
+   "album": null,
+   "likeStatus": "INDIFFERENT",
+   "inLibrary": false,
+   "pinnedToListenAgain": false,
+   "thumbnails": [
+    {
+     "url": "https://i.ytimg.com/vi/jWdxXdp8sZI/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3kDSio50Fn9avibuks75vEPhXqiuA",
+     "width": 400,
+     "height": 225
+    }
+   ],
+   "isAvailable": true,
+   "isExplicit": false,
+   "videoType": "MUSIC_VIDEO_TYPE_OMV",
+   "views": null,
+   "communityVoteStatus": null,
+   "duration": "3:32",
+   "duration_seconds": 212
+  },
+  {
+   "videoId": "s6cdjJvGM2o",
+   "title": "La Diabla",
+   "artists": [
+    {
+     "name": "Xavi",
+     "id": "UCfmeXjlCXi37LGF7O2VT2zA"
+    }
+   ],
+   "album": {
+    "name": "La Diabla",
+    "id": "MPREb_uxXohsgZ4gp"
+   },
+   "likeStatus": "INDIFFERENT",
+   "inLibrary": false,
+   "pinnedToListenAgain": false,
+   "thumbnails": [
+    {
+     "url": "https://yt3.googleusercontent.com/BzZEgG-sZUmeydsq01nO98LSLlSnszhJJnvQFXNTgL8w0QKMj4spDdqfBgOR7zEG7HwVdiMP1a4PY-hAMA=w60-h60-l90-rj",
+     "width": 60,
+     "height": 60
+    },
+    {
+     "url": "https://yt3.googleusercontent.com/BzZEgG-sZUmeydsq01nO98LSLlSnszhJJnvQFXNTgL8w0QKMj4spDdqfBgOR7zEG7HwVdiMP1a4PY-hAMA=w120-h120-l90-rj",
+     "width": 120,
+     "height": 120
+    }
+   ],
+   "isAvailable": true,
+   "isExplicit": false,
+   "videoType": "MUSIC_VIDEO_TYPE_ATV",
+   "views": null,
+   "communityVoteStatus": null,
+   "duration": "2:53",
+   "duration_seconds": 173,
+   "creditsBrowseId": "MPTCs6cdjJvGM2o"
+  }
+ ],
+ "duration_seconds": 47500
+}

@@ -157,7 +157,7 @@ struct PlaylistView: View {
                     MessageView(systemImage: "exclamationmark.triangle", message: error, tint: .orange)
                 }
                 if playlist == nil {
-                    PlayPill { player.play(PlayRequest(contextURI: "spotify:playlist:\(id)")) }
+                    PlayPill { player.play(PlayRequest(contextURI: library.service.uri("playlist", id))) }
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -462,7 +462,7 @@ struct SongsView: View {
     @Environment(\.interfaceScale) private var scale
 
     private var contextURI: String? {
-        library.profile.map { "spotify:user:\($0.id):collection" }
+        library.profile.map { library.service.likedSongsURI(userID: $0.id) }
     }
 
     var body: some View {

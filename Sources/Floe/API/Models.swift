@@ -52,8 +52,9 @@ struct Track: Codable, Hashable, Sendable, Identifiable {
     let isPlayable: Bool?
 
     var artistLine: String { artists.map(\.name).joined(separator: ", ") }
-    /// Liking and context playback only make sense for catalogue tracks.
-    var isCatalogTrack: Bool { uri.hasPrefix("spotify:track:") }
+    /// Liking and context playback only make sense for catalogue tracks: a
+    /// service's own songs, not a local file or a podcast episode.
+    var isCatalogTrack: Bool { uri.hasPrefix("spotify:track:") || uri.hasPrefix("ytmusic:track:") }
 }
 
 struct PlaylistOwner: Codable, Hashable, Sendable {

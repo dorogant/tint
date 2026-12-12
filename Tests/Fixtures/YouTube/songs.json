@@ -1,0 +1,154 @@
+[
+ {
+  "category": "Songs",
+  "resultType": "song",
+  "title": "Instant Crush (feat. Julian Casablancas)",
+  "album": {
+   "name": "Random Access Memories",
+   "id": "MPREb_K8qWMWVqXGi"
+  },
+  "inLibrary": false,
+  "pinnedToListenAgain": false,
+  "videoId": "khnokW3Mw24",
+  "videoType": "MUSIC_VIDEO_TYPE_ATV",
+  "isAvailable": true,
+  "duration": "5:38",
+  "year": null,
+  "artists": [
+   {
+    "name": "Daft Punk",
+    "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+   },
+   {
+    "name": "Julian Casablancas",
+    "id": "UCWhpbdGLnR8XtXLr0yl2nYA"
+   }
+  ],
+  "duration_seconds": 338,
+  "views": "1.2B",
+  "isExplicit": false,
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w60-h60-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w120-h120-l90-rj",
+    "width": 120,
+    "height": 120
+   }
+  ]
+ },
+ {
+  "category": "Songs",
+  "resultType": "song",
+  "title": "Solar Sailer (From \"TRON: Legacy\"/Score)",
+  "album": {
+   "name": "TRON: Legacy",
+   "id": "MPREb_BQHrCwSBM37"
+  },
+  "inLibrary": false,
+  "pinnedToListenAgain": false,
+  "videoId": "f9cKyVJuV2Y",
+  "videoType": "MUSIC_VIDEO_TYPE_ATV",
+  "isAvailable": true,
+  "duration": "2:43",
+  "year": null,
+  "artists": [
+   {
+    "name": "Daft Punk",
+    "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+   }
+  ],
+  "duration_seconds": 163,
+  "views": "8.1M",
+  "isExplicit": false,
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/wY7kATQ2X8UkxWku6-JuLMCfjoIP4V5Mc9B24wV_bNcombU5iOTEPIgRax9iuIpgGcBbsTuF2lhsSyPO=w60-h60-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/wY7kATQ2X8UkxWku6-JuLMCfjoIP4V5Mc9B24wV_bNcombU5iOTEPIgRax9iuIpgGcBbsTuF2lhsSyPO=w120-h120-l90-rj",
+    "width": 120,
+    "height": 120
+   }
+  ]
+ },
+ {
+  "category": "Songs",
+  "resultType": "song",
+  "title": "Around the World",
+  "album": {
+   "name": "Homework",
+   "id": "MPREb_dMHztPsrDgN"
+  },
+  "inLibrary": false,
+  "pinnedToListenAgain": false,
+  "videoId": "Jb6gcoR266U",
+  "videoType": "MUSIC_VIDEO_TYPE_ATV",
+  "isAvailable": true,
+  "duration": "7:10",
+  "year": null,
+  "artists": [
+   {
+    "name": "Daft Punk",
+    "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+   }
+  ],
+  "duration_seconds": 430,
+  "views": "307M",
+  "isExplicit": false,
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/1gXa4i8m_NecS7xNqLqzxy6rdOWBh_L6U91YYv5ULNdmvvYT1Pr6ld7_SyUs5L52pEQheVyfU9SnXUm9=w60-h60-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/1gXa4i8m_NecS7xNqLqzxy6rdOWBh_L6U91YYv5ULNdmvvYT1Pr6ld7_SyUs5L52pEQheVyfU9SnXUm9=w120-h120-l90-rj",
+    "width": 120,
+    "height": 120
+   }
+  ]
+ },
+ {
+  "category": "Songs",
+  "resultType": "song",
+  "title": "One More Time (Radio Edit)",
+  "album": {
+   "name": "One More Time",
+   "id": "MPREb_uWQeJO6Z53u"
+  },
+  "inLibrary": false,
+  "pinnedToListenAgain": false,
+  "videoId": "wU26xVT_vBU",
+  "videoType": "MUSIC_VIDEO_TYPE_ATV",
+  "isAvailable": true,
+  "duration": "5:21",
+  "year": null,
+  "artists": [
+   {
+    "name": "Daft Punk",
+    "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+   }
+  ],
+  "duration_seconds": 321,
+  "views": "865M",
+  "isExplicit": false,
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/_pY9BvNbeIpT2PUw_hQszOM3PZzmBRdi5uGNL8U6ZVE8AvApw7WqgMotzoGg7kk_ip8yj9VBkAJlgwv7_A=w60-h60-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/_pY9BvNbeIpT2PUw_hQszOM3PZzmBRdi5uGNL8U6ZVE8AvApw7WqgMotzoGg7kk_ip8yj9VBkAJlgwv7_A=w120-h120-l90-rj",
+    "width": 120,
+    "height": 120
+   }
+  ]
+ }
+]

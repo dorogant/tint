@@ -1,0 +1,275 @@
+{
+ "views": "6,128,496,727 views",
+ "name": "Daft Punk",
+ "channelId": "UC_kRDKYrUlrbtrSiyu5Tflg",
+ "shuffleId": "RDAOni3jl65KF37F9JYsJM8DGg",
+ "radioId": "RDEMni3jl65KF37F9JYsJM8DGg",
+ "subscribers": "7.24M",
+ "monthlyListeners": "67.4M",
+ "subscribed": false,
+ "thumbnails": [
+  {
+   "url": "https://lh3.googleusercontent.com/qLhu6Py_4_xoBsoubKQsXlhOQGqU9YU1ZRAbFusF0LlrPkXbbpu7bEh-k_ZtE4JwLgubvucAQqcK1hRk=w540-h225-p-l90-rj",
+   "width": 540,
+   "height": 225
+  },
+  {
+   "url": "https://lh3.googleusercontent.com/qLhu6Py_4_xoBsoubKQsXlhOQGqU9YU1ZRAbFusF0LlrPkXbbpu7bEh-k_ZtE4JwLgubvucAQqcK1hRk=w816-h340-p-l90-rj",
+   "width": 816,
+   "height": 340
+  },
+  {
+   "url": "https://lh3.googleusercontent.com/qLhu6Py_4_xoBsoubKQsXlhOQGqU9YU1ZRAbFusF0LlrPkXbbpu7bEh-k_ZtE4JwLgubvucAQqcK1hRk=w1080-h450-p-l90-rj",
+   "width": 1080,
+   "height": 450
+  }
+ ],
+ "songs": {
+  "browseId": "VLOLAK5uy_lNVBcjNtiCwq-n95uoxJ-Gd4vsfMkyZNs",
+  "results": [
+   {
+    "videoId": "khnokW3Mw24",
+    "title": "Instant Crush (feat. Julian Casablancas)",
+    "artists": [
+     {
+      "name": "Daft Punk",
+      "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+     },
+     {
+      "name": "Julian Casablancas",
+      "id": "UCWhpbdGLnR8XtXLr0yl2nYA"
+     }
+    ],
+    "album": {
+     "name": "Random Access Memories",
+     "id": "MPREb_K8qWMWVqXGi"
+    },
+    "likeStatus": "INDIFFERENT",
+    "inLibrary": false,
+    "pinnedToListenAgain": false,
+    "thumbnails": [
+     {
+      "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w60-h60-l90-rj",
+      "width": 60,
+      "height": 60
+     },
+     {
+      "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w120-h120-l90-rj",
+      "width": 120,
+      "height": 120
+     }
+    ],
+    "isAvailable": true,
+    "isExplicit": false,
+    "videoType": "MUSIC_VIDEO_TYPE_ATV",
+    "views": null,
+    "communityVoteStatus": null,
+    "creditsBrowseId": "MPTCkhnokW3Mw24"
+   },
+   {
+    "videoId": "Rgrt_8mXrK8",
+    "title": "Get Lucky (Radio Edit - feat. Pharrell Williams and Nile Rodgers)",
+    "artists": [
+     {
+      "name": "Daft Punk",
+      "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+     },
+     {
+      "name": "Pharrell Williams",
+      "id": "UCJw8VyO6e3v6S0327AsgwcQ"
+     },
+     {
+      "name": "Nile Rodgers",
+      "id": "UCThde8ccpEr6sP8dIHZ-ceQ"
+     }
+    ],
+    "album": {
+     "name": "Get Lucky (Radio Edit - feat. Pharrell Williams and Nile Rodgers)",
+     "id": "MPREb_yw4jv9byKCr"
+    },
+    "likeStatus": "INDIFFERENT",
+    "inLibrary": false,
+    "pinnedToListenAgain": false,
+    "thumbnails": [
+     {
+      "url": "https://yt3.googleusercontent.com/HqegqT4tr2u0IsOqAmUgILJunBwHHkjl9s5L7t02ZFcGsRQpqKtmM7YlkeqzDdXi926mNvAn2UJu48s=w60-h60-l90-rj",
+      "width": 60,
+      "height": 60
+     },
+     {
+      "url": "https://yt3.googleusercontent.com/HqegqT4tr2u0IsOqAmUgILJunBwHHkjl9s5L7t02ZFcGsRQpqKtmM7YlkeqzDdXi926mNvAn2UJu48s=w120-h120-l90-rj",
+      "width": 120,
+      "height": 120
+     }
+    ],
+    "isAvailable": true,
+    "isExplicit": false,
+    "videoType": "MUSIC_VIDEO_TYPE_ATV",
+    "views": null,
+    "communityVoteStatus": null,
+    "creditsBrowseId": "MPTCRgrt_8mXrK8"
+   },
+   {
+    "videoId": "wU26xVT_vBU",
+    "title": "One More Time (Radio Edit)",
+    "artists": [
+     {
+      "name": "Daft Punk",
+      "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+     }
+    ],
+    "album": {
+     "name": "One More Time",
+     "id": "MPREb_uWQeJO6Z53u"
+    },
+    "likeStatus": "INDIFFERENT",
+    "inLibrary": false,
+    "pinnedToListenAgain": false,
+    "thumbnails": [
+     {
+      "url": "https://yt3.googleusercontent.com/_pY9BvNbeIpT2PUw_hQszOM3PZzmBRdi5uGNL8U6ZVE8AvApw7WqgMotzoGg7kk_ip8yj9VBkAJlgwv7_A=w60-h60-l90-rj",
+      "width": 60,
+      "height": 60
+     },
+     {
+      "url": "https://yt3.googleusercontent.com/_pY9BvNbeIpT2PUw_hQszOM3PZzmBRdi5uGNL8U6ZVE8AvApw7WqgMotzoGg7kk_ip8yj9VBkAJlgwv7_A=w120-h120-l90-rj",
+      "width": 120,
+      "height": 120
+     }
+    ],
+    "isAvailable": true,
+    "isExplicit": false,
+    "videoType": "MUSIC_VIDEO_TYPE_ATV",
+    "views": null,
+    "communityVoteStatus": null,
+    "creditsBrowseId": "MPTCwU26xVT_vBU"
+   }
+  ]
+ },
+ "albums": {
+  "browseId": "MPADUCRr1xG_2WIDs18a6cIiCxeA",
+  "results": [
+   {
+    "title": "Random Access Memories (Drumless Edition)",
+    "artists": [],
+    "browseId": "MPREb_OgeEnoHTsCm",
+    "audioPlaylistId": "OLAK5uy_k47QV7r7DblltHRB-1yRp-ZyrKYN4gkt0",
+    "thumbnails": [
+     {
+      "url": "https://yt3.googleusercontent.com/wm1nkwlINP48XhoI_M_m5Z7IWIw742yukaiKKxqQGcskmB6TdcKZqTsBNChGW_I1BphPt7OkBwu9kRE=w226-h226-l90-rj",
+      "width": 226,
+      "height": 226
+     },
+     {
+      "url": "https://yt3.googleusercontent.com/wm1nkwlINP48XhoI_M_m5Z7IWIw742yukaiKKxqQGcskmB6TdcKZqTsBNChGW_I1BphPt7OkBwu9kRE=w544-h544-l90-rj",
+      "width": 544,
+      "height": 544
+     }
+    ],
+    "isExplicit": false,
+    "year": "2023"
+   },
+   {
+    "title": "Random Access Memories",
+    "artists": [],
+    "browseId": "MPREb_K8qWMWVqXGi",
+    "audioPlaylistId": "OLAK5uy_kNhM2yaBTOVwrcZJepB1C9P3-n5_Sfy5c",
+    "thumbnails": [
+     {
+      "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w226-h226-l90-rj",
+      "width": 226,
+      "height": 226
+     },
+     {
+      "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w544-h544-l90-rj",
+      "width": 544,
+      "height": 544
+     }
+    ],
+    "isExplicit": false,
+    "year": "2013"
+   },
+   {
+    "title": "TRON: Legacy",
+    "artists": [],
+    "browseId": "MPREb_BQHrCwSBM37",
+    "audioPlaylistId": "OLAK5uy_k8XkxQFGZhSX8gENqaH6pg1xz8vOTnzQs",
+    "thumbnails": [
+     {
+      "url": "https://yt3.googleusercontent.com/wY7kATQ2X8UkxWku6-JuLMCfjoIP4V5Mc9B24wV_bNcombU5iOTEPIgRax9iuIpgGcBbsTuF2lhsSyPO=w226-h226-l90-rj",
+      "width": 226,
+      "height": 226
+     },
+     {
+      "url": "https://yt3.googleusercontent.com/wY7kATQ2X8UkxWku6-JuLMCfjoIP4V5Mc9B24wV_bNcombU5iOTEPIgRax9iuIpgGcBbsTuF2lhsSyPO=w544-h544-l90-rj",
+      "width": 544,
+      "height": 544
+     }
+    ],
+    "isExplicit": false,
+    "year": "2010"
+   }
+  ],
+  "params": "ggMIegYIARoCAQI%3D"
+ },
+ "singles": {
+  "browseId": "MPADUCRr1xG_2WIDs18a6cIiCxeA",
+  "results": [
+   {
+    "title": "GLBTM (Studio Outtakes)",
+    "browseId": "MPREb_X1DQ1j0PPrX",
+    "thumbnails": [
+     {
+      "url": "https://yt3.googleusercontent.com/fgqj_3-DKrpBQNAoK9RmUAbW6-JaDbcPRF4ZsWjsLa1U-3m6X7pvg2QF5QrZLvs6HfTFS-d8DlKzYANK=w226-h226-l90-rj",
+      "width": 226,
+      "height": 226
+     },
+     {
+      "url": "https://yt3.googleusercontent.com/fgqj_3-DKrpBQNAoK9RmUAbW6-JaDbcPRF4ZsWjsLa1U-3m6X7pvg2QF5QrZLvs6HfTFS-d8DlKzYANK=w544-h544-l90-rj",
+      "width": 544,
+      "height": 544
+     }
+    ],
+    "type": "Single",
+    "year": "2023"
+   },
+   {
+    "title": "The Writing of Fragments of Time",
+    "browseId": "MPREb_7VGCTgAVWt7",
+    "thumbnails": [
+     {
+      "url": "https://yt3.googleusercontent.com/zeR-DsNueuj68BJ2ORGyBYBmQ4OcDew557-nkYwoR2yIE9LEZBh5R4I-yTTXoT-Qux5tVnsOIXvvK9w=w226-h226-l90-rj",
+      "width": 226,
+      "height": 226
+     },
+     {
+      "url": "https://yt3.googleusercontent.com/zeR-DsNueuj68BJ2ORGyBYBmQ4OcDew557-nkYwoR2yIE9LEZBh5R4I-yTTXoT-Qux5tVnsOIXvvK9w=w544-h544-l90-rj",
+      "width": 544,
+      "height": 544
+     }
+    ],
+    "type": "Single",
+    "year": "2023"
+   },
+   {
+    "title": "Human After All (Medley)",
+    "browseId": "MPREb_0TDFwaZe4b2",
+    "thumbnails": [
+     {
+      "url": "https://yt3.googleusercontent.com/FhNgMx--sDtRaiPRGR3jWAj7c5ID50YSxXOG-VYyDVbxcDciBFBkfpaeHIsgbVFBxqQ1TX1ZC37RBf0b=w226-h226-l90-rj",
+      "width": 226,
+      "height": 226
+     },
+     {
+      "url": "https://yt3.googleusercontent.com/FhNgMx--sDtRaiPRGR3jWAj7c5ID50YSxXOG-VYyDVbxcDciBFBkfpaeHIsgbVFBxqQ1TX1ZC37RBf0b=w544-h544-l90-rj",
+      "width": 544,
+      "height": 544
+     }
+    ],
+    "type": "Single",
+    "year": "2012"
+   }
+  ],
+  "params": "ggMIegYIAhoCAQI%3D"
+ }
+}

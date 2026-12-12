@@ -28,9 +28,8 @@ enum PlaylistOrder {
 
     /// The playlist a context URI names, if it names one.
     static func playlistID(of contextURI: String?) -> String? {
-        guard let contextURI, contextURI.hasPrefix("spotify:playlist:") else { return nil }
-        let id = contextURI.dropFirst("spotify:playlist:".count)
-        return id.isEmpty ? nil : String(id)
+        guard let contextURI, let id = MusicService(uri: contextURI).id(in: contextURI, "playlist") else { return nil }
+        return id.isEmpty ? nil : id
     }
 }
 
@@ -42,9 +41,12 @@ struct PlaylistRecency: Sendable {
     private(set) var dates: [String: Date] = [:]
     let file: URL?
 
-    static var defaultFile: URL? {
+    static var defaultFile: URL? { defaultFile(for: .spotify) }
+
+    /// One file per service; Spotify's keeps the name it had before there were two.
+    static func defaultFile(for service: MusicService) -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Floe/playlist-recency.json")
+            .appendingPathComponent(service == .spotify ? "Floe/playlist-recency.json" : "Floe/playlist-recency-\(service.scheme).json")
     }
 
     init(file: URL?) {

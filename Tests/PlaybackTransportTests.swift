@@ -327,6 +327,51 @@ import Foundation
                      "A slow load must start the audio engine again when playback begins")
         print("PASS: an unanswered load gives the audio engine back until playback starts")
 
+        // YouTube Music's player needs no Spotify session: its transport works
+        // signed out of Spotify, and Tint's audio engine (librespot's) stays off.
+        let video = TrackInfo(uri: "ytmusic:track:video", name: "Synthetic video", artists: [],
+                              album: nil, durationMs: 200000, explicit: false, coverURL: nil)
+        core.reset()
+        core.source = .youtubeMusic
+        model = PlayerModel()
+        core.deliver(.track(video))
+        core.deliver(.playing(positionMs: 1000))
+        precondition(!model.isConnected && model.isPlaying && model.displayTrack == video)
+        model.next()
+        core.deliver(.paused(positionMs: 2000))
+        model.resume()
+        precondition(core.commands == [.next, .play] && AudioOutput.latest?.isRunning != true,
+                     "YouTube Music must take Next and Play without a Spotify session, on its own output")
+        core.deliver(.playing(positionMs: 2000))
+        core.deliver(.navigation(uri: video.uri, hasPrevious: true))
+        model.previous()
+        core.deliver(.stopped(uri: video.uri))
+        precondition(core.commands == [.next, .play, .previous] && core.loads.isEmpty,
+                     "Previous in YouTube Music's queue is its player's own: nothing is restarted for it")
+        print("PASS: YouTube Music plays without a Spotify session")
+
+        // Spotify's session dropping and coming back under a YouTube Music song
+        // must leave the song alone: no pause, no replay when it reconnects.
+        model = playing(first, at: 800)
+        core.source = .youtubeMusic
+        core.deliver(.track(video))
+        core.deliver(.playing(positionMs: 5000))
+        core.deliver(.disconnected)
+        // The fixture has no saved key to reconnect with, so the session ends signed out.
+        precondition(model.isPlaying && model.displayTrack == video && !model.isConnected,
+                     "Spotify's session dropping must not stop a YouTube Music song")
+        core.deliver(.connected(username: "Synthetic listener"))
+        precondition(model.isPlaying && model.displayTrack == video && core.loads.isEmpty && model.isConnected,
+                     "Spotify reconnecting must not replay anything over a YouTube Music song")
+        model.reconnectPlayback()
+        precondition(model.isPlaying && !core.commands.contains(.pause),
+                     "Rebuilding Spotify's session must not pause a YouTube Music song")
+        core.deliver(.loggedOut)
+        precondition(model.isPlaying && model.displayTrack == video && model.session == .loggedOut,
+                     "Logging out of Spotify must not stop a YouTube Music song")
+        core.reset()
+        print("PASS: Spotify's session changes leave a YouTube Music song playing")
+
         // A saved login Spotify turns down must not be tried again on a timer.
         guard case let .loginFailed(wireMessage, wireRefused)? = CoreEvent(json: Data(#"{"type":"login_failed","message":"bad","refused":true}"#.utf8)),
               case let .loginFailed(_, legacyRefused)? = CoreEvent(json: Data(#"{"type":"login_failed","message":"bad"}"#.utf8)) else {

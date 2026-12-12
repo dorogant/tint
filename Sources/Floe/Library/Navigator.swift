@@ -36,6 +36,10 @@ final class Navigator {
     /// once: Lyrics opened from Now Playing goes Back to Now Playing, then to
     /// the Library. Empty on the Library.
     @ObservationIgnored private var surfaceTrail: [Surface] = []
+    /// Whose library the pages show. Each account keeps its own pages, so
+    /// coming back to one is coming back to where it was left.
+    private(set) var service: MusicService
+    @ObservationIgnored private var parked: [MusicService: (stack: [Route], earlier: [[Route]])] = [:]
     private(set) var stack: [Route] = [.home]
     /// The stacks sidebar picks left behind, oldest first. Back used to stop at
     /// the bottom of the current stack, so after any sidebar pick it was
@@ -47,6 +51,19 @@ final class Navigator {
     enum Arrival { case fresh, instant }
     /// Set before the stack changes, so the view that sees the new page sees this too.
     @ObservationIgnored private(set) var arrival = Arrival.fresh
+
+    init(service: MusicService = .spotify) { self.service = service }
+
+    /// Switches to another account's library, on the page it was left on.
+    func show(_ service: MusicService) {
+        guard service != self.service else { return }
+        parked[self.service] = (stack, earlier)
+        arrival = .instant
+        let kept = parked[service]
+        self.service = service
+        stack = kept?.stack ?? [.home]
+        earlier = kept?.earlier ?? []
+    }
 
     var current: Route { stack[stack.count - 1] }
     var root: Route { stack[0] }
@@ -125,10 +142,12 @@ final class Navigator {
         stack.removeLast()
     }
 
-    /// Opens an artist/album/playlist from a `spotify:` URI.
+    /// Opens an artist/album/playlist from its address, in the library of the
+    /// service it belongs to.
     func open(uri: String) {
         let parts = uri.split(separator: ":").map(String.init)
-        guard parts.count == 3 else { return }
+        guard parts.count == 3, !parts[2].isEmpty else { return }
+        show(MusicService(uri: uri))
         switch parts[1] {
         case "artist": push(.artist(parts[2]))
         case "album": push(.album(parts[2]))

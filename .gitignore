@@ -24,3 +24,6 @@ credentials.json
 /.claude/
 AGENTS.md
 CLAUDE.md
+
+# Python's compiled copy of the YouTube Music helper, written when a test imports it
+__pycache__/

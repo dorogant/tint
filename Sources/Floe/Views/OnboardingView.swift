@@ -1,8 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// The two approvals Tint needs before the main window: playback (Spotify Soloist
+/// The two approvals Spotify needs before the main window: playback (Spotify Soloist
 /// by default, or optional librespot) and library (the Web API, through a developer app).
+/// YouTube Music's card (`YouTubeConnectView`) is built from the same header and steps;
+/// the header switches between the two.
 struct OnboardingView: View {
     @Environment(\.coverPalette) private var palette
     enum Step { case playback, library }
@@ -25,12 +27,7 @@ struct OnboardingView: View {
     var body: some View {
         @Bindable var settings = settings
         VStack(alignment: .leading, spacing: 22) {
-            HStack(spacing: 12) {
-                Image(systemName: "circle.hexagongrid.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(palette.accent)
-                Text("Welcome to Tint").font(.system(size: 26, weight: .heavy))
-            }
+            SignInHeader(service: .spotify, busy: isPlaybackBusy || library.connection == .connecting)
             Text(settings.engine == .soloist
                  ? "Tint plays audio through Spotify Soloist and reads your library through the Spotify Web API. Tint never sees your password."
                  : "Spotify asks for two approvals, both in your browser. Tint never sees your password.")
@@ -251,17 +248,89 @@ struct OnboardingView: View {
     }
 
     private func instruction(_ number: Int, _ text: LocalizedStringKey) -> some View {
+        SignInInstruction(number: number, text: text)
+    }
+
+    private func stepRow(number: Int, title: LocalizedStringKey, detail: LocalizedStringKey, done: Bool,
+                         busy: Bool, error: String?, enabled: Bool = true, actionEnabled: Bool = true,
+                         cancel: (() -> Void)? = nil, action: @escaping () -> Void) -> some View {
+        SignInStep(number: number, title: title, detail: detail, done: done, busy: busy, error: error,
+                   enabled: enabled, actionEnabled: actionEnabled, cancel: cancel, action: action)
+    }
+}
+
+/// The top of a sign-in card: Tint's welcome on a first run, the service's name
+/// when the other account is already in use, and the choice between the two.
+struct SignInHeader: View {
+    let service: MusicService
+    /// A sign-in under way would go on unseen behind the other card.
+    let busy: Bool
+    @Environment(\.coverPalette) private var palette
+    /// Optional: the offscreen harnesses draw a card on its own.
+    @Environment(Navigator.self) private var navigator: Navigator?
+    @Environment(MusicAccounts.self) private var accounts: MusicAccounts?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: "circle.hexagongrid.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(palette.accent)
+                Group {
+                    if otherInUse { Text(verbatim: service.name) } else { Text("Welcome to Tint") }
+                }
+                .font(.system(size: 26, weight: .heavy))
+            }
+            if let navigator {
+                Picker("Service", selection: Binding(get: { service }, set: { navigator.show($0) })) {
+                    ForEach(MusicService.allCases) { Text(verbatim: $0.name).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(busy)
+            }
+        }
+    }
+
+    private var otherInUse: Bool {
+        guard let accounts else { return false }
+        return MusicService.allCases.contains { $0 != service && accounts.library($0).connection == .connected }
+    }
+}
+
+/// One numbered line of a step's how-to.
+struct SignInInstruction: View {
+    let number: Int
+    let text: LocalizedStringKey
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: "\(number).").monospacedDigit().foregroundStyle(Theme.secondary)
             Text(text).fixedSize(horizontal: false, vertical: true)
         }
     }
+}
 
-    // MARK: - Steps
+/// One step of a sign-in card: its number (a tick once done), what it is for,
+/// and the button that does it.
+struct SignInStep: View {
+    let number: Int
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
+    let done: Bool
+    let busy: Bool
+    let error: String?
+    var enabled = true
+    var actionEnabled = true
+    /// "Connect", or "Try Again" after an error, unless the step names its own.
+    var actionTitle: LocalizedStringKey?
+    var cancel: (() -> Void)?
+    let action: () -> Void
 
-    private func stepRow(number: Int, title: LocalizedStringKey, detail: LocalizedStringKey, done: Bool,
-                         busy: Bool, error: String?, enabled: Bool = true, actionEnabled: Bool = true,
-                         cancel: (() -> Void)? = nil, action: @escaping () -> Void) -> some View {
+    @Environment(\.coverPalette) private var palette
+    @ReducedMotion private var still
+
+    var body: some View {
         HStack(alignment: .top, spacing: 14) {
             ZStack {
                 Circle().fill(done ? palette.accent : .white.opacity(0.1)).frame(width: 28, height: 28)
@@ -278,8 +347,11 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 15, weight: .semibold))
                 Text(detail).font(.system(size: 12.5)).foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let error {
-                    Text(error).font(.system(size: 12)).foregroundStyle(.red).lineLimit(3)
+                    Text(error).font(.system(size: 12)).foregroundStyle(.red).lineLimit(6)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                 }
             }
             Spacer()
@@ -291,7 +363,7 @@ struct OnboardingView: View {
                     if let cancel { Button("Cancel", action: cancel) }
                 }
             } else if !done {
-                Button(error == nil ? "Connect" : "Try Again", action: action)
+                Button(actionTitle ?? (error == nil ? "Connect" : "Try Again"), action: action)
                     .buttonStyle(.borderedProminent)
                     .tint(palette.accent)
                     .disabled(!enabled || !actionEnabled)

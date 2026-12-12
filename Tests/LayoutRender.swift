@@ -34,6 +34,9 @@ struct LayoutRender {
         let player = PlayerModel()
         let api = WebAPI(user: UserTokenProvider(), tokens: FixtureTokens(), http: FixtureProtocol.session)
         let library = LibraryModel(api: api)
+        // YouTube Music signed out: its plate shows in the sidebar's switcher and nothing is asked of it.
+        let accounts = MusicAccounts(spotify: library, youtubeCatalog: YouTubeCatalog(transport: NoYouTube(), store: nil),
+                                     setup: YouTubeSetup())
         let navigator = Navigator()
         let search = SearchModel()
         let appearance = CoverAppearance()
@@ -60,6 +63,7 @@ struct LayoutRender {
         .preferredColorScheme(.dark)
         .environment(player)
         .environment(library)
+        .environment(accounts)
         .environment(navigator)
         .environment(search)
         .environment(LyricsModel())
@@ -259,12 +263,52 @@ struct LayoutRender {
         if only?.contains("save") ?? true {
             await renderSaveControls(library: library, settings: settings, output: output, check: check)
         }
+        if only?.contains("accounts") ?? true {
+            // The card in place of YouTube Music's library until it is signed in:
+            // ready to sign in, and on a Mac without Python or a JavaScript runtime.
+            for (name, tools) in [("youtube-connect", YouTubeEnvironment.Tools(python: true, javaScript: "node")),
+                                  ("youtube-connect-tools", YouTubeEnvironment.Tools(python: false, javaScript: nil))] {
+                let card = YouTubeConnectView(tools: tools)
+                    .environment(accounts.youtube)
+                    .environment(accounts)
+                    .environment(navigator)
+                    .environment(\.coverPalette, CoverPalette.fixed(settings.fixedAccent))
+                    .preferredColorScheme(.dark)
+                    .padding(24)
+                    .background(Color(white: 0.1))
+                await renderStandalone(card, to: output.appendingPathComponent("\(name).png"))
+            }
+            // Spotify's card, with the same header and the switch to YouTube Music.
+            let spotify = OnboardingView(step: .playback)
+                .environment(player)
+                .environment(library)
+                .environment(settings)
+                .environment(accounts)
+                .environment(navigator)
+                .environment(\.coverPalette, CoverPalette.fixed(settings.fixedAccent))
+                .preferredColorScheme(.dark)
+                .padding(24)
+                .background(Color(white: 0.1))
+            await renderStandalone(spotify, to: output.appendingPathComponent("spotify-connect.png"))
+            // Each account keeps its own pages.
+            navigator.select(.albums)
+            navigator.show(.youtubeMusic)
+            check(navigator.current == .home && !navigator.canGoBack, "another account starts on its own Home")
+            navigator.show(.spotify)
+            check(navigator.current == .albums, "coming back to an account shows the page it was left on")
+        }
         if environment["FLOE_LAYOUT_PERF"] == "1" {
             await measure(window: window, host: host, player: player, navigator: navigator, playlist: playlist)
         }
         window.close()
         print(failures == 0 ? "PASS: layout renders written to \(output.path)" : "FAIL: \(failures) check(s)")
         if failures > 0 { exit(1) }
+    }
+
+    /// A helper that was never installed: every request fails.
+    struct NoYouTube: YouTubeTransport {
+        func call(_ operation: String, arguments: Data?) async throws -> Data { throw YouTubeError.notSetUp }
+        var launches: Int { 0 }
     }
 
     /// FLOE_LAYOUT_ONLY=save: the save button's three looks and the

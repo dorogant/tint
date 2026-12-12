@@ -27,6 +27,9 @@ struct PlayRequest: Sendable {
     var onEvent: ((CoreEvent) -> Void)?
     var engine: PlaybackEngine = .librespot
     var usesLocalAudioOutput: Bool { true }
+    /// Spotify throughout: YouTube Music's player isn't part of this fixture.
+    let source = MusicService.spotify
+    static func amplitude(_ x: Double) -> Float { Float(x) }
     var sessionClientID: String { "layout-fixture" }
 
     func deliver(_ event: CoreEvent) { onEvent?(event) }

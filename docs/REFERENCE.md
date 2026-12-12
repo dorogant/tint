@@ -678,6 +678,22 @@ day boundaries.
 `scripts/render-pages.sh` draws the Mix and Stats pages offscreen in their states, in English
 and Ukrainian.
 
+### YouTube Music
+
+A second account beside Spotify's (`MusicService`, `MusicCatalog`), shown with ⌘2 or the
+sidebar's switch. A Python helper (`Support/YouTube/tint_youtube.py`, started on first use
+from an environment under `~/Library/Application Support/Floe/YouTube`) asks YouTube Music
+through ytmusicapi and answers in the Web API's shapes, so both services decode into the
+same models. The sign-in is the browser session's cookies, from Tint's own window or a
+browser. Songs are downloaded whole with yt-dlp into Caches (1 GB, least recently played
+out first) and played by Tint's own gapless player and queue, which sends the same events
+as Spotify's engines. A song's address is looked up ahead of the click (the row under the
+pointer, a page's first two songs, the two after the next): timed with Premium, a click
+then waits 0.3-0.6 s for the download instead of 2.4-3.4 s. Mix, Stats, devices and
+playlist editing stay Spotify's. `scripts/test-youtube.sh` checks the helper's shaping and
+address store, the catalog's sign-in handling, the queue and the player offline; the helper
+against YouTube, the sign-in window and the sound itself can't be tested offline.
+
 ### Design and motion
 
 Tint follows macOS conventions where they fit. The window has a standard unified

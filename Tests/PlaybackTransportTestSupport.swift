@@ -22,12 +22,16 @@ struct PlayRequest: Sendable {
     static let shared = FloeCore()
     var onEvent: ((CoreEvent) -> Void)?
     var engine: PlaybackEngine = .librespot
-    var usesLocalAudioOutput: Bool { true }
+    /// As in production: YouTube Music's player has an output of its own.
+    var usesLocalAudioOutput: Bool { source == .spotify }
+    /// Set by a test to stand for YouTube Music's player holding the sound.
+    var source = MusicService.spotify
+    static func amplitude(_ x: Double) -> Float { Float(x) }
     private(set) var commands = [Command]()
     private(set) var loads = [PlayRequest]()
     var sessionClientID: String { "synthetic-client" }
 
-    func reset() { commands = []; loads = []; onEvent = nil }
+    func reset() { commands = []; loads = []; onEvent = nil; source = .spotify }
     func deliver(_ event: CoreEvent) { onEvent?(event) }
     private(set) var keys: [String] = []
     func startSoloist(apiKey: String, volume: UInt16) { keys.append(apiKey) }

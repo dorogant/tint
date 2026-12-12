@@ -54,7 +54,8 @@ struct HomeView: View {
                 }
                 .reveal("recent", order: 2)
             }
-            Shelf(title: "Your top artists", items: library.shownTopArtists.filter { !shown.contains($0.uri) }) { artist in
+            // YouTube Music ranks no artists; its shelf is the ones followed.
+            Shelf(title: library.service.hasRankings ? "Your top artists" : "Artists you follow", items: library.shownTopArtists.filter { !shown.contains($0.uri) }) { artist in
                 Card(images: artist.images, title: artist.name, circle: true, size: 128, actions: [
                     CardAction(title: "Hide from Top Artists", systemImage: "eye.slash") { library.hide(artist) },
                 ]) {

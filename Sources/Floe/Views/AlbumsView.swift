@@ -44,7 +44,7 @@ struct AlbumsView: View {
                 case .loading:
                     LoadingView()
                 case .loaded:
-                    MessageView(systemImage: "square.stack", message: L10n.string("Albums you save in Spotify show here."),
+                    MessageView(systemImage: "square.stack", message: L10n.string("Albums you save in \(library.service.name) show here."),
                                 title: "No saved albums yet")
                 case .failed:
                     MessageView(systemImage: "exclamationmark.triangle", message: L10n.string("Your albums couldn't be loaded."), tint: .orange,

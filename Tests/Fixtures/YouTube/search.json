@@ -1,0 +1,380 @@
+[
+ {
+  "category": "Top result",
+  "resultType": "artist",
+  "subscribers": "67.4M",
+  "artists": [
+   {
+    "name": "Daft Punk",
+    "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+   }
+  ],
+  "thumbnails": [
+   {
+    "url": "https://lh3.googleusercontent.com/qLhu6Py_4_xoBsoubKQsXlhOQGqU9YU1ZRAbFusF0LlrPkXbbpu7bEh-k_ZtE4JwLgubvucAQqcK1hRk=w60-h60-p-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://lh3.googleusercontent.com/qLhu6Py_4_xoBsoubKQsXlhOQGqU9YU1ZRAbFusF0LlrPkXbbpu7bEh-k_ZtE4JwLgubvucAQqcK1hRk=w120-h120-p-l90-rj",
+    "width": 120,
+    "height": 120
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "song",
+  "title": "Instant Crush (feat. Julian Casablancas)",
+  "album": null,
+  "inLibrary": false,
+  "pinnedToListenAgain": false,
+  "videoId": "khnokW3Mw24",
+  "videoType": "MUSIC_VIDEO_TYPE_ATV",
+  "isAvailable": true,
+  "duration": "5:38",
+  "year": null,
+  "duration_seconds": 338,
+  "views": "1.2B",
+  "isExplicit": false,
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w60-h60-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w120-h120-l90-rj",
+    "width": 120,
+    "height": 120
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "song",
+  "title": "Solar Sailer (From \"TRON: Legacy\"/Score)",
+  "album": null,
+  "inLibrary": false,
+  "pinnedToListenAgain": false,
+  "videoId": "f9cKyVJuV2Y",
+  "videoType": "MUSIC_VIDEO_TYPE_ATV",
+  "isAvailable": true,
+  "duration": "2:43",
+  "year": null,
+  "duration_seconds": 163,
+  "views": "8.1M",
+  "isExplicit": false,
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/wY7kATQ2X8UkxWku6-JuLMCfjoIP4V5Mc9B24wV_bNcombU5iOTEPIgRax9iuIpgGcBbsTuF2lhsSyPO=w60-h60-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/wY7kATQ2X8UkxWku6-JuLMCfjoIP4V5Mc9B24wV_bNcombU5iOTEPIgRax9iuIpgGcBbsTuF2lhsSyPO=w120-h120-l90-rj",
+    "width": 120,
+    "height": 120
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "album",
+  "title": "Random Access Memories",
+  "type": "Album",
+  "playlistId": "OLAK5uy_kNhM2yaBTOVwrcZJepB1C9P3-n5_Sfy5c",
+  "duration": null,
+  "year": "2013",
+  "artists": [
+   {
+    "name": "Daft Punk",
+    "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+   }
+  ],
+  "browseId": "MPREb_K8qWMWVqXGi",
+  "isExplicit": false,
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w60-h60-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w120-h120-l90-rj",
+    "width": 120,
+    "height": 120
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w226-h226-l90-rj",
+    "width": 226,
+    "height": 226
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w544-h544-l90-rj",
+    "width": 544,
+    "height": 544
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "playlist",
+  "title": "Presenting Daft Punk",
+  "itemCount": null,
+  "author": "YouTube Music",
+  "browseId": "VLRDCLAK5uy_n20FRYQXNt1p1wS55Nj2r14IouO5weaYU",
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/eRtwdlfWFZAS1besPx61TGdPxtN9Vcb3HUnTkKYp5Yv_964RdDxexnS7YPNu_Qg28BYKWwDgwa6tW9M=w60-h60-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/eRtwdlfWFZAS1besPx61TGdPxtN9Vcb3HUnTkKYp5Yv_964RdDxexnS7YPNu_Qg28BYKWwDgwa6tW9M=w120-h120-l90-rj",
+    "width": 120,
+    "height": 120
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/eRtwdlfWFZAS1besPx61TGdPxtN9Vcb3HUnTkKYp5Yv_964RdDxexnS7YPNu_Qg28BYKWwDgwa6tW9M=w226-h226-l90-rj",
+    "width": 226,
+    "height": 226
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/eRtwdlfWFZAS1besPx61TGdPxtN9Vcb3HUnTkKYp5Yv_964RdDxexnS7YPNu_Qg28BYKWwDgwa6tW9M=w544-h544-l90-rj",
+    "width": 544,
+    "height": 544
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "album",
+  "title": "Discovery",
+  "type": "Album",
+  "playlistId": "OLAK5uy_mz6eafmqdRHSaR4IwG0ll6J6rgv0_ZpGw",
+  "duration": null,
+  "year": "2001",
+  "artists": [
+   {
+    "name": "Daft Punk",
+    "id": "UCRr1xG_2WIDs18a6cIiCxeA"
+   }
+  ],
+  "browseId": "MPREb_7ltM34kr0mH",
+  "isExplicit": false,
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/qrY7xjdjqL0FEneZKHk845JeeFjdWOgexUa_BhsUxskJ2iflhzpbofqGJZBcPHDGU9JjoZflE4yn3P74=w60-h60-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/qrY7xjdjqL0FEneZKHk845JeeFjdWOgexUa_BhsUxskJ2iflhzpbofqGJZBcPHDGU9JjoZflE4yn3P74=w120-h120-l90-rj",
+    "width": 120,
+    "height": 120
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/qrY7xjdjqL0FEneZKHk845JeeFjdWOgexUa_BhsUxskJ2iflhzpbofqGJZBcPHDGU9JjoZflE4yn3P74=w226-h226-l90-rj",
+    "width": 226,
+    "height": 226
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/qrY7xjdjqL0FEneZKHk845JeeFjdWOgexUa_BhsUxskJ2iflhzpbofqGJZBcPHDGU9JjoZflE4yn3P74=w544-h544-l90-rj",
+    "width": 544,
+    "height": 544
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "video",
+  "title": "Daft Punk - Within",
+  "videoId": "Q5l2ChAqRDg",
+  "videoType": "MUSIC_VIDEO_TYPE_UGC",
+  "isAvailable": true,
+  "duration": null,
+  "year": null,
+  "artists": [
+   {
+    "name": "John Schroter",
+    "id": "UC-L8sbkj8DxzCbK80MEySXQ"
+   }
+  ],
+  "views": "19M",
+  "thumbnails": [
+   {
+    "url": "https://i.ytimg.com/vi/Q5l2ChAqRDg/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3mrOCN_pSuHSoL_L31P8HC7PqI9Cw",
+    "width": 400,
+    "height": 225
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "video",
+  "title": "Daft Punk - Alive 2007  [Full Concert]",
+  "videoId": "B38CY-4Rd6s",
+  "videoType": "MUSIC_VIDEO_TYPE_UGC",
+  "isAvailable": true,
+  "duration": null,
+  "year": null,
+  "artists": [
+   {
+    "name": "Leo Galván",
+    "id": "UCzg7b2ZqBGmZnbXysc6ryrQ"
+   }
+  ],
+  "views": "5.6M",
+  "thumbnails": [
+   {
+    "url": "https://i.ytimg.com/vi/B38CY-4Rd6s/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3n9i3awbkN71fkpDflMwtTdE78zoQ",
+    "width": 400,
+    "height": 225
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "artist",
+  "artist": "The Weeknd",
+  "shuffleId": "RDAOHSpo_Uv9STIRtF73zMywLg",
+  "radioId": "RDEMHSpo_Uv9STIRtF73zMywLg",
+  "browseId": "UClYV6hHlupm_S_ObS1W-DYw",
+  "thumbnails": [
+   {
+    "url": "https://lh3.googleusercontent.com/U-SAmNOu4TynE818gLCfKsuHZ0U5YNEtO9mrjSI9WCCKERs98LzrCal5kajBBTQNwdcisoB2Bn-pHp4=w60-h60-p-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://lh3.googleusercontent.com/U-SAmNOu4TynE818gLCfKsuHZ0U5YNEtO9mrjSI9WCCKERs98LzrCal5kajBBTQNwdcisoB2Bn-pHp4=w120-h120-p-l90-rj",
+    "width": 120,
+    "height": 120
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "playlist",
+  "title": "Daft Punk Essentials",
+  "itemCount": null,
+  "author": "Ilan Maury",
+  "browseId": "VLPLqmMe-kkl4c3OAYDkBdoPPctCyRAsNe1f",
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/V8coP2wpWGTBjvUQ85btedtyQgo1-lm-ZXbzNF9otQ_evLLpc0yFAzDImEQnEAPlWRc1fk37SA=s192",
+    "width": 192,
+    "height": 192
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/V8coP2wpWGTBjvUQ85btedtyQgo1-lm-ZXbzNF9otQ_evLLpc0yFAzDImEQnEAPlWRc1fk37SA=s576",
+    "width": 576,
+    "height": 576
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/V8coP2wpWGTBjvUQ85btedtyQgo1-lm-ZXbzNF9otQ_evLLpc0yFAzDImEQnEAPlWRc1fk37SA=s1200",
+    "width": 1200,
+    "height": 1200
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "episode",
+  "title": "33. Gust Of Wind - Pharrell feat Daft Punk (feat Julio Ferrar)",
+  "videoId": "cMaywWNB4K0",
+  "videoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE",
+  "isAvailable": true,
+  "live": false,
+  "date": "Apr 25, 2024",
+  "podcast": {
+   "id": "MPSPPLLImOB2Tm08aZDYmRqaAHDN4BFei4E5jy",
+   "name": "The Otherz Podcast Audio Version"
+  },
+  "thumbnails": [
+   {
+    "url": "https://i.ytimg.com/vi/cMaywWNB4K0/sddefault.jpg?sqp=-oaymwElCIAFEOgCIAQqCghQELAEGAAg4ANIWvKriqkDCZoCBggpECEYFQ&rs=AMzJL3kCJsSzUKRWP3deEdNAiQ9VwrCC1Q",
+    "width": 640,
+    "height": 360
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "episode",
+  "title": "Daft Punk’s Sampling-Driven Sound Design on Discovery",
+  "videoId": "AzENYaFVxGg",
+  "videoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE",
+  "isAvailable": true,
+  "live": false,
+  "date": "Sep 23",
+  "podcast": {
+   "id": "MPSPPLZr1D7YmlHJw",
+   "name": "The Music Production Podcast: Recording, Mixing, Mastering, Music Producers, Audio Engineering, DAWs, Plugins, Sound Design, and Studio Techniques"
+  },
+  "thumbnails": [
+   {
+    "url": "https://i.ytimg.com/vi/AzENYaFVxGg/sddefault.jpg?sqp=-oaymwElCIAFEOgCIAQqCghQELAEGAAg4ANIWvKriqkDCZoCBggGEB0YJg&rs=AMzJL3muRVVIJPt38tWl0RB6vtvdjOwU_g",
+    "width": 640,
+    "height": 360
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "podcast",
+  "title": "Buzz Talk",
+  "browseId": "MPSPPLbUslxwPjYGzX6gQqTpMPI0hO0rejHYW8",
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/ytc/AIdro_nzuV1L_rN1qCCfFB2Xo4RJhEmRekI-zbvaDWCpYHNwyg=w60-c-h60-k-c0x00ffffff-no-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/ytc/AIdro_nzuV1L_rN1qCCfFB2Xo4RJhEmRekI-zbvaDWCpYHNwyg=w120-c-h120-k-c0x00ffffff-no-l90-rj",
+    "width": 120,
+    "height": 120
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/ytc/AIdro_nzuV1L_rN1qCCfFB2Xo4RJhEmRekI-zbvaDWCpYHNwyg=w226-c-h226-k-c0x00ffffff-no-l90-rj",
+    "width": 226,
+    "height": 226
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/ytc/AIdro_nzuV1L_rN1qCCfFB2Xo4RJhEmRekI-zbvaDWCpYHNwyg=w544-c-h544-k-c0x00ffffff-no-l90-rj",
+    "width": 544,
+    "height": 544
+   }
+  ]
+ },
+ {
+  "category": null,
+  "resultType": "podcast",
+  "title": "Dropout Court Podcast Series",
+  "browseId": "MPSPPLjp3N1q5aGvkNA6j_ya8CdTsFjB1DWuzt",
+  "thumbnails": [
+   {
+    "url": "https://yt3.googleusercontent.com/ytc/AIdro_lzcjQ65V1gz50RkDfay-0ayFixPvtzbjB4Sscmj4IB7A=w60-c-h60-k-c0x00ffffff-no-l90-rj",
+    "width": 60,
+    "height": 60
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/ytc/AIdro_lzcjQ65V1gz50RkDfay-0ayFixPvtzbjB4Sscmj4IB7A=w120-c-h120-k-c0x00ffffff-no-l90-rj",
+    "width": 120,
+    "height": 120
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/ytc/AIdro_lzcjQ65V1gz50RkDfay-0ayFixPvtzbjB4Sscmj4IB7A=w226-c-h226-k-c0x00ffffff-no-l90-rj",
+    "width": 226,
+    "height": 226
+   },
+   {
+    "url": "https://yt3.googleusercontent.com/ytc/AIdro_lzcjQ65V1gz50RkDfay-0ayFixPvtzbjB4Sscmj4IB7A=w544-c-h544-k-c0x00ffffff-no-l90-rj",
+    "width": 544,
+    "height": 544
+   }
+  ]
+ }
+]

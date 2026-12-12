@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Onboarding until both logins exist, then the main window.
+/// Onboarding until both logins exist, then the main window. YouTube Music's
+/// library needs neither: only its own sign-in.
 struct RootView: View {
     @Environment(PlayerModel.self) private var player
     @Environment(LibraryModel.self) private var library
@@ -11,9 +12,16 @@ struct RootView: View {
     /// busy, instead of giving way to a spinner between its two steps.
     @ViewState private var signingIn = false
 
-    private enum Phase: Equatable { case blank, waiting, onboarding, main }
+    private enum Phase: Equatable { case blank, waiting, onboarding, youtube, main }
 
     private var phase: Phase {
+        if library.service == .youtubeMusic {
+            switch library.connection {
+            case .connected: return .main
+            case .checking: return .waiting
+            default: return .youtube
+            }
+        }
         if !player.hasConnected {
             if signingIn { return .onboarding }
             if player.session == .connecting { return .waiting }
@@ -34,8 +42,11 @@ struct RootView: View {
             case .blank:
                 EmptyView()
             case .waiting:
-                ProgressView("Connecting to Spotify…").controlSize(.small)
+                ProgressView(library.service == .spotify ? "Connecting to Spotify…" : "Loading YouTube Music…").controlSize(.small)
                     .transition(.opacity)
+            case .youtube:
+                YouTubeConnectView()
+                    .transition(still ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
             case .onboarding:
                 // One view for both steps, so step 1's tick and step 2's button can animate.
                 OnboardingView(step: player.hasConnected ? .library : .playback)
@@ -57,6 +68,17 @@ struct RootView: View {
 struct MainView: View {
     @Environment(Navigator.self) private var navigator
     @Environment(PlayerModel.self) private var player
+    @Environment(LibraryModel.self) private var library
+    /// Optional: the offscreen harnesses draw the window with one library.
+    @Environment(MusicAccounts.self) private var accounts: MusicAccounts?
+
+    /// The library of the song playing, which needn't be the one showing: the
+    /// bar, Now Playing and Lyrics like the song, and open its album and
+    /// artists, in the account it came from.
+    private var playingLibrary: LibraryModel {
+        guard let accounts, let uri = player.displayTrack?.uri else { return library }
+        return accounts.library(of: uri)
+    }
 
     @Namespace private var hero
     @ViewState private var showingConnect: ConnectSection?
@@ -98,6 +120,7 @@ struct MainView: View {
                                     .accessibilityHidden(navigator.controlsHidden)
                                 }
                                 .environment(\.isOnstage, windowVisible)
+                                .environment(playingLibrary)
                                 .transition(SurfaceTransition(still: still))
                         }
                     }
@@ -111,10 +134,12 @@ struct MainView: View {
                         .allowsHitTesting(!barAway)
                         .accessibilityHidden(barAway)
                         .environment(\.isOnstage, !barAway && windowVisible)
+                        .environment(playingLibrary)
                 }
                 if navigator.surface == .nowPlaying {
                     NowPlayingView().glassPanel(clear: navigator.controlsHidden)
                         .environment(\.isOnstage, windowVisible)
+                        .environment(playingLibrary)
                         .transition(.asymmetric(
                             insertion: AnyTransition(SurfaceTransition(still: still)),
                             removal: AnyTransition(SurfaceTransition(still: still))
@@ -154,7 +179,8 @@ struct MainView: View {
                 // and left the page resting a few points scrolled. One point
                 // of room (taken back from the top padding) keeps it out.
                 .padding(.top, 1)
-                .id(navigator.current)
+                // Each account's Home (or Songs, or Albums) is a page of its own.
+                .id(PageKey(service: navigator.service, route: navigator.current))
                 // A fade only: the page's sections rise in on their own
                 // (`reveal`), and moving the scroll view itself left it
                 // resting a few points scrolled, off the page's guides.
@@ -229,6 +255,12 @@ struct MainView: View {
         case let .artist(id): ArtistView(id: id)
         }
     }
+}
+
+/// A page's identity: the same route in another account is another page.
+private struct PageKey: Hashable {
+    let service: MusicService
+    let route: Route
 }
 
 /// What the window shows while Now Playing's or Lyrics' controls are away:

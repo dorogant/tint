@@ -174,7 +174,7 @@ private struct TrackRow: View {
 
             if showAlbum {
                 Group {
-                    if let album = track.album {
+                    if let album = track.album, !album.id.isEmpty {
                         LinkText(album.name, lit: hovering) { navigator.push(.album(album.id)) }
                     } else {
                         Text("")
@@ -269,6 +269,11 @@ private struct TrackRow: View {
 
     private func light() {
         hovering = true
+        // The song may be clicked in a moment.
+        let track = entry.track
+        if track.isCatalogTrack, track.isPlayable != false {
+            Task { [api = library.api] in await api.anticipate([track.uri], pointed: true) }
+        }
         #if SCROLL_BENCHMARK
         ScrollProbe.lit += 1
         #endif
@@ -453,7 +458,9 @@ struct LikeButton: View {
         let _ = ScrollProbe.likes += 1
         #endif
         Button {
-            if saved {
+            // Where Tint edits playlists, a saved song's button opens the sheet;
+            // elsewhere it takes the song out of the liked songs again.
+            if saved, library.service.editsPlaylists {
                 showingSheet = true
             } else {
                 presses += 1
@@ -472,8 +479,8 @@ struct LikeButton: View {
         }
         .buttonStyle(.plain)
         .opacity(saved || revealed || showingSheet ? 1 : 0)
-        .disabled(!uri.hasPrefix("spotify:track:"))
-        .help(saved ? "Add to playlist" : "Save to Liked Songs")
+        .disabled(library.service.id(in: uri, "track") == nil)
+        .help(saved ? (library.service.editsPlaylists ? "Add to playlist" : "Remove from Liked Songs") : "Save to Liked Songs")
         // The popover's anchor exists only while it's open: a `.popover` on every
         // row of a long list would be built and measured for each row scrolled in.
         .background {
@@ -502,21 +509,22 @@ struct TrackMenuItems: View {
     var body: some View {
         Button("Add to Queue") { player.addToQueue(track.uri) }
             .disabled(!track.isCatalogTrack)
-        if track.uri.hasPrefix("spotify:track:") {
+        if library.service.id(in: track.uri, "track") != nil {
             let title: LocalizedStringKey = library.isLiked(track.uri) == true
                 ? "Remove from Liked Songs" : "Save to Liked Songs"
             Button(title) { Task { await library.toggleLike(track.uri) } }
         }
         Divider()
-        if let album = track.album {
+        // A video on YouTube Music has a cover but no album to open.
+        if let album = track.album, !album.id.isEmpty {
             Button("Go to Album") { navigator.push(.album(album.id)) }
         }
         ForEach(track.artists.filter { $0.id != nil }) { artist in
             Button("Go to \(artist.name)") { navigator.push(.artist(artist.id!)) }
         }
-        if let id = track.id {
+        if let link = CopySongLinkButton(uri: track.uri) {
             Divider()
-            CopySongLinkButton(id: id)
+            link
         }
         if let remove {
             Divider()
@@ -525,24 +533,42 @@ struct TrackMenuItems: View {
     }
 }
 
-/// Copies the song's open.spotify.com link, for pasting anywhere.
+/// Copies the song's link at its service (open.spotify.com or
+/// music.youtube.com), for pasting anywhere.
 struct CopySongLinkButton: View {
-    let id: String
+    let link: String
+
+    /// A Spotify song by its id.
+    init(id: String) { link = "https://open.spotify.com/track/\(id)" }
+
+    /// Nil for an address with no page of its own (a local file).
+    init?(uri: String) {
+        if let id = MusicService.spotify.id(in: uri, "track") {
+            link = "https://open.spotify.com/track/\(id)"
+        } else if let id = MusicService.youtubeMusic.id(in: uri, "track") {
+            link = "https://music.youtube.com/watch?v=\(id)"
+        } else {
+            return nil
+        }
+    }
 
     var body: some View {
         Button("Copy Song Link") {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString("https://open.spotify.com/track/\(id)", forType: .string)
+            NSPasteboard.general.setString(link, forType: .string)
         }
     }
 }
 
 extension Navigator {
     /// librespot doesn't report the album ID; look it up when asked.
-    func openAlbum(of track: TrackInfo, api: WebAPI) {
-        guard let id = track.uri.split(separator: ":").last.map(String.init) else { return }
+    func openAlbum(of track: TrackInfo, api: any MusicCatalog) {
+        guard let id = api.service.id(in: track.uri, "track") else { return }
         Task {
-            if let album = try? await api.track(id).album { push(.album(album.id)) }
+            // A video on YouTube Music has no album: nothing to open.
+            guard let album = try? await api.track(id).album, !album.id.isEmpty else { return }
+            show(api.service)
+            push(.album(album.id))
         }
     }
 }

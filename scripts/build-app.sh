@@ -127,6 +127,11 @@ cp "$ROOT/Support/Info.plist" "$APP/Contents/Info.plist"
 cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
 cp -R "$ROOT/Support/Localizations/"*.lproj "$APP/Contents/Resources/"
 cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_LICENSES.md" "$APP/Contents/Resources/"
+# YouTube Music's helper, which Tint runs with a Python environment of its own
+# (Sources/Floe/YouTube/YouTubeHelper.swift). A checkout without it builds a Tint without YouTube Music.
+if [[ -f "$ROOT/Support/YouTube/tint_youtube.py" ]]; then
+    cp "$ROOT/Support/YouTube/tint_youtube.py" "$APP/Contents/Resources/"
+fi
 PLIST="$APP/Contents/Info.plist"
 BUILD_NUMBER="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 0)"
 plutil -replace CFBundleVersion -string "$BUILD_NUMBER" "$PLIST"

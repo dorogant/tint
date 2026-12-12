@@ -7,6 +7,8 @@ struct SidebarView: View {
     @Environment(\.interfaceScale) private var scale
     /// Optional: the offscreen harnesses draw the sidebar without one.
     @Environment(UpdateModel.self) private var updates: UpdateModel?
+    /// Optional for the same reason; without it the one account has no switcher.
+    @Environment(MusicAccounts.self) private var accounts: MusicAccounts?
     /// One selection indicator, shared by every row, so it glides between them.
     @Namespace private var selection
 
@@ -22,8 +24,13 @@ struct SidebarView: View {
                     NavRow(title: "Home", systemImage: "house.fill", route: .home, selection: selection)
                     NavRow(title: "Songs", systemImage: "star.fill", route: .songs, selection: selection)
                     NavRow(title: "Albums", systemImage: "square.stack.fill", route: .albums, selection: selection)
-                    NavRow(title: "Mix", systemImage: "sparkles", route: .mix, selection: selection)
-                    NavRow(title: "Stats", systemImage: "chart.bar.fill", route: .stats, selection: selection)
+                    // Built on Spotify's catalogue and rankings (`MusicService`).
+                    if library.service.hasMix {
+                        NavRow(title: "Mix", systemImage: "sparkles", route: .mix, selection: selection)
+                    }
+                    if library.service.hasRankings {
+                        NavRow(title: "Stats", systemImage: "chart.bar.fill", route: .stats, selection: selection)
+                    }
 
                     if !pinned.isEmpty {
                         GroupTitle(title: "Pinned Playlists", systemImage: "pin.fill")
@@ -62,9 +69,19 @@ struct SidebarView: View {
                     .padding(.bottom, metrics.inset)
             }
             Rectangle().fill(Theme.panelStroke).frame(height: 1)
-            AccountRow()
-                .padding(.horizontal, metrics.inset + metrics.padding)
-                .padding(.vertical, scale(12))
+            if let accounts {
+                // One plate per account, in the order of their shortcuts (⌘1, ⌘2).
+                VStack(spacing: scale(2)) {
+                    ForEach(Array(MusicService.allCases.enumerated()), id: \.element) { index, service in
+                        AccountPlate(service: service, library: accounts.library(service), number: index + 1)
+                    }
+                }
+                .padding(metrics.inset)
+            } else {
+                AccountRow()
+                    .padding(.horizontal, metrics.inset + metrics.padding)
+                    .padding(.vertical, scale(12))
+            }
         }
         // Playback starting from a playlist counts as using it, for the order
         // above. The sidebar is always mounted, under Now Playing too.
@@ -339,6 +356,130 @@ private struct PlaylistRow: View {
             Button("Play") { player.play(PlayRequest(contextURI: playlist.uri)) }
             Button(library.isPinned(playlist.id) ? "Unpin" : "Pin to Sidebar") {
                 library.togglePin(playlist.id)
+            }
+        }
+    }
+}
+
+/// One account in the switcher at the foot of the sidebar: its service, who is
+/// signed in, whether its music is the one playing. A click (or ⌘ and its
+/// number) shows its library; the music keeps playing.
+private struct AccountPlate: View {
+    let service: MusicService
+    let library: LibraryModel
+    let number: Int
+    @Environment(\.coverPalette) private var palette
+    @Environment(PlayerModel.self) private var player
+    @Environment(Navigator.self) private var navigator
+    @Environment(\.interfaceScale) private var scale
+    @ReducedMotion private var reduceMotion
+    @ViewState private var hovering = false
+
+    var body: some View {
+        let metrics = SidebarMetrics(scale)
+        let showing = navigator.service == service
+        let playing = player.isPlaying && player.displayTrack.map { MusicService(uri: $0.uri) == service } == true
+        let shape = RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
+        HStack(spacing: metrics.spacing) {
+            Button { navigator.show(service) } label: {
+                HStack(spacing: metrics.spacing) {
+                    ArtworkView(images: library.profile?.images, size: metrics.column, circle: true)
+                        .overlay {
+                            // No picture until signed in: the service's mark stands in.
+                            if library.profile?.images?.isEmpty != false {
+                                Image(systemName: service == .spotify ? "music.note" : "play.fill")
+                                    .floeFont(size: 11, weight: .semibold)
+                                    .foregroundStyle(Theme.secondary)
+                            }
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            Circle().fill(statusColor)
+                                .frame(width: scale(9), height: scale(9))
+                                .overlay(Circle().strokeBorder(Color(white: 0.12), lineWidth: 2))
+                                .offset(x: 2, y: 2)
+                        }
+                    VStack(alignment: .leading, spacing: scale(1)) {
+                        Text(verbatim: service.name)
+                            .floeFont(size: 12.5, weight: .semibold)
+                            .lineLimit(1)
+                        Text(status).floeFont(size: 11).foregroundStyle(Theme.secondary)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .opacity(showing || hovering ? 1 : 0.62)
+                    Spacer(minLength: 0)
+                    if playing {
+                        LoopingSymbol.playing(pointSize: scale.text(10), color: palette.highlight, running: !reduceMotion)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.floeRow)
+            .help("Show the \(service.name) library (⌘\(number))")
+            if showing {
+                menu
+            } else {
+                Text(verbatim: "⌘\(number)").floeFont(size: 11).foregroundStyle(Theme.tertiary)
+                    .padding(.trailing, metrics.padding)
+            }
+        }
+        .padding(metrics.padding)
+        .background {
+            ZStack {
+                shape.fill(Theme.hover).opacity(hovering && !showing ? 1 : 0)
+                shape.fill(Theme.selection).opacity(showing ? 1 : 0)
+            }
+        }
+        .onHover { hovering = $0 }
+        .floeHover(hovering)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(showing ? .isSelected : [])
+    }
+
+    private var menu: some View {
+        Menu {
+            Button("Reload Library") { Task { await library.refresh() } }
+            Divider()
+            switch service {
+            case .spotify:
+                Button("Disconnect Library") { Task { await library.disconnect() } }
+                Button("Log Out of Spotify") {
+                    player.logOut()
+                    Task { await library.disconnect() }
+                }
+            case .youtubeMusic:
+                Button("Sign Out of YouTube Music") { Task { await library.disconnect() } }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Account")
+        .accessibilityLabel("Account")
+    }
+
+    /// Spotify's dot follows its playback session, as it always has; YouTube
+    /// Music has no session to lose, only a sign-in.
+    private var statusColor: Color {
+        switch service {
+        case .spotify: player.isConnected ? palette.accent : .orange
+        case .youtubeMusic: library.connection == .connected ? palette.accent : Color(white: 0.45)
+        }
+    }
+
+    private var status: String {
+        switch service {
+        case .spotify:
+            if !player.isConnected { return L10n.string("Reconnecting…") }
+            return library.profile?.displayName ?? player.username ?? L10n.string("Connected")
+        case .youtubeMusic:
+            switch library.connection {
+            case .connected: return library.profile?.displayName ?? L10n.string("Connected")
+            case .connecting: return L10n.string("Signing in…")
+            case .checking, .disconnected: return L10n.string("Not signed in")
+            case .failed: return L10n.string("Sign in again")
             }
         }
     }

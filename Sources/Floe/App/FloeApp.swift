@@ -5,11 +5,12 @@ import SwiftUI
 @main
 struct FloeApp: App {
     @ViewState private var player = PlayerModel()
-    @ViewState private var library: LibraryModel
+    /// Spotify's and YouTube Music's libraries; the window shows `library`.
+    @ViewState private var accounts: MusicAccounts
     @ViewState private var connect: ConnectModel
     @ViewState private var settings = AppSettings()
-    @ViewState private var navigator = Navigator()
-    @ViewState private var search = SearchModel()
+    @ViewState private var navigator = Navigator(
+        service: UserDefaults.standard.string(forKey: FloeApp.serviceKey).flatMap(MusicService.init(rawValue:)) ?? .spotify)
     @ViewState private var lyrics = LyricsModel()
     @ViewState private var visualization: VisualizationModel
     @ViewState private var visuals: VisualSettings
@@ -24,13 +25,32 @@ struct FloeApp: App {
     @ViewState private var appearance = CoverAppearance()
     @AppStorage("accentFromCover") private var accentFromCover = false
 
+    /// The account showing when Tint was last open.
+    private static let serviceKey = "activeService"
+
+    /// The library the pages show, and its search.
+    private var library: LibraryModel { accounts.library(navigator.service) }
+    private var search: SearchModel { accounts.search(navigator.service) }
+
     init() {
         let api = WebAPI(user: UserTokenProvider())
         let stats = StatsModel()
         _stats = ViewState(wrappedValue: stats)
-        _library = ViewState(wrappedValue: LibraryModel(api: api, onAccountReset: stats.clearRankings))
+        // YouTube Music: nothing of it runs (no helper process, no audio) until
+        // its library is opened or one of its songs is played.
+        let setup = YouTubeSetup()
+        let youtube = YouTubeCatalog(transport: YouTubeHelper(), signIn: { try await setup.signIn() })
+        setup.catalog = youtube
+        FloeCore.shared.youtube = YouTubePlayback(catalog: youtube)
+        _accounts = ViewState(wrappedValue: MusicAccounts(
+            spotify: LibraryModel(api: api, onAccountReset: stats.clearRankings), youtubeCatalog: youtube, setup: setup))
         _mix = ViewState(wrappedValue: MixModel(catalog: ReccoBeats(), library: MixSpotifyLibrary(api: api, history: .shared)))
-        _connect = ViewState(wrappedValue: ConnectModel(api: api))
+        let connect = ConnectModel(api: api)
+        connect.localQueue = {
+            guard FloeCore.shared.source == .youtubeMusic, let player = FloeCore.shared.youtube else { return nil }
+            return (player.current, player.upcoming)
+        }
+        _connect = ViewState(wrappedValue: connect)
         let starter = PlaybackStarter(api: api)
         FloeCore.shared.startRemotely = { try await starter.start($0, onDeviceNamed: $1) }
         let visualization = VisualizationModel(), visuals = VisualSettings(), genres = ArtistGenres(api: api)
@@ -65,6 +85,7 @@ struct FloeApp: App {
             RootView()
                 .environment(player)
                 .environment(library)
+                .environment(accounts)
                 .environment(navigator)
                 .environment(search)
                 .environment(lyrics)
@@ -100,6 +121,11 @@ struct FloeApp: App {
                     await appearance.load(player.displayTrack?.coverURL, blur: visuals.backgroundBlur)
                 }
                 .task(id: player.displayTrack.map(LyricsRequest.init)) { await lyrics.load(player.displayTrack) }
+                // An account's library loads when it is first shown, then stays.
+                .task(id: navigator.service) {
+                    UserDefaults.standard.set(navigator.service.rawValue, forKey: Self.serviceKey)
+                    await library.start()
+                }
                 // A mix follows the player: each change of song, or of playing, is its
                 // cue to hand Spotify the next song, or to let go when something else plays.
                 .onChange(of: "\(player.track?.uri ?? "")#\(player.isPlaying)") { mix.playerChanged(player.mixNowPlaying) }
@@ -131,9 +157,14 @@ struct FloeApp: App {
                     Snapshot.canCapture = { navigator.surface == .library || lyrics.isSynthetic }
                     Snapshot.installTrigger()
                     await player.restoreSession()
-                    await library.start()
+                    await accounts.spotify.start()
                     if SelfTest.isEnabled {
-                        await SelfTest.run(player: player, library: library, navigator: navigator, search: search, lyrics: lyrics, appearance: appearance, visualization: visualization, visuals: visuals, settings: settings, connect: connect)
+                        await SelfTest.run(player: player, library: accounts.spotify, navigator: navigator, search: accounts.search(.spotify), lyrics: lyrics, appearance: appearance, visualization: visualization, visuals: visuals, settings: settings, connect: connect)
+                    } else if await accounts.youtubeCatalog.isAuthorized {
+                        // Signed in to YouTube Music: its library loads too, after Spotify's,
+                        // so the first switch to it shows it at once. This starts the helper
+                        // (a 53 MB process of its own); without a sign-in nothing of it runs.
+                        await accounts.youtube.start()
                     }
                 }
         }
@@ -147,6 +178,12 @@ struct FloeApp: App {
                     .keyboardShortcut("[", modifiers: .command)
                 Button("Search") { navigator.select(.search) }
                     .keyboardShortcut("f", modifiers: .command)
+                Divider()
+                // The accounts, in the order the sidebar lists them.
+                ForEach(Array(MusicService.allCases.enumerated()), id: \.element) { index, service in
+                    Button(L10n.string("\(service.name) Library")) { navigator.show(service) }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                }
             }
             CommandMenu("Playback") {
                 Button("Play/Pause (Space)") { player.togglePlayPause() }
@@ -171,7 +208,8 @@ struct FloeApp: App {
                 .environment(settings)
                 .environment(visuals)
                 .environment(player)
-                .environment(library)
+                .environment(accounts.spotify)
+                .environment(accounts)
                 .environment(visualization)
                 .environment(updates)
                 .environment(\.locale, settings.locale)

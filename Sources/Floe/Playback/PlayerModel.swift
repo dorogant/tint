@@ -57,6 +57,10 @@ final class PlayerModel {
         if case .connected = session { true } else { false }
     }
 
+    /// YouTube Music holds the sound: its player needs no Spotify session, and
+    /// what happens to that session meanwhile must leave the song alone.
+    private var playsYouTube: Bool { core.source == .youtubeMusic }
+
     var username: String? {
         if case let .connected(name) = session { name } else { nil }
     }
@@ -91,7 +95,7 @@ final class PlayerModel {
         engine = initialEngine
         volume = UserDefaults.standard.object(forKey: "volume") as? Double ?? 0.7
         core.engine = initialEngine
-        audio.volume = Self.amplitude(volume)
+        audio.volume = FloeCore.amplitude(volume)
         core.onEvent = { [weak self] event in self?.handle(event) }
     }
 
@@ -172,11 +176,13 @@ final class PlayerModel {
         UserDefaults.standard.set(target.rawValue, forKey: "playbackEngine")
         session = .loggedOut
         hasConnected = false
-        track = nil
-        pendingTrack = nil
-        contextURI = nil
-        isLoading = false
-        setAnchor(0, playing: false)
+        if !playsYouTube {
+            track = nil
+            pendingTrack = nil
+            contextURI = nil
+            isLoading = false
+            setAnchor(0, playing: false)
+        }
         let revision = sessionRevision
         Task {
             guard revision == sessionRevision else { return }
@@ -239,6 +245,8 @@ final class PlayerModel {
             return
         }
         lastRequest = request
+        // A Spotify song waiting for its session to come back has been replaced.
+        if playsYouTube { pendingPlayback = nil }
         navigation = nil
         contextURI = request.contextURI
         pendingTrack = selectedTrack.map(TrackInfo.init)
@@ -265,6 +273,10 @@ final class PlayerModel {
 
     func resume() {
         previousRestart = nil
+        if playsYouTube {
+            core.play()
+            return
+        }
         // Without a session the core drops the command and no event follows.
         guard isConnected else { return }
         if core.usesLocalAudioOutput {
@@ -282,7 +294,7 @@ final class PlayerModel {
     }
 
     func next() {
-        guard isConnected else { return }
+        guard isConnected || playsYouTube else { return }
         pendingTrack = nil
         navigation = nil
         previousRestart = nil
@@ -293,9 +305,13 @@ final class PlayerModel {
 
     /// Restart after 3 s or at the start of the playback history; otherwise go back.
     func previous() {
-        guard isConnected else { return }
+        guard isConnected || playsYouTube else { return }
         if positionMs(at: Date()) >= 3000 || hasPreviousTrack == false {
             seek(toMs: 0)
+        } else if playsYouTube {
+            pendingTrack = nil
+            navigation = nil
+            core.previous()
         } else {
             pendingTrack = nil
             navigation = nil
@@ -331,7 +347,7 @@ final class PlayerModel {
 
     func setVolume(_ value: Double) {
         volume = min(max(value, 0), 1)
-        audio.volume = Self.amplitude(volume)
+        audio.volume = FloeCore.amplitude(volume)
         UserDefaults.standard.set(volume, forKey: "volume")
         // Spirc skips an unchanged volume, so not every one comes back; keep a few.
         sentVolumes = sentVolumes.suffix(7) + [spotifyVolume]
@@ -355,9 +371,7 @@ final class PlayerModel {
             guard let key = soloistAPIKey, !key.isEmpty else { logIn(); return }
             reconnectTask?.cancel()
             rememberPlayback()
-            core.pause()
-            setAnchor(positionMs(at: Date()), playing: false)
-            isLoading = false
+            stopForReconnect()
             session = .connecting
             core.startSoloist(apiKey: key, volume: spotifyVolume)
             return
@@ -365,11 +379,17 @@ final class PlayerModel {
         guard let credentials = storedCredentials else { logIn(); return }
         reconnectTask?.cancel()
         rememberPlayback()
+        stopForReconnect()
+        session = .connecting
+        startSession(using: credentials)
+    }
+
+    /// Spotify's song stops while its session is rebuilt; YouTube Music's isn't part of that.
+    private func stopForReconnect() {
+        guard !playsYouTube else { return }
         core.pause()
         setAnchor(positionMs(at: Date()), playing: false)
         isLoading = false
-        session = .connecting
-        startSession(using: credentials)
     }
 
     private func startSession(using credentials: Data) {
@@ -378,7 +398,8 @@ final class PlayerModel {
     }
 
     private func rememberPlayback() {
-        guard let track = displayTrack, pendingPlayback == nil else { return }
+        // Only Spotify's song stops with its session; YouTube Music's plays on.
+        guard !playsYouTube, let track = displayTrack, pendingPlayback == nil else { return }
         var request = lastRequest ?? PlayRequest(tracks: [track.uri])
         request.startURI = track.uri
         request.positionMs = UInt32(clamping: Int(positionMs(at: Date())))
@@ -389,11 +410,6 @@ final class PlayerModel {
     func dismissError() { lastError = nil }
 
     private var spotifyVolume: UInt16 { UInt16((volume * 65535).rounded()) }
-
-    /// Perceptual curve over a 60 dB range, like librespot's default "log" mapping.
-    private static func amplitude(_ x: Double) -> Float {
-        x <= 0 ? 0 : Float((pow(1000, x) - 1) / 999)
-    }
 
     // MARK: - Events
 
@@ -472,6 +488,14 @@ final class PlayerModel {
             } else {
                 session = .failed(message)
             }
+        case .disconnected where playsYouTube:
+            log.notice("Spotify's session dropped under YouTube Music; reconnecting")
+            isActiveDevice = false
+            session = .connecting
+            scheduleReconnect()
+        case .loggedOut where playsYouTube:
+            session = .loggedOut
+            hasConnected = false
         case .disconnected:
             rememberPlayback()
             log.notice("Session dropped; reconnecting")
@@ -565,7 +589,7 @@ final class PlayerModel {
                 break
             }
             volume = Double(raw) / 65535
-            audio.volume = Self.amplitude(volume)
+            audio.volume = FloeCore.amplitude(volume)
         }
     }
 

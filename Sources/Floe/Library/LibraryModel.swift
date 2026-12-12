@@ -3,7 +3,8 @@ import Observation
 import os
 
 /// The user's library as the UI sees it: profile, playlists (with pins), Home
-/// shelves and which tracks are liked. Backed by the Web API.
+/// shelves and which tracks are liked. One per account: Spotify's is backed by
+/// the Web API, YouTube Music's by Tint's helper, both as a `MusicCatalog`.
 @MainActor
 @Observable
 final class LibraryModel {
@@ -45,7 +46,9 @@ final class LibraryModel {
     /// Every song of every cached playlist, so a save button can show a song as saved.
     @ObservationIgnored private var memberURIs: Set<String> = []
 
-    @ObservationIgnored let api: WebAPI
+    @ObservationIgnored let api: any MusicCatalog
+    /// The service this library is an account of.
+    @ObservationIgnored let service: MusicService
     @ObservationIgnored private var refreshID = 0
     @ObservationIgnored private var accountID = 0
     @ObservationIgnored private let onAccountReset: () -> Void
@@ -64,13 +67,24 @@ final class LibraryModel {
     @ObservationIgnored private var likedFlush: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: "com.antonchurchyn.floe", category: "library")
 
-    init(api: WebAPI, recencyFile: URL? = PlaylistRecency.defaultFile, onAccountReset: @escaping () -> Void = {}) {
+    /// Keeps the playlists' order in the service's own file.
+    convenience init(api: any MusicCatalog, onAccountReset: @escaping () -> Void = {}) {
+        self.init(api: api, recencyFile: PlaylistRecency.defaultFile(for: api.service), onAccountReset: onAccountReset)
+    }
+
+    init(api: any MusicCatalog, recencyFile: URL?, onAccountReset: @escaping () -> Void = {}) {
         self.api = api
+        service = api.service
         self.onAccountReset = onAccountReset
         recency = PlaylistRecency(file: recencyFile)
-        pinnedIDs = UserDefaults.standard.stringArray(forKey: Self.pinnedKey) ?? []
-        hiddenArtists = UserDefaults.standard.data(forKey: Self.hiddenArtistsKey)
+        pinnedIDs = UserDefaults.standard.stringArray(forKey: Self.key(Self.pinnedKey, api.service)) ?? []
+        hiddenArtists = UserDefaults.standard.data(forKey: Self.key(Self.hiddenArtistsKey, api.service))
             .flatMap { try? JSONDecoder().decode([HiddenArtist].self, from: $0) } ?? []
+    }
+
+    /// Spotify's settings keep the names they had before there were two services.
+    private static func key(_ name: String, _ service: MusicService) -> String {
+        service == .spotify ? name : "\(name).\(service.scheme)"
     }
 
     var pinnedPlaylists: [PlaylistRef] {
@@ -79,22 +93,26 @@ final class LibraryModel {
 
     func start() async {
         guard connection == .checking else { return }
-        await api.user.setAuthorizationExpiredHandler { [weak self] in
-            self?.connection = .failed(L10n.string("Spotify authorization expired. Reconnect your library."))
+        await api.setAuthorizationExpiredHandler { [weak self] in
+            guard let self else { return }
+            self.connection = .failed(self.service == .spotify
+                ? L10n.string("Spotify authorization expired. Reconnect your library.")
+                : L10n.string("The YouTube Music sign-in expired. Sign in again."))
         }
-        let authorized = await api.user.isAuthorized
+        let authorized = await api.isAuthorized
         guard connection == .checking else { return }
         connection = authorized ? .connected : .disconnected
         if connection == .connected { await refresh() }
     }
 
-    /// One-time browser consent for Tint's own developer app (the Web API client).
+    /// One-time browser consent for Tint's own developer app (the Web API
+    /// client), or YouTube Music's sign-in window.
     func connect() async {
         resetAccount()
         let account = accountID
         connection = .connecting
         do {
-            try await api.user.authorize()
+            try await api.authorize()
             guard account == accountID else { return }
             connection = .connected
             await refresh()
@@ -108,7 +126,7 @@ final class LibraryModel {
     func disconnect() async {
         resetAccount()
         connection = .disconnected
-        await api.user.signOut()
+        await api.signOut()
     }
 
     // Reconnecting after authorization expires can select another account
@@ -147,7 +165,7 @@ final class LibraryModel {
 
     // One edit can span several HTTP requests (100 songs per page, or a
     // rate-limit retry). Stop those too, not just the final UI update.
-    private func write<T: Sendable>(_ operation: @escaping @Sendable (WebAPI) async throws -> T) async throws -> T {
+    private func write<T: Sendable>(_ operation: @escaping @Sendable (any MusicCatalog) async throws -> T) async throws -> T {
         let id = UUID()
         let task = Task { [api] in try await operation(api) }
         pendingWrites[id] = { task.cancel() }
@@ -215,17 +233,23 @@ final class LibraryModel {
         } catch TokenError.notAuthorized {
             if current(request) { connection = .disconnected }
         } catch {
-            if current(request) { loadError = error.localizedDescription }
+            // The sign-in may have been turned down on the way (YouTube Music says so per request).
+            let authorized = await api.isAuthorized
+            guard current(request) else { return }
+            if authorized { loadError = error.localizedDescription } else if connection == .connected { connection = .disconnected }
         }
     }
 
-    /// Development Mode lists tracks only for playlists the user owns or collaborates on.
+    /// Development Mode lists tracks only for playlists the user owns or
+    /// collaborates on. YouTube Music lists any.
     func canListItems(of playlist: PlaylistRef) -> Bool {
-        playlist.owner.id == profile?.id || playlist.collaborative == true
+        service != .spotify || playlist.owner.id == profile?.id || playlist.collaborative == true
     }
 
-    /// The same playlists are the ones the user may change.
-    func canEdit(_ playlist: PlaylistRef) -> Bool { canListItems(of: playlist) }
+    /// The same playlists are the ones the user may change, where Tint can change playlists at all.
+    func canEdit(_ playlist: PlaylistRef) -> Bool {
+        service.editsPlaylists && (playlist.owner.id == profile?.id || playlist.collaborative == true)
+    }
 
     /// The playlists the user may add songs to, most recent first.
     var editablePlaylists: [PlaylistRef] { playlists.filter(canEdit) }
@@ -282,7 +306,7 @@ final class LibraryModel {
         } else {
             pinnedIDs.append(id)
         }
-        UserDefaults.standard.set(pinnedIDs, forKey: Self.pinnedKey)
+        UserDefaults.standard.set(pinnedIDs, forKey: Self.key(Self.pinnedKey, service))
     }
 
     // MARK: - Hidden top artists
@@ -309,7 +333,7 @@ final class LibraryModel {
     }
 
     private func saveHiddenArtists() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(hiddenArtists), forKey: Self.hiddenArtistsKey)
+        UserDefaults.standard.set(try? JSONEncoder().encode(hiddenArtists), forKey: Self.key(Self.hiddenArtistsKey, service))
     }
 
     // MARK: - Liked songs
@@ -328,7 +352,7 @@ final class LibraryModel {
 
     /// Batches visible rows into `contains` calls (≤40 URIs each).
     func requestLikedState(_ uri: String) {
-        guard uri.hasPrefix("spotify:track:"), liked[uri]?.value == nil, connection == .connected,
+        guard service.id(in: uri, "track") != nil, liked[uri]?.value == nil, connection == .connected,
               likedAsked.insert(uri).inserted else { return }
         likedQueue.append(uri)
         guard likedFlush == nil else { return }
@@ -540,6 +564,8 @@ final class LibraryModel {
     /// the first edit, never at launch; false (with a notice) if the user says no.
     private func ensureEditing(announce: Bool = true) async -> Bool {
         let account = accountID
+        // Only Spotify's playlists are edited (`MusicService.editsPlaylists`).
+        guard let api = api as? WebAPI else { return false }
         let granted = await api.user.hasPlaylistEditing
         guard account == accountID, !Task.isCancelled else { return false }
         if granted { return true }

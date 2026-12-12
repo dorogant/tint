@@ -133,12 +133,13 @@ private struct TrackRow: View {
         let track = entry.track
         let isCurrent = player.displayTrack?.uri == track.uri
         let playable = track.isPlayable != false && track.isCatalogTrack
+        let activate = isCurrent ? player.togglePlayPause : play
         #if SCROLL_BENCHMARK
         let _ = ScrollProbe.rows += 1
         #endif
 
         HStack(spacing: scale(12)) {
-            leading(isCurrent: isCurrent, playable: playable).frame(width: scale(28))
+            leading(isCurrent: isCurrent, playable: playable, activate: activate).frame(width: scale(28))
             if showCover {
                 // The cover lifts a touch toward the pointer, as cards do; the
                 // shadow only fades in, so Reduce Motion keeps it. It sits behind
@@ -231,7 +232,10 @@ private struct TrackRow: View {
         // short soft wake instead of flicker.
         .floeHover(hovering)
         .floeAnimation(value: isCurrent, duration: 0.2)
-        .onTapGesture(count: 2) { if playable { play() } }
+        .onTapGesture {
+            guard playable, !(isCurrent && player.isLoading) else { return }
+            activate()
+        }
         .contextMenu { TrackMenuItems(track: track, remove: remove) }
         // Onto a playlist in the sidebar to add it there, or within a playlist
         // to move it. The payload is the song's URI, so a drop into another app
@@ -297,7 +301,7 @@ private struct TrackRow: View {
     /// The number gives way to a play glyph that sharpens into focus. Both stay
     /// in place so a quick in-and-out retargets instead of stacking transitions;
     /// only the visible one takes clicks and VoiceOver focus.
-    private func leading(isCurrent: Bool, playable: Bool) -> some View {
+    private func leading(isCurrent: Bool, playable: Bool, activate: @escaping () -> Void) -> some View {
         let loading = isCurrent && player.isLoading
         let glyph = hovering && playable && !loading
         return ZStack {
@@ -310,7 +314,7 @@ private struct TrackRow: View {
                 .accessibilityHidden(glyph)
             if playable {
                 let pauses = isCurrent && player.isPlaying
-                Button(action: isCurrent ? player.togglePlayPause : play) {
+                Button(action: activate) {
                     Image(systemName: pauses ? "pause.fill" : "play.fill")
                         .floeFont(size: 12)
                         .contentTransition(.symbolEffect(.replace))

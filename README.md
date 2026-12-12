@@ -21,12 +21,19 @@ Built with SwiftUI, Core Animation and Metal on top of
 - A Spotify Connect device: control it from your phone, see the queue, move playback
   between devices
 - Synced lyrics that follow the song; click a line to jump to it
-- Visualizers and live backgrounds (Fluid, Beams, Rain, Highway and Chladni, a plate of sand that draws the figures of the notes being played) that take their colours from the album cover and react to audio via macOS Core Audio Process Tap
+- Visualizers and live backgrounds (Fluid, Beams, Rain, Highway and Chladni) that take their colours from the album cover and react to audio via macOS Core Audio Process Tap. Chladni's sand can follow the melody and beat (**Musical**) or settle along the quiet lines of a simulated aluminum plate (**Physical**).
 - A ten-band equalizer with presets
 - Mixes made to order (mood, energy, no liked or already-heard songs) that you steer while they play
 - Your own listening stats
 - Media keys and the Control Center player
 - English and Ukrainian
+
+## What's new in 0.4.10
+
+- **One click plays a song.** Click the artwork, title, duration or empty space in a row. Click the current song's row to pause or resume. Artist and album names still open their pages.
+- **Edit playlists in Tint.** Save a song to several playlists at once, drag it onto a playlist in the sidebar, or reorder and remove songs in playlists you can edit.
+- **Returning melodies can bring back a visual motif.** The live backgrounds follow pitch and rhythm more closely. Chladni now offers a choice between Musical mode and a simulated aluminum plate in Physical mode.
+- **Leave Now Playing with the Down key.** In TV mode, move the pointer near the bottom of the window to bring the controls back.
 
 ## What's new in 0.4.9
 

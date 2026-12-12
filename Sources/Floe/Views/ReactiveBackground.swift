@@ -44,7 +44,8 @@ struct ReactiveBackground: NSViewRepresentable {
                                 reactivity: Float(settings.reactivity), speed: Float(settings.motionSpeed),
                                 glow: Float(settings.glow), punch: Float(settings.punch),
                                 vividness: Float(settings.vividness), beamCount: settings.beamCount,
-                                strobe: settings.strobe, blur: Float(settings.liveBlur), figureSize: Float(settings.figureSize))
+                                strobe: settings.strobe, blur: Float(settings.liveBlur), figureSize: Float(settings.figureSize),
+                                chladniMode: settings.chladniMode, offCenterDrive: settings.offCenterDrive)
     }
 
     static func dismantleNSView(_ view: BackgroundMetalView, coordinator: Coordinator) {
@@ -124,6 +125,8 @@ final class BackgroundRenderer {
         let pane: MTLRenderPipelineState
         /// Chladni's sand: moving the grains, dimming the last frames, drawing the grains, and the plate under their light.
         let sandStep: MTLComputePipelineState
+        let physicalDensity: MTLComputePipelineState
+        let physicalStep: MTLComputePipelineState
         let sandFade: MTLRenderPipelineState
         let sandGrains: MTLRenderPipelineState
         let sandLight: MTLRenderPipelineState
@@ -209,13 +212,17 @@ final class BackgroundRenderer {
             }
             return try device.makeRenderPipelineState(descriptor: descriptor)
         }
-        guard let step = library.makeFunction(name: "floeSandStep") else { throw Failure.unavailable }
+        guard let step = library.makeFunction(name: "floeSandStep"),
+              let density = library.makeFunction(name: "floePhysicalDensity"),
+              let physical = library.makeFunction(name: "floePhysicalStep") else { throw Failure.unavailable }
         return Pipelines(fluid: try pipeline("floeFluidFragment", pixelFormat), beams: try pipeline("floeBeamsFragment", pixelFormat),
                          haze: try pipeline("floeHazeFragment", Targets.hazeFormat), rain: try pipeline("floeRainFragment", pixelFormat),
                          street: try pipeline("floeHighwayFragment", Targets.lightFormat),
                          defocus: try pipeline("floeDefocusFragment", Targets.lightFormat),
                          pane: try pipeline("floeHighwayPaneFragment", pixelFormat),
                          sandStep: try device.makeComputePipelineState(function: step),
+                         physicalDensity: try device.makeComputePipelineState(function: density),
+                         physicalStep: try device.makeComputePipelineState(function: physical),
                          sandFade: try pipeline("floeSandFadeFragment", Targets.sandFormat, blend: .keeping),
                          sandGrains: try pipeline("floeSandGrainFragment", Targets.sandFormat, vertex: "floeSandVertex", blend: .adding),
                          sandLight: try pipeline("floeSandFragment", pixelFormat))
@@ -235,9 +242,26 @@ final class BackgroundRenderer {
         }
         /// The sand's light: no alpha to keep, and half the bytes of the street's format.
         static let sandFormat = MTLPixelFormat.rg11b10Float
+        final class PhysicalGrains {
+            let flights: MTLBuffer
+            let density: MTLBuffer
+            var generation: UInt64 = 0
+            var initializedCount = 0
+
+            init?(device: MTLDevice) {
+                let bytes = SandGrains.capacity * MemoryLayout<SIMD4<Float16>>.stride
+                let gridBytes = PhysicalPlate.gridSide * PhysicalPlate.gridSide * MemoryLayout<UInt32>.stride
+                guard let flights = device.makeBuffer(length: bytes, options: .storageModePrivate),
+                      let density = device.makeBuffer(length: gridBytes, options: .storageModePrivate) else { return nil }
+                self.flights = flights
+                self.density = density
+            }
+        }
+
         /// Chladni's grains, and the picture their light is gathered in, which keeps a moment of the frames before.
         final class Sand {
             let grains: MTLBuffer
+            let physical: PhysicalGrains?
             let light: MTLTexture
             let draw = MTLRenderPassDescriptor()
             /// The moment the grains were last moved to, and the settings their light was last drawn with.
@@ -245,15 +269,22 @@ final class BackgroundRenderer {
             var drawn: BackgroundConfiguration?
             var frames: Float = 0
 
-            init?(device: MTLDevice, width: Int, height: Int, grains: MTLBuffer?) {
+            init?(device: MTLDevice, width: Int, height: Int, physical: Bool, previous: Sand?) {
                 let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Targets.sandFormat, width: width, height: height, mipmapped: true)
                 descriptor.mipmapLevelCount = min(5, descriptor.mipmapLevelCount)
                 descriptor.usage = [.renderTarget, .shaderRead]
                 descriptor.storageMode = .private
                 guard let light = device.makeTexture(descriptor: descriptor),
-                      let grains = grains ?? Self.scatter(device: device) else { return nil }
+                      let grains = previous?.grains ?? Self.scatter(device: device) else { return nil }
                 self.light = light
                 self.grains = grains
+                moved = previous?.moved
+                if physical {
+                    guard let state = previous?.physical ?? PhysicalGrains(device: device) else { return nil }
+                    self.physical = state
+                } else {
+                    self.physical = nil
+                }
                 draw.colorAttachments[0].texture = light
                 draw.colorAttachments[0].storeAction = .store
                 draw.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
@@ -278,7 +309,7 @@ final class BackgroundRenderer {
         private let device: MTLDevice
         private var haze: MTLTexture?
         private var street: Street?
-        private var sand: Sand?
+        private(set) var sand: Sand?
         /// The moment and the settings of the street as last drawn.
         private var streetDrawn: (elapsed: Double, configuration: BackgroundConfiguration)?
         private let smoke = MTLRenderPassDescriptor()
@@ -337,11 +368,10 @@ final class BackgroundRenderer {
         }
 
         /// The sand for a drawable of this size. The grains outlive a resize; the picture of their light doesn't.
-        func sand(width: Int, height: Int) -> Sand? {
-            if let sand, sand.light.width == width, sand.light.height == height { return sand }
-            let grains = sand?.grains, moved = sand?.moved
-            sand = Sand(device: device, width: width, height: height, grains: grains)
-            sand?.moved = moved
+        func sand(width: Int, height: Int, physical: Bool = false) -> Sand? {
+            let previous = (sand?.physical != nil) == physical ? sand : nil
+            if let previous, previous.light.width == width, previous.light.height == height { return previous }
+            sand = Sand(device: device, width: width, height: height, physical: physical, previous: previous)
             return sand
         }
 
@@ -417,17 +447,32 @@ final class BackgroundRenderer {
     /// under it. Paused, the grains lie where they are: the same frame again.
     private nonisolated static func encodeSand(_ command: MTLCommandBuffer, pass: MTLRenderPassDescriptor, pipelines: Pipelines,
                                                targets: Targets, animator: BackgroundAnimator, width: Float, height: Float, scale: Float) -> Bool {
-        guard let sand = targets.sand(width: Int(width), height: Int(height)) else { return false }
-        let count = BackgroundAnimator.grains(width: width, height: height, scale: scale) 
+        let physical = animator.configuration.chladniMode == .physical
+        guard let sand = targets.sand(width: Int(width), height: Int(height), physical: physical) else { return false }
+        let count = BackgroundAnimator.grains(width: width, height: height, scale: scale)
         let fresh = sand.moved == nil
         let passed = sand.moved.map { Float(min(0.1, max(0, animator.elapsed - $0))) } ?? 0
-        func move(_ uniforms: SandUniforms, steps: Int) -> Bool {
+        func move<Uniforms>(_ uniforms: Uniforms, pipeline: MTLComputePipelineState, steps: Int) -> Bool {
             var uniforms = uniforms
+            if let state = sand.physical {
+                guard let clear = command.makeBlitCommandEncoder() else { return false }
+                clear.fill(buffer: state.density, range: 0..<state.density.length, value: 0)
+                clear.endEncoding()
+            }
             guard let compute = command.makeComputeCommandEncoder() else { return false }
-            compute.setComputePipelineState(pipelines.sandStep)
             compute.setBuffer(sand.grains, offset: 0, index: 0)
-            compute.setBytes(&uniforms, length: MemoryLayout<SandUniforms>.stride, index: 1)
-            let width = pipelines.sandStep.threadExecutionWidth
+            withUnsafeBytes(of: &uniforms) { bytes in
+                compute.setBytes(bytes.baseAddress!, length: bytes.count, index: 1)
+            }
+            if let state = sand.physical {
+                compute.setComputePipelineState(pipelines.physicalDensity)
+                compute.setBuffer(state.density, offset: 0, index: 3)
+                compute.dispatchThreads(MTLSize(width: count, height: 1, depth: 1),
+                                        threadsPerThreadgroup: MTLSize(width: pipelines.physicalDensity.threadExecutionWidth, height: 1, depth: 1))
+                compute.setBuffer(state.flights, offset: 0, index: 2)
+            }
+            compute.setComputePipelineState(pipeline)
+            let width = pipeline.threadExecutionWidth
             for _ in 0..<steps {
                 compute.dispatchThreadgroups(MTLSize(width: (count + width - 1) / width, height: 1, depth: 1),
                                              threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
@@ -435,11 +480,23 @@ final class BackgroundRenderer {
             compute.endEncoding()
             return true
         }
-        if fresh {
+        if let state = sand.physical {
+            if state.generation != animator.plateGeneration {
+                state.initializedCount = 0
+                state.generation = animator.plateGeneration
+            }
+            state.initializedCount = min(count, state.initializedCount)
+            if passed > 0 && animator.momentum > 0 {
+                let uniforms = animator.physicalUniforms(width: width, height: height, dt: passed, grains: count, continuing: state.initializedCount)
+                guard move(uniforms, pipeline: pipelines.physicalStep, steps: 1) else { return false }
+                state.initializedCount = count
+            }
+        } else if fresh {
             guard move(animator.sandUniforms(width: width, height: height, dt: 1 / 20, grains: count, settling: true),
-                       steps: sandSettling) else { return false }
+                       pipeline: pipelines.sandStep, steps: sandSettling) else { return false }
         } else if passed > 0 {
-            guard move(animator.sandUniforms(width: width, height: height, dt: passed, grains: count), steps: 1) else { return false }
+            guard move(animator.sandUniforms(width: width, height: height, dt: passed, grains: count),
+                       pipeline: pipelines.sandStep, steps: 1) else { return false }
         }
         // Still, with nothing changed: the picture of the light is as it should be.
         let redraw = fresh || passed > 0 || sand.drawn != animator.configuration
@@ -892,7 +949,7 @@ final class RenderLoop: NSObject, @unchecked Sendable {
             draw()
             return
         }
-        if let frame = feed.take() { animator.receive(frame) }
+        feed.deliver(to: &animator)
         animator.step(by: dt)
         draw()
     }

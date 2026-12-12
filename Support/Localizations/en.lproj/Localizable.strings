@@ -213,6 +213,12 @@
 "Highway" = "Highway";
 "Chladni" = "Chladni";
 "Figure size" = "Figure size";
+"Plate mode" = "Plate mode";
+"Musical" = "Musical";
+"Physical" = "Physical";
+"Off-center drive" = "Off-center drive";
+"Musical follows the melody and beat. Physical lets the sand settle where an aluminum plate vibrates least." = "Musical follows the melody and beat. Physical lets the sand settle where an aluminum plate vibrates least.";
+"Shake the plate away from its center to reveal asymmetric patterns." = "Shake the plate away from its center to reveal asymmetric patterns.";
 "Fine-tune" = "Fine-tune";
 "Cover and visualizer" = "Cover and visualizer";
 "Speed" = "Speed";

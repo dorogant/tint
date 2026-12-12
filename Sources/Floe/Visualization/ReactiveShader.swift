@@ -808,10 +808,11 @@ enum ReactiveShader {
     // modes: per tone four figures: p, q, how far it swings, a spare.
     // plate: aspect, the plate's half side, the motion with no figure, how hard it shakes.
     // motion: a grain's pace, the still band, the plate's jump, the step in sixtieths.
-    // state: grains, the step's floor, spares.
-    struct SandUniforms { float4 modes[16]; float4 plate; float4 motion; float4 state; };
+    // state: grains, the step's floor, momentum, tension.
+    // accents: bass flex, snare, high wash, release.
+    struct SandUniforms { float4 modes[16]; float4 plate; float4 motion; float4 state; float4 accents; };
     // colors: three sands and the pale one. grain: size in pixels, the light left this frame, loudness, hats.
-    // frame: width, height, frame count, aspect. light: glow, blur, spares.
+    // frame: width, height, frame count, aspect. light: glow, blur, melody, harmony.
     struct SandLook { float4 colors[4]; float4 grain; float4 frame; float4 light; };
     // x from -1 to 1 across the window whatever its shape, so a resize moves no grain.
     struct Grain { float2 position; float heat; uint random; };
@@ -824,12 +825,19 @@ enum ReactiveShader {
         n = ((n >> ((n >> 28) + 4u)) ^ n) * 277803737u;
         return sandUnit(n ^ (n >> 22));
     }
+    // The same heavy, ordinary and fine grains across frames and resizes.
+    // Don't tie weight to the grain's starting colour or add a particle buffer.
+    static float sandMobility(float seed) {
+        float kind = fract(seed * 47.0f);
+        return kind < 0.3f ? 0.68f : (kind < 0.8f ? 1.0f : 1.35f);
+    }
 
     kernel void floeSandStep(device Grain* grains [[buffer(0)]], constant SandUniforms& u [[buffer(1)]],
                              uint id [[thread_position_in_grid]]) {
         if (id >= uint(u.state.x)) return;
         Grain g = grains[id];
         float aspect = u.plate.x, side = u.plate.y;
+        float seed = sandSeed(id), mobility = sandMobility(seed);
         float2 pos = float2(g.position.x * aspect, g.position.y);
         uint s = g.random;
         s = sandNext(s); float r1 = sandUnit(s);
@@ -867,19 +875,30 @@ enum ReactiveShader {
         float level = sqrt(moving + rest);
         // Below what it takes to lift a grain the grain lies still. Each has its
         // own idea of that, so a line of sand has a width, as a ridge of it has.
-        float lane = u.motion.y * (0.35f + 0.65f * sandSeed(id));
+        float lane = u.motion.y * (0.35f + 0.65f * seed);
         float above = max(level - lane, 0.0f);
         float2 fall = slope * (0.5f / max(level, 0.03f));
-        float2 move = -(u.motion.x * k * above) * fall / (dot(fall, fall) + u.state.y);
+        float2 move = -(u.motion.x * k * above * mobility) * fall / (dot(fall, fall) + u.state.y);
+        float2 radial = pos / side;
+        float radius = length(radial);
+        move += radial * (k * (u.accents.x * (1.0f - 0.65f * radius)
+                                + 0.024f * u.accents.w * mobility / max(0.18f, radius)));
         float far = length(move), most = 0.05f * k;
         if (far > most) move *= most / far;
         // Thrown as far as the figure moves under it: wide of the lines a grain is flung
         // about and lands anywhere, on them it only trembles with whatever has no figure.
         // Flung less, sand went to the nearest point of each new figure and no further, and
         // after a few figures it lay in a few heaps where their lines had happened to cross.
-        float toss = (drive * (0.004f * above + 0.03f * min(moving, 2.0f)) + u.motion.z * (0.3f + 0.7f * r2)) * k;
+        // A snare loosens a narrow travelling band, not the whole plate.
+        // A cymbal tail lofts the fine grains well after its initial glint.
+        float ring = saturate(1.0f - 4.0f * abs(radius - (1.0f - u.accents.y)));
+        float scatter = 0.018f * ring * u.accents.y;
+        float wash = u.accents.z * max(0.0f, mobility - 1.0f) * 0.016f;
+        float tremble = 0.0022f * u.state.w * mobility;
+        float toss = (drive * (0.004f * above + 0.03f * min(moving, 2.0f) + wash + tremble)
+                      + (u.motion.z + scatter) * (0.3f + 0.7f * r2)) * k;
         float angle = r1 * (2.0f * M_PI_F);
-        float2 flung = float2(cos(angle), sin(angle)) * toss;
+        float2 flung = float2(cos(angle), sin(angle)) * (toss * mobility * mobility);
         // After a pause the sand's time runs out. A grain's way to its line is cut by
         // the share of the pace that is left, its hopping by the root of that, as a
         // random walk's reach goes with the root of its time. Cut alike, the pull won
@@ -900,25 +919,155 @@ enum ReactiveShader {
         grains[id] = g;
     }
 
+    struct PhysicalMode { float4 shape; float4 response; };
+    struct PhysicalWave { PhysicalMode modes[3]; float4 drive; };
+    struct PhysicalUniforms { PhysicalWave waves[6]; float4 plate; float4 state; float4 contacts; };
+
+    static float2 physicalCell(float2 position, constant PhysicalUniforms& u) {
+        float2 offset = position * u.plate.xy;
+        float2 rotated = u.contacts.z * offset + u.contacts.w * float2(-offset.y, offset.x);
+        return (rotated * M_SQRT1_2_F + 1.0f) * (0.5f * u.contacts.x) - 0.5f;
+    }
+
+    kernel void floePhysicalDensity(const device Grain* grains [[buffer(0)]], constant PhysicalUniforms& u [[buffer(1)]],
+                                    device atomic_uint* density [[buffer(3)]], uint id [[thread_position_in_grid]]) {
+        float2 point = physicalCell(grains[id].position, u);
+        uint side = uint(u.contacts.x), cell = uint(point.x) + side * uint(point.y);
+        float2 weight = fract(point);
+        uint4 amount = uint4(round(256.0f * float4(1.0f - weight.x, weight.x, 1.0f - weight.x, weight.x)
+                                   * float4(1.0f - weight.y, 1.0f - weight.y, weight.y, weight.y)));
+        atomic_fetch_add_explicit(&density[cell], amount.x, memory_order_relaxed);
+        atomic_fetch_add_explicit(&density[cell + 1], amount.y, memory_order_relaxed);
+        atomic_fetch_add_explicit(&density[cell + side], amount.z, memory_order_relaxed);
+        atomic_fetch_add_explicit(&density[cell + side + 1], amount.w, memory_order_relaxed);
+    }
+
+    static float2 physicalPressure(float2 position, constant PhysicalUniforms& u, const device uint* density) {
+        float2 point = physicalCell(position, u);
+        uint side = uint(u.contacts.x), cell = uint(point.x) + side * uint(point.y);
+        float2 weight = fract(point);
+        float2 push = 0.0f;
+        float packed = 0.0f;
+        for (uint row = 0; row < 2; row++) {
+            for (uint column = 0; column < 2; column++) {
+                uint index = cell + row * side + column;
+                float portion = (column ? weight.x : 1.0f - weight.x) * (row ? weight.y : 1.0f - weight.y);
+                packed += portion * float(density[index]);
+                push += portion * (float2(density[index - 1], density[index - side])
+                                 - float2(density[index + 1], density[index + side]));
+            }
+        }
+        push = u.contacts.y * (u.contacts.z * push + u.contacts.w * float2(push.y, -push.x));
+        float crowd = smoothstep(3.0f, 8.0f, packed * u.contacts.y);
+        float2 wall = sign(position) * smoothstep(0.94f, 1.0f, abs(position));
+        return crowd * push / (length(push) + 2.0f) - 1.25f * wall;
+    }
+
+    kernel void floePhysicalStep(device Grain* grains [[buffer(0)]], constant PhysicalUniforms& u [[buffer(1)]],
+                                 device half4* flights [[buffer(2)]], const device uint* density [[buffer(3)]],
+                                 uint id [[thread_position_in_grid]]) {
+        if (id >= uint(u.state.x)) return;
+        Grain grain = grains[id];
+        float4 flight = id < uint(u.state.w) ? float4(flights[id]) : float4(0.0f);
+        float2 location = (grain.position * u.plate.xy + 1.0f) * (0.5f * M_PI_F);
+        float gravity = u.plate.w;
+        float acceleration2 = 0.0f, velocity2 = 0.0f;
+        float2 slope = 0.0f;
+        float2 amplitudes[6];
+        for (int tone = 0; tone < 6; tone++) {
+            float4 drive = u.waves[tone].drive;
+            if (drive.w == 0.0f) continue;
+            float2 amplitude = 0.0f, horizontal = 0.0f, vertical = 0.0f;
+            for (int index = 0; index < 3; index++) {
+                PhysicalMode mode = u.waves[tone].modes[index];
+                float4 cosines;
+                float4 sines = sincos(location.xyxy * mode.shape.xyyx, cosines);
+                float2 weights = mode.shape.zw;
+                amplitude += mode.response.xy * dot(sines.xz * sines.yw, weights);
+                horizontal += mode.response.xy * dot(cosines.xz * sines.yw * mode.shape.xy, weights);
+                vertical += mode.response.xy * dot(sines.xz * cosines.yw * mode.shape.yx, weights);
+            }
+            float2 phasor = (amplitude * drive.x + float2(-amplitude.y, amplitude.x) * drive.y) * u.state.z;
+            amplitudes[tone] = phasor;
+            float power = dot(phasor, phasor);
+            acceleration2 += power;
+            velocity2 += power * drive.z * drive.z;
+            slope += float2(dot(horizontal, amplitude), dot(vertical, amplitude))
+                     * (dot(drive.xy, drive.xy) * u.state.z * u.state.z * drive.z * drive.z);
+            for (int other = 0; other < tone; other++) {
+                float4 previous = u.waves[other].drive;
+                float coherence = 1.0f - abs(drive.w - previous.w) / 30.0f;
+                if (previous.w == 0.0f || coherence <= 0.0f) continue;
+                float beat = 2.0f * coherence * dot(phasor, amplitudes[other]);
+                acceleration2 += beat;
+                velocity2 += beat * drive.z * previous.z;
+            }
+        }
+        float lift = saturate(1.0f - gravity * gravity / max(acceleration2, 0.001f));
+        float launch = min(0.24f, sqrt(max(0.0f, velocity2 * lift)));
+        float2 drift = -slope * (M_PI_F / u.plate.z);
+        drift *= 0.45f / (length(drift) + gravity * 0.12f);
+        float2 distance = 0.0f;
+        float remaining = u.state.y;
+        uint random = grain.random;
+        for (int hop = 0; hop < 8 && remaining > 0.0f; hop++) {
+            if (flight.z <= 0.0f && flight.w <= 0.0f) {
+                if (launch == 0.0f) { flight = 0.0f; break; }
+                random = sandNext(random);
+                float angle = 2.0f * M_PI_F * sandUnit(random);
+                random = sandNext(random);
+                float rebound = max(launch, -flight.w * 0.35f);
+                flight.w = rebound * (0.65f + 0.35f * sandUnit(random));
+                flight.xy = 0.38f * flight.xy + flight.w * (drift + 0.52f * float2(cos(angle), sin(angle)));
+            }
+            float impact = sqrt(flight.w * flight.w + 2.0f * gravity * flight.z);
+            float landing = (flight.w + impact) / gravity;
+            float duration = min(landing, remaining);
+            distance += flight.xy * duration;
+            if (duration >= landing) {
+                flight.zw = float2(0.0f, -impact);
+            } else {
+                flight.z = max(0.0f, flight.z + duration * (flight.w - 0.5f * gravity * duration));
+                flight.w -= gravity * duration;
+            }
+            remaining -= duration;
+        }
+        float contact = saturate(1.0f - flight.z / 0.0005f) * saturate(launch * 40.0f);
+        float2 pressure = physicalPressure(grain.position, u, density);
+        distance += pressure * (0.48f * u.plate.z / u.contacts.x) * min(1.0f, u.state.y * 60.0f) * contact;
+        float2 position = grain.position + distance * (2.0f / (u.plate.z * u.plate.xy));
+        flight.xy = select(flight.xy, -0.5f * flight.xy, abs(position) > 1.0f);
+        grain.position = sign(position) * min(abs(position), max(0.0f, 2.0f - abs(position)));
+        grain.random = random;
+        grain.heat += (min(0.009f, length(flight.xy) * 0.06f) - grain.heat) * (1.0f - exp(-u.state.y * 15.0f));
+        flights[id] = half4(flight);
+        grains[id] = grain;
+    }
+
     struct SandPoint { float4 position [[position]]; float size [[point_size]]; half3 tint [[user(tint)]]; };
     struct SandInk { float4 position [[position]]; half3 tint [[user(tint)]]; };
 
     vertex SandPoint floeSandVertex(uint id [[vertex_id]], const device Grain* grains [[buffer(0)]],
                                     constant SandLook& u [[buffer(1)]]) {
         Grain g = grains[id];
-        float seed = sandSeed(id);
+        float seed = sandSeed(id), mobility = sandMobility(seed);
         // A grain in motion turns pale and bright, and settles back into its colour.
         float heat = saturate(g.heat * 55.0f);
         float r = length(float2(g.position.x * u.frame.w, g.position.y));
         float3 sandColor = seed < 0.4f ? u.colors[0].rgb : (seed < 0.75f ? u.colors[1].rgb : u.colors[3].rgb);
         sandColor = mix(sandColor, mix(u.colors[0].rgb, u.colors[1].rgb, smoothstep(0.2f, 1.6f, r)), 0.5f);
-        // A hat lights one grain in twenty-five at the most, a different one each frame.
-        float glint = step(fract(seed * 91.7f + u.frame.z * 0.618f), u.grain.w * 0.04f);
+        // Heavy grains hold the main lines in the lead colour. The other
+        // cover shades come through in the lighter, more mobile sand.
+        float fine = saturate((mobility - 0.68f) * 1.5f);
+        sandColor = mix(sandColor, u.colors[0].rgb, u.light.z * (1.0f - fine) * 0.65f);
+        sandColor = mix(sandColor, u.colors[3].rgb, u.light.w * fine * 0.75f);
+        // A hat lights mostly fine grains, a different handful each frame.
+        float glint = step(fract(seed * 91.7f + u.frame.z * 0.618f), u.grain.w * 0.04f * mobility);
         float3 color = mix(sandColor, u.colors[2].rgb, max(heat * 0.85f, glint));
         float bright = (0.4f + 0.6f * u.grain.z) * (0.5f + 0.5f * fract(seed * 7.3f)) + heat * 1.2f + glint * 3.0f;
         SandPoint out;
         out.position = float4(g.position, 0.0f, 1.0f);
-        out.size = max(1.0f, u.grain.x * (0.75f + 0.6f * fract(seed * 3.1f) + heat * 0.7f + glint * 1.6f));
+        out.size = max(1.0f, u.grain.x * (1.3f - 0.4f * mobility + 0.3f * fract(seed * 3.1f) + heat * 0.7f + glint * 1.6f));
         out.tint = half3(color * (0.6f * bright * u.grain.y));
         return out;
     }

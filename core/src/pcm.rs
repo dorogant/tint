@@ -94,7 +94,7 @@ impl Pcm {
         let open = open && !self.switching.load(Ordering::Acquire);
         self.gate_open.store(open, Ordering::Release);
         if !open {
-            self.analysis.reset();
+            self.analysis.interrupt();
         }
     }
 
@@ -122,6 +122,8 @@ impl Pcm {
             .is_some_and(|requested| requested.elapsed() <= SKIP_CONFIRMATION_WINDOW);
         if self.switching.swap(false, Ordering::AcqRel) || skipped {
             self.flush();
+        } else {
+            self.analysis.reset();
         }
     }
 
@@ -348,9 +350,12 @@ mod tests {
     #[test]
     fn automatic_gapless_switch_keeps_the_buffered_tail() {
         let pcm = Pcm::new();
+        pcm.analysis.set_enabled(true);
+        let before = pcm.analysis.read_latest(&mut [], &mut []).1;
         pcm.set_gate(true);
         pcm.push_f32(&[0.25; 8]);
         pcm.track_changed();
+        assert_ne!(before >> 32, pcm.analysis.read_latest(&mut [], &mut []).1 >> 32);
         let mut left = [0.0; 4];
         let mut right = [0.0; 4];
         assert_eq!(pcm.render(&mut left, &mut right), 4);

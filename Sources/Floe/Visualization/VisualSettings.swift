@@ -9,6 +9,7 @@ final class VisualSettings {
     /// How Now Playing shows the cover: as a plain disc, or as a card in perspective.
     enum Cover: String, CaseIterable, Identifiable { case disc, card; var id: Self { self } }
     enum BackgroundKind: String, CaseIterable, Identifiable { case fluid, beams, rain, highway, chladni; var id: Self { self } }
+    enum ChladniMode: String { case musical, physical }
     nonisolated static let speedRange = 0.25...2.0
     nonisolated static let glowRange = 0.0...2.0
     nonisolated static let punchRange = 0.0...2.0
@@ -41,6 +42,8 @@ final class VisualSettings {
     var liveBlur: Double { didSet { defaults.set(liveBlur, forKey: "backgroundLiveBlur") } }
     /// How large Chladni's figures are. A taste like the blur: no preset sets it.
     var figureSize: Double { didSet { defaults.set(figureSize, forKey: "backgroundFigureSize") } }
+    var chladniMode: ChladniMode { didSet { defaults.set(chladniMode.rawValue, forKey: "chladniMode") } }
+    var offCenterDrive: Bool { didSet { defaults.set(offCenterDrive, forKey: "chladniOffCenterDrive") } }
     /// The still cover picture behind everything.
     var backgroundBlur: Double { didSet { defaults.set(backgroundBlur, forKey: "backgroundBlur") } }
     /// Not part of any preset: it's about the Mac, not the look.
@@ -94,6 +97,8 @@ final class VisualSettings {
         strobe = defaults.bool(forKey: "backgroundStrobe")
         liveBlur = clamped("backgroundLiveBlur", Self.liveBlurRange, 1)
         figureSize = clamped("backgroundFigureSize", Self.figureSizeRange, 1)
+        chladniMode = ChladniMode(rawValue: defaults.string(forKey: "chladniMode") ?? "") ?? .musical
+        offCenterDrive = defaults.bool(forKey: "chladniOffCenterDrive")
         // Bloom, a third kind, was removed; its detail setting goes with it.
         defaults.removeObject(forKey: "bloomQuality")
         autoPreset = defaults.bool(forKey: "backgroundAutoPreset")

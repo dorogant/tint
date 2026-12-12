@@ -9,6 +9,7 @@ use std::sync::{
 use crate::{pcm::lock, stereo};
 
 const CAPACITY: usize = 4096 * 2; // 93 ms of stereo PCM, 32 KiB
+const NEW_TIMELINE: u64 = 1 << 32;
 
 struct Reader {
     consumer: rtrb::Consumer<f32>,
@@ -38,11 +39,15 @@ impl AnalysisTap {
 
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Release);
-        self.reset();
+        self.interrupt();
+    }
+
+    pub fn interrupt(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn reset(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.generation.fetch_add(NEW_TIMELINE, Ordering::AcqRel);
     }
 
     /// Audio render thread only: never waits, allocates or performs signal analysis.
@@ -93,6 +98,24 @@ impl AnalysisTap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_seek_while_disabled_changes_the_timeline_but_a_pause_does_not() {
+        let tap = AnalysisTap::new();
+        let epoch = || tap.read_latest(&mut [], &mut []).1;
+        tap.set_enabled(true);
+        let playing = epoch();
+        tap.interrupt();
+        tap.set_enabled(false);
+        tap.set_enabled(true);
+        let resumed = epoch();
+        assert_ne!(playing, resumed);
+        assert_eq!(playing >> 32, resumed >> 32);
+        tap.set_enabled(false);
+        tap.reset();
+        tap.set_enabled(true);
+        assert_ne!(epoch() >> 32, resumed >> 32);
+    }
 
     #[test]
     fn disabled_tap_and_generation_reset_discard_samples() {

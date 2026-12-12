@@ -43,6 +43,7 @@ final class FloeCore {
     private let soloist = SoloistBackend()
     private let soloistTap = SoloistAudioTap()
     private var tapWanted = false
+    private var analysisTrack: String?
 
     /// The equalizer, which only Soloist needs help with: it plays its own
     /// sound, so Tint takes that over through the tap while this is on.
@@ -115,15 +116,22 @@ final class FloeCore {
     var sessionClientID: String { String(cString: floe_session_client_id()) }
 
     func startSoloist(apiKey: String, volume: UInt16) {
+        cancelRemoteStart()
         floe_logout()
         engine = .soloist
         soloist.start(apiKey: apiKey, volume: volume)
     }
 
-    func stopSoloist() {
+    private func cancelRemoteStart() {
         remoteStart?.cancel()
         remoteStart = nil
         loadGeneration += 1
+        pausedWhileStarting = false
+    }
+
+    func stopSoloist() {
+        cancelRemoteStart()
+        analysisTrack = nil
         soloistPlaying = false
         outputGaveUp = false
         releaseEqualizer(after: nil)
@@ -140,6 +148,13 @@ final class FloeCore {
 
     private func followSoloist(_ event: CoreEvent) {
         switch event {
+        case .track(let track):
+            // Full state snapshots repeat this metadata. Only a new track
+            // breaks continuity when Soloist keeps the same device open.
+            if analysisTrack != track.uri {
+                analysisTrack = track.uri
+                floe_reset_analysis()
+            }
         case .playing:
             soloistPlaying = true
             holdEqualizer()
@@ -308,6 +323,8 @@ final class FloeCore {
     }
 
     func logOut() {
+        cancelRemoteStart()
+        analysisTrack = nil
         releaseEqualizer(after: nil)
         soloistTap.stop()
         switch engine {
@@ -336,10 +353,7 @@ final class FloeCore {
     /// user allowed playback control; otherwise, and if Spotify refuses,
     /// Soloist plays the song (or the context) by itself.
     private func loadSoloist(_ request: PlayRequest) -> Bool {
-        remoteStart?.cancel()
-        remoteStart = nil
-        loadGeneration += 1
-        pausedWhileStarting = false
+        cancelRemoteStart()
         guard soloist.isReady else { return false }
         if request.startPlaying { prepareEqualizerForPlaying() }
         guard let startRemotely, let playback = PlaybackStart(request) else { return soloist.load(request) }
@@ -410,7 +424,9 @@ final class FloeCore {
 
     func seek(toMs ms: UInt32) {
         switch engine {
-        case .soloist: soloist.seek(toMs: ms)
+        case .soloist:
+            floe_reset_analysis()
+            soloist.seek(toMs: ms)
         case .librespot: floe_seek(ms)
         }
     }

@@ -19,6 +19,7 @@ swiftc -swift-version 6 -O \
     "$ROOT/Sources/Floe/Images/CoverPalette.swift" \
     "$ROOT/Sources/Floe/Views/VisualizerView.swift" \
     "$ROOT/Sources/Floe/Visualization/SpectrumAnalyzer.swift" \
+    "$ROOT/Sources/Floe/Visualization/SongMemory.swift" \
     "$ROOT/Tests/LayerTestSupport.swift" "$ROOT/Tests/PaletteTests.swift" \
     ${EXTRA[@]+"${EXTRA[@]}"} -o "$TEMP/palette-tests"
 "$TEMP/palette-tests"

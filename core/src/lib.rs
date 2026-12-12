@@ -722,6 +722,14 @@ pub extern "C" fn floe_set_analysis_enabled(enabled: bool) {
     }
 }
 
+/// External playback changed position without stopping the process tap.
+#[unsafe(no_mangle)]
+pub extern "C" fn floe_reset_analysis() {
+    if let Some(core) = CORE.get() {
+        core.pcm.analysis.reset();
+    }
+}
+
 /// Real-time safe push into the stereo analysis ring for external audio taps (Spotify Soloist).
 /// # Safety
 /// `left` and `right` must be readable arrays of at least `frames` floats.

@@ -4,6 +4,7 @@ import Metal
 @main
 struct Phase4Tests {
     static func main() {
+        percentileChecks()
         let silence = SpectrumAnalyzer()!
         let zero = [Float](repeating: 0, count: SpectrumAnalyzer.size)
         let quiet = silence.process(left: zero, right: zero, count: zero.count)
@@ -36,6 +37,9 @@ struct Phase4Tests {
         }
         precondition(frame.rms > 0.3 && frame.bands.max()! > 0.5)
         rolling.reset()
+        // The first read after a seek is empty, while the tap discards the old generation.
+        precondition(rolling.process(left: [], right: [], count: 0) == .quiet,
+                     "the first empty tick after a reset must not replay old layers")
         let reset = rolling.process(left: zero, right: zero, count: zero.count)
         precondition(reset == SpectrumFrame.quiet, "reset must erase the previous track")
 
@@ -58,27 +62,64 @@ struct Phase4Tests {
         var drained = loud
         for _ in 0..<30 { drained = decay.process(left: [], right: [], count: 0) }
         precondition(drained.rms < 0.001 && drained.bands.max()! < 0.001 && drained.levels.max()! < 0.001)
+        let resumed = decay.process(left: zero, right: zero, count: 1024)
+        precondition(resumed.rms <= drained.rms && resumed.partials == Partials(),
+                     "a short first block after a gap must not include the previous note")
+        for _ in 0..<90 { drained = decay.process(left: zero, right: zero, count: zero.count) }
+        precondition(drained == .quiet, "a long silence should reach exact rest")
+        decay.reset()
+        for bad in [Float.nan, .infinity, -.infinity] {
+            var broken = input
+            broken[1000] = bad
+            let rejected = decay.process(left: broken, right: input, count: input.count)
+            precondition(rejected == .quiet, "invalid samples must not poison the FFT or its followers")
+            let recovered = decay.process(left: input, right: input, count: input.count)
+            precondition(recovered == loud, "the next valid window must recover")
+            decay.reset()
+        }
         if let device = MTLCreateSystemDefaultDevice() {
             let library = try! device.makeLibrary(source: ReactiveShader.source, options: nil)
             precondition(["floeBackgroundVertex", "floeFluidFragment", "floeBeamsFragment"].allSatisfy(library.functionNames.contains))
             print("PASS: Metal background shaders compile")
         } else { print("SKIP: Metal device unavailable") }
-        print("PASS: 10 synthetic FFT checks (silence, frequency bands, stereo, rolling input, reset, adaptive levels, decay)")
+        print("PASS: FFT checks (silence, bands, stereo, rolling input, empty resets, adaptive levels, gaps, non-finite samples)")
         resamplerChecks()
+    }
+
+    /// Exercise the exact rank used between spectral peaks. A partial selection
+    /// must handle repeated values and ignore the previous, wider band's tail.
+    private static func percentileChecks() {
+        var seed: UInt64 = 123
+        for count in 1...96 {
+            let values = (0..<count).map { _ -> Float in
+                seed = seed &* 6364136223846793005 &+ 1
+                return Float((seed >> 32) % 17)
+            }
+            for input in [values, values.sorted(), values.sorted(by: >), Array(repeating: 0, count: count)] {
+                var scratch = input + [-1, -2]
+                let expected = input.sorted()[(count - 1) * 3 / 10]
+                precondition(SpectrumAnalyzer.floorPower(&scratch, count: count) == expected)
+                precondition(scratch.suffix(2) == [-1, -2])
+            }
+        }
+        print("PASS: spectral floor matches the sorted reference for 384 bands")
     }
 
     /// Soloist's sound arrives at its output device's rate; the analysis must read
     /// it as it reads 44.1 kHz.
     private static func resamplerChecks() {
         // A tone delivered at 48 kHz in the blocks a 30 Hz analysis reads it in.
-        func heard(_ frequency: Float, at rate: Int, resampled: Bool) -> Float {
+        func heard(_ frequency: Float, at rate: Int, resampled: Bool, overtone: Double = 0) -> SpectrumFrame {
             let analyzer = SpectrumAnalyzer()!
             let resampler = AnalysisResampler(from: rate)!
             var left = [Float](repeating: 0, count: SpectrumAnalyzer.size), right = left
             var frame = SpectrumFrame.quiet
             var sample = 0
             for _ in 0..<45 {
-                let block = (0..<(rate / 30)).map { i in Float(0.3 * sin(2 * Double.pi * Double(frequency) * Double(sample + i) / Double(rate))) }
+                let block = (0..<(rate / 30)).map { index in
+                    let phase = 2 * Double.pi * Double(frequency) * Double(sample + index) / Double(rate)
+                    return Float(0.3 * (sin(phase) + overtone * (sin(2 * phase) + 0.5 * sin(3 * phase))))
+                }
                 sample += block.count
                 if resampled {
                     let count = resampler.process(left: block, right: block, count: block.count, into: &left, &right)
@@ -87,14 +128,24 @@ struct Phase4Tests {
                     frame = analyzer.process(left: block, right: block, count: block.count)
                 }
             }
-            return frame.partials.frequency[0]
+            return frame
         }
         for frequency: Float in [220, 440, 1000, 3000] {
-            let true44 = heard(frequency, at: 44_100, resampled: false)
-            let raw = heard(frequency, at: 48_000, resampled: false)
-            let fixed = heard(frequency, at: 48_000, resampled: true)
+            let true44 = heard(frequency, at: 44_100, resampled: false).partials.frequency[0]
+            let raw = heard(frequency, at: 48_000, resampled: false).partials.frequency[0]
+            let fixed = heard(frequency, at: 48_000, resampled: true).partials.frequency[0]
             precondition(abs(raw / true44 - 44.1 / 48) < 0.005, "48 kHz read as 44.1 kHz should be 8.1% low: this check is stale")
             precondition(abs(fixed - true44) < 1, "a \(frequency) Hz tone at 48 kHz reads as \(fixed) Hz, not \(true44)")
+        }
+
+        for rate in [44_100, 48_000] {
+            for overtone in [0.0, 0.35] {
+                for frequency: Float in [466.16, 490, 493.88, 496, 500, 523.25] {
+                    let layers = heard(frequency, at: rate, resampled: rate != 44_100, overtone: overtone).layers
+                    precondition(layers.mid > 0.4 && layers.lead > 0.9 * layers.mid,
+                                 "a sustained centred \(frequency) Hz note at \(rate) Hz lost its lead: \(layers.lead) of \(layers.mid)")
+                }
+            }
         }
 
         // Levels: a steady tone comes out as loud as it went in, up to where the bands end.
@@ -120,7 +171,7 @@ struct Phase4Tests {
         let leak = level(30_000, from: 96_000)
         precondition(leak < -80, "30 kHz from 96 kHz leaks through at \(leak) dB")
         if CommandLine.arguments.contains("--numbers") {
-            print("leak of 30 kHz from 96 kHz: \(leak) dB; 16 kHz from 48 kHz: \(level(16_000, from: 48_000)) dB; 440 Hz at 48 kHz reads \(heard(440, at: 48_000, resampled: true)) Hz")
+            print("leak of 30 kHz from 96 kHz: \(leak) dB; 16 kHz from 48 kHz: \(level(16_000, from: 48_000)) dB; 440 Hz at 48 kHz reads \(heard(440, at: 48_000, resampled: true).partials.frequency[0]) Hz")
         }
 
         // The same sound in uneven blocks gives the same samples: no seam between blocks.

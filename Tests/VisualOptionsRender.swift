@@ -19,6 +19,8 @@ struct VisualOptionsRender {
             ("uk", "hipHop", { $0.choose(.hipHop) }),
             ("en", "off", { $0.liveBackground = false }),
             ("en", "tuned-custom", { $0.choose(.intense); $0.glow = 1.86; $0.backgroundKind = .chladni }),
+            ("uk", "tuned-physical", { $0.backgroundKind = .chladni; $0.chladniMode = .physical; $0.offCenterDrive = true }),
+            ("en", "settings-physical", { $0.backgroundKind = .chladni; $0.chladniMode = .physical }),
             ("uk", "tuned-hipHop", { $0.choose(.hipHop); $0.backgroundKind = .rain }),
             ("en", "cover-disc", { $0.cover = .disc }),
             ("uk", "cover-card", { $0.cover = .card }),

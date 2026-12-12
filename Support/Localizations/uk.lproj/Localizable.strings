@@ -213,6 +213,12 @@
 "Highway" = "Шосе";
 "Chladni" = "Хладні";
 "Figure size" = "Розмір фігур";
+"Plate mode" = "Режим пластини";
+"Musical" = "Музичний";
+"Physical" = "Фізичний";
+"Off-center drive" = "Зміщена точка збудження";
+"Musical follows the melody and beat. Physical lets the sand settle where an aluminum plate vibrates least." = "Музичний режим відтворює мелодію й ритм. У фізичному пісок осідає там, де алюмінієва пластина вібрує найменше.";
+"Shake the plate away from its center to reveal asymmetric patterns." = "Змістіть точку збудження від центру пластини, щоб побачити асиметричні візерунки.";
 "Fine-tune" = "Точне налаштування";
 "Cover and visualizer" = "Обкладинка і візуалізатор";
 "Speed" = "Швидкість";

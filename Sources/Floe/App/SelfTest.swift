@@ -677,7 +677,7 @@ enum SelfTest {
     /// Samples the ring for 10 s: how often the bass (top) group is the biggest,
     /// how much the outline moves frame to frame, and the average outline.
     private static func shape(of visualization: VisualizationModel, song: Int) async -> (raw: [Float], adaptive: [Float]) {
-        func groups(_ values: [Float]) -> [Float] {
+        func groups(_ values: SpectrumBands) -> [Float] {
             stride(from: 0, to: values.count, by: 8).map { start in
                 values[start..<min(values.count, start + 8)].reduce(0, +) / 8
             }

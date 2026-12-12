@@ -11,5 +11,6 @@ trap 'rm -rf "$TEMP"' EXIT
 # options Metal compiles shader source in the language of the binary's target, and a
 # newer one accepted a shader the app then refused, which took every live background down.
 swiftc -swift-version 6 -O -target arm64-apple-macos26.0 "$ROOT/Sources/Floe/Visualization/SpectrumAnalyzer.swift" \
+    "$ROOT/Sources/Floe/Visualization/SongMemory.swift" \
     "$ROOT/Sources/Floe/Visualization/ReactiveShader.swift" "$ROOT/Tests/Phase4Tests.swift" -o "$TEMP/phase4-tests"
 "$TEMP/phase4-tests"

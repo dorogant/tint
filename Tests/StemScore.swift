@@ -14,9 +14,9 @@ import Foundation
 /// (the loops' own leads are synths with stereo effects, and the library has
 /// no singers); everything else keeps the panning it was made with.
 ///
-/// - **Hits**: the kicks, snares and hats found in the mix against those found
-///   in the drum loop played alone. A hit in the mix that the drums alone don't
-///   have was set off by another instrument; one missing was drowned by it.
+/// - **Hits**: compare the mix with the same drum loop played alone. Either
+///   detection can be wrong. Save the isolated event times when comparing
+///   two analyzers so the reference stays fixed.
 /// - **Lead**: the lead layer's level with only the lead playing against only
 ///   the backing. This is what fills Beams' haze and Fluid's ink, and it should
 ///   follow the singer or the solo, not the chords behind them.
@@ -99,11 +99,63 @@ struct StemScore {
         #endif
     }
 
-    /// Hits in `found` that have one in `truth` within a frame, and the reverse.
+    /// One-to-one, in time order. Two hits straddling a single reference
+    /// hit must not both get credit for it.
     static func match(_ found: [Int], _ truth: [Int]) -> (hits: Int, extra: Int, missed: Int) {
-        let hits = found.filter { f in truth.contains { abs($0 - f) <= 1 } }.count
-        let caught = truth.filter { t in found.contains { abs($0 - t) <= 1 } }.count
-        return (hits, found.count - hits, truth.count - caught)
+        var next = 0, hits = 0
+        for frame in found {
+            while next < truth.count, truth[next] < frame - 1 { next += 1 }
+            if next < truth.count, truth[next] <= frame + 1 {
+                next += 1
+                hits += 1
+            }
+        }
+        return (hits, found.count - hits, truth.count - hits)
+    }
+
+    /// Keep the reference hits fixed while attenuating the same complete
+    /// recording by 26 dB. This measures sensitivity to gain, not accuracy.
+    struct GainCheck {
+        var reference = 0, matched = 0, extras = 0
+
+        mutating func compare(_ normal: [MusicLayers], _ quiet: [MusicLayers]) {
+            for key in [\MusicLayers.kick, \.snare, \.hat] {
+                func hits(_ layers: [MusicLayers]) -> [Int] {
+                    layers.indices.filter { $0 >= 30 && layers[$0][keyPath: key] > 0 }
+                }
+                let score = match(hits(quiet), hits(normal))
+                reference += score.hits + score.missed
+                matched += score.hits
+                extras += score.extra
+            }
+        }
+
+        var description: String {
+            "\(matched)/\(reference) attacks retained, \(extras) extra"
+        }
+    }
+
+    /// Unedited, original stereo clips outside the arranged stem families.
+    /// The orchestral string part is a proxy for classical instrumentation.
+    static func recordings() {
+        let instruments = "Apple Loops for GarageBand/"
+        let paths = [instruments + "Orchestra Strings 27", instruments + "Lounge Vibes 06",
+                     "02 Electro House/Blueprint Beat 01", instruments + "Modern Rock Guitar 09",
+                     instruments + "Alternative Acoustic 07"]
+        for path in paths {
+            guard let audio = load(root.appendingPathComponent(path + ".caf")) else {
+                print("Unavailable: \(path)")
+                continue
+            }
+            var gain = GainCheck()
+            let normal = layers(audio)
+            let quiet = layers(Stereo(left: audio.left.map { $0 * 0.05 }, right: audio.right.map { $0 * 0.05 }))
+            gain.compare(normal, quiet)
+            func lead(_ frames: [MusicLayers]) -> Float {
+                frames.reduce(Float(0)) { $0 + leadLevel($1) } / Float(frames.count)
+            }
+            print(path, gain.description, String(format: "lead %.3f → %.3f", lead(normal), lead(quiet)))
+        }
     }
 
     struct Family { var name: String; var drums, bass, lead, backing: URL }
@@ -135,22 +187,55 @@ struct StemScore {
         return result
     }
 
+    struct DrumTimes: Codable {
+        let kick, snare, hat: [Int]
+
+        init(_ frames: [MusicLayers]) {
+            func hits(_ pick: (MusicLayers) -> Float) -> [Int] {
+                frames.indices.filter { $0 > 30 && pick(frames[$0]) > 0 }
+            }
+            kick = hits { $0.kick }
+            snare = hits { $0.snare }
+            hat = hits { $0.hat }
+        }
+    }
+
     static func main() {
+        do { try score() }
+        catch {
+            print("FAIL: drum reference \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    static func score() throws {
+        let env = ProcessInfo.processInfo.environment
+        let only = env["FLOE_STEMS_ONLY"]
+        let native = env["FLOE_STEMS_NATIVE"] == "1"
+        let details = env["FLOE_STEMS_DETAILS"] == "1"
+        let save = env["FLOE_STEMS_SAVE_REFERENCE"]
+        let fixed = try env["FLOE_STEMS_REFERENCE"].map { path in
+            try JSONDecoder().decode([String: DrumTimes].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        }
+        var isolated = [String: DrumTimes]()
         let families = families()
-        guard !families.isEmpty else {
+        if families.isEmpty, save == nil, fixed == nil {
             print("PASS: no Apple Loops here (GarageBand installs them), so there are no real stems to score")
             return
         }
-        let only = ProcessInfo.processInfo.environment["FLOE_STEMS_ONLY"]
+        if fixed != nil { print("Using fixed isolated drum times") }
+        var gainCheck = GainCheck()
+        if native { print("Original stereo lead placement") }
         let length = Int(sectionSeconds * rate) * 4
         let per = Int(sectionSeconds * 30)
         var totals = (kick: (0, 0, 0), snare: (0, 0, 0), hat: (0, 0, 0))
         var alone: [Float] = [], behind: [Float] = [], neither: [Float] = [], both: [Float] = []
         var micros = 0.0, frames = 0
+        var repeats = 0, remixes = 0, replacements = 0, rhythms = 0
         print("family                  lead part     backing      centred: lead backing |  kicks ok/extra/missed  snares        hats     | lead layer: alone  backing  neither   ratio")
         for family in families where only == nil || family.name.localizedCaseInsensitiveContains(only!) {
             guard let drums = load(family.drums), let bass = load(family.bass), var lead = load(family.lead), let backing = load(family.backing) else { continue }
-            for i in 0..<lead.count {
+            for i in 0..<lead.count where !native {
                 let mono = (lead.left[i] + lead.right[i]) / 2
                 lead.left[i] = mono
                 lead.right[i] = mono
@@ -168,21 +253,53 @@ struct StemScore {
             var peak: Float = 0
             vDSP_maxmgv(mix.left, 1, &peak, vDSP_Length(length))
             let gain = 0.9 / max(peak, 0.01)
-            func scaled(_ audio: Stereo) -> Stereo {
+            func scaled(_ audio: Stereo, by gain: Float) -> Stereo {
                 var out = audio
                 vDSP_vsmul(audio.left, 1, [gain], &out.left, 1, vDSP_Length(length))
                 vDSP_vsmul(audio.right, 1, [gain], &out.right, 1, vDSP_Length(length))
                 return out
             }
             let started = DispatchTime.now().uptimeNanoseconds
-            let heard = layers(scaled(mix))
+            let heard = layers(scaled(mix, by: gain))
             micros += Double(DispatchTime.now().uptimeNanoseconds - started) / 1000
             frames += heard.count
-            let truth = layers(scaled(d))
-            func hits(_ layers: [MusicLayers], _ pick: (MusicLayers) -> Float) -> [Int] { layers.indices.filter { $0 > 30 && pick(layers[$0]) > 0 } }
-            let kicks = match(hits(heard) { $0.kick }, hits(truth) { $0.kick })
-            let snares = match(hits(heard) { $0.snare }, hits(truth) { $0.snare })
-            let hats = match(hits(heard) { $0.hat }, hits(truth) { $0.hat })
+            if env["FLOE_STEMS_THEMES"] == "1" {
+                let samples = length / 4
+                func recalled(_ audio: Stereo, changing part: Stereo? = nil, difference: Float = 0) -> Bool {
+                    func channel(_ original: [Float], _ stem: [Float]?) -> [Float] {
+                        var result = Array(original.prefix(samples)) + original.suffix(samples)
+                        for sample in 0..<samples {
+                            result.append(0.1 * (original[sample] + difference * (stem?[sample] ?? 0)))
+                        }
+                        return result
+                    }
+                    let test = Stereo(left: channel(audio.left, part?.left), right: channel(audio.right, part?.right))
+                    let result = layers(test).suffix(per)
+                    return result.filter { $0.theme.lagBlocks == 36 }.count >= 20
+                }
+                if recalled(mix) { repeats += 1 }
+                if recalled(mix, changing: d, difference: -0.75) { remixes += 1 }
+                if recalled(mix, changing: l, difference: -1) { replacements += 1 }
+                if recalled(d) { rhythms += 1 }
+            }
+            if details { gainCheck.compare(heard, layers(scaled(mix, by: gain * 0.05))) }
+            // Panning changes the peak of the mix and thus the drum gain.
+            let key = (native ? "stereo/" : "centre/") + family.name
+            let found = DrumTimes(heard)
+            let reference: DrumTimes
+            if let fixed {
+                guard let times = fixed[key] else {
+                    print("FAIL: missing drum reference for \(key)")
+                    exit(1)
+                }
+                reference = times
+            } else {
+                reference = DrumTimes(layers(scaled(d, by: gain)))
+            }
+            isolated[key] = reference
+            let kicks = match(found.kick, reference.kick)
+            let snares = match(found.snare, reference.snare)
+            let hats = match(found.hat, reference.hat)
             totals.kick = (totals.kick.0 + kicks.hits, totals.kick.1 + kicks.extra, totals.kick.2 + kicks.missed)
             totals.snare = (totals.snare.0 + snares.hits, totals.snare.1 + snares.extra, totals.snare.2 + snares.missed)
             totals.hat = (totals.hat.0 + hats.hits, totals.hat.1 + hats.extra, totals.hat.2 + hats.missed)
@@ -200,6 +317,15 @@ struct StemScore {
                   triple(kicks), "     ", triple(snares), "  ", triple(hats),
                   String(format: "  |        %5.2f   %5.2f   %5.2f   %5.1f", mean(1), mean(2), mean(3), mean(1) / max(mean(2), 0.01)))
         }
+        if fixed != nil || save != nil {
+            guard !isolated.isEmpty, fixed == nil || fixed?.count == isolated.count else {
+                print("FAIL: use the same installed families and filter for both runs")
+                exit(1)
+            }
+            if let save {
+                try JSONEncoder().encode(isolated).write(to: URL(fileURLWithPath: save), options: .withoutOverwriting)
+            }
+        }
         func average(_ values: [Float]) -> Float { values.reduce(0, +) / Float(max(1, values.count)) }
         func f1(_ t: (Int, Int, Int)) -> Float { 2 * Float(t.0) / max(1, Float(2 * t.0 + t.1 + t.2)) }
         // How many families the lead layer answers the lead in more than the backing.
@@ -210,6 +336,13 @@ struct StemScore {
         print(String(format: "Lead layer, mean over families: lead alone %.3f, backing alone %.3f, neither %.3f, both %.3f; the lead wins by a quarter or more in %d of %d",
                      average(alone), average(behind), average(neither), average(both), wins, alone.count))
         print(String(format: "Analysis: %.1f µs a frame", micros / Double(max(1, frames))))
+        if env["FLOE_STEMS_THEMES"] == "1" {
+            print("Theme matches / \(alone.count) families: −20 dB \(repeats), quieter drums \(remixes), lead removed \(replacements), only drums \(rhythms)")
+        }
+        if details {
+            print("Mixes at −26 dB:", gainCheck.description)
+            recordings()
+        }
         print("PASS: scored \(alone.count) families of real stems")
     }
 }

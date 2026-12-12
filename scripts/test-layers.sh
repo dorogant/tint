@@ -11,6 +11,7 @@ swiftc -swift-version 6 -O \
     "$ROOT/Sources/Floe/Views/LayerClock.swift" "$ROOT/Sources/Floe/Views/FloatingCover.swift" \
     "$ROOT/Sources/Floe/Views/VisualizerView.swift" "$ROOT/Sources/Floe/Views/ProgressTrack.swift" \
     "$ROOT/Sources/Floe/Visualization/SpectrumAnalyzer.swift" \
+    "$ROOT/Sources/Floe/Visualization/SongMemory.swift" \
     "$ROOT/Tests/LayerTestSupport.swift" "$ROOT/Tests/LayerTests.swift" "$ROOT/Tests/AllocationCounter.swift" \
     -o "$TEMP/layer-tests"
 "$TEMP/layer-tests"

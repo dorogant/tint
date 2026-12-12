@@ -191,14 +191,26 @@ struct BackgroundTuning: View {
                        displayedValue: percent(settings.liveBlur))
         SettingsSlider("Bass punch", value: $settings.punch, range: VisualSettings.punchRange,
                        displayedValue: percent(settings.punch))
+            .disabled(settings.backgroundKind == .chladni && settings.chladniMode == .physical)
         SettingsSlider("Figure size", value: $settings.figureSize, range: VisualSettings.figureSizeRange,
                        displayedValue: percent(settings.figureSize))
             .disabled(settings.backgroundKind != .chladni)
-        SettingsStepper("Beam count", value: $settings.beamCount, range: VisualSettings.beamCountRange)
-            .disabled(settings.backgroundKind != .beams)
-        // One opt-in for the kinds that can light the whole frame at once.
-        Toggle(isOn: $settings.strobe) { Text(flashLabel) }
-            .disabled(!settings.backgroundKind.flashes)
+        if settings.backgroundKind == .chladni {
+            Picker("Plate mode", selection: $settings.chladniMode) {
+                Text("Musical").tag(VisualSettings.ChladniMode.musical)
+                Text("Physical").tag(VisualSettings.ChladniMode.physical)
+            }
+            .pickerStyle(.segmented)
+            .help("Musical follows the melody and beat. Physical lets the sand settle where an aluminum plate vibrates least.")
+            Toggle("Off-center drive", isOn: $settings.offCenterDrive)
+                .disabled(settings.chladniMode != .physical)
+                .help("Shake the plate away from its center to reveal asymmetric patterns.")
+        } else {
+            SettingsStepper("Beam count", value: $settings.beamCount, range: VisualSettings.beamCountRange)
+                .disabled(settings.backgroundKind != .beams)
+            Toggle(isOn: $settings.strobe) { Text(flashLabel) }
+                .disabled(!settings.backgroundKind.flashes)
+        }
     }
 
     private var flashLabel: LocalizedStringKey {

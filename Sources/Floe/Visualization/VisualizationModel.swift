@@ -55,8 +55,6 @@ final class VisualizationModel {
     }
 }
 
-/// Shared atomics between the main actor and `AnalysisWorker` so frames stay
-/// off the main thread when only the live background is listening.
 /// The rate of the sound in the analysis buffer, in Hz. librespot's is always
 /// 44.1 kHz. Soloist's is whatever the device it plays to runs at, so the tap
 /// says so here and the analysis brings it to the rate it is tuned to.
@@ -96,15 +94,19 @@ private final class AnalysisWorker: @unchecked Sendable {
             guard timer == nil else { return }
             if analyzer == nil { analyzer = SpectrumAnalyzer() }
             guard analyzer != nil else { return }
-            analyzer?.reset()
             feed.clear()
             self.feed = feed
+            // One pending delivery at most. A slow layout must not leave the
+            // visualizer replaying a queue of stale frames when it finishes.
+            let listeners = BackgroundFeed()
             floe_set_analysis_enabled(true)
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now(), repeating: .nanoseconds(33_333_333), leeway: .milliseconds(4))
             timer.setEventHandler { [weak self] in
                 guard let self, let analyzer = self.analyzer else { return }
-                self.follow(rate: AnalysisInput.shared.sampleRate.load(ordering: .relaxed), analyzer)
+                let rate = AnalysisInput.shared.sampleRate.load(ordering: .relaxed)
+                let changedRate = rate != self.inputRate
+                if changedRate { self.follow(rate: rate) }
                 var epoch: UInt64 = 0
                 var count: Int
                 if let resampler = self.resampler {
@@ -117,12 +119,19 @@ private final class AnalysisWorker: @unchecked Sendable {
                 } else {
                     count = Int(floe_read_analysis(&self.left, &self.right, UInt32(SpectrumAnalyzer.size), &epoch))
                 }
-                if epoch != self.epoch { analyzer.reset(); self.epoch = epoch }
+                if changedRate || epoch != self.epoch {
+                    analyzer.reset(keepingThemes: epoch >> 32 == self.epoch >> 32)
+                    feed.clear()
+                    listeners.clear()
+                    self.epoch = epoch
+                }
                 let frame = analyzer.process(left: self.left, right: self.right, count: count)
                 counters.analyzed.add(1, ordering: .relaxed)
-                self.feed?.post(frame)
-                if counters.needsMainDelivery.load(ordering: .relaxed) {
-                    DispatchQueue.main.async { deliver(frame) }
+                feed.post(frame)
+                if counters.needsMainDelivery.load(ordering: .relaxed), listeners.post(frame) {
+                    DispatchQueue.main.async {
+                        if let latest = listeners.take() { deliver(latest) }
+                    }
                 }
             }
             self.timer = timer
@@ -132,15 +141,13 @@ private final class AnalysisWorker: @unchecked Sendable {
 
     /// The sound's rate changes when Soloist's tap starts or stops, a few times a
     /// session at most.
-    private func follow(rate: Int, _ analyzer: SpectrumAnalyzer) {
-        guard rate != inputRate else { return }
+    private func follow(rate: Int) {
         inputRate = rate
         resampler = rate == AnalysisInput.tunedRate ? nil : AnalysisResampler(from: rate)
         if resampler != nil, rawLeft.isEmpty {
             rawLeft = [Float](repeating: 0, count: 4096)
             rawRight = [Float](repeating: 0, count: 4096)
         }
-        analyzer.reset()
     }
 
     func stop() {

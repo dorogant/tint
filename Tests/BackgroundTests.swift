@@ -31,11 +31,14 @@ struct BackgroundTests {
         part("memory") { memoryChecks(device: device) }
         part("settings") { paletteChecks(); settingsChecks() }
         part("detectors") { layerChecks(); detectorChecks() }
+        part("response") { responseChecks(device: device); phrasingChecks(device: device) }
+        part("themes") { themeChecks(device: device) }
         part("fluid") { fluidChecks(device: device) }
         part("beams") { beamChecks(device: device) }
         part("rain") { rainChecks(device: device) }
         part("highway") { highwayChecks(device: device) }
         part("chladni") { chladniChecks(device: device) }
+        part("physical") { physicalChecks(device: device) }
         part("mapping") { mappingChecks(device: device) }
         part("crispness") { crispnessChecks(device: device) }
         part("smoke") { smokeChecks(device: device) }
@@ -445,9 +448,9 @@ struct BackgroundTests {
     static func memoryChecks(device: MTLDevice) {
         let frames = SyntheticTrack.frames([(SyntheticTrack(kick: 0.95, bass: 0.5, pad: 0.3, hats: 0.3, snare: 0.4, vocal: 0.4), 2)])
         func gpu() -> Double { Double(device.currentAllocatedSize) / 1_048_576 }
-        func animator(_ kind: VisualSettings.BackgroundKind) -> BackgroundAnimator {
+        func animator(_ kind: VisualSettings.BackgroundKind, mode: VisualSettings.ChladniMode = .musical) -> BackgroundAnimator {
             var animator = BackgroundAnimator()
-            animator.configure(BackgroundConfiguration(kind: kind, colors: Covers.palette(Covers.sunset)), animated: false)
+            animator.configure(BackgroundConfiguration(kind: kind, colors: Covers.palette(Covers.sunset), chladniMode: mode), animated: false)
             return animator
         }
         func play(_ renderer: OffscreenRenderer, _ animator: inout BackgroundAnimator, frames count: Int) {
@@ -467,20 +470,27 @@ struct BackgroundTests {
                 play(renderer, &a, frames: 30)
                 if i == 0 { first = gpu() }
                 kept.append(String(format: "%@ %.1f", "\(kind)", gpu() - first))
+                if kind == .chladni {
+                    var physical = animator(.chladni, mode: .physical)
+                    play(renderer, &physical, frames: 30)
+                    kept.append(String(format: "physical %.1f", gpu() - first))
+                }
             }
             print("GPU memory beyond Fluid's, one 1539x975 renderer through every kind (MB): " + kept.joined(separator: ", "))
             check(gpu() < first + 1, "a kind that is no longer shown must give its textures back (\(gpu() - first) MB kept after a round of them)")
         }
 
         // A long run of the kind with the most state.
-        autoreleasepool {
-            let renderer = try! OffscreenRenderer(device: device, width: 1539, height: 975)
-            var a = animator(.chladni)
-            play(renderer, &a, frames: 600)
-            let before = megabytes(), beforeGPU = gpu()
-            play(renderer, &a, frames: 3000)
-            print(String(format: "Chladni over 3000 frames: footprint %+.2f MB, GPU %+.2f MB", megabytes() - before, gpu() - beforeGPU))
-            check(megabytes() - before < 4 && gpu() - beforeGPU < 0.5, "playing must not grow the memory (\(megabytes() - before) MB over 3000 frames)")
+        for mode in [VisualSettings.ChladniMode.musical, .physical] {
+            autoreleasepool {
+                let renderer = try! OffscreenRenderer(device: device, width: 1539, height: 975)
+                var plate = animator(.chladni, mode: mode)
+                play(renderer, &plate, frames: 600)
+                let before = megabytes(), beforeGPU = gpu()
+                play(renderer, &plate, frames: 3000)
+                print(String(format: "Chladni \(mode) over 3000 frames: footprint %+.2f MB, GPU %+.2f MB", megabytes() - before, gpu() - beforeGPU))
+                check(megabytes() - before < 4 && gpu() - beforeGPU < 0.5, "playing must not grow the memory (\(megabytes() - before) MB over 3000 frames)")
+            }
         }
 
         // Resizes: a new picture of the sand's light for each size, and the old one given back.
@@ -631,6 +641,16 @@ struct BackgroundTests {
         check(VisualSettings(defaults: tastes).figureSize == 1.5, "the figure size must persist")
         tastes.set(0.1, forKey: "backgroundFigureSize")
         check(VisualSettings(defaults: tastes).figureSize == VisualSettings.figureSizeRange.lowerBound, "an out-of-range figure size must clamp")
+        check(plain.chladniMode == .musical && !plain.offCenterDrive, "existing settings must keep the musical plate")
+        plain.autoPreset = true
+        plain.chladniMode = .physical
+        plain.offCenterDrive = true
+        check(plain.backgroundPreset == .balanced && plain.autoPreset, "the plate is independent of presets")
+        plain.applyAutomatically(.rock)
+        let restored = VisualSettings(defaults: tastes)
+        check(restored.chladniMode == .physical && restored.offCenterDrive, "presets and relaunch must preserve the physical plate")
+        tastes.set("unknown", forKey: "chladniMode")
+        check(VisualSettings(defaults: tastes).chladniMode == .musical, "unknown plate modes must fall back to musical")
 
         // The old Shake scaled Fluid's random jolt, which is gone: it's dropped, not carried into Punch.
         let old = TestDefaults.make()
@@ -743,6 +763,13 @@ struct BackgroundTests {
         check((5...7).contains(hits(buried, \.snare).count), "a snare under a loud chord must still be found (\(hits(buried, \.snare).count) of 6)")
         check(hits(guitars, \.snare).isEmpty && hits(guitars, \.hat).isEmpty && hits(guitars, \.kick).isEmpty, "a held chord must not read as drums")
 
+        check(mean(guitars, \.width) > 0.8 && mean(vocal, \.width) < 0.05, "stereo chords must register separately from a mono lead")
+        let isolatedHats = layers([(SyntheticTrack(hats: 0.15), 6)])
+        check(hits(isolatedHats, \.snare).count <= 1, "an isolated hat has no snare body")
+        check(hits(hats, \.snare).count <= 1, "a sustained pad under a hat must not lend it a snare body")
+        let hiss = layers([(SyntheticTrack(hats: 0.1, gain: 0.0001), 3)])
+        check(hits(hiss, \.hat).isEmpty && mean(hiss, \.high) < 0.001, "gain must leave a very low noise floor alone")
+
         // The bass envelope pumps with the kicks instead of sitting flat.
         let pump = kicks.dropFirst(60).prefix(30).map(\.bass)
         check(pump.max()! - pump.min()! > 0.4, "the bass envelope must pump with the kicks (\(pump.min()!)…\(pump.max()!))")
@@ -751,6 +778,10 @@ struct BackgroundTests {
         let groove = SyntheticTrack(kick: 0.8, bass: 0.15, pad: 0.1, hats: 0.08, snare: 0.3)
         let quiet = layers([(groove.scaled(0.05), 6)])
         let loud = layers([(groove.scaled(2.5, clip: true), 6)])
+        let soft = layers([(SyntheticTrack(vocal: 0.008), 6)])
+        check(mean(soft, \.lead) > 0.25, "quiet sustained notes must still reach the lead")
+        let detailed = layers([(SyntheticTrack(kick: 0.8, bass: 0.15, pad: 0.1, hats: 0.08, snare: 0.3, vocal: 0.1, gain: 0.05), 6)])
+        check(hits(detailed, \.hat).count >= 25 && mean(detailed, \.lead) > 0.15, "quiet hats and melody must survive the mix")
         let quietKicks = hits(quiet, \.kick).count, loudKicks = hits(loud, \.kick).count
         check((10...14).contains(quietKicks), "kicks 26 dB down must still be found (\(quietKicks))")
         check((10...15).contains(loudKicks) && hits(loud, \.hat).count < 60, "a clipped master must not fire on every frame (\(loudKicks) kicks)")
@@ -764,7 +795,411 @@ struct BackgroundTests {
         check(abs(last.tempo - 120) < 2 && last.confidence > 0.5, "a 120 BPM groove must lock (\(last.tempo) BPM, \(last.confidence))")
         check(onBeat.filter { $0 < 0.15 }.count >= onBeat.count - 1, "kicks must land on the beat clock (\(onBeat))")
         let fading = layers([(SyntheticTrack(kick: 0.8, bass: 0.15, pad: 0.1, hats: 0.08, snare: 0.3), 8), (SyntheticTrack(pad: 0.08), 6)])
+        let silent = layers([(groove, 8), (SyntheticTrack(), 4)])
+        check(silent.last == MusicLayers(), "silence must retire a locked beat clock as well as its confidence")
         check(fading.last!.confidence < 0.3, "the beat clock must lose confidence when the drums stop (\(fading.last!.confidence))")
+    }
+
+    /// The same waveform, changing only the sign in the right channel.
+    /// The stereo power is identical, the centre and side cues exchange roles.
+    static func responseChecks(device: MTLDevice) {
+        // A busy consumer gets one wakeup and the most recent picture.
+        let feed = BackgroundFeed()
+        var hit = SpectrumFrame.quiet
+        hit.layers.kick = 1
+        check(feed.post(hit) && !feed.post(.quiet), "only the first pending frame needs a wakeup")
+        check(feed.take()?.layers.kick == 1 && feed.take() == nil, "fold an unread attack exactly once")
+        for _ in 0..<90 { feed.post(.quiet) }
+        feed.post(hit)
+        feed.clear()
+        check(feed.post(.quiet) && feed.take() == .quiet, "a seek must discard the previous track's unread attacks")
+
+        let mono = SpectrumAnalyzer()!, side = SpectrumAnalyzer()!
+        let colors = Covers.palette(Covers.sunset)
+        let renderer = try! OffscreenRenderer(device: device, width: 480, height: 300)
+        var centred = SpectrumFrame.quiet, spread = SpectrumFrame.quiet
+        for frame in 0..<90 {
+            let samples = (0..<1470).map { 0.1 * sinf(2 * .pi * 880 * Float(frame * 1470 + $0) / 44100) }
+            centred = mono.process(left: samples, right: samples, count: samples.count)
+            spread = side.process(left: samples, right: samples.map { -$0 }, count: samples.count)
+        }
+        check(centred.bands == spread.bands && centred.rms == spread.rms, "the stereo test must hold all band powers fixed")
+        check(centred.layers.width == 0 && spread.layers.width > 0.95, "the side signal must control width")
+        check(centred.layers.lead > 3 * spread.layers.lead, "lead must prefer a centred tone at identical power")
+        for kind in [VisualSettings.BackgroundKind.fluid, .beams, .rain] {
+            var a = BackgroundAnimator()
+            a.configure(BackgroundConfiguration(kind: kind, colors: colors), animated: false)
+            var b = a
+            // Change only width. A different rendered frame must come from
+            // the stereo cue, not an accompanying change in the lead.
+            var widthOnly = centred
+            widthOnly.layers.width = spread.layers.width
+            for _ in 0..<90 {
+                a.advance(by: 1 / 30, frame: centred)
+                b.advance(by: 1 / 30, frame: widthOnly)
+            }
+            switch kind {
+            case .fluid:
+                check(b.fluid.width > 0.9 && a.fluid.body == b.fluid.body, "stereo moves pools independently of lead ink")
+            case .beams:
+                check(b.beams.reach > a.beams.reach + 0.1 && a.beams.hazeFill == b.beams.hazeFill,
+                      "stereo opens the truss independently of haze")
+            case .rain:
+                check(b.rain.width > 0.9 && a.rain.thump == b.rain.thump, "side energy lights the distant lamps independently")
+            default: break
+            }
+            let difference = renderer.render(a).difference(from: renderer.render(b))
+            print("Stereo width alone, \(kind): mean pixel difference \(difference)")
+            check(difference > 0.0001, "\(kind) must draw the changed width")
+        }
+
+        for count in VisualSettings.beamCountRange {
+            func rig(contour: Float, reactivity: Float = 1) -> BackgroundAnimator {
+                var animator = BackgroundAnimator()
+                animator.configure(BackgroundConfiguration(kind: .beams, colors: colors, reactivity: reactivity, beamCount: count), animated: false)
+                var note = centred
+                note.layers.contour = contour
+                play(&animator, Array(repeating: note, count: 8))
+                return animator
+            }
+            let low = rig(contour: -0.2), high = rig(contour: 0.2)
+            let lower = headValues(low), higher = headValues(high)
+            let right = (count + 1) / 2
+            check(higher[right].x > lower[right].x + 0.04 && higher[0] == lower[0],
+                  "higher notes must open the inner pair without moving the bass heads (\(count))")
+            check(asymmetry(high, heads: count) < 0.0005 && asymmetry(low, heads: count) < 0.0005,
+                  "pitch must keep every pair mirrored and the unpaired head vertical (\(count))")
+            check(high.beams.hazeFill == low.beams.hazeFill && high.beams.clock == low.beams.clock,
+                  "pitch alone must not change the haze or beat clock")
+            check(renderer.render(high).difference(from: renderer.render(low)) > 0.0001,
+                  "pitch alone must move the rendered beams (\(count))")
+            check(headValues(rig(contour: 0.2, reactivity: 0)) == headValues(rig(contour: -0.2, reactivity: 0)),
+                  "zero reactivity must disable pitch bending")
+        }
+
+        var fluid = BackgroundAnimator()
+        fluid.configure(BackgroundConfiguration(kind: .fluid, colors: colors), animated: false)
+        var flat = fluid
+        let octave = tones([(523.25, 0.25, 2), (1046.5, 0.25, 2), (523.25, 0.25, 2)])
+        let bend = octave.map { frame in
+            fluid.advance(by: 1 / 30, frame: frame)
+            var control = frame
+            control.layers.contour = 0
+            flat.advance(by: 1 / 30, frame: control)
+            return fluid.fluid.contour
+        }
+        check(renderer.render(fluid).difference(from: renderer.render(flat)) > 0.0001,
+              "pitch alone must bend the rendered currents")
+        for change in [60, 120] {
+            let direction: Float = change == 60 ? 1 : -1
+            let start = bend[change - 1], end = bend[change + 59]
+            let halfway = (start + end) / 2
+            let ticks = bend[change..<(change + 60)].prefix { ($0 - halfway) * direction < 0 }.count + 1
+            print("Fluid octave: half of \(start) → \(end) after \(ticks) analysis ticks")
+            check((end - start) * direction > 0.05 && (3...6).contains(ticks),
+                  "Fluid must follow an equal-level octave change within 200 ms without snapping")
+        }
+
+        // Include analysis and visual smoothing, in ticks from the start
+        // of a known syllable. No device or display latency is measured.
+        let entrance = SyntheticTrack.frames([(.init(), 1), (.init(vocal: 0.3), 3), (.init(), 2)])
+        for kind in [VisualSettings.BackgroundKind.beams, .fluid] {
+            var animator = BackgroundAnimator()
+            animator.configure(BackgroundConfiguration(kind: kind, colors: colors), animated: false)
+            let response = entrance.map { frame in
+                animator.advance(by: 1 / 30, frame: frame)
+                return kind == .beams ? animator.beams.hazeFill : animator.fluid.body
+            }
+            let half = response.max()! / 2
+            let ticks = (response.firstIndex { $0 >= half } ?? response.count) - 29
+            print("Lead entrance, \(kind): half of peak after \(ticks) analysis ticks")
+            check(half > 0.1 && (3...10).contains(ticks), "respond to a sustained entrance within a third of a second")
+            check(response[149] < 0.04, "a lead must clear within one second of silence")
+        }
+
+        var rain = BackgroundAnimator()
+        rain.configure(BackgroundConfiguration(kind: .rain, colors: colors, strobe: true), animated: false)
+        for _ in 0..<900 { rain.advance(by: 1 / 30, frame: .quiet) }
+        check(rain.rain.strikes == 0, "the fallback storm timer must not flash in silence")
+    }
+
+    static func themeChecks(device: MTLDevice) {
+        let verse: [Float] = [440, 554, 659, 494, 554, 440, 659, 554, 494, 440, 554, 659]
+        let hook: [Float] = [784, 1047, 932, 698, 784, 932, 1047, 698, 932, 1047, 784, 698]
+        func phrase(_ pitches: [Float], _ gain: Float) -> [(Float, Float, Float)] {
+            pitches.map { ($0, gain, 0.5) }
+        }
+        let soft = phrase(verse, 0.026), loud = phrase(hook, 0.32)
+        let frames = tones(soft + loud + soft + loud)
+        let themes = frames.map(\.layers.theme)
+        check(themes.prefix(360).allSatisfy { $0.lagBlocks == 0 }, "a first hearing must not be a reprise")
+        let first = themes.firstIndex { $0.lagBlocks != 0 } ?? themes.count
+        print("Theme: first recall after \(first - 360) ticks, verse \(themes[539]), chorus \(themes[719])")
+        check((360...510).contains(first), "find the verse within five seconds of its return")
+        for tick in [539, 719] {
+            let cue = themes[tick]
+            check(cue.lagBlocks == 36 && cue.motif != 0 && cue.motif == themes[tick - 360].motif,
+                  "return the original look on the aligned phrase at \(tick)")
+            check(cue.section == (tick == 539 ? .verse : .chorus), "contrast the recurring quiet and full sections")
+        }
+        check(themes[179].motif != themes[359].motif, "the two melodies must have distinct looks")
+        let shifted = tones(soft + loud + [(0, 0, 0.17)] + phrase(verse, 0.0026))
+        check(shifted.suffix(45).contains { (36...37).contains($0.layers.theme.lagBlocks) }, "allow a half-block offset and −20 dB")
+        let reordered = tones(soft + loud + phrase(verse.reversed(), 0.026))
+        check(reordered.allSatisfy { $0.layers.theme.lagBlocks == 0 }, "sharing notes in a different order isn't a reprise")
+        let forward = phrase(verse, 0.18), backward = phrase(verse.reversed(), 0.25)
+        let close = tones(forward + backward + forward + backward).map(\.layers.theme)
+        for end in [540, 720] {
+            let label: MusicalTheme.Section = end == 540 ? .verse : .chorus
+            check(close[(end - 30)..<end].allSatisfy { $0.lagBlocks == 36 && $0.section == label },
+                  "the last second of a same-key return stays classified at 3 dB: \(close[end-1])")
+        }
+        check(close[179].motif != close[359].motif, "a different phrase in the same key gets its own gesture")
+        let faster = tones(soft + loud + verse.map { ($0, 0.026, 0.475) })
+        check(faster.suffix(45).contains { (35...36).contains($0.layers.theme.lagBlocks) }, "allow a faster reprise")
+        for length in [4, 7] {
+            let fast = Array(repeating: verse, count: length == 4 ? 4 : 2).flatMap { $0 }.map { ($0, Float(0.16), Float(length) / 30) }
+            let rapid = tones(fast + loud + [(0, 0, 0.17)] + fast)
+            let recognized = rapid.suffix(45).filter { $0.layers.theme.lagBlocks > 0 }.count
+            print("Theme: \(length)-tick notes, shifted by five ticks, \(recognized) of last 45 frames recalled")
+            check(recognized >= 20, "allow a shifted rapid figure to return")
+        }
+        layeredThemeChecks(verse: verse, hook: hook)
+        let loop = Array(repeating: phrase([440, 554, 659, 494], 0.25), count: 30).flatMap { $0 }
+        check(tones(loop).allSatisfy { $0.layers.theme.lagBlocks == 0 }, "a continuous vamp needs a contrast before returning")
+        let levelOnly = Array(repeating: phrase([440, 554, 659, 494], 0.02), count: 3).flatMap { $0 }
+        let louder = Array(repeating: phrase([440, 554, 659, 494], 0.4), count: 3).flatMap { $0 }
+        check(tones(levelOnly + louder + levelOnly).allSatisfy { $0.layers.theme.lagBlocks == 0 }, "a volume ride on a loop isn't a verse")
+        let drums = SyntheticTrack.frames([(SyntheticTrack(kick: 0.5, hats: 0.2, snare: 0.2), 20)])
+        check(drums.allSatisfy { $0.layers.theme == MusicalTheme() }, "percussion cannot supply the tune")
+        check(tones([(440, 0.2, 20)]).allSatisfy { $0.layers.theme == MusicalTheme() }, "a drone has no phrase")
+        let analyzer = SpectrumAnalyzer()!
+        _ = tones(soft + loud, analyzer: analyzer)
+        analyzer.reset(keepingThemes: true)
+        let resumed = tones(soft, analyzer: analyzer)
+        check(resumed.prefix(119).allSatisfy { $0.layers.theme == MusicalTheme() }, "no phrase may bridge a pause")
+        check(resumed.last?.layers.theme.lagBlocks == 36, "a completed phrase survives a pause")
+        analyzer.reset()
+        check(tones(soft, analyzer: analyzer).allSatisfy { $0.layers.theme.lagBlocks == 0 }, "a reset forgets the previous song")
+        let gap = tones(loud + [(0, 0, 2)] + soft, analyzer: analyzer)
+        check(gap[210..<340].allSatisfy { $0.layers.theme.lagBlocks == 0 }, "do not match through an audio gap")
+        themeRendering(device: device, passage: Array(frames.suffix(90)))
+        themeCapacity()
+    }
+
+    static func layeredThemeChecks(verse: [Float], hook: [Float]) {
+        let size = Int(SpectrumAnalyzer.sampleRate / 30)
+        let pad: [Float] = [370, 587, 830, 622]
+        let replacement: [Float] = [659, 440, 554, 659, 440, 494, 440, 659, 554, 494, 659, 554]
+        for changeLead in [false, true] {
+            let analyzer = SpectrumAnalyzer()!
+            let notes = verse + hook + (changeLead ? replacement : verse)
+            var left = [Float](repeating: 0, count: size), right = left
+            var matches = 0
+            for tick in 0..<540 {
+                let pitch = notes[tick / 15]
+                let backing = pad[tick / 15 % pad.count]
+                for sample in left.indices {
+                    let phase = 2 * Float.pi * Float((tick % 15) * size + sample) / SpectrumAnalyzer.sampleRate
+                    let voice = 0.1 * sinf(phase * pitch) + (tick < 360 ? 0.09 : 0.04) * sinf(2 * phase * pitch)
+                        + (tick < 360 ? 0.04 : 0.09) * sinf(3 * phase * pitch)
+                    let chord = 0.17 * (sinf(phase * backing) + 0.5 * sinf(2 * phase * backing))
+                    left[sample] = voice + chord
+                    right[sample] = voice - chord
+                }
+                let theme = analyzer.process(left: left, right: right, count: size).layers.theme
+                if theme.lagBlocks > 0 { matches += 1 }
+            }
+            check(changeLead ? matches == 0 : matches >= 20, "follow a changing lead timbre over the same stereo accompaniment (\(changeLead), \(matches))")
+        }
+    }
+
+    static func themeCapacity() {
+        var memory = SongMemory()
+        var partials = Partials()
+        partials.amplitude[0] = 0.1
+        let power = partials.amplitude * partials.amplitude
+        let notes: [Float] = [440, 554, 659, 494, 554, 440, 659, 554, 494, 440, 554, 659,
+                              784, 1047, 932, 698, 784, 932, 1047, 698, 932, 1047, 784, 698]
+        var recalls = 0
+        let start = DispatchTime.now().uptimeNanoseconds
+        let allocations = AllocationCounter.allocations {
+            for tick in 0..<21600 {
+                partials.frequency[0] = notes[(tick / 15) % notes.count]
+                memory.listen(partials, powers: power, centre: .one, level: 0.6, energy: 0.6)
+                if tick > 21000, memory.theme.lagBlocks > 0 { recalls += 1 }
+            }
+        }
+        let micros = Double(DispatchTime.now().uptimeNanoseconds - start) / 21600000
+        print(String(format: "Theme memory, 12 minutes: %.2f µs/tick, %d allocations", micros, allocations))
+        check(allocations == 0 && recalls > 300, "recognition must survive wrapping and allocate nothing per frame")
+        var seed: UInt64 = 173
+        var falseReturns = 0
+        var slowest: UInt64 = 0
+        let searchStart = DispatchTime.now().uptimeNanoseconds
+        for tick in 0..<21600 {
+            if tick.isMultiple(of: 10) {
+                seed = seed &* 6364136223846793005 &+ 1
+                partials.frequency[0] = 440 * exp2f(Float((seed >> 32) % 12) / 12)
+            }
+            let before = DispatchTime.now().uptimeNanoseconds
+            memory.listen(partials, powers: power, centre: .one, level: 0.6, energy: 0.6)
+            slowest = max(slowest, DispatchTime.now().uptimeNanoseconds - before)
+            if tick > 120, memory.theme.lagBlocks > 0 { falseReturns += 1 }
+        }
+        let search = Double(DispatchTime.now().uptimeNanoseconds - searchStart) / 21600000
+        print(String(format: "Theme full history search: %.2f µs/tick, slowest %.1f µs, %d stray ticks", search, Double(slowest) / 1000, falseReturns))
+        check(falseReturns == 0, "unrelated notes must not trigger returns across a long history")
+    }
+
+    static func themeRendering(device: MTLDevice, passage: [SpectrumFrame]) {
+        let control = passage.map { frame in
+            var clean = frame
+            clean.layers.theme = MusicalTheme()
+            return clean
+        }
+        let colors = Covers.palette(Covers.sunset)
+        var sheet: [[RenderedFrame]] = []
+        for kind in VisualSettings.BackgroundKind.allCases {
+            let renderer = try! OffscreenRenderer(device: device, width: 480, height: 300)
+            let twin = try! OffscreenRenderer(device: device, width: 480, height: 300)
+            var plain = BackgroundAnimator()
+            plain.configure(BackgroundConfiguration(kind: kind, colors: colors), animated: false)
+            var themed = plain
+            if kind == .chladni {
+                shake(renderer, &plain, control)
+                shake(twin, &themed, passage)
+            } else {
+                play(&plain, control)
+                play(&themed, passage)
+            }
+            let before = renderer.render(plain), after = twin.render(themed)
+            sheet.append([before, after])
+            let delta = after.difference(from: before)
+            print("Theme, \(kind): mean pixel difference \(delta)")
+            let legible = kind == .highway ? after.share(above: legibleLuma) < 0.06 && after.meanLuma < 0.2
+                : after.maxLuma <= legibleLuma
+            check(delta > 0.0001 && legible, "\(kind) must visibly recall the motif within the light budget")
+            for _ in 0..<160 { themed.coast(by: 1 / 60) }
+            let still = themed.motif
+            themed.coast(by: 1 / 30)
+            check(themed.motif == still, "\(kind) must stop easing the motif when paused")
+            themed.receive(.quiet, discontinuity: true)
+            check(themed.motif == .zero, "\(kind) cannot inherit another song's motif")
+        }
+        Previews.sheet(sheet, "themes", scale: 0.75)
+        var disabled = BackgroundAnimator()
+        disabled.configure(BackgroundConfiguration(colors: colors, reactivity: 0), animated: false)
+        play(&disabled, passage)
+        check(disabled.motif == .zero, "zero reactivity leaves the arrangement alone")
+    }
+
+    /// Keep the level constant while changing one musical property at a time.
+    static func phrasingChecks(device: MTLDevice) {
+        let analyzer = SpectrumAnalyzer()!
+        let block = Int(SpectrumAnalyzer.sampleRate / 30)
+        let zero = [Float](repeating: 0, count: block)
+        func panned(_ hz: Float) -> MusicLayers {
+            var heard = MusicLayers()
+            for tick in 0..<45 {
+                let left = (0..<block).map { 0.18 * sinf(2 * .pi * hz * Float(tick * block + $0) / 44100) }
+                heard = analyzer.process(left: left, right: zero, count: block).layers
+            }
+            return heard
+        }
+        let low = panned(510), high = panned(1320)
+        check(low.contour < -0.04 && high.contour > 0.1, "hard-panned pitch must bend the melody cue (\(low.contour), \(high.contour))")
+        check(high.lead > 0.5 * high.mid, "a lone wide melody must escape the centre-only fallback")
+        let chord = layers([(SyntheticTrack(spread: 0.3), 3)])
+        check(mean(chord, \.harmony) > high.harmony + 0.1, "a chord must move the harmony cue independently of the lead")
+        var late = zero
+        for i in (block - 120)..<block { late[i] = i.isMultiple(of: 2) ? 0.2 : -0.2 }
+        analyzer.reset()
+        let crack = analyzer.process(left: zero, right: late, count: block)
+        check(crack.layers.edge > 0.9, "a short right-channel attack near the Hann edge must register now")
+        check(analyzer.process(left: zero, right: zero, count: 0).layers.edge == 0, "a gap can't repeat the attack")
+        let buried = layers([(SyntheticTrack(bass: 0.5, hats: 0.065), 6)])
+        let hats = hits(buried, \.hat)
+        let expected = (0..<48).map { Int(Float($0) * 3.75) }
+        let timed = expected.filter { tick in hats.contains { abs($0 - tick) <= 1 } }.count
+        print("Short windows: \(timed) of 48 soft hats over bass, \(hats.count - timed) unmatched")
+        check(timed >= 40 && hats.count - timed < 3, "recover short hats under a sustained bass note at the right time")
+
+        var detector = BeatDetector()
+        var sound = SpectrumFrame.quiet
+        sound.rms = 0.2
+        sound.layers.activity = 0.55
+        sound.layers.tempo = 120
+        sound.layers.confidence = 1
+        sound.layers.beats = 0.5
+        sound.layers.kick = 1
+        let off = detector.update(sound, dt: 1 / 30)
+        sound.layers.beats = 1
+        let on = detector.update(sound, dt: 0.25)
+        check(off.kick >= 0.85 && off.beat == 0 && on.beat == 1, "syncopation should move the picture without taking the downbeat")
+        sound.layers.kick = 0
+
+        var sequence = BeatDetector()
+        var changes: [BeatDetector.Change] = []
+        var rig = BackgroundAnimator()
+        rig.configure(BackgroundConfiguration(kind: .beams), animated: false)
+        for i in 0..<360 {
+            sound.layers.beats = Float(i) / 15
+            sound.layers.kick = i % 15 == 0 && !(210..<300).contains(i) ? 1 : 0
+            for bin in sound.bands.indices {
+                sound.bands[bin] = (bin < 24) == (i < 150) ? 0.6 : 0.1
+            }
+            let pulse = sequence.update(sound, dt: 1 / 30)
+            if pulse.change != .none { changes.append(pulse.change) }
+            rig.advance(by: 1 / 30, frame: sound)
+            if i == 205 { check(rig.beams.pattern != .fan, "a sustained timbre change should cue Beams before 32 beats") }
+        }
+        check(changes == [.instrumentation, .breakdown, .drop], "equal-level instrumentation, break and return, once each (\(changes))")
+        print("Phrasing: \(changes); strong offbeat \(off.kick), grid beat \(on.beat)")
+        var crescendo = BeatDetector()
+        var peak: Float = 0
+        var falseChanges = 0
+        for tick in 0..<240 {
+            var rise = sound
+            rise.bands = SpectrumBands()
+            for bin in rise.bands.indices { rise.bands[bin] = 0.08 + Float(tick) / 340 }
+            rise.layers.activity = rise.bands[0]
+            let pulse = crescendo.update(rise, dt: 1 / 30)
+            peak = max(peak, pulse.build)
+            if pulse.change != .none { falseChanges += 1 }
+        }
+        check(falseChanges == 0, "level alone must not invent a drop or instrumentation change")
+        check(peak > 0.55, "a sustained rise should build before the drums return")
+        for _ in 0..<90 { _ = crescendo.update(.quiet, dt: 1 / 30) }
+        check(crescendo.pulse.build == 0 && crescendo.pulse.groove == 0 && crescendo.pulse.texture == 0,
+              "a long silence clears phrase history")
+
+        // The control and variant share the same sound level, tempo and
+        // palette. Verify the effect at the output of the actual shaders.
+        let renderer = try! OffscreenRenderer(device: device, width: 480, height: 300)
+        let colors = Covers.palette(Covers.sunset)
+        for kind in [VisualSettings.BackgroundKind.fluid, .rain, .highway] {
+            var a = BackgroundAnimator()
+            a.configure(BackgroundConfiguration(kind: kind, colors: colors), animated: false)
+            var b = a
+            var changed = sound
+            switch kind {
+            case .fluid: changed.layers.harmony = 0.6
+            case .rain: changed.layers.high = 0.85; changed.layers.edge = 0.9
+            case .highway: changed.layers.harmony = 0.6
+            default: break
+            }
+            for i in 0..<120 {
+                if kind == .highway { changed.layers.snare = i % 10 == 0 ? 0.8 : 0 }
+                a.advance(by: 1 / 30, frame: sound)
+                b.advance(by: 1 / 30, frame: changed)
+            }
+            if kind == .highway { check(a.highway.cars != b.highway.cars && b.highway.level > a.highway.level, "groove drives traffic and harmony lights the street") }
+            if kind == .rain { check(b.rain.amount > a.rain.amount + 0.04, "high texture should thicken rain at the same level") }
+            let difference = renderer.render(a).difference(from: renderer.render(b))
+            print("Phrasing, \(kind): mean pixel difference \(difference)")
+            check(difference > 0.0001, "\(kind) must draw its new musical cue")
+        }
     }
 
     // MARK: - Beats
@@ -1190,6 +1625,315 @@ struct BackgroundTests {
         return animator
     }
 
+    /// A root quieter than both its overtones, an unrelated loud click,
+    /// and then a genuine change of note. Use the same fixture in the GPU check.
+    static func platePhrase() -> [SpectrumFrame] {
+        var frames: [SpectrumFrame] = []
+        for tick in 0..<100 {
+            let root: Float = tick < 90 ? 500 : 750
+            var frame = SpectrumFrame.quiet
+            frame.rms = 0.24
+            frame.partials.frequency = SIMD8(2 * root, 3 * root, root, 654, 983, 1773, 0, 0)
+            frame.partials.amplitude = SIMD8(0.26, 0.22, 0.19, 0.14, 0.1, 0.08, 0, 0)
+            frame.partials.rest = 0.22
+            if tick == 60 {
+                frame.partials.frequency[0] = 3200
+                frame.partials.amplitude[0] = 0.55
+            }
+            frames.append(frame)
+        }
+        return frames
+    }
+
+    static func physicalChecks(device: MTLDevice) {
+        let colors = Covers.palette(Covers.sunset)
+        let unit = PhysicalPlate.frequencyUnit(size: 1)
+        check(abs(unit - 12.1417) < 0.001 && PhysicalPlate.frequencyUnit(size: 2) == 4 * unit,
+              "the aluminum plate's frequencies must scale with inverse length squared")
+        check(MemoryLayout<PhysicalPlate.Uniforms>.stride == 720, "the CPU and Metal must agree on six waves of three mode pairs")
+        func setup(offset: Bool = false, gain: Float = 1) -> BackgroundAnimator {
+            var animator = BackgroundAnimator()
+            animator.configure(BackgroundConfiguration(kind: .chladni, colors: colors, reactivity: gain,
+                                                        chladniMode: .physical, offCenterDrive: offset), animated: false)
+            return animator
+        }
+        func note(_ pitch: Float, level: Float = 0.2) -> SpectrumFrame {
+            var frame = SpectrumFrame.quiet
+            frame.partials.frequency[0] = pitch
+            frame.partials.amplitude[0] = level * sqrtf(pitch / 1000)
+            return frame
+        }
+        func renderer() -> OffscreenRenderer {
+            guard let renderer = try? OffscreenRenderer(device: device, width: 768, height: 480) else { fail("physical renderer unavailable") }
+            return renderer
+        }
+        var centered = setup(), offset = setup(offset: true)
+        let even = note(13 * unit)
+        centered.receive(even)
+        offset.receive(even)
+        let centeredMode = centered.physicalPlate.waves[0].modes[0]
+        let offsetMode = offset.physicalPlate.waves[0].modes[0]
+        check(centeredMode.shape.x == 1 && centeredMode.shape.y == 3 && offsetMode.shape.x == 2 && offsetMode.shape.y == 3,
+              "the central drive must reject even modes that an offset drive reaches")
+        check(abs(offsetMode.response.y + PhysicalPlate.quality) < 0.001 && abs(offsetMode.response.x) < 0.001,
+              "the resonant response must lag by a quarter cycle")
+        check(offsetMode.response.z > 10 * centeredMode.response.z, "detuning must reduce motion, not renormalize it")
+        offset.step(by: 1 / 60)
+        let first = offset.physicalPlate.waves[0].drive
+        offset.step(by: 1 / 60)
+        let second = offset.physicalPlate.waves[0].drive
+        offset.advance(by: 1 / 60, frame: .quiet)
+        let third = offset.physicalPlate.waves[0].drive
+        func strength(_ drive: SIMD4<Float>) -> Float { simd_length(SIMD2(drive.x, drive.y)) }
+        check(strength(first) < strength(second) && strength(third) > 0 && strength(third) < strength(second),
+              "a resonance must take time to grow and ring down")
+        let decay = expf(-Float.pi * 13 * unit / (60 * PhysicalPlate.quality))
+        check(abs(strength(third) / strength(second) - decay) < 0.0001, "ring-down must use the resonant frequency and Q")
+
+        var beating = setup()
+        var pair = note(410.8)
+        pair.partials.frequency[1] = 414.8
+        pair.partials.amplitude[1] = pair.partials.amplitude[0]
+        beating.advance(by: 1 / 60, frame: pair)
+        pair.partials.frequency = SIMD8(414.8, 410.8, 0, 0, 0, 0, 0, 0)
+        beating.advance(by: 1 / 60, frame: pair)
+        let low = beating.physicalPlate.waves[0].drive, high = beating.physicalPlate.waves[1].drive
+        let relative = (low.x * high.x + low.y * high.y) / (strength(low) * strength(high))
+        check(low.w == 410.8 && high.w == 414.8 && abs(relative - cosf(2 * .pi * 4 / 30)) < 0.0001,
+              "two tones 4 Hz apart must keep beating at 4 Hz when their order changes")
+
+        for (lower, upper, offset) in [(1, 5, false), (3, 5, false), (5, 7, false), (2, 5, true)] {
+            let pitch = unit * Float(lower * lower + upper * upper)
+            let screen = renderer()
+            var animator = setup(offset: offset)
+            let initial = screen.render(animator)
+            shake(screen, &animator, tones([(pitch, 0.18, 3)]))
+            let frame = screen.render(animator)
+            let contrast = physicalContrast(frame, lower: lower, upper: upper, offset: offset)
+            print(String(format: "Physical (%d,%d), %.1f Hz: line contrast %.2f, mean light %.3f", lower, upper, pitch, contrast, frame.meanLuma))
+            Previews.write(frame, "physical-\(lower)-\(upper)")
+            check(contrast > 2, "physical sand must gather on the predicted nodes, not just move (\(contrast))")
+            check(frame.maxLuma <= legibleLuma && frame.meanLuma > 0.01 && frame.difference(from: initial) > 0.01,
+                  "the plate must form a visible, legible pattern")
+            check(frame.bytes == screen.render(animator).bytes, "a still plate must not integrate another step")
+        }
+
+        let screen = renderer()
+        var animator = setup()
+        _ = screen.render(animator)
+        guard let sand = screen.targets.sand, sand.physical != nil else { fail("physical flights missing") }
+        func positions() -> [SIMD2<Float>] {
+            (0..<4000).map { sand.grains.contents().load(fromByteOffset: $0 * 16, as: SIMD2<Float>.self) }
+        }
+        let initial = positions()
+        var tap = note(unit * 34, level: 0.0001)
+        tap.layers.kick = 1
+        tap.layers.snare = 1
+        tap.layers.hat = 1
+        shake(screen, &animator, Array(repeating: tap, count: 15))
+        check(initial == positions() && animator.plate.hop == 0 && animator.plate.glint == 0,
+              "below gravity, neither a tone nor musical accents may move the physical sand")
+        animator = setup(gain: 0)
+        shake(screen, &animator, Array(repeating: note(34 * unit), count: 30))
+        check(initial == positions(), "zero reactivity must not lift grains")
+        animator = setup()
+        shake(screen, &animator, Array(repeating: note(34 * unit), count: 45))
+        let moving = positions()
+        check(initial != moving, "resonance above gravity must lift grains")
+        animator.receive(.quiet, discontinuity: true)
+        animator.step(by: 1 / 60)
+        screen.encodeOnly(animator, frames: 1)
+        check(moving == positions() && animator.physicalPlate.energy == 0, "seeking clears resonance and airborne velocity, not position")
+        shake(screen, &animator, Array(repeating: note(26 * unit), count: 30))
+        shake(screen, &animator, Array(repeating: .quiet, count: 30))
+        let settled = positions()
+        shake(screen, &animator, Array(repeating: .quiet, count: 15))
+        check(settled == positions(), "silence lets grains land and then leaves them still")
+        shake(screen, &animator, platePhrase())
+        for _ in 0..<135 { animator.coast(by: 1 / 60); screen.encodeOnly(animator, frames: 1) }
+        let paused = screen.render(animator)
+        let stopped = positions()
+        animator.coast(by: 1 / 60)
+        check(animator.isAtRest && paused.difference(from: screen.render(animator)) < 0.0001 && stopped == positions(),
+              "pausing must stop the plate and its grains")
+        let resized = screen.targets.sand(width: 720, height: 520, physical: true)!
+        check(resized.grains === sand.grains && resized.physical === sand.physical, "resizing must keep the sand and its flight state")
+        var change = animator.configuration
+        change.chladniMode = .musical
+        animator.configure(change, animated: false)
+        _ = screen.render(animator)
+        check(screen.targets.sand != nil && screen.targets.sand?.physical == nil && animator.physicalPlate.energy == 0,
+              "switching back must discard the physical plate")
+        change.chladniMode = .physical
+        animator.configure(change, animated: false)
+        _ = screen.render(animator)
+        check(screen.targets.sand?.physical != nil && screen.targets.sand?.grains !== sand.grains,
+              "a fresh physical plate starts with fresh sand")
+
+        let groove = SyntheticTrack(kick: 0.9, bass: 0.2, pad: 0.15, hats: 0.08, snare: 0.25, vocal: 0.2)
+        let music = SyntheticTrack.frames([(groove, 10)])
+        var physical = setup(offset: true)
+        let start = Date()
+        var sink: Float = 0
+        let allocations = AllocationCounter.allocations {
+            for frame in music {
+                physical.receive(frame)
+                for _ in 0..<2 {
+                    physical.step(by: 1 / 60)
+                    let uniforms = physical.physicalUniforms(width: 1539, height: 975, dt: 1 / 60, grains: 90_000, continuing: 90_000)
+                    sink += uniforms.waves[0].drive.x + physical.sandLook(width: 1539, height: 975, scale: 1, deposit: 0.3, frame: 1).grain.z
+                }
+            }
+        }
+        print(String(format: "Physical motion and uniforms: %.1f µs per display frame, %d allocations over %d frames",
+                     Date().timeIntervalSince(start) * 1e6 / Double(music.count * 2), allocations, music.count * 2))
+        check(sink.isFinite && allocations == 0, "physical motion and uniforms must allocate nothing")
+        var examples = [("groove", music)]
+        if Previews.directory != nil, let paths = ProcessInfo.processInfo.environment["FLOE_CHLADNI_AUDIO"] {
+            for (index, mix) in paths.split(separator: ";").enumerated() {
+                examples.append(("recorded-\(index + 1)", recorded(mix.split(separator: ",").map(String.init), seconds: 10)))
+            }
+        }
+        for (name, frames) in examples {
+            let display = renderer()
+            var plate = setup()
+            var cells: [(frame: RenderedFrame, label: String, mark: CGColor?)] = []
+            for pass in 0..<3 {
+                shake(display, &plate, frames) { state, _, tick in
+                    guard Previews.directory != nil, tick % 120 == 119 else { return }
+                    cells.append((display.render(state), "\(pass * 10 + (tick + 1) / 60) s", nil))
+                }
+            }
+            guard let grains = display.targets.sand?.grains else { fail("no sand after the long run") }
+            let edge = (0..<4000).filter { index in
+                let position = grains.contents().load(fromByteOffset: index * 16, as: SIMD2<Float>.self)
+                return simd_max(abs(position.x), abs(position.y)) > 0.96
+            }.count
+            print("Physical \(name) after 30 seconds: \(edge) of 4000 grains near the edge")
+            if name == "groove" {
+                check(edge < 600, "the outer 8% of the plate must not collect more than 15% of the sand")
+            }
+            Previews.strip(cells, "physical-strip-\(name)", columns: 5, scale: 0.5)
+        }
+    }
+
+    static func physicalContrast(_ frame: RenderedFrame, lower: Int, upper: Int, offset: Bool) -> Float {
+        let first = Float(lower) * .pi, second = Float(upper) * .pi
+        let driver = offset ? SIMD2<Float>(0.37, 0.43) : SIMD2<Float>(0.5, 0.5)
+        let direct = sinf(first * driver.x) * sinf(second * driver.y)
+        let swapped = sinf(second * driver.x) * sinf(first * driver.y)
+        let span = 0.94 / Float(max(frame.width, frame.height))
+        var still: Float = 0, stillCount: Float = 0, moving: Float = 0, movingCount: Float = 0
+        for row in 0..<frame.height {
+            let vertical = 0.5 - (Float(row) + 0.5 - Float(frame.height) * 0.5) * span
+            for column in 0..<frame.width {
+                let horizontal = 0.5 + (Float(column) + 0.5 - Float(frame.width) * 0.5) * span
+                let value = direct * sinf(first * horizontal) * sinf(second * vertical)
+                          + swapped * sinf(second * horizontal) * sinf(first * vertical)
+                let magnitude = abs(value) / (abs(direct) + abs(swapped))
+                if magnitude < 0.07 { still += frame.luma(column, row); stillCount += 1 }
+                if magnitude > 0.45 { moving += frame.luma(column, row); movingCount += 1 }
+            }
+        }
+        return (still / max(stillCount, 1)) / max(moving / max(movingCount, 1), 0.0001)
+    }
+
+    static func plateExpressionChecks(_ renderer: OffscreenRenderer) {
+        let colors = [red, green, blue]
+        var held = SpectrumFrame.quiet
+        held.rms = 0.2
+        held.partials.frequency[0] = 500
+        held.partials.amplitude[0] = 0.2
+        var single = plate(colors, size: 1)
+        shake(renderer, &single, Array(repeating: held, count: 60))
+        var octave = held
+        octave.partials.frequency[1] = 1000
+        octave.partials.amplitude[1] = 0.2
+        var chord = plate(colors, size: 1)
+        play(&chord, Array(repeating: octave, count: 60))
+        check(single.plate.melody > 0.9 && single.plate.harmony < 0.05 && chord.plate.harmony > 0.8,
+              "an octave alone must keep both voices and their supporting colour")
+
+        // Read the production kernel's positions before and after one kick.
+        // The 16-byte grain starts with x,y. The same seed as sandMobility
+        // identifies the grain class independently of how far it travelled.
+        let sand = renderer.targets.sand(width: renderer.width, height: renderer.height)!
+        func position(_ i: Int) -> SIMD2<Float> {
+            sand.grains.contents().load(fromByteOffset: 16 * i, as: SIMD2<Float>.self)
+        }
+        let before = (0..<4000).map(position)
+        var kick = held
+        kick.layers.kick = 1
+        single.advance(by: 1 / 60, frame: kick)
+        renderer.encodeOnly(single, frames: 1)
+        var distances = SIMD3<Float>.zero, counts = SIMD3<Float>.zero
+        for i in before.indices {
+            var n = UInt32(i) &* 747796405 &+ 2891336453
+            n = ((n >> ((n >> 28) + 4)) ^ n) &* 277803737
+            let seed = Float((n ^ (n >> 22)) >> 8) / 16777216
+            let kind = (seed * 47).truncatingRemainder(dividingBy: 1)
+            let group = kind < 0.3 ? 0 : (kind < 0.8 ? 1 : 2)
+            distances[group] += min(0.05, simd_distance(before[i], position(i)))
+            counts[group] += 1
+        }
+        let moved = distances / counts
+        check(moved.x > 0 && moved.y > 1.3 * moved.x && moved.z > 1.3 * moved.y,
+              "a kick must lift fine sand farther than ordinary and heavy grains (\(moved))")
+        single.advance(by: 1 / 30, frame: .quiet)
+        renderer.encodeOnly(single, frames: 1)
+        let frozen = (0..<4000).map(position)
+        shake(renderer, &single, Array(repeating: .quiet, count: 10))
+        check(frozen == (0..<4000).map(position), "a break must freeze every grain even mid-kick")
+
+        var accent = held
+        accent.layers.bass = 1
+        accent.layers.snare = 1
+        accent.layers.hat = 1
+        accent.layers.high = 1
+        chord.advance(by: 1 / 30, frame: accent)
+        check(chord.plate.pressure.velocity > 0 && chord.plate.scatter > 0.5 && chord.plate.glint > 0.4 &&
+              chord.plate.hop == 0 && chord.plate.wash == 0, "bass flex, snare scatter and glints are not a kick or sustained hiss")
+        accent.partials.rest = 0.5
+        play(&chord, Array(repeating: accent, count: 12))
+        check(chord.plate.wash > 0.6, "diffuse high energy should lift fine sand")
+        var disabled = plate(colors, reactivity: 0)
+        play(&disabled, [accent, kick])
+        check(disabled.plate.drive == 0 && disabled.plate.scatter == 0 && disabled.plate.hop == 0 &&
+              disabled.plate.glint == 0 && disabled.plate.wash == 0, "zero reactivity must suppress every accent")
+
+        let groove = SyntheticTrack(kick: 0.95, bass: 0.3, pad: 0.25, hats: 0.12, snare: 0.3)
+        var steady = plate(colors)
+        play(&steady, SyntheticTrack.frames([(groove, 10)]))
+        check(steady.plate.throwsCount == 0, "a steady beat is not a series of drops")
+        var build = plate(colors)
+        for tick in 0..<150 {
+            var note = held
+            let rise = Float(tick) / 150
+            note.rms = 0.008 * powf(24, rise)
+            note.layers.high = rise
+            build.advance(by: 1 / 30, frame: note)
+        }
+        check(build.plate.tension > 0.5 && build.plate.throwsCount == 0, "a crescendo without a hit tightens the lines without throwing them")
+        var seek = build
+        let feed = BackgroundFeed()
+        feed.clear()
+        feed.deliver(to: &seek)
+        feed.post(kick)
+        feed.post(octave)
+        feed.deliver(to: &seek)
+        check(seek.plate.hop > 0 && seek.plate.tension == 0 && seek.plate.power == .zero,
+              "a seek must forget the previous build but keep the first new kick")
+        seek.step(by: 1 / 30)
+        feed.post(octave)
+        feed.deliver(to: &seek)
+        check(seek.plate.power.max() > 0, "the plate must reset only once per discontinuity")
+        play(&build, Array(repeating: .quiet, count: 12))
+        var burst: Float = 0
+        play(&build, SyntheticTrack.frames([(groove, 4)])) { animator, _, _ in burst = max(burst, animator.plate.burst) }
+        check(build.plate.throwsCount == 1 && burst > 0.5, "the return after a build must break outward once (\(burst))")
+        print("Plate: displacement heavy/ordinary/fine \(moved), peak burst \(burst)")
+    }
+
     static func chladniChecks(device: MTLDevice) {
         let sunset = Covers.palette(Covers.sunset)
         func renderer(_ width: Int = 768, _ height: Int = 480) -> OffscreenRenderer {
@@ -1203,6 +1947,31 @@ struct BackgroundTests {
             check(heard.amplitude[0] > 4 * heard.amplitude[1], "and as one tone, not several (\(heard.amplitude))")
         }
         check(tones([(0, 0, 0.5)]).last!.partials.amplitude == .zero, "silence has no tones")
+
+        var phrase = plate(sunset, size: 1)
+        let music = platePhrase()
+        let phraseRenderer = renderer()
+        var held: Float = 1, handover = 100
+        shake(phraseRenderer, &phrase, music) { animator, tick, display in
+            let plate = animator.plate, shares = plate.shares.voices
+            for voice in 0..<PlateMotion.voices where shares[voice] == shares.max() {
+                if (30..<90).contains(tick) {
+                    held = min(held, plate.pitch[voice] == 500 ? shares[voice] : 0)
+                }
+                if tick >= 90, plate.pitch[voice] == 750 { handover = min(handover, tick - 90) }
+            }
+            if display == 179 {
+                let frame = phraseRenderer.render(animator)
+                let lines = gathered(frame, p: 1, q: 3)
+                print("Plate phrase: 500 Hz line contrast \(lines), minimum share \(held)")
+                check(lines > 2, "harmonics and percussion must leave the root's nodal lines visible")
+                Previews.write(frame, "chladni-harmonics")
+            }
+        }
+        check(held > 0.5, "one loud transient must not steal the root of a harmonic stack (\(held))")
+        check(handover < 7, "a new note must take over within seven analysis frames (\(handover))")
+        print("Plate phrase: dominant voice changed after \(handover) analysis ticks")
+        plateExpressionChecks(renderer())
 
         // The plate itself: a tone on a figure's pitch rings that figure alone, one between two rings both, against each other.
         let onFigure = ChladniPlate.answer(to: 30 * 34, fundamental: 30)
@@ -1220,6 +1989,12 @@ struct BackgroundTests {
         check(designed.p[0] == 2 && designed.q[0] == 4 && designed.strength > 0.99, "1 kHz draws 2, 4 on the plate as designed (\(designed))")
         let coarse = ChladniPlate.answer(to: 1000, fundamental: ChladniPlate.fundamental(size: 2))
         check(coarse.p[0] == 1 && coarse.q[0] == 2 && coarse.strength > 0.99, "and 1, 2 on the coarsest (\(coarse))")
+        let figures = Set((0...12).map { semitone in
+            let pitch = 440 * exp2f(Float(semitone) / 12)
+            let answer = ChladniPlate.answer(to: pitch, fundamental: ChladniPlate.fundamental(size: 2))
+            return SIMD2(answer.p[0], answer.q[0])
+        })
+        check(figures.count >= 5, "large figures must distinguish at least five shapes across A4–A5 (\(figures.count))")
         for size in [Float(VisualSettings.figureSizeRange.lowerBound), 1, Float(VisualSettings.figureSizeRange.upperBound)] {
             for pitch: Float in [230, 440, 1000, 3000, 7000] {
                 let answer = ChladniPlate.answer(to: pitch, fundamental: ChladniPlate.fundamental(size: size))
@@ -1264,6 +2039,17 @@ struct BackgroundTests {
             rows.append([frame])
         }
         Previews.sheet(rows.map { $0 }, "chladni-tones", scale: 0.6)
+
+        let large = renderer()
+        var betweenNotes = plate(sunset, blur: 0, size: 2)
+        shake(large, &betweenNotes, tones([(600, 0.4, 3)]))
+        let inGap = large.render(betweenNotes)
+        let third = gathered(inGap, p: 0, q: 3)
+        let adjacent = max(gathered(inGap, p: 1, q: 1), gathered(inGap, p: 0, q: 2))
+        check(third > 3 && adjacent < third * 0.8,
+              "between 400 and 800 Hz, the third harmonic of 600 Hz must draw its own lines (\(third) vs \(adjacent))")
+        check(inGap.share(above: legibleLuma) == 0 && inGap.meanLuma < 0.2, "large figures must leave text legible")
+        Previews.write(inGap, "chladni-large-gap")
 
         // Louder, the sand travels faster. In silence it lies where it is.
         func after(_ seconds: Float, level: Float) -> Float {
@@ -1361,18 +2147,33 @@ struct BackgroundTests {
             var animator = plate(colors, size: 1)
             var cells: [(frame: RenderedFrame, label: String, mark: CGColor?)] = []
             var last: RenderedFrame?
+            var previous: Float = 0, changes = 0, contrast: Float = 0
             shake(renderer, &animator, frames) { animator, i, display in
-                guard display % 20 == 19 else { return }
                 let plate = animator.plate, shares = plate.shares
+                if display % 2 == 1, let voice = shares.voices.indices.first(where: { shares.voices[$0] == shares.voices.max() }),
+                   shares.voices[voice] > 0.05 {
+                    let pitch = plate.pitch[voice]
+                    if previous > 0, abs(pitch / previous - 1) > PlateMotion.glide { changes += 1 }
+                    previous = pitch
+                }
+                guard display % 20 == 19 else { return }
                 var label = String(format: "%.1fs", Float(display) / 60)
                 for voice in 0..<PlateMotion.voices where shares.voices[voice] > 0.05 {
                     label += String(format: " %.0f:%.0f%%", plate.pitch[voice], shares.voices[voice] * 100)
                 }
                 label += String(format: " rest %.0f%% drive %.2f", shares.rest * 100, plate.drive)
                 let frame = renderer.render(animator)
+                // Average over many grains per cell to measure large features,
+                // not individual sparkles. Clumps can score high too: inspect the strip.
+                let light = frame.relativeLuminance(columns: 34, rows: 21)
+                let mean = light.reduce(0, +) / Float(light.count)
+                let variance = light.reduce(Float(0)) { $0 + ($1 - mean) * ($1 - mean) } / Float(light.count)
+                contrast += variance.squareRoot() / max(1e-6, mean)
                 cells.append((frame, label, plate.hop > 0.3 ? CGColor(srgbRed: 1, green: 0.3, blue: 0.25, alpha: 1) : nil))
                 last = frame
             }
+            print(String(format: "Plate %@: %d dominant pitch changes, grid contrast %.3f, %d throws",
+                         name, changes, contrast / Float(max(1, cells.count)), animator.plate.throwsCount))
             Previews.strip(cells, "chladni-strip-\(name)", columns: 5, scale: 0.5)
             if let last { Previews.write(last, "chladni-last-\(name)") }
         }
@@ -2219,10 +3020,14 @@ struct BackgroundTests {
         highway.configure(BackgroundConfiguration(kind: .highway, colors: Covers.palette(Covers.sunset)), animated: false)
         var chladni = BackgroundAnimator()
         chladni.configure(BackgroundConfiguration(kind: .chladni, colors: Covers.palette(Covers.sunset)), animated: false)
+        var physical = BackgroundAnimator()
+        physical.configure(BackgroundConfiguration(kind: .chladni, colors: Covers.palette(Covers.sunset), chladniMode: .physical,
+                                                    offCenterDrive: true), animated: false)
         play(&fluid, frames)
         play(&rain, frames)
         play(&highway, frames)
         play(&chladni, frames)
+        play(&physical, frames)
         print("GPU: \(device.name)")
         rendererCost(device: device, frames: frames)
         let windows: [(String, CGSize)] = [("1200x750 pt window", CGSize(width: 1200, height: 750)),
@@ -2236,6 +3041,7 @@ struct BackgroundTests {
             sizes.append(("\(name), Rain", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .rain), rain))
             sizes.append(("\(name), Highway", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .highway), highway))
             sizes.append(("\(name), Chladni", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .chladni), chladni))
+            sizes.append(("\(name), Physical", BackgroundRenderer.drawableSize(points: points, scale: 2, kind: .chladni), physical))
         }
         sizes.append(("full Retina 3456x2234, Beams", CGSize(width: 3456, height: 2234), floorOn))
         // The rows above are a drop, with every floor head lit; these are the two ends of ordinary playing.
@@ -2327,6 +3133,7 @@ struct BackgroundTests {
         }
         let start = DispatchTime.now().uptimeNanoseconds
         for _ in 0..<300 { kept = analyzer.process(left: samples, right: samples, count: block) }
+        check(analysis == 0, "holding the previous spectrum must not allocate per frame (\(analysis) in 300 ticks)")
         let analysisMicros = Double(DispatchTime.now().uptimeNanoseconds - start) / 1000 / 300
         print(String(format: "Analyzer: %.1f µs and %.1f allocations per analysis frame%@", analysisMicros,
                      Double(analysis) / 300, kept.rms.isNaN ? "!" : ""))

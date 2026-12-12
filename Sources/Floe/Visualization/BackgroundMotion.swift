@@ -9,6 +9,7 @@ final class BackgroundFeed: Sendable {
     private struct Unread {
         var frame: SpectrumFrame?
         var count = 0
+        var discontinuity = false
     }
     private let unread = Mutex(Unread())
     private let drawn = Atomic<UInt64>(0)
@@ -17,7 +18,9 @@ final class BackgroundFeed: Sendable {
     /// hits of the few before it that nobody drew, so a kick between two draws
     /// isn't lost; more than a few means nobody is drawing (the background is
     /// off), and old hits don't pile up.
-    func post(_ frame: SpectrumFrame) {
+    /// Returns true only when the consumer needs a wakeup.
+    @discardableResult
+    func post(_ frame: SpectrumFrame) -> Bool {
         unread.withLock { unread in
             unread.count += 1
             if unread.count <= 4, let earlier = unread.frame {
@@ -25,19 +28,32 @@ final class BackgroundFeed: Sendable {
             } else {
                 unread.frame = frame
             }
+            return unread.count == 1
         }
     }
 
     /// For the background's display link: each analysis frame once, or nil when
     /// nothing new has arrived since the last draw.
-    func take() -> SpectrumFrame? {
-        unread.withLock { unread in
-            defer { unread = Unread() }
-            return unread.frame
+    func take() -> SpectrumFrame? { takeNext()?.frame }
+
+    func deliver(to animator: inout BackgroundAnimator) {
+        if let next = takeNext() {
+            animator.receive(next.frame, discontinuity: next.discontinuity)
         }
     }
 
-    func clear() { unread.withLock { $0 = Unread() } }
+    private func takeNext() -> (frame: SpectrumFrame, discontinuity: Bool)? {
+        unread.withLock { unread in
+            guard let frame = unread.frame else { return nil }
+            let discontinuity = unread.discontinuity
+            unread = Unread()
+            return (frame, discontinuity)
+        }
+    }
+
+    // A seek can be followed by several empty display ticks or several
+    // coalesced analysis frames. Keep the boundary until a frame is taken.
+    func clear() { unread.withLock { $0 = Unread(discontinuity: true) } }
 
     /// Frames that reached the screen.
     var framesDrawn: UInt64 { drawn.load(ordering: .relaxed) }
@@ -64,6 +80,8 @@ struct BackgroundConfiguration: Equatable {
     var blur: Float = 1
     /// Chladni's plate: how large its figures are, 1 as designed (`ChladniPlate.fundamental`).
     var figureSize: Float = 1
+    var chladniMode = VisualSettings.ChladniMode.musical
+    var offCenterDrive = false
 }
 
 typealias Palette = (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
@@ -167,6 +185,9 @@ struct BackgroundAnimator {
     private(set) var configuration = BackgroundConfiguration()
     private(set) var pulse = BeatDetector.Pulse()
     private var detector = BeatDetector()
+    private var theme = MusicalTheme()
+    private var destination = SIMD4<Float>.zero
+    private(set) var motif = SIMD4<Float>.zero
     private var from = [SIMD3<Float>](repeating: .zero, count: CoverColorExtractor.paletteSize)
     private var to = [SIMD3<Float>](repeating: .zero, count: CoverColorExtractor.paletteSize)
     private var fade: Float = 1
@@ -178,6 +199,8 @@ struct BackgroundAnimator {
     private(set) var rain = RainMotion()
     private(set) var highway = HighwayMotion()
     private(set) var plate = PlateMotion()
+    private(set) var physicalPlate = PhysicalPlate()
+    private(set) var plateGeneration: UInt64 = 0
     /// Unscaled display time. Double keeps the street's 25 ms reuse window
     /// accurate after hours of playback.
     private(set) var elapsed: Double = 0
@@ -203,6 +226,14 @@ struct BackgroundAnimator {
 
     /// Running changes crossfade the palette; paused ones (and Reduce Motion) apply at once.
     mutating func configure(_ configuration: BackgroundConfiguration, animated: Bool) {
+        if configuration.kind == .chladni {
+            if self.configuration.kind != .chladni || self.configuration.chladniMode != configuration.chladniMode {
+                resetPlate()
+            } else if configuration.chladniMode == .physical,
+                      self.configuration.figureSize != configuration.figureSize || self.configuration.offCenterDrive != configuration.offCenterDrive {
+                resetPlate()
+            }
+        }
         self.configuration = configuration
         let target = Self.prepare(configuration.colors, vividness: configuration.vividness)
         guard target != to else { return }
@@ -223,10 +254,31 @@ struct BackgroundAnimator {
     /// True once `coast` has run its course: nothing is moving and the clock can stop.
     var isAtRest: Bool { (coasted ?? 0) >= Self.windDown }
 
+    private mutating func resetPlate() {
+        plate = PlateMotion()
+        physicalPlate = PhysicalPlate()
+        plateGeneration &+= 1
+    }
+
     /// One new analysis frame. Hits are read here, exactly once each.
-    mutating func receive(_ frame: SpectrumFrame) {
+    mutating func receive(_ frame: SpectrumFrame, discontinuity: Bool = false) {
         coasted = nil
+        if discontinuity {
+            // Keep the scene in place. A new song or seek must earn its
+            // own contrast, rhythm and pitch history.
+            detector = BeatDetector()
+            motif = .zero
+            if configuration.kind == .chladni { resetPlate() }
+            if configuration.kind == .beams { beams.forgetPhrase() }
+        }
         pulse = detector.update(frame, dt: Self.analysisInterval)
+        if theme != frame.layers.theme {
+            theme = frame.layers.theme
+            let angle = Float(theme.motif - 1) * (.pi / 6)
+            let strength: Float = theme.motif == 0 ? 0 : theme.lagBlocks > 0 ? 0.85 : 0.36
+            let opening: Float = theme.section == .chorus ? 1 : theme.section == .verse ? -1 : 0
+            destination = SIMD4(cosf(angle), sinf(angle), 1, opening) * strength
+        }
         switch configuration.kind {
         case .fluid: fluid.receive(pulse, configuration: configuration)
         case .beams: beams.receive(pulse, configuration: configuration)
@@ -235,7 +287,11 @@ struct BackgroundAnimator {
             // The same pane as Rain, with a road beyond it.
             rain.receive(pulse, configuration: configuration)
             highway.receive(pulse, configuration: configuration)
-        case .chladni: plate.receive(frame, pulse: pulse, configuration: configuration)
+        case .chladni:
+            switch configuration.chladniMode {
+            case .musical: plate.receive(frame, pulse: pulse, configuration: configuration)
+            case .physical: physicalPlate.receive(frame.partials, configuration: configuration)
+            }
         }
     }
 
@@ -278,18 +334,24 @@ struct BackgroundAnimator {
 
     private mutating func move(by dt: Float) {
         elapsed += Double(dt)
+        let target = destination * min(1, configuration.reactivity)
+        motif += (target - motif) * BeatDetector.rate(dt * momentum, 0.85)
         if fade < 1 {
             fade = min(1, fade + dt / Self.crossfade)
             blend()
         }
         switch configuration.kind {
         case .fluid: fluid.step(by: dt, pulse: pulse, configuration: configuration, momentum: momentum)
-        case .beams: beams.step(by: dt, configuration: configuration, momentum: momentum)
+        case .beams: beams.step(by: dt, configuration: configuration, momentum: momentum, motif: motif)
         case .rain: rain.step(by: dt, pulse: pulse, configuration: configuration, momentum: momentum)
         case .highway:
             rain.step(by: dt, pulse: pulse, configuration: configuration, momentum: momentum)
             highway.step(by: dt, pulse: pulse, configuration: configuration, clock: rain.clock, momentum: momentum)
-        case .chladni: plate.step(by: dt, pulse: pulse, configuration: configuration)
+        case .chladni:
+            switch configuration.chladniMode {
+            case .musical: plate.step(by: dt, pulse: pulse, configuration: configuration)
+            case .physical: physicalPlate.step(by: dt * momentum)
+            }
         }
     }
 
@@ -311,15 +373,30 @@ struct BackgroundAnimator {
         for i in colors.indices { colors[i] = from[i] + (to[i] - from[i]) * share(i) }
     }
 
+    func themeTint(_ color: SIMD3<Float>) -> SIMD3<Float> {
+        let first = (motif.z + motif.x) / 3
+        let second = (motif.z - 0.5 * motif.x + 0.8660254 * motif.y) / 3
+        let third = motif.z - first - second
+        let tint = first * colors[0] + second * colors[1] + third * colors[2]
+        return color + (tint - color * motif.z) * (0.72 + 0.2 * motif.w)
+    }
+
     func fluidUniforms(width: Float, height: Float) -> FluidUniforms {
         let t = fluid.flow
         let aspect = width / max(height, 1)
         func blob(_ i: Int) -> SIMD4<Float> {
             let fi = Float(i)
-            let cx = (0.5 + 0.4 * sinf(t * (0.21 + 0.037 * fi) + fi * 2.39)) * aspect
-            let cy = 0.5 + 0.38 * sinf(t * (0.17 + 0.045 * fi) + fi * 1.31 + 1.6)
-            let radius = 0.2 + 0.05 * sinf(t * 0.4 + fi * 1.9)
-            return SIMD4(cx, cy, 1 / (radius * radius), 0)
+            let cx = (0.5 + (0.4 + 0.055 * fluid.width) * sinf(t * (0.21 + 0.037 * fi) + fi * 2.39)) * aspect
+            // Opposing currents follow a rising and falling line. A chord
+            // opens the pools into one another without speeding up time.
+            let bend = i.isMultiple(of: 2) ? fluid.contour : -fluid.contour
+            let cy = 0.5 + 0.38 * sinf(t * (0.17 + 0.045 * fi) + fi * 1.31 + 1.6 + 0.45 * bend)
+            let radius = 0.2 + 0.05 * sinf(t * 0.4 + fi * 1.9) + 0.04 * fluid.harmony + 0.026 * motif.w
+            let axis = SIMD2(cosf(fi * 2.39), sinf(fi * 2.39))
+            let turn = SIMD2(motif.x * axis.x - motif.y * axis.y, motif.y * axis.x + motif.x * axis.y)
+            let anchor = (0.5 * motif.z + turn * (0.32 + 0.06 * motif.w)) * SIMD2(aspect, 1)
+            let point = SIMD2(cx, cy) * (1 - 0.63 * motif.z) + 0.63 * anchor
+            return SIMD4(point.x, point.y, 1 / (radius * radius), 0)
         }
         return FluidUniforms(colors: Self.palette(colors),
                              motion: SIMD4(t, min(1, pulse.energy * configuration.reactivity), fluid.glow, fluid.detail),
@@ -375,7 +452,8 @@ struct BackgroundAnimator {
             let l = SIMD3(powf(c.x, 2.2), powf(c.y, 2.2), powf(c.z, 2.2))
             return l * min(1, 0.25 / max((l * SIMD3(0.2126, 0.7152, 0.0722)).sum(), 0.01))
         }
-        let light = (linear(colors[0]), linear(colors[1]), linear(colors[2]), linear(colors[3]), linear(colors[4]))
+        let light = (linear(themeTint(colors[0])), linear(colors[1]), linear(themeTint(colors[2])),
+                     linear(colors[3]), linear(themeTint(colors[4])))
         let average = (light.0 + light.1 + light.2 + light.3 + light.4) / 5
         let glow = configuration.glow
         func lamp(_ i: Int) -> SIMD4<Float> {
@@ -389,8 +467,11 @@ struct BackgroundAnimator {
         func tint(_ i: Int) -> SIMD4<Float> {
             let l = RainMotion.lamps[i]
             let color = i % 5 == 0 ? light.0 : i % 5 == 1 ? light.1 : i % 5 == 2 ? light.2 : i % 5 == 3 ? light.3 : light.4
-            // One lamp in five answers the voice most; the first five take the kick.
-            let level = 0.5 + rain.lead * (i % 5 == 2 ? 0.8 : 0.35) + (i < 5 ? 0.7 * rain.thump : 0)
+            // Let the distant lamps follow stereo backing while the nearer
+            // ones answer the kick. One in five still follows the lead.
+            let pitch = i < 5 ? -rain.contour : rain.contour
+            let level = 0.5 + rain.lead * (i % 5 == 2 ? 0.8 : 0.35) + 0.22 * pitch
+                + (i < 5 ? 0.7 * rain.thump : 0.14 * rain.width)
                 + 0.2 * sinf(rain.clock * l.rate + Float(i))
             return SIMD4(color * (level * l.level * glow), 0)
         }
@@ -413,7 +494,7 @@ struct BackgroundAnimator {
             let grey = SIMD3<Float>(repeating: (c * SIMD3(0.2126, 0.7152, 0.0722)).sum())
             return simd_clamp(grey + (c - grey) * 2.4, .zero, .one)
         }
-        let accent = colors[0]
+        let accent = themeTint(colors[0])
         let average = colors.reduce(SIMD3<Float>.zero, +) / Float(colors.count)
         // Head lamps stay white and tail lamps red, or it stops being a road. The
         // road's own lamps are sodium, a third turned to the cover's colour, and the
@@ -464,6 +545,10 @@ struct FluidMotion {
     private(set) var breath = Spring()
     /// The voice or lead, filling the ink.
     private(set) var body: Float = 0
+    private(set) var contour: Float = 0
+    private(set) var harmony: Float = 0
+    /// Stereo spread moves the pools apart without changing the flow clock.
+    private(set) var width: Float = 0
     /// The highs, sharpening the strands.
     private(set) var detail: Float = 0
     private var pace: Float = 0
@@ -483,7 +568,10 @@ struct FluidMotion {
         breath.step(toward: min(1.5, depth), frequency: 1.3, damping: 1, dt: dt)
         let target = configuration.glow * min(1.4, react * (0.3 * pulse.energy + 0.45 * swell + 0.15 * pulse.bass))
         glow += (target - glow) * BeatDetector.rate(dt, target > glow ? 0.08 : 0.4)
-        body += (min(1, pulse.lead * react) - body) * BeatDetector.rate(dt, 0.4)
+        body += (min(1, pulse.lead * react) - body) * BeatDetector.rate(dt, 0.2)
+        contour += (pulse.contour * min(1, react) - contour) * BeatDetector.rate(dt * momentum, 0.08)
+        harmony += (min(1, pulse.harmony * react) - harmony) * BeatDetector.rate(dt * momentum, 0.42)
+        width += (min(1, pulse.width * react) - width) * BeatDetector.rate(dt, 0.45)
         detail += (min(1, pulse.high * react) - detail) * BeatDetector.rate(dt, 0.3)
     }
 }
@@ -507,6 +595,8 @@ struct RainMotion {
     /// The pane, as a share of its height: a kick knocks it and it rings out.
     private(set) var jolt = Spring()
     private(set) var lead: Float = 0
+    private(set) var contour: Float = 0
+    private(set) var width: Float = 0
     /// The kick, on the lamps and the haze. It swells in over a few frames:
     /// taken at once it stepped the whole frame's light by 0.022 on a kick.
     private(set) var thump: Float = 0
@@ -561,7 +651,8 @@ struct RainMotion {
         // due, and without one after a few seconds more. It used to need a strong kick and a loud
         // song every time, and the owner sat through whole songs without a single strike; a song
         // with no drums, which is what Rain is for, could never have had one.
-        guard configuration.strobe else { return }
+        // Patience can place lightning over a drumless phrase, never in silence.
+        guard configuration.strobe, pulse.energy > 0.005 || pulse.mid > 0.03 || pulse.bass > 0.03 else { return }
         let steppedUp = pulse.lift > 0.68 && sinceStrike >= Self.strikeInterval
         let hit = pulse.beat > 0 || pulse.kick > 0.2 || pulse.snare > 0.3
         if steppedUp || (sinceStrike >= wanted && (hit || sinceStrike >= wanted + Self.patience)) {
@@ -578,7 +669,8 @@ struct RainMotion {
         let react = configuration.reactivity
         pace += (pulse.energy - pace) * BeatDetector.rate(dt, 1.5)
         let loud = min(1, pace * react)
-        amount += (0.38 + 0.62 * loud - amount) * BeatDetector.rate(dt, 0.8)
+        let rain = min(1, 0.88 * loud + 0.26 * min(1, pulse.texture * react))
+        amount += (0.38 + 0.62 * rain - amount) * BeatDetector.rate(dt, 0.8)
         clock += dt * momentum * configuration.speed
         running += dt * momentum * configuration.speed * (0.1 + 0.5 * loud)
         jolt.step(toward: 0, frequency: 4.8, damping: 0.57, dt: dt)
@@ -586,6 +678,8 @@ struct RainMotion {
         thump += (struck - thump) * BeatDetector.rate(dt, struck > thump ? 0.05 : 0.12)
         glint *= expf(-dt / 0.06)
         lead += (min(1, pulse.lead * react) - lead) * BeatDetector.rate(dt, 0.25)
+        contour += (pulse.contour * min(1, react) - contour) * BeatDetector.rate(dt, 0.32)
+        width += (min(1, pulse.width * react) - width) * BeatDetector.rate(dt, 0.35)
         sinceStrike += dt
         flash = sinceStrike < 1.5 ? strength * expf(-sinceStrike / 0.28) * (sinceStrike > 0.09 && sinceStrike < 0.16 ? 0.25 : 1) : 0
         kicks.0.x += dt
@@ -652,7 +746,10 @@ struct HighwayMotion {
     mutating func step(by dt: Float, pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration, clock: Float,
                        momentum: Float = 1) {
         let react = configuration.reactivity
-        pace += (pulse.energy - pace) * BeatDetector.rate(dt, 1.5)
+        // A busy groove carries traffic even between kicks. All cars in
+        // each lane still travel at one pace, so spacing stays intact.
+        let rhythm = pulse.groove * min(1, pulse.energy * 2.5)
+        pace += (min(1, pulse.energy * 0.92 + 0.23 * rhythm) - pace) * BeatDetector.rate(dt, 1.5)
         let loud = min(1, pace * react)
         let speed = momentum * configuration.speed * (0.1 + 0.22 * loud)
         for i in cars.indices {
@@ -673,7 +770,8 @@ struct HighwayMotion {
         struck *= expf(-dt / 0.15)
         flare += (struck - flare) * BeatDetector.rate(dt, struck > flare ? 0.05 : 0.12)
         brake = 1 + flare
-        level += (0.8 + 0.3 * min(1, pulse.lead * react) - level) * BeatDetector.rate(dt, 0.25)
+        let lights = min(1, (pulse.lead + 0.42 * pulse.harmony) * react)
+        level += (0.8 + 0.3 * lights - level) * BeatDetector.rate(dt, 0.25)
         // A beacon is lit for a quarter of every other beat; with no tempo found, about once in two seconds.
         let turn = pulse.tempo > 0 ? pulse.beats / 2 : clock * 0.55
         let phase = turn - turn.rounded(.down)

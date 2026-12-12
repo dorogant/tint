@@ -13,10 +13,10 @@ import simd
 /// | Snare, clap (hits in the mids)       | the inner beams flick across each other, alternating sides    |
 /// | Highs envelope (hats, cymbals, air)  | the inner beams' brightness                                   |
 /// | Hat                                  | motes drifting down the inner beams catch the light          |
-/// | The lead (a voice, a solo: centred and held) | the haze fills with the cover's colour                |
+/// | The lead (a voice, a solo)            | the haze fills with the cover's colour                      |
 /// | Loudness                             | the floor beams: the corner pair in a loud passage, the next pairs as it builds |
 /// | Loudness against the last seconds    | overall level and sweep size: a breakdown dims and calms, a drop lights the whole floor |
-/// | Tempo and beat phase                 | sweeps turn on the beat; the look changes every eight bars; the opt-in strobe flashes on the beat |
+/// | Phrasing and beat phase              | changes of instrumentation cue a new look on the beat, with a 32-beat fallback |
 ///
 /// Outer and inner blend across the truss, so with eight heads the middle pair
 /// is almost all treble and the end pair almost all bass. Every head pivots on
@@ -65,6 +65,7 @@ struct BeamRig {
     /// Each head's choreographed aim, and the hits riding on it.
     private(set) var aim = [Spring](repeating: Spring(), count: maximumHeads)
     private(set) var swing = [Spring](repeating: Spring(), count: maximumHeads)
+    private var pitchBend = Spring()
     /// Each floor pair's lean toward the centre; the right wing mirrors the left.
     private(set) var floorAim = [Spring](repeating: Spring(), count: maximumFloorPairs)
     private var floorSwing = Spring()
@@ -72,6 +73,8 @@ struct BeamRig {
     /// A new strobe flash is drawn at full strength before it starts to fade.
     private var flashHeld = false
     private var sincePattern: Float = 0
+    private var pendingLook = false
+    private var breakdown: Float = 0
     private var sinceFlash: Float = 10
     /// Seconds since a kick counted as a beat: the strobe needs drums playing.
     private var sinceBeat: Float = 10
@@ -84,6 +87,13 @@ struct BeamRig {
     /// Until the music first moves it, the rig stands in its resting fan (what
     /// a paused or Reduce Motion frame shows).
     private var started = false
+
+    mutating func forgetPhrase() {
+        pendingLook = false
+        breakdown = 0
+        confidence = 0
+        sinceBeat = 10
+    }
 
     /// One analysis frame: hits land here, once each, as impulses on the springs.
     mutating func receive(_ pulse: BeatDetector.Pulse, configuration: BackgroundConfiguration) {
@@ -115,9 +125,24 @@ struct BeamRig {
             error -= error.rounded()
             clock += error * 0.2 * min(1, pulse.confidence * 1.5)
         }
+        // Let the instrumentation cue wait for the next beat if the
+        // clock is reliable. A drumless passage can change without it.
+        switch pulse.change {
+        case .breakdown:
+            breakdown = 1
+            pendingLook = false
+        case .drop:
+            breakdown = 0
+            if sincePattern >= 4 - BackgroundAnimator.analysisInterval { change() }
+        case .instrumentation:
+            pendingLook = sincePattern > 4
+        case .none: break
+        }
+        if pendingLook, !locked || pulse.beat > 0 || abs(pulse.beats - pulse.beats.rounded()) < 0.08 {
+            change()
+        }
         if pulse.beat > 0 {
             sinceBeat = 0
-            if pulse.lift > 0.85, sincePattern > 4 { change() }
             // With no tempo to follow, the strobe takes the kicks as they come.
             if !locked, pulse.beat > 0.5 { strobe(configuration) }
         }
@@ -137,7 +162,8 @@ struct BeamRig {
     }
 
     /// Moves the rig on by `dt` seconds of display time.
-    mutating func step(by dt: Float, configuration: BackgroundConfiguration, momentum: Float = 1) {
+    mutating func step(by dt: Float, configuration: BackgroundConfiguration, momentum: Float = 1,
+                       motif: SIMD4<Float> = .zero) {
         let react = configuration.reactivity
         if !started {
             started = true
@@ -147,6 +173,7 @@ struct BeamRig {
         sincePattern += dt
         sinceFlash += dt
         sinceBeat += dt
+        breakdown *= expf(-dt / 2)
         haze += dt * momentum * configuration.speed * (0.4 + 0.5 * energy)
 
         // The clock runs at the song's tempo when there is one; otherwise at an
@@ -184,9 +211,11 @@ struct BeamRig {
         follow(&bass, latest.bass, attack: 0.03, release: 0.14)
         follow(&high, latest.high, attack: 0.03, release: 0.1)
         follow(&energy, latest.energy, attack: 0.15, release: 0.4)
-        // Slow to rise, quick to fall: a held vocal or lead fills the haze, while
-        // the brief click of a kick in the mids barely registers.
-        follow(&hazeFill, latest.lead * (0.6 + 0.4 * latest.energy), attack: 0.7, release: 0.25)
+        // The analyzer already rejects short attacks. Another long fade here
+        // used to hide most of the first syllable of a sustained lead.
+        follow(&hazeFill, latest.lead * (0.6 + 0.4 * latest.energy), attack: 0.24, release: 0.25)
+        pitchBend.step(toward: 0.24 * latest.contour * min(1, react), frequency: 3.5, damping: 1,
+                       dt: dt * momentum, maximumSpeed: 1.2)
         kickGlow *= expf(-dt / 0.16)
         sparkle *= expf(-dt / 0.07)
         if flashHeld { flashHeld = false } else { flash *= expf(-dt / 0.045) }
@@ -197,20 +226,27 @@ struct BeamRig {
         // The sweeps widen and narrow over seconds, which is longer than a pause
         // waits: with the clock running out they stay as wide as they are, or every
         // head would still be creeping when the frames stop.
-        let wide = 0.3 + 0.7 * min(1, calm * 1.4)
+        // A wider stereo image opens both halves of the rig equally.
+        let phrase = min(1, react) * (0.16 * latest.build - 0.18 * breakdown)
+        let wide = min(1, 0.3 + 0.7 * calm * 1.4 + 0.22 * min(1, latest.width * react) + phrase)
         reach += (wide - reach) * BeatDetector.rate(dt * momentum, wide > reach ? 0.6 : 1.2)
         // The floor holds about half its light through a loud passage, a little
         // more or less as the song swells and eases, and takes the rest on a drop.
         let drop = BeatDetector.smoothstep(0.62, 0.92, latest.lift) * min(1, latest.energy * react * 1.4)
         let loud = BeatDetector.smoothstep(0.3, 0.65, latest.energy) * min(1, react) * (0.3 + 0.4 * latest.lift)
-        follow(&floorLevel, min(1, max(drop, loud)), attack: 0.15, release: 0.6)
+        let build = 0.45 * latest.build * min(1, latest.energy * react)
+        follow(&floorLevel, min(1, max(drop, max(loud, build))), attack: 0.15, release: 0.6)
 
         // Heavy fixtures: the choreography pulls each head on a soft spring with
         // a top speed; hits ride on a quicker, looser spring around it.
         let period = Self.period(pattern, speed: configuration.speed)
         for i in 0..<Self.maximumHeads {
             guard i < heads else { aim[i] = Spring(); swing[i] = Spring(); continue }
-            let goal = Self.aim(pattern, head: i, count: heads, beats: clock, period: period, reach: reach)
+            let sweep = Self.aim(pattern, head: i, count: heads, beats: clock, period: period, reach: reach)
+            let position = Self.position(i, count: heads)
+            let direction = motif.x * abs(position) + motif.y * (1 - abs(position))
+            let pose = Self.side(position) * (0.34 * direction + 0.12 * motif.w)
+            let goal = sweep * (1 - 0.55 * motif.z) + pose * reach
             aim[i].step(toward: goal, frequency: 0.9, damping: 0.8, dt: dt, maximumSpeed: 2.2)
             swing[i].step(toward: 0, frequency: 2.4, damping: 0.3, dt: dt)
         }
@@ -249,7 +285,8 @@ struct BeamRig {
             let spread = 0.042 * (0.8 + 0.2 * outer) * (1 + outer * (0.35 * bass + 0.5 * kickGlow))
             let glint = inner * min(1.2, 0.4 * high + sparkle)
             let color = palette[pair.treble] + (palette[pair.bass] - palette[pair.treble]) * outer
-            let angle = started ? aim[i].position + swing[i].position : Self.aim(.fan, head: i, count: count, beats: 0, period: 8, reach: reach)
+            let bend = Self.side(s) * inner * pitchBend.position
+            let angle = started ? aim[i].position + swing[i].position + bend : Self.aim(.fan, head: i, count: count, beats: 0, period: 8, reach: reach)
             // The sine rides along, so the shader needn't take one per pixel per beam.
             return (SIMD4(angle, intensity, spread, glint), SIMD4(color, sin(angle)))
         }
@@ -351,5 +388,6 @@ struct BeamRig {
         pattern = Pattern(rawValue: (pattern.rawValue + 1) % Pattern.allCases.count)!
         scheme += 1
         sincePattern = 0
+        pendingLook = false
     }
 }

@@ -302,25 +302,39 @@ default is a circular bar visualizer around the cover; **Normal** places it acro
 the bottom. Both styles support **Bars** and **Wave**. Sensitivity changes only the
 visual response. The **Live background** has the toolbar's panel (the waves icon)
 to itself: its switch, the five kinds as tiles, the preset menu and **Auto preset**.
-The sliders a preset sets, Blur, Chladni's figure size, the beam count, the strobe
+The sliders a preset sets, Blur, Chladni's plate controls, the beam count, the strobe
 and lightning wait under **Fine-tune**, which opens as it was left. Settings shows all of it in full. The live
-background turns the backdrop into a light show
-that plays along in layers. **Beams**: bass lights, widens and punches the outer
+background turns the backdrop into a light show that plays along in layers.
+When a tune comes back after contrasting music, its first gesture returns more
+clearly. In **Fluid** the pools lean back into an arrangement, and in **Beams**
+the pairs aim toward a familiar pose without restarting their sweep. In **Rain**,
+**Highway** and **Musical Chladni** a blend of the cover colours returns to the
+lamps, signs or sand. The Physical plate follows its vibration alone.
+
+**Beams**: bass lights, widens and punches the outer
 beams on each kick; hi-hats light the middle beams and glint in the haze; snares
-flick the middle pairs across; the voice or lead instrument tints the smoke. Uplights stand in
+flick the middle pairs across; the voice or lead instrument tints the smoke.
+As a sustained melody rises, the inner pairs tilt outward; as it falls, they
+tilt inward. This leaves the bass heads and the beat clock alone. Uplights stand in
 two wings along the floor: the corner pair shines through a loud passage, the next
 pairs join as the song builds, and a drop lights all of them. The rig is mirrored
 about the centre line, so a beam and its twin on the other side always point
 opposite ways in the same light. Beams move on damped springs, turn on the beat,
-change look every eight bars or on a drop, and come to rest in silence. The opt-in
+and change look on a drop or a lasting change of instrumentation. A steady
+passage still gets a new look every 32 beats. They settle in silence. The opt-in
 strobe follows the song's beat clock, so it flashes evenly on the beat while the
 drums play (every other beat above 165 BPM, never more than three times a second)
 and falls back to the kicks only when no tempo can be found. **Fluid** swirls the cover's colours and breathes with the
-bass. **Rain** is a window at night: the cover's colours hang beyond the glass as
+bass. The pitch of a sustained line bends opposing currents, and supporting
+tones widen the pools. In the equal-level C5–C6 test, the currents reach half
+their new bend in six analysis frames (200 ms) in either direction, including
+pitch tracking but excluding device and display latency.
+**Rain** is a window at night: the cover's colours hang beyond the glass as
 a slow haze with tall smears of lamplight, and drops on the pane show the same view
 sharper and upside down. It rains harder and the drops run faster as the song gets
-louder (it never quite stops, so a quiet song still has its rain), each kick lands
-a few heavy drops and shivers the pane, the voice swells the lamps and the hats
+louder (it never quite stops, so a quiet song still has its rain). Treble texture
+thickens the rain, each kick lands a few heavy drops and shivers the pane,
+the melody shifts light between near and distant lamps and the hats
 glint on the drops. Nothing in it flashes unless **Lightning** is on (the strobe's
 setting, under its other name for this kind): far off, lighting the mist and not
 the street, at once where the song steps up, and otherwise every ten seconds or
@@ -332,35 +346,102 @@ the road's lamps, a town and its masts behind, a hoarding in the cover's colours
 It is drawn as a camera would take it: the street sharp, in light far above white;
 that picture out of focus, so lamps spread and bloom; then the pane, whose mist
 shows the soft picture and whose drops show the sharp one upside down. Traffic
-thickens and speeds up with the song, every tail lamp flares on a kick, the road's
-lamps rise with the voice and the masts' red lamps blink on every other beat. Head
+thickens and speeds up with the song's energy and rhythmic density, every tail
+lamp flares on a kick, the road's lamps rise with the lead and harmony and
+the masts' red lamps blink on every other beat. Head
 lamps stay white and tail lamps red; the road's lamps are sodium turned a third of
 the way to the cover's colour. Its lamps are small, so they may pass the brightness
 that keeps text readable, as Beams' cores do; anything broad is held under it.
 Lightning and Blur work on it as on Rain. The **Rainy**
 preset uses Rain, and the auto preset picks Rainy for genres that name the mood
-("sad", "slowcore", "melancholia"). **Chladni** is a square metal plate seen from
-above, with sand on it, and the song shaking it from the middle. The plate has the
-standing waves of a real one: figures of p by q half-waves, each ringing at a pitch
-of 50 Hz × (p² + q²), from 225 Hz to 7.2 kHz, and as sharp as steel rings (a Q of
-150). **Figure size** (75% to 200%, under Fine-tune) is the plate's own size, and a
-plate rings lower the larger it is, by the square: a 1 kHz note draws 3 by 5 at
-75%, 2 by 4 as designed and 1 by 2 at 200%. Fine figures turn to a speckled cloud
-under a full mix; from about 160% up much of the plate lies empty. The analyzer finds the six strongest pitches in the music (within 3 Hz for a
-steady note); the plate follows four of them, and each shakes the figures tuned
+("sad", "slowcore", "melancholia").
+
+**Chladni** shows sand on a square plate seen from above. Choose **Live background →
+Chladni → Fine-tune → Plate mode**, or use the same controls in Settings. **Musical**
+is the default. **Physical** responds to the pitches themselves, so a sustained
+note near a resonance can move more sand than a loud drum hit. Plate mode, drive
+position and figure size survive a preset change and a restart.
+
+**Musical** shakes the plate from the middle. It uses standing waves tuned for
+the picture: figures of p by q waves, each ringing at a pitch
+of 50 Hz × size² × (p² + q²), from 225 Hz to 7.2 kHz, and as sharp as steel rings (a Q of
+150). Raising **Figure size** (75% to 200%) makes the simulated plate smaller,
+so the same note draws fewer, larger cells: a 1 kHz note draws 3 by 5 at
+75%, 2 by 4 as designed and 1 by 2 at 200%. At large sizes, where resonances
+are far apart, the picture also uses a weaker drive at three times the note's
+frequency. At 200%, for example, a 600 Hz tone between the 400 and 800 Hz
+resonances draws the 1,800 Hz figure. This extra drive fades out for high
+notes and never changes the audio. Grains travel farther between the wider
+lines to keep them from collecting in a few bright spots.
+
+The analyzer finds the six strongest pitches in the music (within 3 Hz for a
+steady note). The plate tracks them across frames even when their order changes.
+If a note and two different overtones agree, most of the overtones' power
+goes to the note. An octave on its own keeps both pitches. The plate favours
+sustained tones over momentary peaks, follows up to four at once, and each shakes the figures tuned
 near it, harder the nearer, in step above its pitch and against it below, so the
 lines bend as a note slides and snap to a new figure as it crosses one. About
 90,000 grains in a 1500×950 window, moved on the GPU, are thrown about wherever
 the plate moves and lie still where it doesn't, so they gather on the nodal lines:
 a held note draws a clean figure in a second or two, a chord draws the figure of its
-strongest note with the rest as a tremble, and noise with no pitch (hats, a
-distorted guitar) only makes the sand shiver where it lies. Louder music moves the
-sand faster and silence leaves it exactly where it was. A low note needs longer to
-ring the plate up than a high one, as on steel. Kicks make every grain hop
-(**Bass punch**), a drop throws the sand off its lines to gather again, and hats
-glint on it. **Blur** melts the grains into lines of light; **Glow** sets the haze
+strongest note with the rest as a tremble. Heavy grains hold the lines, ordinary
+ones follow the changing figure and fine ones fly furthest. The lead brings out
+one cover colour in the heavier grains and supporting tones another in the fine sand.
+Louder music moves the sand faster and silence leaves it where it was.
+
+Bass flexes the field, kicks make every grain hop, a snare scatters a travelling
+ring, hats glint and a sustained noisy high end lifts the fine grains. A build
+tightens the lines while the grains tremble. A returning kick with a strong enough
+rise in energy throws them outward to gather again, at most once in six seconds.
+These are responses to sound, not instrument labels or a prediction of the next beat.
+**Blur** melts the grains into lines of light; **Glow** sets the haze
 round them. It has no strobe. **Bass punch** scales the kick response;
 black-and-white covers draw clean white light. Colours always come from the cover.
+
+**Physical** starts with evenly scattered sand. It models a thin aluminum square
+with simply supported edges, not a free plate clamped at the centre. At 100%
+figure size it is 40 cm across and 0.8 mm thick. Its sides scale inversely with
+figure size; doubling the setting raises each resonance fourfold. A central point
+drive cannot excite a mode that has a node at the centre. **Off-center drive**
+moves it to 37% across and 43% up the plate, bringing out asymmetric figures.
+**Reactivity** scales the force and **Speed** scales grain travel time. **Bass
+punch** is disabled: there are no added kicks, flashes or drops.
+
+`PhysicalPlate.swift` uses a density of 2,700 kg/m³, Young's modulus of 69 GPa,
+Poisson ratio 0.33 and Q of 60. For side L, thickness h and bending stiffness
+`D = E h³ / (12 (1 − ν²))`, a mode with m and n half-waves rings at
+`π/(2 L²) × √(D/(ρ h)) × (m² + n²)` Hz. Up to six measured tones (150–7,000 Hz)
+drive the plate, undoing the analyzer's treble tilt and mapping full scale to 12 N
+at 100% reactivity. For each tone the three strongest pairs of sine modes retain
+both spatial orders and the in-phase and quadrature response. The strongest
+mode sets the time to build up and ring down. Phase is integrated from pitch,
+not measured from the waveform; only tones within 30 Hz contribute beat terms.
+
+The Metal kernel launches resting grains only where the estimated acceleration
+exceeds gravity. It tracks height and velocity through flights and inelastic
+landings. Random scatter and a drift toward lower vibration energy approximate
+surface contact. A rotating 192×192 density grid spreads crowded grains rather
+than resolving individual collisions. The window shows the middle of the square,
+with a soft boundary to keep sand in view. This is a reduced model, not a
+calibrated prediction for a particular plate or shaker.
+
+`FLOE_BACKGROUND_ONLY=chladni,physical scripts/test-background.sh` checks both
+modes, including harmonic handover, grain positions, silence, seek and rendered
+lines. Physical also checks driver position, phase, damping and the lift threshold.
+Set `FLOE_BACKGROUND_PREVIEWS` to a temporary directory and `FLOE_CHLADNI_AUDIO`
+to local 44.1 kHz files (commas mix parts, semicolons separate examples) to
+compare ten-second Musical strips and three passes through each clip in Physical.
+Pitch changes and contrast describe the picture, not note accuracy. On an M3 at
+1500×950 pt, an earlier back-to-back check of Musical's response changes measured
+1.6 µs of motion and uniforms per display frame with no heap allocations both
+before and after; GPU time was 0.71 and 0.69 ms respectively. Renderer CPU was
+8.0% and 8.6% of one core. A single pair doesn't establish a speed difference.
+
+Adding Physical on the same M3 at 1500×950 pt: Musical measured 0.68 ms of GPU
+time per frame before and 0.64 ms after, Physical 0.75 ms. Motion and uniforms
+took 1.8 µs before, 1.7 µs for Musical and 2.8 µs for Physical after, with no
+heap allocations in either path. Physical used 1.5 MiB more GPU memory while
+selected; neither mode grew its GPU allocation over 3,000 frames.
 
 **Blur** sets how soft the live light is, and it is drawn that way rather than
 blurred afterwards: 100% is each kind as designed. Toward 0% Fluid's colours keep to
@@ -376,28 +457,104 @@ leaves the preset alone. The default look costs the GPU nothing extra; at the en
 1.13 ms at 200% against 0.87; Rain costs the same at either end. The Blur under Settings ▸ Cover backdrop is a
 different thing: it blurs the still cover picture behind the light.
 
-Analysis runs at about 30 Hz only while an effect is visible and Tint is active;
-it splits the spectrum into bass, low-mids, mids and highs and detects kicks,
-snares, hats and the tempo. Two things are taken from the sound beyond its
-spectrum. The **lead** (what fills Beams' haze and Fluid's ink) is the part of the
-mids that both channels share and that holds for a moment: a singer or a solo is
-mixed to the centre, chords and pads are spread to the sides, and a snare's crack
-is gone in a tenth of a second. Sound outside the centre still counts for a third,
-so a record with the singer panned to one side isn't left dark. And snares and
-hats are found by what rises *between* the spectrum's peaks as well as in them,
-because a loud chord's partials hold each band's level where it is and hide a
-drum's noise arriving around them.
+Analysis runs at 30 Hz while Tint is active and a visible effect needs it.
+The analyzer uses the sum and difference of the stereo channels over a rolling
+2,048-sample Hann window (46 ms at 44.1 kHz). The two power spectra add even if
+the channels are in opposite phase. Four ranges cover bass, low mids, mids and
+highs. A recent RMS peak sets extra gain for quiet musical cues, capped at 30 dB
+and tapered back to zero near silence. This never changes the sound, absolute
+band levels or the pitches and amplitudes sent to the plate.
 
-`scripts/score-layers.sh` measures both on real instruments: GarageBand's Apple
-Loops come in families recorded to play together, so mixing a family gives a real
-production with its parts known. On 14 of them, with the lead folded to the centre
-as a singer is, the lead layer averages 0.40 with only the lead playing over drums
-and bass, 0.31 with only the backing and 0.11 with neither (the mids layer it
-replaced: 0.45, 0.50, 0.24), and the snares missed in the full mix fall from 28% to
-13%, the hats from 29% to 23%. Kicks are unchanged: a plucked bass note and a kick
-drum can't be told apart in a 46 ms window. Backing parts mixed near the centre
-still pass as leads. The analysis takes 20 µs a frame, up from 11. The Metal background draws at about one pixel per point
-on the display's refresh (Beams, Rain, Highway and Chladni 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame, Highway averages 0.58 ms and Chladni takes 0.73 ms with its sand moving, at any figure size; a new plate's first frame settles its sand in about 12 ms, once; encoding a frame takes the render thread 36 µs, as Highway's does), with the haze at quarter
+- The **lead** estimates sustained, centred midrange tones. A soft mask reduces
+  bins with strong side energy. The level between peaks helps reject broadband
+  noise. Where a single centred peak fills a three-bin band, its two flanks
+  count less toward the lead's noise estimate. This keeps notes around B4
+  audible to the lead detector without changing the drum detector's floor.
+  A trailing seven-frame median favours notes over attacks. A second
+  cue tracks the strongest sustained pitch among the six peaks, grouping
+  likely overtones as on the plate. This lets a prominent panned solo through
+  even when it fails the centre test. A central piano chord may register
+  as a lead and a wide lead may fall into the backing. These are visual features.
+  Tint does not isolate a singer or produce separate audio tracks.
+- **Stereo width** measures side power relative to total midrange power. It opens
+  the mirrored beam rig, moves Fluid’s pools apart and lights Rain’s distant lamps.
+  A panned mono source and a wide recording can both excite this cue.
+- **Attacks** come from rises in the peaks and the floor between them. The
+  floor carries more weight for snares and hats so a chord can’t easily mask a
+  drum. Short slices (about 11 ms) measure sudden rises in high-frequency energy
+  in both channels. A sharp edge can confirm a hat buried under the bass; it
+  cannot trigger a hit by itself. A bass note and a kick, or a snare and hat
+  together, can still be confused.
+- **Groove and phrasing** use separate signals for expressive hits and the
+  beat grid. A strong offbeat kick moves the picture without taking the next
+  beat's flash. The detector compares roughly a beat of spectral balance, width,
+  pitched backing, energy and treble texture with several seconds of context.
+  A buildup opens the rig, a break in the rhythm pulls it in, and the return
+  or a sustained change of texture can cue a new look even at equal volume.
+  These fast cues operate independently of longer musical memory.
+- **Returning phrases** use the six strongest peaks after persistence and
+  overtone grouping. A note shared by both channels carries more weight than
+  a wide accompaniment. Every ten analysis ticks, `SongMemory` normalizes a
+  pitch-class profile, folding octaves together. It compares four seconds of
+  profiles in order, not just their average. The two passages must be at least
+  eight seconds apart. A repeated match at a consistent delay, several pitch
+  changes and contrasting music in between are required. A continuous loop or
+  a volume change by itself shouldn't count. The first gesture follows the
+  pitch material; a return uses the stored gesture, not a new random choice.
+  The gesture eases in with a 0.85 s time constant and doesn't trigger flashes.
+- A return that's fuller than the intervening music on both hearings suggests
+  a **chorus**; a quieter one suggests a **verse**. Ambiguous returns can still
+  have a gesture. These are guesses for the picture, not a song map, source
+  separation or lyric analysis. A shared backing can fool the matcher, and a
+  key change, a buried tune or a substantially different performance can defeat it.
+  The 2,048-block ring holds about 11 minutes of heard music, in memory only.
+  Pauses, hidden windows, rate changes and extended silence break the current
+  phrase without deleting completed ones. A track change or seek reported to
+  the analysis tap clears the history, even while the tap is disabled.
+
+`FLOE_BACKGROUND_ONLY=themes scripts/test-background.sh` checks synthetic returns,
+same-key passages, different overtone balances, level and timing shifts, negative
+controls, interruptions, the history limit and the five offscreen Metal outputs.
+`FLOE_STEMS_THEMES=1 scripts/score-layers.sh` replays each mix's first six seconds
+20 dB quieter after six seconds of drums and bass. It also tries quieter drums,
+removing the lead and playing drums alone. A hit requires at least 20 frames
+matched at the correct 12-second delay. These are arranged repeats, not annotated
+choruses from complete songs. Across 14 families, the four cases matched in
+10 / 9 / 3 / 0 families with centred leads and 8 / 7 / 2 / 0 with original
+stereo placement. The lead-removed matches are a reminder that the backing is
+still audible to the detector. On the M3, the steady-tone analyzer measured
+8.3 µs/frame before and 8.5 after. A separate 12-minute random-note test with
+the history already full spent 4.14 µs/tick on the memory search on average
+(55.7 µs slowest tick), with no false returns. The repeating-phrase test
+measured zero per-frame allocations across a ring wrap.
+
+`FLOE_STEMS_DETAILS=1 scripts/score-layers.sh` mixes families of GarageBand
+Apple Loops. Across 14 families, the lead averaged 0.362 with the lead over
+drums and bass, 0.178 with the backing instead and 0.062 with neither. With
+the lead folded to mono it won by at least 25% in 12 of 14 families. With its
+original stereo effects (`FLOE_STEMS_NATIVE=1`) it won in 7. Mixed detections
+matched the same detector on the isolated drums within one frame with F1
+0.798 / 0.884 / 0.964 for kicks, snares and hats. That measures consistency
+with the drum part, not accuracy against human annotations. On mixes attenuated
+by 26 dB, 2,190 of 2,291 attacks remained within a frame and 67 were extra.
+The optional recordings need the corresponding loops installed locally.
+To keep drum event times fixed across revisions, run the scorer with
+`FLOE_STEMS_SAVE_REFERENCE=/path/to/new.json` on the first revision and
+`FLOE_STEMS_REFERENCE=/path/to/new.json` on the second. Use the same loops,
+filter, stereo setting and scorer for both. The file contains event indices
+grouped by family. Existing files are never overwritten.
+
+With the earlier isolated detections held fixed, native stereo hat agreement
+rose from 0.870 to 0.943 (231 to 63 missed, 21 to 62 extra); kicks went from
+0.797 to 0.801 and snares stayed at 0.880. The stereo lead won in 7 families
+instead of 5, but backing alone also rose from 0.138 to 0.172. These are
+tuning loops, not independent annotations. Mixed stereo analysis including
+input copying took 18.1 and 18.9 µs/frame before and after in individual M3
+runs; the retained-frame analyzer and all five motion paths still measured
+zero heap allocations per frame.
+
+The Metal background draws at about one pixel per point
+on the display's refresh (Beams, Rain, Highway and Chladni 60 Hz, Fluid 30 Hz; in a 1500×950 window on an M3, Rain takes 0.64 ms of GPU a frame, Highway averages 0.58 ms and Chladni's two modes take 0.64–0.75 ms with the sand moving; a new Musical plate settles its sand in about 12 ms, once; encoding a frame takes the render thread 36 µs, as Highway's does), with the haze at quarter
 resolution, on a thread of its own so the interface can't hold up its frames. Both clocks stop on pause, when effects are disabled, or with app/system
 Reduce Motion. A background paused in view doesn't stop where it stands: it keeps its light and loses its pace over 1.4 s
 (the ink, the rain and the traffic glide to a halt, the sand hops less and less and lies where it is, the beams' heads swing in on their
@@ -511,8 +668,12 @@ plays, different songs and artists, top artists by time and top songs by plays, 
 bar chart of listening by hour, day, week or month. It starts counting the day the
 history starts and says so. *On Spotify* is Spotify's own ranking of the account's top
 artists and songs over about four weeks, six months and a year (`me/top`), which covers
-every device and goes back further. `scripts/test-stats.sh` checks every number against
-hand-made histories, at local day boundaries.
+every device and goes back further. Disconnecting or reconnecting the library clears
+Spotify's cached rankings, not the listening history on this Mac. Pending playlist
+and Like edits stop; this can't undo a change Spotify has already accepted.
+`scripts/test-library.sh` checks delayed replies across two synthetic accounts.
+`scripts/test-stats.sh` checks every number against hand-made histories, at local
+day boundaries.
 
 `scripts/render-pages.sh` draws the Mix and Stats pages offscreen in their states, in English
 and Ukrainian.
@@ -637,12 +798,15 @@ and window resizing redraw one static frame; unchanged settings stay idle. Chang
 that arrive during GPU work coalesce into the latest replacement frame. It also feeds
 synthetic songs (kicks, snares, hats, vocals, drops, silence) through the real
 analyzer and checks the layer mapping, motion limits, crisp edges and flash rate.
-For Chladni it plays pure tones and checks that the sand gathers on the nodal
-lines of the figure the plate's physics names for each (on the plate that rings
+For Chladni it plays pure tones and checks that the sand gathers on the predicted
+nodal lines. In Musical (on the plate that rings
 from 30 Hz: 390 Hz on 2 by 3, 1020 Hz on 3 by 5, 2160 Hz on 6 by 6, 3180 Hz on 5 by
 9, with 5 to 14 times the light there; 1 kHz on 2 by 4 as designed and on 1 by 2
-at the coarsest),
-that louder moves it faster, that silence leaves it still and a kick makes it hop.
+at the coarsest), it also checks that louder moves it faster, silence leaves it
+still and a kick makes it hop. In Physical the centred drive draws (1,5), (3,5)
+and (5,7) at 315.7, 412.8 and 898.5 Hz. The offset drive draws (2,5) at 352.1 Hz.
+Across these four renders the nodal regions were 10.6–18.5 times as bright as
+the most strongly vibrating regions.
 `FLOE_CHLADNI_AUDIO=a.caf,b.caf` with `FLOE_BACKGROUND_PREVIEWS` writes strips of
 the plate under recorded music.
 

@@ -2,19 +2,31 @@ import Accelerate
 import simd
 import Foundation
 
+/// Both the renderer and the main thread may still hold the previous frame.
+/// Inline storage avoids copying two heap buffers on every analysis tick.
+struct SpectrumBands: RandomAccessCollection, MutableCollection, Equatable, Sendable {
+    private var values = InlineArray<48, Float>(repeating: 0)
+    var startIndex: Int { 0 }
+    var endIndex: Int { values.count }
+    subscript(index: Int) -> Float {
+        get { values[index] }
+        set { values[index] = newValue }
+    }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.elementsEqual(rhs) }
+}
+
 struct SpectrumFrame: Equatable, Sendable {
     /// Absolute band energy, 0…1 across a 65 dB range.
-    var bands: [Float]
+    var bands: SpectrumBands
     /// What the visuals draw: each band relative to its own recent range, so a
     /// song's fixed tilt (bass always louder) doesn't decide the shape.
-    var levels: [Float]
+    var levels: SpectrumBands
     var rms: Float
     /// The same audio split into musical layers, for the live backgrounds.
     var layers = MusicLayers()
     /// The loudest single tones in it, for whatever resonates.
     var partials = Partials()
-    static let quiet = SpectrumFrame(bands: Array(repeating: 0, count: 48),
-                                     levels: Array(repeating: 0, count: 48), rms: 0)
+    static let quiet = SpectrumFrame(bands: SpectrumBands(), levels: SpectrumBands(), rms: 0)
 
     /// This frame, keeping the onsets of an earlier one nobody read, so a busy
     /// main thread can't drop a kick between two analysis frames.
@@ -23,7 +35,20 @@ struct SpectrumFrame: Equatable, Sendable {
         frame.layers.kick = max(layers.kick, earlier.layers.kick)
         frame.layers.snare = max(layers.snare, earlier.layers.snare)
         frame.layers.hat = max(layers.hat, earlier.layers.hat)
+        frame.layers.edge = max(layers.edge, earlier.layers.edge)
         return frame
+    }
+}
+
+extension SpectrumFrame {
+    init(bands: [Float], levels: [Float], rms: Float) {
+        self = .quiet
+        precondition(bands.count == self.bands.count && levels.count == self.levels.count)
+        for i in bands.indices {
+            self.bands[i] = bands[i]
+            self.levels[i] = levels[i]
+        }
+        self.rms = rms
     }
 }
 
@@ -45,6 +70,69 @@ struct Partials: Equatable, Sendable {
     var rest: Float = 0
 }
 
+/// The loudest FFT peak can be an overtone. Follow frequencies, not their
+/// rank. An octave duet alone isn't enough to group two different pitches.
+struct PitchHistory {
+    static let glide: Float = 0.045
+    private var previous = SIMD8<Float>.zero
+    private var age = SIMD8<Float>.zero
+
+    mutating func powers(_ tones: Partials, minimum: Float, ringing: Bool) -> SIMD8<Float> {
+        var power = tones.amplitude * tones.amplitude
+        var nextAge = SIMD8<Float>.zero
+        for i in 0..<Partials.count where tones.frequency[i] > 0 {
+            let pitch = tones.frequency[i]
+            var nearest = -1, distance = Self.glide
+            for j in 0..<Partials.count where previous[j] > 0 {
+                let off = abs(previous[j] / pitch - 1)
+                if off < distance { nearest = j; distance = off }
+            }
+            if nearest >= 0 {
+                nextAge[i] = min(5, age[nearest] + 1)
+                previous[nearest] = 0
+            }
+            if ringing {
+                let trust = min(1, nextAge[i] / 3)
+                power[i] *= 0.035 + 0.965 * trust * trust
+            }
+        }
+        previous = tones.frequency
+        age = nextAge
+
+        // Lowest supported root first. Leave a little of each overtone
+        // for the finer nodal lines of the plate.
+        var used = 0
+        for _ in 0..<Partials.count {
+            var root = -1, lowest = Float.infinity
+            for i in 0..<Partials.count where used & (1 << i) == 0 {
+                let hz = tones.frequency[i]
+                if hz >= minimum, hz < lowest {
+                    root = i
+                    lowest = hz
+                }
+            }
+            guard root >= 0 else { break }
+            used |= 1 << root
+            var members = 0, orders = 0
+            for j in 0..<Partials.count where used & (1 << j) == 0 {
+                let ratio = tones.frequency[j] / lowest
+                let order = ratio.rounded()
+                guard order >= 2, order <= 6, abs(ratio - order) < 0.014 * order,
+                      power[j] > 0.015 * power[root], power[root] > 0.08 * power[j] else { continue }
+                members |= 1 << j
+                orders |= 1 << Int(order)
+            }
+            guard orders.nonzeroBitCount >= 2 else { continue }
+            used |= members
+            for j in 0..<Partials.count where members & (1 << j) != 0 {
+                power[root] += 0.9 * power[j]
+                power[j] *= 0.1
+            }
+        }
+        return power
+    }
+}
+
 /// The music as the live backgrounds hear it: four layers of the spectrum,
 /// the hits in them and the beat. Envelopes and onset strengths are 0…1.
 struct MusicLayers: Equatable, Sendable {
@@ -56,10 +144,21 @@ struct MusicLayers: Equatable, Sendable {
     var mid: Float = 0
     /// 4–16 kHz: hats, cymbals, air.
     var high: Float = 0
-    /// The voice or the lead instrument: what in the mids is mixed to the centre
-    /// and holds for a moment. Chords and pads spread to the sides, and a
-    /// snare's crack, which `mid` takes in with the rest, are left out.
+    /// Centred mids or a sustained, prominent pitched line in stereo.
+    /// A solo, vocal or chord can produce it. No audio is reconstructed.
     var lead: Float = 0
+    /// Signed pitch height of the prominent line and strength of the
+    /// accompanying tones. Both go to zero without sustained pitches.
+    var contour: Float = 0
+    var harmony: Float = 0
+    var theme = MusicalTheme()
+    /// A brief high-frequency edge, independent of the long FFT.
+    var edge: Float = 0
+    /// Sustained side energy relative to total midrange power.
+    var width: Float = 0
+    /// Level-aware evidence of sound, including narrow and quiet passages
+    /// which the mean over all 48 absolute bands can miss.
+    var activity: Float = 0
     /// How hard a hit landed in the bass on this frame, otherwise 0.
     var kick: Float = 0
     /// A hit across the low-mids and mids (snares, claps, stabs), otherwise 0.
@@ -212,7 +311,7 @@ final class AnalysisResampler {
 final class SpectrumAnalyzer {
     static let size = 2048
     static let sampleRate: Float = 44_100
-    static let bandCount = 48
+    static let bandCount = SpectrumBands().count
     private let setup: FFTSetup
     private let log2Size = vDSP_Length(11)
     private var window = [Float](repeating: 0, count: size)
@@ -221,17 +320,25 @@ final class SpectrumAnalyzer {
     private var weighted = [Float](repeating: 0, count: size)
     private var real = [Float](repeating: 0, count: size / 2)
     private var imaginary = [Float](repeating: 0, count: size / 2)
-    private var power = [Float](repeating: 0, count: size / 2)
-    private var stereoPower = [Float](repeating: 0, count: size / 2)
-    /// The two channels' sum and difference, which are what gets transformed.
+    private var differencePower = [Float](repeating: 0, count: size / 2)
+    private var centrePower = [Float](repeating: 0, count: size / 2)
+    /// Transform the half sum and half difference once for both stereo cues and the spectrum.
     private var centre = [Float](repeating: 0, count: size)
     private var sides = [Float](repeating: 0, count: size)
-    private var smoothed = [Float](repeating: 0, count: bandCount)
+    private var smoothed = SpectrumBands()
     private var average = [Float](repeating: 0, count: bandCount)
     private var spread = [Float](repeating: 0, count: bandCount)
-    private var levels = [Float](repeating: 0, count: bandCount)
+    private var levels = SpectrumBands()
+    private static let tailFrames = 90
+    private var emptyFrames = SpectrumAnalyzer.tailFrames
+    private var hasSamples = false
     private var adapted = 0
     private var level: Float = 0
+    /// Track the loud end of the last phrase. A release of 2.5 dB/s keeps
+    /// the gain steady between hits but recovers after a change of dynamics.
+    private static let peakRelease: Float = 0.99045
+    private var recentPeak: Float = 0
+    private var lastTreble: Float = 0
     /// Each band's unsmoothed level this frame, for onsets.
     private var raw = [Float](repeating: 0, count: bandCount)
     /// The mids' power band by band, 1 being full scale: all of it, and the
@@ -240,7 +347,7 @@ final class SpectrumAnalyzer {
     private var sharedPower = [Float](repeating: 0, count: MusicLayers.midBands.count)
     /// Each band's level between its peaks, in the mids and highs (see `process`).
     private var rawFloor = [Float](repeating: 0, count: bandCount - MusicLayers.midBands.lowerBound)
-    private var sorted = [Float](repeating: 0, count: size / 2)
+    private var scratch = [Float](repeating: 0, count: size / 2)
     private var layerAnalyzer = LayerAnalyzer()
     private let ranges: [Range<Int>]
 
@@ -259,37 +366,71 @@ final class SpectrumAnalyzer {
 
     deinit { vDSP_destroy_fftsetup(setup) }
 
-    func reset() {
-        left = Array(repeating: 0, count: Self.size)
-        right = Array(repeating: 0, count: Self.size)
-        smoothed = Array(repeating: 0, count: Self.bandCount)
+    func reset(keepingThemes: Bool = false) {
+        clearWindow()
+        emptyFrames = Self.tailFrames
+        smoothed = SpectrumBands()
         average = Array(repeating: 0, count: Self.bandCount)
         spread = Array(repeating: 0, count: Self.bandCount)
-        levels = Array(repeating: 0, count: Self.bandCount)
+        levels = SpectrumBands()
         adapted = 0
         level = 0
-        layerAnalyzer = LayerAnalyzer()
+        recentPeak = 0
+        if keepingThemes { layerAnalyzer.interrupt() } else { layerAnalyzer = LayerAnalyzer() }
+    }
+
+    private func clearWindow() {
+        lastTreble = 0
+        guard hasSamples else { return }
+        hasSamples = false
+        vDSP_vclr(&left, 1, vDSP_Length(Self.size))
+        vDSP_vclr(&right, 1, vDSP_Length(Self.size))
+    }
+
+    /// Missing input breaks the continuity of the FFT window. Fade the
+    /// displayed envelopes, but never feed the old spectrum back as new sound.
+    private func decay() -> SpectrumFrame {
+        // Once the tails and the tempo lock have expired, further decay only
+        // multiplies subnormal floats. Keep the queue cheap through long gaps.
+        guard emptyFrames < Self.tailFrames else { return .quiet }
+        emptyFrames += 1
+        recentPeak = emptyFrames == Self.tailFrames ? 0 : recentPeak * Self.peakRelease
+        for i in smoothed.indices { smoothed[i] *= 0.78; raw[i] = 0 }
+        level *= 0.78
+        adapt()
+        for i in midPower.indices { midPower[i] = 0; sharedPower[i] = 0 }
+        for i in rawFloor.indices { rawFloor[i] = 0 }
+        return SpectrumFrame(bands: smoothed, levels: levels, rms: level,
+                             layers: layerAnalyzer.update(raw, mids: midPower, shared: sharedPower, floor: rawFloor, rms: 0))
     }
 
     /// Append the newest block to a rolling 46 ms window; input buffers are reusable.
     func process(left inputLeft: [Float], right inputRight: [Float], count: Int) -> SpectrumFrame {
-        let count = min(max(0, count), Self.size, inputLeft.count, inputRight.count)
-        if count == 0 {
-            for i in smoothed.indices { smoothed[i] *= 0.78 }
-            level *= 0.78
-            adapt()
-            for i in raw.indices { raw[i] *= 0.78 }
-            for i in midPower.indices { midPower[i] *= 0.3; sharedPower[i] *= 0.3 }
-            for i in rawFloor.indices { rawFloor[i] *= 0.78 }
-            return SpectrumFrame(bands: smoothed, levels: levels, rms: level,
-                                 layers: layerAnalyzer.update(raw, mids: midPower, shared: sharedPower, floor: rawFloor, rms: 0))
+        let count = min(min(max(0, count), Self.size), min(inputLeft.count, inputRight.count))
+        guard count > 0 else {
+            clearWindow()
+            return decay()
         }
+        hasSamples = true
         append(inputLeft, count: count, to: &left)
         append(inputRight, count: count, to: &right)
         var leftMean: Float = 0, rightMean: Float = 0
         vDSP_measqv(left, 1, &leftMean, vDSP_Length(Self.size))
         vDSP_measqv(right, 1, &rightMean, vDSP_Length(Self.size))
         let rms = sqrtf((leftMean + rightMean) * 0.5)
+        guard rms.isFinite, rms > 0 else {
+            clearWindow()
+            return decay()
+        }
+        recentPeak = max(rms, recentPeak * Self.peakRelease)
+        let peakDB = 20 * log10f(max(0.00001, recentPeak))
+        // Lift quiet recordings before the layer detector's −65 dB cutoff.
+        // Taper back to zero near silence. Absolute bands, plate amplitudes
+        // and visualizer levels keep their original scale.
+        let gate = min(1, max(0, (peakDB + 64) / 14))
+        let gain = min(30, max(0, (-19 - peakDB) * 1.45)) * gate
+        let powerGain = powf(10, gain / 10)
+        emptyFrames = 0
         level += (rms - level) * (rms > level ? 0.8 : 0.18)
         // The channels' half sum and half difference are transformed in place of
         // the channels: the two powers add up to the same total (L² + R² is
@@ -299,26 +440,33 @@ final class SpectrumAnalyzer {
         var half: Float = 0.5
         vDSP_vasm(left, 1, right, 1, &half, &centre, 1, vDSP_Length(Self.size))
         vDSP_vsbsm(left, 1, right, 1, &half, &sides, 1, vDSP_Length(Self.size))
-        transform(centre, into: &stereoPower)
-        transform(sides, into: &power)
+        transform(centre, into: &centrePower)
+        transform(sides, into: &differencePower)
         let scale = powf(2 / Float(Self.size), 2)
         let firstMid = MusicLayers.midBands.lowerBound
+        let sidePenalty: Float = 25
+        var sidePower: Float = 0, total: Float = 0
         for (i, range) in ranges.enumerated() {
             var maximum: Float = 0
-            for bin in range { maximum = max(maximum, stereoPower[bin] + power[bin]) }
+            for bin in range { maximum = max(maximum, centrePower[bin] + differencePower[bin]) }
             let db = 10 * log10f(max(maximum * scale, 1e-12))
             let target = min(1, max(0, (db + 65) / 65))
-            raw[i] = target
+            raw[i] = min(1, max(0, (db + 65 + gain) / 65))
             smoothed[i] += (target - smoothed[i]) * (target > smoothed[i] ? 0.82 : 0.18)
             guard MusicLayers.midBands.contains(i) else { continue }
-            // The band's power, and how much of it the channels have in common.
-            // Summed over the band before the difference is taken: bin by bin,
-            // two unrelated channels differ by chance, and the largest of those
-            // chances read as a centre part only 3 dB down.
-            var middle: Float = 0, side: Float = 0
-            for bin in range { middle += stereoPower[bin]; side += power[bin] }
-            midPower[i - firstMid] = (middle + side) * scale
-            sharedPower[i - firstMid] = max(0, middle - side) * scale
+            // Soft centre mask for each bin. A side component 14 dB below
+            // the centre halves its weight. A solo can still get through
+            // when a different note in the very same band is spread wide.
+            var energy: Float = 0, shared: Float = 0
+            for bin in range {
+                let m = centrePower[bin], s = differencePower[bin]
+                energy += m + s
+                sidePower += s
+                shared += m * (m / (m + sidePenalty * s + 1e-16))
+            }
+            total += energy
+            midPower[i - firstMid] = energy * scale * powerGain
+            sharedPower[i - firstMid] = shared * scale * powerGain
         }
         // Each band's level between its peaks, from the mids up: the bin three
         // tenths of the way up the band's bins in order of power. A band's
@@ -326,18 +474,107 @@ final class SpectrumAnalyzer {
         // drum's noise arriving in the twenty bins around that partial changes
         // nothing. Between the peaks it changes everything: this level jumps
         // with a hit and sits still through a note.
+        var noiseFloor: Float = 0
         for i in firstMid..<Self.bandCount {
             let range = ranges[i]
             let count = range.count
-            for k in 0..<count { sorted[k] = stereoPower[range.lowerBound + k] + power[range.lowerBound + k] }
-            sorted.withUnsafeMutableBufferPointer { vDSP_vsort($0.baseAddress!, vDSP_Length(count), 1) }
-            let db = 10 * log10f(max(sorted[(count - 1) * 3 / 10] * scale, 1e-12))
+            for k in 0..<count {
+                let bin = range.lowerBound + k
+                scratch[k] = centrePower[bin] + differencePower[bin]
+            }
+            let floor = Self.floorPower(&scratch, count: count) * scale
+            if MusicLayers.midBands.contains(i) {
+                var leadFloor = floor
+                if count == 3 {
+                    let middle = range.lowerBound + 1
+                    let peakShare = centrePower[middle] / max(total + sidePenalty * sidePower, 1e-14)
+                    leadFloor *= min(1, max(0, (0.55 - peakShare) / 0.15))
+                }
+                noiseFloor += Float(count) * leadFloor
+            }
+            let db = 10 * log10f(max(floor, 1e-12)) + gain
             rawFloor[i - firstMid] = min(1, max(0, (db + 65) / 65))
         }
         adapt()
-        return SpectrumFrame(bands: smoothed, levels: levels, rms: level,
-                             layers: layerAnalyzer.update(raw, mids: midPower, shared: sharedPower, floor: rawFloor, rms: rms),
-                             partials: tones(scale: scale))
+        // A centred drum roll can last as long as a note. Where the power
+        // between peaks accounts for much of the mids, attenuate the lead
+        // evidence before taking its temporal median. Use all the mids here.
+        // Subtracting noise per narrow band also erased a voice over chords.
+        let midEnergy = total * scale
+        let clarity = min(1, max(0, (0.38 - noiseFloor / max(midEnergy, 1e-14)) * 6))
+        for i in sharedPower.indices { sharedPower[i] *= clarity }
+        let width = min(1, 2 * sidePower / max(1e-12, total)) * min(1, midEnergy * powerGain * 2500)
+        let partials = tones(scale: scale)
+        var centreShare = SIMD8<Float>.zero
+        for index in 0..<Partials.count where partials.frequency[index] > 0 {
+            let bin = Int((partials.frequency[index] * Float(Self.size) / Self.sampleRate).rounded())
+            let power = centrePower[bin]
+            centreShare[index] = power / max(1e-14, power + sidePenalty * differencePower[bin])
+        }
+        let edge = shortAttack(count: count, gain: powerGain)
+        let layers = layerAnalyzer.update(raw, mids: midPower, shared: sharedPower, floor: rawFloor,
+                                          rms: rms * sqrtf(powerGain), stereo: width, tones: partials,
+                                          common: 1 - sidePower / max(1e-12, total), edge: edge, centre: centreShare, gain: gain)
+        return SpectrumFrame(bands: smoothed, levels: levels, rms: level, layers: layers, partials: partials)
+    }
+
+    /// A hat can start and decay inside the 46 ms bass window. Measure
+    /// rises in the second difference (a high-pass) in ~11 ms slices of
+    /// the new audio. Both stereo channels count, even in opposite phase.
+    /// Reuse the FFT work buffers once pitch extraction has finished.
+    private func shortAttack(count: Int, gain: Float) -> Float {
+        guard count >= 32 else { return 0 }
+        func treble(_ samples: [Float], start: Int, length: Int) -> Float {
+            samples.withUnsafeBufferPointer { input in
+                let x = input.baseAddress! + start
+                vDSP_vsub(x, 1, x + 1, 1, &weighted, 1, vDSP_Length(length - 1))
+                weighted.withUnsafeBufferPointer { delta in
+                    let d = delta.baseAddress!
+                    vDSP_vsub(d, 1, d + 1, 1, &scratch, 1, vDSP_Length(length - 2))
+                }
+                var mean: Float = 0
+                vDSP_measqv(scratch, 1, &mean, vDSP_Length(length - 2))
+                return mean
+            }
+        }
+        let slices = max(1, (count + 245) / 490)
+        var attack: Float = 0
+        for i in 0..<slices {
+            let offset = i * count / slices
+            let start = Self.size - count + offset, length = (i + 1) * count / slices - offset
+            let energy = (treble(left, start: start, length: length) + treble(right, start: start, length: length)) * 0.5
+            let ratio = energy / max(1e-12, lastTreble + 1e-5 / gain)
+            attack = max(attack, min(1, (ratio - 1.8) / 6))
+            lastTreble = energy
+        }
+        return attack
+    }
+
+    /// Select only the 30th percentile. A full sort cost about 10 µs more
+    /// per analysis frame on M3 with 14 families of Apple Loops. Bands have
+    /// at most 88 bins, and equal values must make progress even in silence.
+    static func floorPower(_ powers: inout [Float], count: Int) -> Float {
+        let rank = (count - 1) * 3 / 10
+        return powers.withUnsafeMutableBufferPointer { bins in
+            var lo = 0, hi = count - 1
+            while lo < hi {
+                let pivot = bins[(lo + hi) / 2]
+                var left = lo, right = hi
+                while left <= right {
+                    while bins[left] < pivot { left += 1 }
+                    while bins[right] > pivot { right -= 1 }
+                    if left <= right {
+                        bins.swapAt(left, right)
+                        left += 1
+                        right -= 1
+                    }
+                }
+                if rank <= right { hi = right }
+                else if rank >= left { lo = left }
+                else { break }
+            }
+            return bins[rank]
+        }
     }
 
     /// The loudest peaks of the spectrum just transformed. A peak's bin is
@@ -349,9 +586,9 @@ final class SpectrumAnalyzer {
         let last = min(Self.size / 2 - 2, Int(Partials.range.upperBound / binWidth))
         var found = Partials()
         var total: Float = 0, taken: Float = 0
-        var below = stereoPower[first - 1] + power[first - 1], here = stereoPower[first] + power[first]
+        var below = centrePower[first - 1] + differencePower[first - 1], here = centrePower[first] + differencePower[first]
         for bin in first...last {
-            let above = stereoPower[bin + 1] + power[bin + 1]
+            let above = centrePower[bin + 1] + differencePower[bin + 1]
             defer { below = here; here = above }
             let tilt = Float(bin) * binWidth / 1000
             total += here * tilt
@@ -430,6 +667,54 @@ final class SpectrumAnalyzer {
     }
 }
 
+/// Panning can hide a solo from the centre mask. Give a single held line
+/// a second way through without letting a whole stereo pad fill the haze.
+private struct MelodicLine {
+    private var history = PitchHistory()
+    private var pitch: Float = 0
+    private(set) var prominence: Float = 0
+    private(set) var contour: Float = 0
+    private(set) var harmony: Float = 0
+
+    mutating func update(_ tones: Partials, common: Float, centre: SIMD8<Float>) -> SIMD8<Float> {
+        let powers = history.powers(tones, minimum: 220, ringing: true)
+        var best: Float = 0, strongest: Float = 0, note: Float = 0, sum: Float = 0
+        var harmonic = false
+        for i in 0..<Partials.count {
+            let hz = tones.frequency[i]
+            guard (220...3000).contains(hz) else { continue }
+            // Lower partials of a bass line mustn't automatically win.
+            let weight = powers[i] * min(1, (hz - 200) / 200)
+            sum += weight
+            let matches = pitch > 0 && abs(hz / pitch - 1) < PitchHistory.glide
+            let score = weight * (matches ? 1.35 : 1) * (1 + 0.5 * centre[i])
+            if score > best {
+                best = score
+                strongest = weight
+                note = hz
+                harmonic = powers[i] > 1.25 * tones.amplitude[i] * tones.amplitude[i]
+            }
+        }
+        pitch = note
+        let all = (tones.amplitude * tones.amplitude).sum() + tones.rest * tones.rest
+        let held = min(1, sum / max(1e-10, all) * 2)
+        let dominance = strongest / max(1e-10, sum)
+        let solo = min(1, max(0, (dominance - 0.4) / 0.4)) * held
+        // Keep the centre detector in charge of mono material. A hard
+        // pan has equal mid and side power, a phase inversion has no mid.
+        let pan = min(1, max(0, min(common, 1 - common) * 3.2))
+        // A lower solo can still carry much of its energy above the
+        // low mids. Count it when two overtones support the same root.
+        let register = harmonic ? 1 : min(1, max(0, (note - 350) / 350))
+        let exposed = register * solo * pan
+        prominence += (exposed - prominence) * (exposed > prominence ? 0.45 : 0.22)
+        let height = note > 0 ? min(1, max(-1, log2f(note / 660) * 0.65)) : 0
+        contour += (height * solo - contour) * 0.24
+        harmony += (held * min(1, (1 - dominance) * 2) - harmony) * 0.18
+        return powers
+    }
+}
+
 /// Follows each layer's loudness, finds the hits in it and tracks the tempo
 /// from them. Runs once per analysis frame on the analysis queue, so every
 /// frame is seen exactly once, however the renderer happens to be timed.
@@ -446,7 +731,9 @@ struct LayerAnalyzer {
     private var envelope = SIMD4<Float>.zero
     private var average = SIMD4<Float>.zero
     private var spread = SIMD4<Float>.zero
-    private var frames: Float = 0
+    // Seed the followers with a short rest so the first note has an attack
+    // even when the tap opened in silence and the FFT was idle.
+    private var frames: Float = 10
     private var loudness = SIMD2<Float>.zero
     /// The mids' power over the last frames, all of it and the shared part,
     /// band by band with the newest frame at `leadWrite - 1`.
@@ -454,7 +741,11 @@ struct LayerAnalyzer {
     private var sharedHistory = [Float](repeating: 0, count: MusicLayers.midBands.count * LayerAnalyzer.held)
     private var leadWrite = 0
     private var leadPeak: Float = -65
+    private var width: Float = 0
     private var leadEnvelope: Float = 0
+    private var line = MelodicLine()
+    private var memory: SongMemory
+    private var previousEdge: Float = 0
     /// Frames a sound has to last, more than half of these, to count as held:
     /// seven frames are 233 ms, so a snare's crack and its ring (three frames,
     /// four at most) fall out and a sung note is in after 133 ms.
@@ -465,10 +756,22 @@ struct LayerAnalyzer {
     private var hat = OnsetFollower(refractory: 2)
     private var tempo = TempoTracker()
 
+    init(memory: SongMemory = SongMemory()) {
+        self.memory = memory
+    }
+
+    mutating func interrupt() {
+        memory.interrupt()
+        self = LayerAnalyzer(memory: memory)
+    }
+
     /// `raw` is each band's unsmoothed level, 0…1 across 65 dB; `mids` and
     /// `shared` the mid bands' power and the part of it both channels have;
     /// `floor` the level between the peaks from the mids up; `rms` the window's.
-    mutating func update(_ raw: [Float], mids: [Float], shared: [Float], floor: [Float], rms: Float) -> MusicLayers {
+    mutating func update(_ raw: [Float], mids: [Float], shared: [Float], floor: [Float], rms: Float,
+                         stereo: Float = 0, tones: Partials = Partials(), common: Float = 0, edge: Float = 0,
+                         centre: SIMD8<Float> = .zero, gain: Float = 0) -> MusicLayers {
+        width += (stereo - width) * (stereo > width ? 0.17 : 0.095)
         frames += 1
         // A kick is the loudest thing in most mixes, so a jump in overall
         // loudness confirms one even over a bassline that's already loud.
@@ -476,6 +779,7 @@ struct LayerAnalyzer {
         let jump = max(0, level - loudness.max())
         loudness = SIMD2(level, loudness.x)
         var value = SIMD4<Float>.zero, flux = SIMD4<Float>.zero, loudest = SIMD4<Float>.zero
+        var bandSum: Float = 0
         let count = min(raw.count, previous.count)
         for (j, range) in Self.ranges.enumerated() {
             var sum: Float = 0, rise: Float = 0
@@ -492,17 +796,15 @@ struct LayerAnalyzer {
             }
             // Half the loudest band: a voice or a lead fills only a few bands of
             // its layer, and shouldn't read as quiet for it.
+            bandSum += sum
             value[j] = 0.5 * sum / Float(range.count) + 0.5 * loudest[j]
             flux[j] = rise / Float(range.count)
         }
         for i in MusicLayers.bassBands where i < count { older[i] = previous[i] }
         for i in 0..<count { previous[i] = raw[i] }
-        // What rose between the peaks, in the mids and the highs: drums, and
-        // nothing a held note does. Added to the rise of the peaks, so a hit
-        // that a loud chord hides from the one still shows in the other. On
-        // real drum loops mixed with their songs' other parts
-        // (`scripts/score-layers.sh`, 14 songs), the snares missed fell from
-        // 191 of 678 to 89 of 704 and the hats from 308 of 1063 to 256 of 1094.
+        // A hit under a chord changes the floor more reliably than the
+        // loudest bin. Weight that rise three times as much, while keeping
+        // some peak evidence for quieter recordings.
         let firstMid = MusicLayers.midBands.lowerBound
         if floor.count == previousFloor.count {
             var percussive = SIMD4<Float>.zero
@@ -510,8 +812,8 @@ struct LayerAnalyzer {
                 percussive[i + firstMid < MusicLayers.highBands.lowerBound ? 2 : 3] += max(0, floor[i] - previousFloor[i])
                 previousFloor[i] = floor[i]
             }
-            flux[2] += percussive[2] / Float(MusicLayers.midBands.count)
-            flux[3] += percussive[3] / Float(MusicLayers.highBands.count)
+            flux[2] = 0.5 * flux[2] + 1.5 * percussive[2] / Float(MusicLayers.midBands.count)
+            flux[3] = 0.5 * flux[3] + 1.5 * percussive[3] / Float(MusicLayers.highBands.count)
         }
         // Like `levels`: each layer against its own last few seconds, so a mix's
         // tilt doesn't decide which layer leads, gated by its absolute level.
@@ -527,25 +829,37 @@ struct LayerAnalyzer {
         // A hit counts in a layer only if that layer is really sounding, not just
         // catching what leaks from a louder one: its loudest band within about
         // 13 dB of the frame's loudest for the bass, 29 dB for the mids and 33 dB
-        // for the highs, which sit lower in any mix. A hit at the edge of the
+        // for the highs (more with a sharp edge). A hit at the edge of the
         // window smears across the whole spectrum, so a kick also has to stand
         // well clear of the highs (a snare's smear doesn't), and a snare has to
         // crack in the highs too (a kick's click doesn't). The loudness jump only
         // confirms a rise in the bass, since a snare jumps too.
         let top = loudest.max()
+        // Narrow bass notes need corroboration above the bass. Conversely,
+        // a hiss with little energy below the hats lacks a snare's body.
+        let impact = loudest[0] - value[0] < 0.075 || flux[3] > 0.08 || flux[2] > 0.15
         let kickPresent = loudest[0] > max(0.12, top - 0.2) && loudest[0] > loudest[3] + 0.15 && flux[0] > 0.03
-        let k = kick.update(flux: flux[0] + min(jump, flux[0]), present: kickPresent)
-        let s = snare.update(flux: flux[2], present: loudest[2] > max(0.1, top - 0.45) && flux[3] > 0.04)
-        let h = hat.update(flux: flux[3], present: loudest[3] > max(0.1, top - 0.5))
+        let body = loudest[2] > loudest[3] - 0.12 || (flux[1] > 0.02 && loudest[1] > loudest[3] - 0.12)
+        let k = kick.update(flux: flux[0] + min(jump, flux[0]), present: kickPresent && impact)
+        let s = snare.update(flux: flux[2], present: body && loudest[2] > max(0.1, top - 0.45) && flux[3] > 0.04)
+        // The Hann window may not show a late edge until the next tick.
+        // Relax presence only; lowering the flux threshold doubled extras.
+        let allowance = body ? 0.14 * max(edge, 0.5 * previousEdge) : 0.3 * max(edge, previousEdge)
+        let h = hat.update(flux: flux[3], present: loudest[3] > max(0.1, top - 0.5 - allowance))
+        previousEdge = edge
         // Kicks carry the pulse; snares and hats sharpen it.
         tempo.update(k.novelty + 0.5 * s.novelty + 0.25 * h.novelty)
-        // The lead is the mids as far as they're centred and held. What isn't
-        // still counts for a third: on a record with the singer panned to one
-        // side (early stereo), or with none at all, the layer follows the mids
-        // faintly rather than going dead.
-        let led = envelope[2] * max(centred(shared, of: mids), 0.35)
-        return MusicLayers(bass: envelope[0], lowMid: envelope[1], mid: envelope[2], high: envelope[3], lead: led,
-                           kick: k.onset, snare: s.onset, hat: h.onset,
+        let powers = line.update(tones, common: common, centre: centre)
+        memory.listen(tones, powers: powers, centre: centre, level: level,
+                      energy: level - gain / 65 + 0.4 * bandSum / Float(previous.count))
+        let led = envelope[2] * max(centred(shared, of: mids), 0.24 + 0.42 * line.prominence)
+        // Temper a coincident snare when the only evidence above a kick is a weak click.
+        let crack = k.onset > 0 ? min(1, 3 * max(flux[2], flux[3])) : 1
+        let activity = max(0.8 * bandSum / Float(previous.count), 0.40 * max(0, level - 0.24))
+        return MusicLayers(bass: envelope[0], lowMid: envelope[1], mid: envelope[2], high: envelope[3],
+                           lead: led, contour: line.contour * envelope[2], harmony: line.harmony * envelope[2],
+                           theme: memory.theme, edge: edge, width: width, activity: activity,
+                           kick: k.onset, snare: s.onset * crack, hat: h.onset,
                            beats: tempo.beats, tempo: tempo.tempo, confidence: tempo.confidence)
     }
 }
@@ -558,13 +872,9 @@ extension LayerAnalyzer {
     /// dB of the whole; what a chord spread wide leaves in the centre is 10 dB
     /// or more down, and counts for nothing.
     ///
-    /// Measured on real parts (`scripts/score-layers.sh`: 14 songs from
-    /// GarageBand's loops, the lead folded to the centre as a singer is): with
-    /// only the lead playing over drums and bass the layer averages 0.40, with
-    /// only the backing 0.31, with neither 0.11. The mids layer, which fed the
-    /// haze before, gave 0.45, 0.50 and 0.24: it couldn't tell them apart.
-    /// Backings that are themselves mixed near the centre still pass as leads.
-    fileprivate mutating func centred(_ shared: [Float], of mids: [Float]) -> Float {
+    /// This favours a lead mixed to the centre. Wide leads can fall into the
+    /// backing, while a sustained mono instrument can still pass as the lead.
+    private mutating func centred(_ shared: [Float], of mids: [Float]) -> Float {
         let bands = MusicLayers.midBands.count
         guard shared.count == bands, mids.count == bands else { return 0 }
         for i in 0..<bands {
@@ -588,7 +898,7 @@ extension LayerAnalyzer {
         // From 10 dB under the whole (nothing) to 3 dB under (all of it).
         let near = min(1, max(0, (centreLevel - allLevel + 10) / 7))
         let target = near * near * (3 - 2 * near) * presence
-        leadEnvelope += (target - leadEnvelope) * (target > leadEnvelope ? 0.35 : 0.16)
+        leadEnvelope += (target - leadEnvelope) * (target > leadEnvelope ? 0.55 : 0.22)
         return leadEnvelope
     }
 
@@ -660,6 +970,7 @@ struct TempoTracker {
     private var write = 0
     private var filled = 0
     private var countdown = 8
+    private var quietFrames = 0
     private var challenger: Float = 0
     private var votes = 0
     private(set) var tempo: Float = 0
@@ -667,6 +978,19 @@ struct TempoTracker {
     private(set) var beats: Float = 0
 
     mutating func update(_ value: Float) {
+        // A breakdown can outlast the lock. Stop extrapolating the previous
+        // groove and let the next phrase earn its own tempo and downbeat.
+        quietFrames = value < 0.01 ? quietFrames + 1 : 0
+        if quietFrames >= 75 {
+            tempo = 0
+            confidence = 0
+            beats = 0
+            challenger = 0
+            votes = 0
+            filled = 0
+            countdown = 8
+            return
+        }
         novelty[write] = value
         write = (write + 1) % Self.history
         filled = min(Self.history, filled + 1)

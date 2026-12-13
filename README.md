@@ -30,6 +30,10 @@ Built with SwiftUI, Core Animation and Metal on top of
 - Media keys and the Control Center player
 - English and Ukrainian
 
+## What's new in 0.4.13
+
+- **Hiding the controls keeps the window as it is.** Since 0.4.10 it took the window to full screen. Now a window stays a window and full screen stays full screen; the green button or ⌃⌘F still fills the screen when you want that.
+
 ## What's new in 0.4.12
 
 - **YouTube Music plays through its own site.** ⌘2 opens music.youtube.com inside Tint, ⌘1 returns to Spotify. Sign in on Google's page; the site does the browsing, the queue and the streaming, and Tint adds lyrics, live visuals and the equalizer. Python and Node.js are no longer needed, and songs are no longer downloaded.

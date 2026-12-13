@@ -4,6 +4,8 @@ import SwiftUI
 /// Onboarding until both logins exist, then the main window. YouTube Music's
 /// library needs neither: only its own sign-in.
 struct RootView: View {
+    @Environment(Navigator.self) private var navigator
+    @Environment(MusicAccounts.self) private var accounts: MusicAccounts?
     @Environment(PlayerModel.self) private var player
     @Environment(LibraryModel.self) private var library
     @Environment(\.interfaceScale) private var scale
@@ -15,12 +17,8 @@ struct RootView: View {
     private enum Phase: Equatable { case blank, waiting, onboarding, youtube, main }
 
     private var phase: Phase {
-        if library.service == .youtubeMusic {
-            switch library.connection {
-            case .connected: return .main
-            case .checking: return .waiting
-            default: return .youtube
-            }
+        if navigator.service == .youtubeMusic, let accounts {
+            return accounts.youtube.opened ? .main : .youtube
         }
         if !player.hasConnected {
             if signingIn { return .onboarding }
@@ -42,7 +40,7 @@ struct RootView: View {
             case .blank:
                 EmptyView()
             case .waiting:
-                ProgressView(library.service == .spotify ? "Connecting to Spotify…" : "Loading YouTube Music…").controlSize(.small)
+                ProgressView("Connecting to Spotify…").controlSize(.small)
                     .transition(.opacity)
             case .youtube:
                 YouTubeConnectView()
@@ -68,17 +66,8 @@ struct RootView: View {
 struct MainView: View {
     @Environment(Navigator.self) private var navigator
     @Environment(PlayerModel.self) private var player
-    @Environment(LibraryModel.self) private var library
     /// Optional: the offscreen harnesses draw the window with one library.
     @Environment(MusicAccounts.self) private var accounts: MusicAccounts?
-
-    /// The library of the song playing, which needn't be the one showing: the
-    /// bar, Now Playing and Lyrics like the song, and open its album and
-    /// artists, in the account it came from.
-    private var playingLibrary: LibraryModel {
-        guard let accounts, let uri = player.displayTrack?.uri else { return library }
-        return accounts.library(of: uri)
-    }
 
     @Namespace private var hero
     @ViewState private var showingConnect: ConnectSection?
@@ -91,7 +80,7 @@ struct MainView: View {
 
     var body: some View {
         VStack(spacing: scale.margin) {
-            PlaybackStatusView()
+            if navigator.service == .spotify { PlaybackStatusView() }
             ZStack {
                 // Library and Lyrics share the bottom MiniPlayer inside a fixed layout;
                 // Now Playing rises over both at full height so neither Library nor
@@ -120,7 +109,6 @@ struct MainView: View {
                                     .accessibilityHidden(navigator.controlsHidden)
                                 }
                                 .environment(\.isOnstage, windowVisible)
-                                .environment(playingLibrary)
                                 .transition(SurfaceTransition(still: still))
                         }
                     }
@@ -128,18 +116,23 @@ struct MainView: View {
                     // Away under Now Playing, and with the controls on Lyrics. It keeps
                     // its room there, so the lyric list isn't resized under a line's glide.
                     let barAway = navigator.surface == .nowPlaying || navigator.controlsHidden
-                    MiniPlayerView().frame(height: scale(MiniPlayerView.height)).glassPanel()
-                        .opacity(barAway ? 0 : 1)
-                        .offset(y: barAway && !still ? scale(MiniPlayerView.height) : 0)
-                        .allowsHitTesting(!barAway)
-                        .accessibilityHidden(barAway)
-                        .environment(\.isOnstage, !barAway && windowVisible)
-                        .environment(playingLibrary)
+                    // YouTube Music's page has a bar of its own, with more on it
+                    // than this one, and two bars stacked read as a mistake. This
+                    // one stays under that page only for a Spotify song, which the
+                    // site's bar can't control.
+                    let siteBar = navigator.webLibrary && player.displayTrack.map { MusicService(uri: $0.uri) != .spotify } ?? true
+                    if !siteBar {
+                        MiniPlayerView().frame(height: scale(MiniPlayerView.height)).glassPanel()
+                            .opacity(barAway ? 0 : 1)
+                            .offset(y: barAway && !still ? scale(MiniPlayerView.height) : 0)
+                            .allowsHitTesting(!barAway)
+                            .accessibilityHidden(barAway)
+                            .environment(\.isOnstage, !barAway && windowVisible)
+                    }
                 }
                 if navigator.surface == .nowPlaying {
                     NowPlayingView().glassPanel(clear: navigator.controlsHidden)
                         .environment(\.isOnstage, windowVisible)
-                        .environment(playingLibrary)
                         .transition(.asymmetric(
                             insertion: AnyTransition(SurfaceTransition(still: still)),
                             removal: AnyTransition(SurfaceTransition(still: still))
@@ -162,7 +155,15 @@ struct MainView: View {
         .modifier(HiddenControlsChrome())
     }
 
-    private var libraryPanel: some View {
+    @ViewBuilder private var libraryPanel: some View {
+        if navigator.service == .youtubeMusic, let accounts {
+            YouTubeLibrary(player: accounts.youtube)
+        } else {
+            spotifyPanel
+        }
+    }
+
+    private var spotifyPanel: some View {
         HStack(spacing: scale.margin) {
             SidebarView().frame(width: scale(240)).glassPanel()
             ZStack {
@@ -201,8 +202,10 @@ struct MainView: View {
     @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
         @Bindable var navigator = navigator
         ToolbarItem(placement: .navigation) {
-            Button { navigator.back() } label: { Label("Back", systemImage: "chevron.left") }
-                .disabled(!navigator.canGoBack)
+            Button {
+                if navigator.webLibrary { accounts?.youtube.back() } else { navigator.back() }
+            } label: { Label("Back", systemImage: "chevron.left") }
+                .disabled(navigator.webLibrary ? accounts?.youtube.canGoBack != true : !navigator.canGoBack)
                 .help("Back")
         }
         ToolbarItem(placement: .principal) {
@@ -214,8 +217,10 @@ struct MainView: View {
             }
             .help("Live background")
             .popover(isPresented: $showingVisuals) { BackgroundControls() }
-            ForEach(ConnectSection.allCases) { section in
-                connectButton(section)
+            if !player.showingYouTube && navigator.service == .spotify {
+                ForEach(ConnectSection.allCases) { section in
+                    connectButton(section)
+                }
             }
             Menu {
                 Toggle("Accent from cover", isOn: $accentFromCover)

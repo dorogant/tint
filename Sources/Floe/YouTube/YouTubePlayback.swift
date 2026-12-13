@@ -1,402 +1,204 @@
-import Foundation
-import os
+import Observation
+import WebKit
 
-/// The songs downloaded from YouTube Music (`YouTubeCatalog.audioDirectory`).
-/// A song in it starts at once and seeks without the network.
-actor SongCache {
-    /// About 130 four-minute songs at 256 kbps (7.5 MB each).
-    static let limitBytes = 1 << 30
-
-    private let directory: URL
-    private let download: @Sendable (_ id: String, _ directory: URL) async throws -> URL
-    private var downloads: [String: Task<URL, Error>] = [:]
-
-    init(directory: URL,
-         download: @escaping @Sendable (_ id: String, _ directory: URL) async throws -> URL) {
-        self.directory = directory
-        self.download = download
-    }
-
-    /// The song's file, downloaded first if it isn't here. Two callers share one download.
-    func file(for id: String) async throws -> URL {
-        let url = directory.appendingPathComponent("\(id).m4a")
-        if FileManager.default.fileExists(atPath: url.path) {
-            // Read lately, so the last to be pruned.
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
-            return url
-        }
-        if let running = downloads[id] { return try await running.value }
-        let task = Task { [download, directory] in try await download(id, directory) }
-        downloads[id] = task
-        defer { downloads[id] = nil }
-        let file = try await task.value
-        prune(keeping: file)
-        return file
-    }
-
-    /// Deletes the songs played longest ago until the cache fits its limit.
-    private func prune(keeping kept: URL) {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else { return }
-        var entries = files.compactMap { url -> (url: URL, size: Int, date: Date)? in
-            guard let values = try? url.resourceValues(forKeys: keys), let size = values.fileSize else { return nil }
-            return (url, size, values.contentModificationDate ?? .distantPast)
-        }
-        var total = entries.reduce(0) { $0 + $1.size }
-        entries.sort { $0.date < $1.date }
-        for entry in entries where total > Self.limitBytes && entry.url != kept {
-            try? FileManager.default.removeItem(at: entry.url)
-            total -= entry.size
-        }
-    }
-}
-
-/// Plays YouTube Music: Tint's own queue, songs downloaded a song ahead, and
-/// the same `CoreEvent`s Spotify's engines send, so `PlayerModel` follows
-/// either without knowing which.
 @MainActor
-final class YouTubePlayback {
-    var onEvent: ((CoreEvent) -> Void)?
+@Observable
+final class YouTubePlayback: NSObject, WKNavigationDelegate {
+    enum AudioStatus { case idle, listening, active, unavailable }
 
-    private let catalog: YouTubeCatalog
-    private let cache: SongCache
-    private let player = SongPlayer()
-    private(set) var queue: PlayQueue?
-    /// Bumped by every load and skip, so a download that finishes late starts nothing.
-    private var generation = 0
-    private var wantsPlaying = false
-    private var isLoading = false
-    private var starting: Task<Void, Never>?
-    private var preparing: Task<Void, Never>?
-    private var clock: Task<Void, Never>?
-    /// Each start of a song in the player has a number; these say which song of the queue it was.
-    private var lastToken = 0
-    private var handed: [Int: Int] = [:]
-    private var failures = 0
-    /// Where `PlayerModel` thinks the song is, to correct it only when it has drifted.
-    private var anchor: (ms: Double, date: Date)?
-    private var random = SystemRandomNumberGenerator()
-    private let log = Logger(subsystem: "com.antonchurchyn.floe", category: "youtube")
+    private static let storeID = UUID(uuidString: "C4D57744-C587-46BD-A5B3-31B6724D2680")!
+    private static let openedKey = "youtubeWebPlayerOpened"
+    private(set) var opened = UserDefaults.standard.bool(forKey: openedKey)
+    private(set) var clearing = false
+    private(set) var failed = false
+    private(set) var canGoBack = false
+    private(set) var host = YouTubePage.home.host ?? ""
+    /// From the site's own bar, for Tint's controls where they stand in for it:
+    /// Now Playing, Lyrics and Spotify's pages. On the site's page its bar is the only one.
+    private(set) var repeatMode = RepeatMode.off
+    private(set) var liked = false
+    private(set) var pageOpen = false
+    var audioStatus = AudioStatus.idle
+    @ObservationIgnored var retryAudio: (() -> Void)?
+    @ObservationIgnored var onStart: (() -> Void)?
+    @ObservationIgnored var onSeek: (() -> Void)?
+    @ObservationIgnored var onEvent: ((CoreEvent) -> Void)?
+    @ObservationIgnored var volume: Float = 1 {
+        didSet { if session.state != nil { command("volume", value: Double(volume)) } }
+    }
+    @ObservationIgnored private var page: WKWebView?
+    @ObservationIgnored private var session = YouTubePage.Session()
+    @ObservationIgnored private var yielded = false
+    @ObservationIgnored private var history: NSKeyValueObservation?
 
-    var shuffle = false
-    var repeatMode = RepeatMode.off
-    /// Songs past the next one whose addresses are looked up as a song starts.
-    static let lookedUpAhead = 2
+    func open() {
+        guard !clearing else { return }
+        opened = true
+        UserDefaults.standard.set(true, forKey: Self.openedKey)
+    }
 
-    init(catalog: YouTubeCatalog) {
-        self.catalog = catalog
-        cache = SongCache(directory: catalog.audio) { [catalog] id, directory in
-            URL(fileURLWithPath: try await catalog.fetch(id, into: directory).path)
+    func webView() -> WKWebView {
+        if let page { return page }
+        let view = makePage(store: WKWebsiteDataStore(forIdentifier: Self.storeID))
+        view.load(URLRequest(url: YouTubePage.home))
+        return view
+    }
+
+    func makePage(store: WKWebsiteDataStore) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        configuration.applicationNameForUserAgent = YouTubePage.browserName()
+        let controller = configuration.userContentController
+        controller.add(Receiver(self), contentWorld: .defaultClient, name: "tintMusic")
+        controller.addUserScript(WKUserScript(source: YouTubePage.bridge, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true, in: .defaultClient))
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = self
+        view.allowsBackForwardNavigationGestures = true
+        page = view
+        history = view.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.canGoBack = self?.page?.canGoBack == true }
         }
-        player.onEvent = { [weak self] event in self?.handle(event) }
+        return view
     }
 
-    /// The songs after the current one, for the queue panel.
-    var upcoming: [Track] { queue?.upcoming ?? [] }
-    var current: Track? { queue?.current }
-
-    var volume: Float {
-        get { player.volume }
-        set { player.volume = newValue }
+    func signOut() async {
+        guard !clearing else { return }
+        clearing = true
+        opened = false
+        UserDefaults.standard.removeObject(forKey: Self.openedKey)
+        let data = page?.configuration.websiteDataStore ?? WKWebsiteDataStore(forIdentifier: Self.storeID)
+        history = nil
+        page?.navigationDelegate = nil
+        page?.configuration.userContentController.removeScriptMessageHandler(forName: "tintMusic", contentWorld: .defaultClient)
+        page?.stopLoading()
+        page?.pauseAllMediaPlayback(completionHandler: nil)
+        page?.loadHTMLString("", baseURL: nil)
+        page = nil
+        endSession()
+        failed = false
+        canGoBack = false
+        host = YouTubePage.home.host ?? ""
+        await data.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        clearing = false
     }
 
-    var equalizer: Equalizer {
-        get { player.equalizer }
-        set { player.equalizer = newValue }
+    func openInBrowser() { NSWorkspace.shared.open(YouTubePage.home) }
+    func back() { page?.goBack() }
+    func reload() {
+        failed = false
+        if page?.url == nil { page?.load(URLRequest(url: YouTubePage.home)) }
+        else { page?.reload() }
     }
 
-    // MARK: - Transport
+    func search() { command("search") }
+    func play() { command("play") }
+    func pause() { page?.pauseAllMediaPlayback(completionHandler: nil) }
+    func next() { command("next") }
+    func previous() { command("previous") }
+    func seek(toMs position: Double) { command("seek", value: position / 1000) }
+    /// The site shuffles what is queued; it has no shuffle that stays on.
+    func shuffle() { command("shuffle") }
+    /// The site's button steps off, all, one, as Tint's does.
+    func cycleRepeat() { command("repeat", value: 1) }
+    func toggleLike() { command("like") }
+    /// The site's page for the playing song: its video or cover, what's up next, and related songs.
+    func togglePage() { command("page") }
 
-    func load(_ request: PlayRequest) {
-        generation += 1
-        let generation = generation
-        cancelWork()
-        player.stop()
-        shuffle = request.shuffle
-        repeatMode = RepeatMode(rawValue: request.repeatMode) ?? .off
-        wantsPlaying = request.startPlaying
-        isLoading = true
-        anchor = nil
-        emit(.loading(positionMs: Double(request.positionMs ?? 0)))
-        // The chosen song's download starts now, beside the listing of what
-        // plays after it (up to 1.5 s for a playlist not listed lately).
-        if let id = request.startURI.flatMap({ MusicService.youtubeMusic.id(in: $0, "track") }) {
-            Task { [cache] in _ = try? await cache.file(for: id) }
-        }
-        starting = Task {
-            do {
-                let (tracks, start) = try await songs(for: request)
-                guard generation == self.generation else { return }
-                // Shuffle with no song chosen starts anywhere.
-                let chosen = start ?? (request.shuffle ? Int.random(in: tracks.indices, using: &random) : 0)
-                guard var queue = PlayQueue(tracks: tracks, start: chosen, shuffled: request.shuffle, using: &random) else {
-                    return fail(uri: request.startURI ?? request.contextURI ?? "")
-                }
-                queue.repeatMode = repeatMode
-                self.queue = queue
-                failures = 0
-                startCurrent(atMs: Double(request.positionMs ?? 0))
-            } catch {
-                guard generation == self.generation else { return }
-                log.error("Couldn't list songs to play: \(error.localizedDescription, privacy: .public)")
-                fail(uri: request.startURI ?? request.contextURI ?? "")
-            }
-        }
-    }
-
-    func play() {
-        wantsPlaying = true
-        guard !isLoading else { return }
-        guard let position = player.position else {
-            // The list ran out and the player let go of it: Play starts it over.
-            if queue != nil { restartCurrent() }
-            return
-        }
-        player.play()
-        report(.playing(positionMs: position.ms), at: position.ms)
-        runClock(true)
-    }
-
-    func pause() {
-        wantsPlaying = false
-        runClock(false)
-        guard !isLoading, let position = player.position else { return }
-        player.pause()
-        report(.paused(positionMs: position.ms), at: nil)
-    }
-
-    func next() {
-        guard queue?.advance(manual: true) == true else { return }
-        wantsPlaying = true
-        restartCurrent()
-    }
-
-    func previous() {
-        guard queue?.goBack() == true else { return }
-        restartCurrent()
-    }
-
-    func seek(toMs ms: Double) {
-        guard !isLoading else { return }
-        player.seek(toMs: ms)
-        anchor = wantsPlaying ? (ms, Date()) : nil
-    }
-
-    func setShuffle(_ on: Bool) {
-        shuffle = on
-        queue?.setShuffle(on, using: &random)
-        prepareNext()
-    }
-
-    func setRepeat(_ mode: RepeatMode) {
-        repeatMode = mode
-        queue?.repeatMode = mode
-        if let queue { emit(.navigation(uri: queue.current.uri, hasPrevious: queue.hasPrevious)) }
-        prepareNext()
-    }
-
-    /// Plays the song after the current one. False if nothing is playing to follow.
-    func addToQueue(_ uri: String) -> Bool {
-        guard queue != nil, let id = MusicService.youtubeMusic.id(in: uri, "track") else { return false }
-        Task {
-            guard let track = try? await catalog.track(id) else { return }
-            queue?.addNext(track)
-            prepareNext()
-        }
-        return true
-    }
-
-    /// Lets go of the sound and the queue: another service is taking over.
     func stop() {
-        generation += 1
-        cancelWork()
-        player.stop()
-        queue = nil
-        wantsPlaying = false
-        isLoading = false
-        anchor = nil
+        session = YouTubePage.Session()
+        yielded = true
+        command("yield")
+        pause()
     }
 
-    // MARK: - Starting songs
-
-    /// What a request plays, and which of them first (nil when it names no song).
-    ///
-    /// A page sends its context and the songs on screen around the chosen one
-    /// (Spotify's Web API takes no more). Tint's own queue has no such limit:
-    /// the whole context plays when it holds the chosen song, the songs sent
-    /// otherwise (a filtered or sorted list, an artist's songs past the first fifty).
-    private func songs(for request: PlayRequest) async throws -> ([Track], Int?) {
-        let service = MusicService.youtubeMusic
-        var tracks: [Track] = []
-        if let context = request.contextURI {
-            if let id = service.id(in: context, "playlist") {
-                tracks = try await catalog.playlistTracks(id)
-            } else if let id = service.id(in: context, "album") {
-                tracks = try await catalog.album(id).tracks.items
-            } else if let id = service.id(in: context, "artist") {
-                tracks = try await catalog.artistSongs(id)
-            }
-            tracks.removeAll { $0.isPlayable == false }
-            if let uri = request.startURI, !tracks.contains(where: { $0.uri == uri }) { tracks = [] }
-        }
-        var listed = false
-        if tracks.isEmpty, let uris = request.tracks {
-            listed = true
-            for uri in uris {
-                guard let id = service.id(in: uri, "track") else { continue }
-                if let track = try? await catalog.track(id) { tracks.append(track) }
-            }
-        } else if tracks.isEmpty, let uri = request.startURI, let id = service.id(in: uri, "track") {
-            tracks = [try await catalog.track(id)]
-        }
-        tracks.removeAll { $0.isPlayable == false }
-        var start = request.startURI.flatMap { uri in tracks.firstIndex { $0.uri == uri } }
-        // The index counts in the songs sent, not in the context.
-        if start == nil, listed, let index = request.startIndex, tracks.indices.contains(index) { start = index }
-        return (tracks, start)
+    private func endSession() {
+        let previous = session.track
+        session = YouTubePage.Session()
+        yielded = false
+        if liked { liked = false }
+        if pageOpen { pageOpen = false }
+        if let previous { onEvent?(.stopped(uri: previous.uri)) }
     }
 
-    private func restartCurrent() {
-        generation += 1
-        cancelWork()
-        player.stop()
-        startCurrent(atMs: 0)
+    private func command(_ action: String, value: Double = 0) {
+        guard let page, let url = page.url, YouTubePage.allowed(url, playerOnly: true) else { return }
+        page.callAsyncJavaScript("return window.tintControl?.(action, value)",
+                                 arguments: ["action": action, "value": value], in: nil, in: .defaultClient,
+                                 completionHandler: nil)
     }
 
-    private func startCurrent(atMs: Double) {
-        guard let queue else { return }
-        let track = queue.current, index = queue.currentIndex
-        let generation = generation
-        isLoading = true
-        anchor = nil
-        emit(.track(TrackInfo(track)))
-        emit(.navigation(uri: track.uri, hasPrevious: queue.hasPrevious))
-        emit(.loading(positionMs: atMs))
-        starting = Task {
-            do {
-                let file = try await cache.file(for: track.id ?? "")
-                guard generation == self.generation else { return }
-                lastToken += 1
-                handed = [lastToken: index]
-                try player.start(file, token: lastToken, atMs: atMs, playing: wantsPlaying)
-                isLoading = false
-                failures = 0
-                report(wantsPlaying ? .playing(positionMs: atMs) : .paused(positionMs: atMs), at: wantsPlaying ? atMs : nil)
-                runClock(wantsPlaying)
-                prepareNext()
-            } catch {
-                guard generation == self.generation else { return }
-                log.error("Couldn't play \(track.uri, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                fail(uri: track.uri)
-            }
+    private final class Receiver: NSObject, WKScriptMessageHandler {
+        weak var owner: YouTubePlayback?
+        init(_ owner: YouTubePlayback) { self.owner = owner }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            let origin = message.frameInfo.securityOrigin
+            guard let owner, let page = owner.page, message.webView === page, message.frameInfo.isMainFrame,
+                  origin.protocol == "https", origin.host == YouTubePage.home.host, origin.port == 0 || origin.port == 443,
+                  let url = page.url, YouTubePage.allowed(url, playerOnly: true) else { return }
+            owner.receive(message.body)
         }
     }
 
-    /// A song that can't be played is skipped; after three in a row, playback stops.
-    private func fail(uri: String) {
-        isLoading = false
-        emit(.unavailable(uri: uri))
-        failures += 1
-        if failures < 3, queue?.advance(manual: true) == true {
-            startCurrent(atMs: 0)
-        } else {
-            wantsPlaying = false
-            runClock(false)
-            emit(.stopped(uri: uri))
+    private func receive(_ body: Any) {
+        if body as? String == "ready" { yielded = false; return }
+        guard !yielded, let snapshot = YouTubePage.Snapshot(body) else { return }
+        let starting = session.state == nil
+        let events = session.receive(snapshot)
+        if session.state != nil {
+            // Set only on a change: each set redraws the bar's buttons.
+            if repeatMode != snapshot.repeatMode { repeatMode = snapshot.repeatMode }
+            if liked != snapshot.liked { liked = snapshot.liked }
+            if pageOpen != snapshot.pageOpen { pageOpen = snapshot.pageOpen }
         }
-    }
-
-    /// Downloads the song after this one and hands it to the player, which runs
-    /// into it without a gap. Called again whenever the order changes.
-    private func prepareNext() {
-        preparing?.cancel()
-        player.cancelNext()
-        guard let queue, !isLoading, let index = queue.following(manual: false) else { return }
-        let track = queue.tracks[index]
-        // The two after it have their addresses looked up, so Next pressed
-        // twice or three times still lands on a song about to start.
-        let later = queue.upcoming(Self.lookedUpAhead + 1).dropFirst().map(\.uri)
-        let generation = generation
-        preparing = Task {
-            guard let file = try? await cache.file(for: track.id ?? ""),
-                  generation == self.generation, !Task.isCancelled else { return }
-            lastToken += 1
-            handed[lastToken] = index
-            player.queueNext(file, token: lastToken)
-            await catalog.anticipate(Array(later), pointed: false)
+        guard !events.isEmpty else { return }
+        if starting {
+            onStart?()
+            command("volume", value: Double(volume))
         }
+        if snapshot.seeked { onSeek?() }
+        for event in events { onEvent?(event) }
     }
 
-    private func handle(_ event: SongDecoder.Event) {
-        switch event {
-        case let .advanced(token):
-            // The player ran into the next song by itself.
-            guard let index = handed[token], var queue else { return }
-            queue.jump(to: index)
-            self.queue = queue
-            handed = [token: index]
-            let position = player.position?.ms ?? 0
-            emit(.endOfTrack)
-            emit(.track(TrackInfo(queue.current)))
-            emit(.navigation(uri: queue.current.uri, hasPrevious: queue.hasPrevious))
-            report(.playing(positionMs: position), at: position)
-            prepareNext()
-        case .finished:
-            // The sound ran out: the list ended, or the next song wasn't here in time.
-            emit(.endOfTrack)
-            if queue?.advance(manual: false) == true {
-                generation += 1
-                cancelWork()
-                startCurrent(atMs: 0)
-            } else {
-                wantsPlaying = false
-                runClock(false)
-                let uri = queue?.current.uri
-                player.stop()
-                // Back at the first song, for a Play after the end.
-                if var rewound = queue, let first = rewound.order.first {
-                    rewound.jump(to: first)
-                    queue = rewound
-                }
-                emit(.stopped(uri: uri))
-            }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard webView === page, let url = action.request.url else { return .cancel }
+        if action.targetFrame?.isMainFrame == false { return .allow }
+        switch YouTubePage.destination(url, link: action.navigationType == .linkActivated) {
+        case .here:
+            if action.targetFrame != nil { return .allow }
+            if action.navigationType == .linkActivated { webView.load(action.request) }
+        case .browser: NSWorkspace.shared.open(url)
+        case .nowhere: break
         }
+        return .cancel
     }
 
-    private func cancelWork() {
-        starting?.cancel()
-        preparing?.cancel()
-        starting = nil
-        preparing = nil
-        runClock(false)
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        guard response.isForMainFrame else { return .allow }
+        guard webView === page, let url = response.response.url,
+              YouTubePage.destination(url, link: false) == .here else { return .cancel }
+        return .allow
     }
 
-    // MARK: - Events
-
-    private func emit(_ event: CoreEvent) { onEvent?(event) }
-
-    private func report(_ event: CoreEvent, at ms: Double?) {
-        anchor = ms.map { ($0, Date()) }
-        emit(event)
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView === page else { return }
+        host = webView.url?.host ?? ""
+        failed = false
+        endSession()
     }
 
-    /// `PlayerModel` moves the position by the wall clock between events. Every
-    /// two seconds while playing, the player's own count of frames is compared
-    /// with that, and corrected only if they are over 80 ms apart (the output
-    /// stalled, or its clock runs off the wall clock's).
-    private func runClock(_ on: Bool) {
-        clock?.cancel()
-        clock = nil
-        guard on else { return }
-        clock = Task { [weak self] in
-            while (try? await Task.sleep(for: .seconds(2))) != nil {
-                guard let self, self.wantsPlaying, !self.isLoading, let position = self.player.position else { continue }
-                if let anchor = self.anchor {
-                    let expected = anchor.ms + Date().timeIntervalSince(anchor.date) * 1000
-                    if abs(expected - position.ms) < 80 { continue }
-                }
-                self.report(.position(positionMs: position.ms), at: position.ms)
-            }
-        }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if webView === page, (error as NSError).code != NSURLErrorCancelled { failed = true }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if webView === page, (error as NSError).code != NSURLErrorCancelled { failed = true }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === page else { return }
+        endSession()
+        failed = true
     }
 }

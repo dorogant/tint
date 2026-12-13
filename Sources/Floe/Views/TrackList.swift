@@ -269,11 +269,6 @@ private struct TrackRow: View {
 
     private func light() {
         hovering = true
-        // The song may be clicked in a moment.
-        let track = entry.track
-        if track.isCatalogTrack, track.isPlayable != false {
-            Task { [api = library.api] in await api.anticipate([track.uri], pointed: true) }
-        }
         #if SCROLL_BENCHMARK
         ScrollProbe.lit += 1
         #endif
@@ -563,6 +558,11 @@ struct CopySongLinkButton: View {
 extension Navigator {
     /// librespot doesn't report the album ID; look it up when asked.
     func openAlbum(of track: TrackInfo, api: any MusicCatalog) {
+        if MusicService(uri: track.uri) == .youtubeMusic {
+            show(.youtubeMusic)
+            surface = .library
+            return
+        }
         guard let id = api.service.id(in: track.uri, "track") else { return }
         Task {
             // A video on YouTube Music has no album: nothing to open.

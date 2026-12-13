@@ -3,8 +3,7 @@ import Observation
 import os
 
 /// The user's library as the UI sees it: profile, playlists (with pins), Home
-/// shelves and which tracks are liked. One per account: Spotify's is backed by
-/// the Web API, YouTube Music's by Tint's helper, both as a `MusicCatalog`.
+/// shelves and which tracks are liked.
 @MainActor
 @Observable
 final class LibraryModel {
@@ -95,9 +94,7 @@ final class LibraryModel {
         guard connection == .checking else { return }
         await api.setAuthorizationExpiredHandler { [weak self] in
             guard let self else { return }
-            self.connection = .failed(self.service == .spotify
-                ? L10n.string("Spotify authorization expired. Reconnect your library.")
-                : L10n.string("The YouTube Music sign-in expired. Sign in again."))
+            self.connection = .failed(L10n.string("Spotify authorization expired. Reconnect your library."))
         }
         let authorized = await api.isAuthorized
         guard connection == .checking else { return }
@@ -105,8 +102,6 @@ final class LibraryModel {
         if connection == .connected { await refresh() }
     }
 
-    /// One-time browser consent for Tint's own developer app (the Web API
-    /// client), or YouTube Music's sign-in window.
     func connect() async {
         resetAccount()
         let account = accountID
@@ -233,7 +228,6 @@ final class LibraryModel {
         } catch TokenError.notAuthorized {
             if current(request) { connection = .disconnected }
         } catch {
-            // The sign-in may have been turned down on the way (YouTube Music says so per request).
             let authorized = await api.isAuthorized
             guard current(request) else { return }
             if authorized { loadError = error.localizedDescription } else if connection == .connected { connection = .disconnected }
@@ -241,7 +235,7 @@ final class LibraryModel {
     }
 
     /// Development Mode lists tracks only for playlists the user owns or
-    /// collaborates on. YouTube Music lists any.
+    /// collaborates on.
     func canListItems(of playlist: PlaylistRef) -> Bool {
         service != .spotify || playlist.owner.id == profile?.id || playlist.collaborative == true
     }

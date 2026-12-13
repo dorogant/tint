@@ -28,6 +28,7 @@ final class PlayerModel {
     /// Selected locally, before the engine confirms the loaded track.
     private(set) var pendingTrack: TrackInfo?
     var displayTrack: TrackInfo? { pendingTrack ?? track }
+    var showingYouTube: Bool { displayTrack.map { MusicService(uri: $0.uri) == .youtubeMusic } ?? false }
     private(set) var isPlaying = false
     private(set) var isLoading = false
     private(set) var shuffle = false
@@ -245,8 +246,7 @@ final class PlayerModel {
             return
         }
         lastRequest = request
-        // A Spotify song waiting for its session to come back has been replaced.
-        if playsYouTube { pendingPlayback = nil }
+        pendingPlayback = nil
         navigation = nil
         contextURI = request.contextURI
         pendingTrack = selectedTrack.map(TrackInfo.init)
@@ -256,7 +256,8 @@ final class PlayerModel {
 
     /// Starts a context with a deliberate shuffle state (page Play / Shuffle actions).
     func playContext(_ uri: String, shuffled: Bool) {
-        if shuffle != shuffled { toggleShuffle() }
+        if playsYouTube { shuffle = shuffled }
+        else if shuffle != shuffled { toggleShuffle() }
         play(PlayRequest(contextURI: uri))
     }
 
@@ -336,11 +337,13 @@ final class PlayerModel {
     }
 
     func toggleShuffle() {
+        guard !playsYouTube else { return }
         shuffle.toggle()
         core.setShuffle(shuffle)
     }
 
     func cycleRepeat() {
+        guard !playsYouTube else { return }
         repeatMode = repeatMode.next
         core.setRepeat(repeatMode)
     }
@@ -518,6 +521,14 @@ final class PlayerModel {
             setAnchor(0, playing: false)
         case let .track(info):
             previousRestart = nil
+            if playsYouTube {
+                if !showingYouTube { audio.pause() }
+                pendingPlayback = nil
+                pendingTrack = nil
+                contextURI = nil
+                navigation = nil
+                lastRequest = nil
+            }
             // Preserve richer row/existing metadata if the engine sends a sparse update for the same URI.
             let prior = pendingTrack?.uri == info.uri ? pendingTrack : (track?.uri == info.uri ? track : nil)
             var merged = info
@@ -551,6 +562,7 @@ final class PlayerModel {
             // Explicit local seeks cancel intent when dispatched instead.
             setAnchor(ms, playing: isPlaying)
         case let .stopped(uri):
+            if playsYouTube { track = nil }
             let restart = previousRestart
             previousRestart = nil
             if let restart, isActiveDevice, restart.uri == uri, track?.uri == uri,

@@ -294,7 +294,7 @@ struct SignInHeader: View {
 
     private var otherInUse: Bool {
         guard let accounts else { return false }
-        return MusicService.allCases.contains { $0 != service && accounts.library($0).connection == .connected }
+        return service == .spotify ? accounts.youtube.opened : accounts.spotify.connection == .connected
     }
 }
 

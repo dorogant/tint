@@ -6,6 +6,7 @@ struct MiniPlayerView: View {
     @Environment(PlayerModel.self) private var player
     @Environment(LibraryModel.self) private var library
     @Environment(Navigator.self) private var navigator
+    @Environment(MusicAccounts.self) private var accounts: MusicAccounts?
     @Environment(\.interfaceScale) private var scale
     @ReducedMotion private var still
     @ViewState private var hovering = false
@@ -44,7 +45,7 @@ struct MiniPlayerView: View {
                         .clipped()
                         .animation(still ? FloeMotion.fade : FloeMotion.enter, value: track.uri)
                         extras(track)
-                        LikeButton(uri: track.uri)
+                        if player.showingYouTube { YouTubeLikeButton() } else { LikeButton(uri: track.uri) }
                     }
                     ProgressBar()
                 }
@@ -81,6 +82,7 @@ struct MiniPlayerView: View {
                     if index > 0 { Text(", ").foregroundStyle(Theme.secondary) }
                     LinkText(artist.name) {
                         if let uri = artist.uri { navigator.open(uri: uri) }
+                        else if player.showingYouTube { navigator.openAlbum(of: track, api: library.api) }
                     }
                 }
             }
@@ -94,6 +96,12 @@ struct MiniPlayerView: View {
     private func extras(_ track: TrackInfo) -> some View {
         let shown = hovering
         return HStack(spacing: scale(2)) {
+            if player.showingYouTube, let web = accounts?.youtube {
+                // The site's page for the playing song, with what's up next.
+                let open = navigator.webLibrary && web.pageOpen
+                MiniAction(systemImage: "list.bullet.rectangle", active: open,
+                           help: open ? "Hide queue" : "Show queue") { toggleQueue(web) }
+            }
             MiniAction(systemImage: "quote.bubble", active: navigator.surface == .lyrics,
                        help: navigator.surface == .lyrics ? "Hide lyrics" : "Show lyrics", action: toggleLyrics)
             Menu {
@@ -116,7 +124,11 @@ struct MiniPlayerView: View {
 
     @ViewBuilder
     private func trackItems(_ track: TrackInfo) -> some View {
-        Button("Go to Album") { navigator.openAlbum(of: track, api: library.api) }
+        if player.showingYouTube {
+            Button("Open YouTube Music") { navigator.openAlbum(of: track, api: library.api) }
+        } else {
+            Button("Go to Album") { navigator.openAlbum(of: track, api: library.api) }
+        }
         let artists = track.artists.filter { $0.uri != nil }
         if artists.count == 1, let uri = artists[0].uri {
             Button("Go to Artist") { navigator.open(uri: uri) }
@@ -135,6 +147,17 @@ struct MiniPlayerView: View {
 
     private func toggleLyrics() {
         navigator.surface = navigator.surface == .lyrics ? .library : .lyrics
+    }
+
+    private func toggleQueue(_ web: YouTubePlayback) {
+        let showing = navigator.webLibrary
+        if !showing {
+            navigator.show(.youtubeMusic)
+            navigator.surface = .library
+            // Left open behind Now Playing or Spotify: coming back to it is enough.
+            if web.pageOpen { return }
+        }
+        web.togglePage()
     }
 }
 

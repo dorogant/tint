@@ -39,6 +39,7 @@ final class Navigator {
     /// Whose library the pages show. Each account keeps its own pages, so
     /// coming back to one is coming back to where it was left.
     private(set) var service: MusicService
+    var webLibrary: Bool { service == .youtubeMusic && surface == .library }
     @ObservationIgnored private var parked: [MusicService: (stack: [Route], earlier: [[Route]])] = [:]
     private(set) var stack: [Route] = [.home]
     /// The stacks sidebar picks left behind, oldest first. Back used to stop at

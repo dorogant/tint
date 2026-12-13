@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Settings ▸ Playback ▸ Equalizer: ten bands, presets, and a word on what it
-/// does to the sound's path. Only shown for Soloist (see `FloeCore.equalizer`).
 struct EqualizerSection: View {
     @Environment(AppSettings.self) private var settings
 
@@ -24,9 +22,9 @@ struct EqualizerSection: View {
             Text("Equalizer")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("While the equalizer is on, Tint plays Soloist's sound itself, about 30 ms later. Boosts lower the overall level so loud songs don't distort; turn the volume up to match.")
+                Text("The equalizer routes Spotify Soloist or YouTube Music through Tint, adding a short delay. Boosts lower the overall level to prevent distortion.")
                 if settings.equalizer.isOn, EqualizerStatus.shared.state == .listening {
-                    Text("Waiting to hear Soloist. If the sound stays unchanged while music plays, allow Tint to record system audio in System Settings → Privacy & Security.")
+                    Text("Waiting for player audio. Check Tint’s System Audio Recording access in System Settings → Privacy & Security.")
                         .foregroundStyle(.orange)
                 }
             }

@@ -5,7 +5,6 @@ import SwiftUI
 @main
 struct FloeApp: App {
     @ViewState private var player = PlayerModel()
-    /// Spotify's and YouTube Music's libraries; the window shows `library`.
     @ViewState private var accounts: MusicAccounts
     @ViewState private var connect: ConnectModel
     @ViewState private var settings = AppSettings()
@@ -28,29 +27,16 @@ struct FloeApp: App {
     /// The account showing when Tint was last open.
     private static let serviceKey = "activeService"
 
-    /// The library the pages show, and its search.
-    private var library: LibraryModel { accounts.library(navigator.service) }
-    private var search: SearchModel { accounts.search(navigator.service) }
-
     init() {
         let api = WebAPI(user: UserTokenProvider())
         let stats = StatsModel()
         _stats = ViewState(wrappedValue: stats)
-        // YouTube Music: nothing of it runs (no helper process, no audio) until
-        // its library is opened or one of its songs is played.
-        let setup = YouTubeSetup()
-        let youtube = YouTubeCatalog(transport: YouTubeHelper(), signIn: { try await setup.signIn() })
-        setup.catalog = youtube
-        FloeCore.shared.youtube = YouTubePlayback(catalog: youtube)
-        _accounts = ViewState(wrappedValue: MusicAccounts(
-            spotify: LibraryModel(api: api, onAccountReset: stats.clearRankings), youtubeCatalog: youtube, setup: setup))
+        let accounts = MusicAccounts(spotify: LibraryModel(api: api, onAccountReset: stats.clearRankings))
+        FloeCore.shared.youtube = accounts.youtube
+        Task.detached(priority: .utility) { YouTubePage.removeLeftovers() }
+        _accounts = ViewState(wrappedValue: accounts)
         _mix = ViewState(wrappedValue: MixModel(catalog: ReccoBeats(), library: MixSpotifyLibrary(api: api, history: .shared)))
-        let connect = ConnectModel(api: api)
-        connect.localQueue = {
-            guard FloeCore.shared.source == .youtubeMusic, let player = FloeCore.shared.youtube else { return nil }
-            return (player.current, player.upcoming)
-        }
-        _connect = ViewState(wrappedValue: connect)
+        _connect = ViewState(wrappedValue: ConnectModel(api: api))
         let starter = PlaybackStarter(api: api)
         FloeCore.shared.startRemotely = { try await starter.start($0, onDeviceNamed: $1) }
         let visualization = VisualizationModel(), visuals = VisualSettings(), genres = ArtistGenres(api: api)
@@ -84,10 +70,10 @@ struct FloeApp: App {
         Window("Tint", id: "main") {
             RootView()
                 .environment(player)
-                .environment(library)
+                .environment(accounts.spotify)
                 .environment(accounts)
                 .environment(navigator)
-                .environment(search)
+                .environment(accounts.search)
                 .environment(lyrics)
                 .environment(appearance)
                 .environment(visualization)
@@ -121,10 +107,8 @@ struct FloeApp: App {
                     await appearance.load(player.displayTrack?.coverURL, blur: visuals.backgroundBlur)
                 }
                 .task(id: player.displayTrack.map(LyricsRequest.init)) { await lyrics.load(player.displayTrack) }
-                // An account's library loads when it is first shown, then stays.
-                .task(id: navigator.service) {
+                .onChange(of: navigator.service, initial: true) {
                     UserDefaults.standard.set(navigator.service.rawValue, forKey: Self.serviceKey)
-                    await library.start()
                 }
                 // A mix follows the player: each change of song, or of playing, is its
                 // cue to hand Spotify the next song, or to let go when something else plays.
@@ -152,19 +136,14 @@ struct FloeApp: App {
                         UpdateInstaller.relaunch(after: ProcessInfo.processInfo.processIdentifier, staging: installed.staging, app: Bundle.main.bundleURL)
                         NSApp.terminate(nil)
                     }
-                    SpaceToPlay.install(player)
+                    SpaceToPlay.install(player, navigator: navigator)
                     DownToLeave.install(navigator)
-                    Snapshot.canCapture = { navigator.surface == .library || lyrics.isSynthetic }
+                    Snapshot.canCapture = { navigator.service == .spotify && (navigator.surface == .library || lyrics.isSynthetic) }
                     Snapshot.installTrigger()
                     await player.restoreSession()
                     await accounts.spotify.start()
                     if SelfTest.isEnabled {
-                        await SelfTest.run(player: player, library: accounts.spotify, navigator: navigator, search: accounts.search(.spotify), lyrics: lyrics, appearance: appearance, visualization: visualization, visuals: visuals, settings: settings, connect: connect)
-                    } else if await accounts.youtubeCatalog.isAuthorized {
-                        // Signed in to YouTube Music: its library loads too, after Spotify's,
-                        // so the first switch to it shows it at once. This starts the helper
-                        // (a 53 MB process of its own); without a sign-in nothing of it runs.
-                        await accounts.youtube.start()
+                        await SelfTest.run(player: player, library: accounts.spotify, navigator: navigator, search: accounts.search, lyrics: lyrics, appearance: appearance, visualization: visualization, visuals: visuals, settings: settings, connect: connect)
                     }
                 }
         }
@@ -174,14 +153,24 @@ struct FloeApp: App {
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesCommand(updates: updates) }
             CommandGroup(after: .sidebar) {
-                Button("Back") { navigator.back() }
+                Button("Back") {
+                    if navigator.webLibrary { accounts.youtube.back() } else { navigator.back() }
+                }
                     .keyboardShortcut("[", modifiers: .command)
-                Button("Search") { navigator.select(.search) }
+                Button("Search") {
+                    if navigator.service == .youtubeMusic {
+                        navigator.surface = .library
+                        accounts.youtube.search()
+                    } else { navigator.select(.search) }
+                }
                     .keyboardShortcut("f", modifiers: .command)
                 Divider()
                 // The accounts, in the order the sidebar lists them.
                 ForEach(Array(MusicService.allCases.enumerated()), id: \.element) { index, service in
-                    Button(L10n.string("\(service.name) Library")) { navigator.show(service) }
+                    Button(L10n.string("\(service.name) Library")) {
+                        navigator.surface = .library
+                        navigator.show(service)
+                    }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
                 }
             }
@@ -198,8 +187,10 @@ struct FloeApp: App {
                     .keyboardShortcut(.downArrow, modifiers: .command)
                 Divider()
                 Button("Shuffle") { player.toggleShuffle() }
+                    .disabled(player.showingYouTube)
                     .keyboardShortcut("s", modifiers: [.command, .option])
                 Button("Repeat") { player.cycleRepeat() }
+                    .disabled(player.showingYouTube)
                     .keyboardShortcut("r", modifiers: [.command, .option])
             }
         }
@@ -240,12 +231,12 @@ private struct LyricsRequest: Hashable {
 enum SpaceToPlay {
     private static var installed = false
 
-    static func install(_ player: PlayerModel) {
+    static func install(_ player: PlayerModel, navigator: Navigator) {
         guard !installed else { return }
         installed = true
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard event.keyCode == 49, modifiers.isEmpty, NSApp.keyWindow?.title == "Tint",
+            guard !navigator.webLibrary, event.keyCode == 49, modifiers.isEmpty, NSApp.keyWindow?.title == "Tint",
                   !(NSApp.keyWindow?.firstResponder is NSText)
             else { return event }
             player.togglePlayPause()

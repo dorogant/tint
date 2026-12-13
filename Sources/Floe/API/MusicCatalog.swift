@@ -1,8 +1,5 @@
 import Foundation
 
-/// What the pages ask a music service for. Both services answer in the Web
-/// API's shapes (`Models.swift`): Spotify's are its own, YouTube Music's are
-/// put into them by Tint's helper.
 protocol MusicCatalog: Sendable {
     var service: MusicService { get }
 
@@ -37,12 +34,6 @@ protocol MusicCatalog: Sendable {
     func artistAlbums(_ id: String) async throws -> [AlbumRef]
     func extending(_ songs: PopularSongs, by artist: Artist) async throws -> PopularSongs
 
-    /// Songs that may be played in a moment: the row the pointer rests on
-    /// (`pointed`), the top of a page, the songs after the next one. Spotify's
-    /// players need no warning. YouTube Music finds out where each song's sound
-    /// is, which is most of what a click would otherwise wait for.
-    func anticipate(_ uris: [String], pointed: Bool) async
-
     // Playlist edits
     func playlistURIs(_ id: String) async throws -> [String]
     func addToPlaylist(_ id: String, uris: [String], position: Int?) async throws -> String
@@ -52,7 +43,6 @@ protocol MusicCatalog: Sendable {
 }
 
 extension MusicCatalog {
-    func anticipate(_ uris: [String], pointed: Bool) async {}
     func search(_ text: String) async throws -> SearchResults { try await search(text, offset: 0) }
     func topArtists(over range: TopRange) async throws -> [Artist] { try await topArtists(over: range, limit: 50) }
     func topTracks(over range: TopRange) async throws -> [Track] { try await topTracks(over: range, limit: 50) }

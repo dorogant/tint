@@ -7,27 +7,36 @@ struct TransportControls: View {
     /// In Compact points; the buttons scale themselves.
     var playSize: CGFloat = 42
     @Environment(PlayerModel.self) private var player
+    @Environment(MusicAccounts.self) private var accounts: MusicAccounts?
     @Environment(\.interfaceScale) private var scale
 
     private var large: Bool { playSize >= 50 }
+    /// YouTube Music's player, while its song is the one shown. Its site keeps
+    /// shuffle and repeat, so they are pressed on its bar from here.
+    private var web: YouTubePlayback? { player.showingYouTube ? accounts?.youtube : nil }
 
     var body: some View {
         let icon: CGFloat = large ? 17 : 15
         HStack(spacing: scale(large ? 10 : 4)) {
-            TransportButton(systemImage: "shuffle", size: icon - 1, active: player.shuffle, crossover: true,
-                            label: "Shuffle") { player.toggleShuffle() }
+            // The site shuffles what is queued, once: no state to show.
+            TransportButton(systemImage: "shuffle", size: icon - 1, active: web == nil ? player.shuffle : nil,
+                            crossover: true, label: "Shuffle") {
+                if let web { web.shuffle() } else { player.toggleShuffle() }
+            }
             TransportButton(systemImage: "backward.fill", size: icon, nudge: -1, label: "Previous") { player.previous() }
             PlayPauseButton(compactSize: playSize)
             TransportButton(systemImage: "forward.fill", size: icon, nudge: 1, label: "Next") { player.next() }
-            TransportButton(systemImage: player.repeatMode == .track ? "repeat.1" : "repeat", size: icon - 1,
-                            active: player.repeatMode != .off, label: "Repeat", value: repeatValue) {
-                player.cycleRepeat()
+            TransportButton(systemImage: repeatMode == .track ? "repeat.1" : "repeat", size: icon - 1,
+                            active: repeatMode != .off, label: "Repeat", value: repeatValue) {
+                if let web { web.cycleRepeat() } else { player.cycleRepeat() }
             }
         }
     }
 
+    private var repeatMode: RepeatMode { web?.repeatMode ?? player.repeatMode }
+
     private var repeatValue: LocalizedStringKey {
-        switch player.repeatMode {
+        switch repeatMode {
         case .off: "Repeat off"
         case .context: "Repeat all"
         case .track: "Repeat one"

@@ -55,10 +55,33 @@ final class FloeCore {
     var youtube: YouTubePlayback? {
         didSet {
             youtube?.volume = Self.amplitude(Double(volume) / 65535)
-            youtube?.equalizer = equalizer
+            youtube?.onStart = { [weak self] in _ = self?.take(.youtubeMusic) }
+            youtube?.onSeek = { [weak self] in
+                if self?.source == .youtubeMusic { floe_reset_analysis() }
+            }
+            youtube?.retryAudio = { [weak self] in
+                guard let self, self.source == .youtubeMusic else { return }
+                self.stopWebAudio()
+                self.updateTap()
+            }
             youtube?.onEvent = { [weak self] event in
                 guard let self, self.source == .youtubeMusic else { return }
+                switch event {
+                case .track(let track):
+                    if self.analysisTrack != track.uri {
+                        self.analysisTrack = track.uri
+                        floe_reset_analysis()
+                    }
+                case .playing:
+                    self.webPlaying = true
+                    self.updateTap()
+                case .loading, .paused, .stopped:
+                    self.webPlaying = false
+                    self.updateTap()
+                default: break
+                }
                 self.onEvent?(event)
+                if case .stopped = event { _ = self.take(.spotify) }
             }
         }
     }
@@ -79,13 +102,13 @@ final class FloeCore {
     private let soloistTap = SoloistAudioTap()
     private var tapWanted = false
     private var analysisTrack: String?
+    private var webPlaying = false
+    private var webWatch: Task<Void, Never>?
+    private var webEqualizing = false
 
-    /// The equalizer, which only Soloist needs help with: it plays its own
-    /// sound, so Tint takes that over through the tap while this is on.
     var equalizer = Equalizer() {
         didSet {
             equalizerOutput.equalizer = equalizer
-            youtube?.equalizer = equalizer
             guard equalizer.isOn != oldValue.isOn else { return }
             equalizerWanted = equalizer.isOn && soloistPlaying
             outputGaveUp = false
@@ -136,12 +159,13 @@ final class FloeCore {
         floe_set_audio_cache(audio.path, Self.audioCacheBytes)
         soloist.onEvent = { [weak self] event in
             guard let self, self.engine == .soloist else { return }
-            self.followSoloist(event)
+            if self.source == .spotify { self.followSoloist(event) }
             self.fromSpotify(event)
         }
         equalizerOutput.onConfigurationChange = { [weak self] in
             // New headphones may run at another rate: take the sound over afresh.
             self?.outputGaveUp = false
+            if self?.source == .youtubeMusic { self?.stopWebAudio() }
             self?.soloistTap.stop()
             self?.updateTap()
         }
@@ -165,6 +189,8 @@ final class FloeCore {
     /// (it stays connected underneath), the playback's don't, or the two
     /// players' states would be laid over each other.
     private func fromSpotify(_ event: CoreEvent) {
+        if case .track = event { spotifyTrack = event }
+        if case .loggedOut = event { spotifyTrack = nil }
         guard source == .youtubeMusic else {
             onEvent?(event)
             return
@@ -177,19 +203,15 @@ final class FloeCore {
             volume = raw
             youtube?.volume = Self.amplitude(Double(raw) / 65535)
             onEvent?(event)
-        case .track:
-            spotifyTrack = event
         case .playing:
             if Date().timeIntervalSince(youtubeSince) < 3 {
                 // A start that was already on its way when YouTube Music took over.
                 pauseSpotify()
             } else {
                 // Started from a phone or another Spotify app: Spotify has the sound again.
-                youtube?.stop()
-                source = .spotify
-                updateTap()
+                _ = take(.spotify)
+                if engine == .soloist { followSoloist(event) }
                 if let spotifyTrack { onEvent?(spotifyTrack) }
-                spotifyTrack = nil
                 onEvent?(event)
             }
         default:
@@ -212,17 +234,24 @@ final class FloeCore {
             if source == .spotify {
                 cancelRemoteStart()
                 pauseSpotify()
+                soloistPlaying = false
+                equalizerRelease?.cancel()
+                equalizerWanted = false
+                watchEqualizer(false)
+                soloistTap.stop()
+                equalizerOutput.stop()
             }
             source = .youtubeMusic
             youtubeSince = Date()
-            spotifyTrack = nil
         case .spotify:
             guard source == .youtubeMusic else { return true }
+            webPlaying = false
+            stopWebAudio()
             youtube?.stop()
             source = .spotify
-            spotifyTrack = nil
         }
-        // Soloist's tap would hand the visuals its silence beside YouTube Music's sound.
+        analysisTrack = nil
+        floe_reset_analysis()
         updateTap()
         return true
     }
@@ -236,11 +265,11 @@ final class FloeCore {
 
     func stopSoloist() {
         cancelRemoteStart()
-        analysisTrack = nil
+        if source == .spotify { analysisTrack = nil }
         soloistPlaying = false
         outputGaveUp = false
         releaseEqualizer(after: nil)
-        soloistTap.stop()
+        if source == .spotify { soloistTap.stop() }
         soloist.stop()
     }
 
@@ -310,16 +339,66 @@ final class FloeCore {
         }
     }
 
-    /// One tap serves both. While the equalizer holds the sound, the tap mutes
-    /// Soloist and feeds `equalizerOutput`; otherwise it only listens, and only
-    /// while the visuals want it.
+    private func stopWebAudio() {
+        webWatch?.cancel()
+        webWatch = nil
+        webEqualizing = false
+        soloistTap.stop()
+        equalizerOutput.stop()
+        youtube?.audioStatus = .idle
+        EqualizerStatus.shared.state = .idle
+    }
+
+    private func updateWebAudio() {
+        guard webPlaying, tapWanted || equalizer.isOn else { stopWebAudio(); return }
+        if webEqualizing != equalizer.isOn { stopWebAudio() }
+        guard webWatch == nil else { return }
+        webEqualizing = equalizer.isOn
+        youtube?.audioStatus = .listening
+        EqualizerStatus.shared.state = webEqualizing ? .listening : .idle
+        webWatch = Task { [weak self] in
+            var monitor = YouTubeAudio.Monitor()
+            while !Task.isCancelled, let self {
+                let action = monitor.step(output: YouTubeAudio.playerPID(), heard: self.heardSoFar,
+                                          reads: self.equalizerOutput.ring.readerTurns,
+                                          takingOver: self.soloistTap.isTakingOver, wantsEQ: self.webEqualizing)
+                switch action {
+                case .wait, .unavailable:
+                    self.soloistTap.stop()
+                    self.equalizerOutput.stop()
+                    EqualizerStatus.shared.state = self.webEqualizing ? .listening : .idle
+                    if action == .unavailable { self.youtube?.audioStatus = .unavailable; return }
+                case .listen(let pid):
+                    self.soloistTap.stop()
+                    self.equalizerOutput.stop()
+                    monitor.listening(after: self.heardSoFar)
+                    EqualizerStatus.shared.state = self.webEqualizing ? .listening : .idle
+                    guard self.soloistTap.start(pid: pid) == .started else {
+                        self.youtube?.audioStatus = .unavailable
+                        return
+                    }
+                case .equalize(let pid):
+                    if self.takeOver(pid: pid) {
+                        EqualizerStatus.shared.state = .shaping
+                        self.youtube?.audioStatus = .active
+                    } else { monitor.giveBackOutput() }
+                case .active:
+                    let status: YouTubePlayback.AudioStatus = monitor.eqFailed ? .unavailable : .active
+                    if self.youtube?.audioStatus != status { self.youtube?.audioStatus = status }
+                case .hold: break
+                }
+                try? await Task.sleep(for: action == .wait ? .milliseconds(250) : .seconds(1))
+            }
+        }
+    }
+
     private func updateTap() {
-        guard engine == .soloist, source == .spotify, let pid = soloist.processIdentifier else {
+        if source == .youtubeMusic { updateWebAudio(); return }
+        guard engine == .soloist, let pid = soloist.processIdentifier else {
             soloistTap.stop()
             equalizerOutput.stop()
             watchEqualizer(false)
-            // YouTube Music's player has the equalizer in its own output.
-            EqualizerStatus.shared.state = source == .youtubeMusic && equalizer.isOn ? .shaping : .idle
+            EqualizerStatus.shared.state = .idle
             return
         }
         let wanted = equalizer.isOn && equalizerWanted
@@ -430,9 +509,9 @@ final class FloeCore {
 
     func logOut() {
         cancelRemoteStart()
-        analysisTrack = nil
+        if source == .spotify { analysisTrack = nil }
         releaseEqualizer(after: nil)
-        soloistTap.stop()
+        if source == .spotify { soloistTap.stop() }
         switch engine {
         case .soloist: soloist.logOut()
         case .librespot: floe_logout()
@@ -446,11 +525,8 @@ final class FloeCore {
     /// Returns false for a malformed request or when no session is up.
     @discardableResult
     func load(_ request: PlayRequest) -> Bool {
-        guard take(request.service) else { return false }
-        if source == .youtubeMusic {
-            youtube?.load(request)
-            return true
-        }
+        if source == .youtubeMusic, engine == .soloist, !soloist.isReady { return false }
+        guard request.service == .spotify, take(.spotify) else { return false }
         switch engine {
         case .soloist:
             return loadSoloist(request)
@@ -548,7 +624,7 @@ final class FloeCore {
     }
 
     func setShuffle(_ on: Bool) {
-        if source == .youtubeMusic { youtube?.setShuffle(on); return }
+        guard source == .spotify else { return }
         switch engine {
         case .soloist: soloist.setShuffle(on)
         case .librespot: floe_set_shuffle(on)
@@ -556,7 +632,7 @@ final class FloeCore {
     }
 
     func setRepeat(_ mode: RepeatMode) {
-        if source == .youtubeMusic { youtube?.setRepeat(mode); return }
+        guard source == .spotify else { return }
         switch engine {
         case .soloist: soloist.setRepeat(mode)
         case .librespot: floe_set_repeat(UInt8(mode.rawValue))
@@ -584,7 +660,7 @@ final class FloeCore {
     /// A song can only follow songs of its own service.
     @discardableResult func addToQueue(_ uri: String) -> Bool {
         guard MusicService(uri: uri) == source else { return false }
-        if source == .youtubeMusic { return youtube?.addToQueue(uri) ?? false }
+        guard source == .spotify else { return false }
         switch engine {
         case .soloist: return soloist.addToQueue(uri)
         case .librespot: return floe_add_to_queue(uri)

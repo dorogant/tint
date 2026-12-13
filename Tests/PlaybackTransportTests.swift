@@ -346,6 +346,7 @@ import Foundation
         core.deliver(.navigation(uri: video.uri, hasPrevious: true))
         model.previous()
         core.deliver(.stopped(uri: video.uri))
+        precondition(model.displayTrack == nil && !model.isPlaying, "Closing the web player releases its track")
         precondition(core.commands == [.next, .play, .previous] && core.loads.isEmpty,
                      "Previous in YouTube Music's queue is its player's own: nothing is restarted for it")
         print("PASS: YouTube Music plays without a Spotify session")
@@ -356,6 +357,12 @@ import Foundation
         core.source = .youtubeMusic
         core.deliver(.track(video))
         core.deliver(.playing(positionMs: 5000))
+        precondition(model.showingYouTube && model.contextURI == nil, "Web playback drops the old Spotify context")
+        precondition(AudioOutput.latest?.isRunning == false, "Web playback releases the local Spotify render loop")
+        let priorShuffle = model.shuffle, priorRepeat = model.repeatMode
+        model.toggleShuffle()
+        model.cycleRepeat()
+        precondition(model.shuffle == priorShuffle && model.repeatMode == priorRepeat, "The site owns shuffle and repeat")
         core.deliver(.disconnected)
         // The fixture has no saved key to reconnect with, so the session ends signed out.
         precondition(model.isPlaying && model.displayTrack == video && !model.isConnected,

@@ -223,16 +223,24 @@ private struct TrackTitle: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, star + scale(4))
                 .overlay(alignment: .trailing) {
-                    LikeButton(uri: track.uri, size: compact ? 16 : 18, side: compact ? 30 : 34)
-                        .opacity(navigator.controlsHidden ? 0 : 1)
-                        .allowsHitTesting(!navigator.controlsHidden)
-                        .accessibilityHidden(navigator.controlsHidden)
+                    if MusicService(uri: track.uri) == .spotify {
+                        LikeButton(uri: track.uri, size: compact ? 16 : 18, side: compact ? 30 : 34)
+                            .opacity(navigator.controlsHidden ? 0 : 1)
+                            .allowsHitTesting(!navigator.controlsHidden)
+                            .accessibilityHidden(navigator.controlsHidden)
+                    } else {
+                        YouTubeLikeButton(size: compact ? 16 : 18, side: compact ? 30 : 34)
+                            .opacity(navigator.controlsHidden ? 0 : 1)
+                            .allowsHitTesting(!navigator.controlsHidden)
+                            .accessibilityHidden(navigator.controlsHidden)
+                    }
                 }
             HStack(spacing: 0) {
                 ForEach(Array(track.artists.enumerated()), id: \.offset) { index, artist in
                     if index > 0 { Text(", ") }
                     TitleLink(text: artist.name) {
                         if let uri = artist.uri { navigator.open(uri: uri) }
+                        else if MusicService(uri: track.uri) == .youtubeMusic { navigator.openAlbum(of: track, api: library.api) }
                     }
                 }
             }

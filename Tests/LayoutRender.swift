@@ -1,6 +1,7 @@
 import AppKit
 import IOSurface
 import SwiftUI
+import WebKit
 
 /// Renders the real main window offscreen with a fixture library and writes
 /// PNGs (2x) of each page, the toolbar and the sidebar, for layout review.
@@ -35,8 +36,7 @@ struct LayoutRender {
         let api = WebAPI(user: UserTokenProvider(), tokens: FixtureTokens(), http: FixtureProtocol.session)
         let library = LibraryModel(api: api)
         // YouTube Music signed out: its plate shows in the sidebar's switcher and nothing is asked of it.
-        let accounts = MusicAccounts(spotify: library, youtubeCatalog: YouTubeCatalog(transport: NoYouTube(), store: nil),
-                                     setup: YouTubeSetup())
+        let accounts = MusicAccounts(spotify: library)
         let navigator = Navigator()
         let search = SearchModel()
         let appearance = CoverAppearance()
@@ -264,20 +264,14 @@ struct LayoutRender {
             await renderSaveControls(library: library, settings: settings, output: output, check: check)
         }
         if only?.contains("accounts") ?? true {
-            // The card in place of YouTube Music's library until it is signed in:
-            // ready to sign in, and on a Mac without Python or a JavaScript runtime.
-            for (name, tools) in [("youtube-connect", YouTubeEnvironment.Tools(python: true, javaScript: "node")),
-                                  ("youtube-connect-tools", YouTubeEnvironment.Tools(python: false, javaScript: nil))] {
-                let card = YouTubeConnectView(tools: tools)
-                    .environment(accounts.youtube)
-                    .environment(accounts)
-                    .environment(navigator)
-                    .environment(\.coverPalette, CoverPalette.fixed(settings.fixedAccent))
-                    .preferredColorScheme(.dark)
-                    .padding(24)
-                    .background(Color(white: 0.1))
-                await renderStandalone(card, to: output.appendingPathComponent("\(name).png"))
-            }
+            let card = YouTubeConnectView()
+                .environment(accounts)
+                .environment(navigator)
+                .environment(\.coverPalette, CoverPalette.fixed(settings.fixedAccent))
+                .preferredColorScheme(.dark)
+                .padding(24)
+                .background(Color(white: 0.1))
+            await renderStandalone(card, to: output.appendingPathComponent("youtube-connect.png"))
             // Spotify's card, with the same header and the switch to YouTube Music.
             let spotify = OnboardingView(step: .playback)
                 .environment(player)
@@ -290,12 +284,44 @@ struct LayoutRender {
                 .padding(24)
                 .background(Color(white: 0.1))
             await renderStandalone(spotify, to: output.appendingPathComponent("spotify-connect.png"))
-            // Each account keeps its own pages.
+            let web = accounts.youtube.makePage(store: .nonPersistent())
+            web.loadHTMLString("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'\"><title>Offline library</title>",
+                               baseURL: YouTubePage.home)
+            navigator.surface = .library
             navigator.select(.albums)
             navigator.show(.youtubeMusic)
+            await settle(window)
             check(navigator.current == .home && !navigator.canGoBack, "another account starts on its own Home")
+            write(capture(window), to: output.appendingPathComponent("youtube-panel.png"))
+            check(web.window === window && web.bounds.width > 600 && web.bounds.height > 260,
+                  "the web library fills the panel above Tint's bar while a Spotify song is the one shown")
+            // With the site's own song, its bar is the only one: Tint's leaves and the page takes the room.
+            let under = web.bounds.height
+            FloeCore.shared.deliver(.track(TrackInfo(uri: "ytmusic:track:01234abc-_Z", name: "Site song", artists: [], album: nil,
+                                                     durationMs: 200_000, explicit: false, coverURL: nil)))
+            await settle(window)
+            write(capture(window), to: output.appendingPathComponent("youtube-panel-own-bar.png"))
+            let room = settings.interfaceSize.scale(MiniPlayerView.height)
+            check(web.bounds.height >= under + room, "Tint's bar leaves the site's page to its own bar: \(under) -> \(web.bounds.height)")
+            navigator.surface = .lyrics
+            await settle(window)
+            navigator.surface = .library
+            await settle(window)
+            check(web.bounds.height >= under + room, "and stays away after a visit to Lyrics")
+            FloeCore.shared.deliver(.track(nowPlaying))
+            await settle(window)
+            check(abs(web.bounds.height - under) < 1, "a Spotify song brings Tint's bar back")
+            navigator.surface = .nowPlaying
+            await settle(window)
+            check(web.window === window, "Now Playing keeps the web player mounted")
+            navigator.surface = .library
             navigator.show(.spotify)
+            await settle(window)
             check(navigator.current == .albums, "coming back to an account shows the page it was left on")
+            navigator.show(.youtubeMusic)
+            await settle(window)
+            check(web.window === window && web.title == "Offline library", "switching back restores the same web page")
+            navigator.show(.spotify)
         }
         if environment["FLOE_LAYOUT_PERF"] == "1" {
             await measure(window: window, host: host, player: player, navigator: navigator, playlist: playlist)
@@ -303,12 +329,6 @@ struct LayoutRender {
         window.close()
         print(failures == 0 ? "PASS: layout renders written to \(output.path)" : "FAIL: \(failures) check(s)")
         if failures > 0 { exit(1) }
-    }
-
-    /// A helper that was never installed: every request fails.
-    struct NoYouTube: YouTubeTransport {
-        func call(_ operation: String, arguments: Data?) async throws -> Data { throw YouTubeError.notSetUp }
-        var launches: Int { 0 }
     }
 
     /// FLOE_LAYOUT_ONLY=save: the save button's three looks and the

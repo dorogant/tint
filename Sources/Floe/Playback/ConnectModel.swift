@@ -19,21 +19,12 @@ final class ConnectModel {
     private(set) var transferring = false
     @ObservationIgnored private let api: any PlaybackAPI
     @ObservationIgnored private var generation = 0
-    /// The queue of a player of Tint's own (YouTube Music's), while it holds
-    /// the sound; nil while Spotify does, whose queue the Web API lists.
-    @ObservationIgnored var localQueue: (() -> (current: Track?, upcoming: [Track])?)?
 
     init(api: any PlaybackAPI) { self.api = api }
 
     func refresh(_ section: ConnectSection) async {
         let epoch = beginRequest()
         defer { if epoch == generation { isLoading = false } }
-        if section == .queue, let local = localQueue?() {
-            needsPermission = false
-            queue = Array(local.upcoming.prefix(100))
-            current = local.current
-            return
-        }
         let permitted = await api.hasPlaybackPermission
         guard isCurrentRequest(epoch) else { return }
         needsPermission = !permitted

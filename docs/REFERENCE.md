@@ -680,19 +680,40 @@ and Ukrainian.
 
 ### YouTube Music
 
-A second account beside Spotify's (`MusicService`, `MusicCatalog`), shown with ⌘2 or the
-sidebar's switch. A Python helper (`Support/YouTube/tint_youtube.py`, started on first use
-from an environment under `~/Library/Application Support/Floe/YouTube`) asks YouTube Music
-through ytmusicapi and answers in the Web API's shapes, so both services decode into the
-same models. The sign-in is the browser session's cookies, from Tint's own window or a
-browser. Songs are downloaded whole with yt-dlp into Caches (1 GB, least recently played
-out first) and played by Tint's own gapless player and queue, which sends the same events
-as Spotify's engines. A song's address is looked up ahead of the click (the row under the
-pointer, a page's first two songs, the two after the next): timed with Premium, a click
-then waits 0.3-0.6 s for the download instead of 2.4-3.4 s. Mix, Stats, devices and
-playlist editing stay Spotify's. `scripts/test-youtube.sh` checks the helper's shaping and
-address store, the catalog's sign-in handling, the queue and the player offline; the helper
-against YouTube, the sign-in window and the sound itself can't be tested offline.
+⌘2 opens the site's library, search, queue and streaming player in a persistent `WKWebView`.
+⌘1 returns to Spotify. Browsing alone doesn't change the audio source. The player has its
+own WebKit profile; signing out from Tint clears that profile, not Safari. What 0.4.11's
+own player kept (a copy of the browser's cookies, a Python environment, the played songs) is
+deleted at launch (`YouTubePage.removeLeftovers`). If Google
+declines embedded sign-in, the browser button opens the site separately, not a way to sign
+Tint in. No passwords, cookies or media URLs pass through the playback bridge.
+
+The web view names itself as the installed Safari (`YouTubePage.browserName`). Under its own
+name, which gives only the engine, the site answers "not optimized for your browser" with a
+link to Chrome. A sign-in's redirects may pass through any of Google's own hosts
+(`YouTubePage.google`); a link that leaves the site opens in the browser.
+
+An isolated script on the Music origin reports media events, timing and public track metadata
+to `YouTubePlayback`. Play/pause, skip, volume and seek use the page. Shuffle, repeat, the like
+and the song's page (video, queue) are the site's: Tint's controls press them on the site's bar
+and show what it reports (`repeat-mode`, `like-status`, `player-page-open`). These, next/previous
+and the metadata fallbacks depend on the site's markup. While an advertisement plays, seek and
+skip from Tint do nothing.
+
+On the site's page its own bar is the only one: Tint's bar leaves (`MainView`), unless a
+Spotify song is the one shown, which the site's bar can't control. Tint's controls stay on Now
+Playing, Lyrics and Spotify's pages.
+
+The page reports its position once a second, and Tint is corrected only when the two are more
+than 0.4 s apart or after a seek (`YouTubePage.Session.drift`): every correction restarts the
+progress bar's and the lyrics' clocks. On the real site Tint's clock stayed within 0.2 s of the
+song through play, pause, resume and a seek, with one event for each.
+For live effects Tint requires one active WebKit output attributed to its own PID. The macOS
+responsible-PID lookup is an optional, non-public system symbol. If unavailable, ambiguous or
+silent, Tint leaves playback alone rather than capturing other apps. EQ only takes over after
+the tap has heard sound. Retry from the player bar after granting System Audio Recording.
+`scripts/test-youtube.sh` uses offline HTML in a temporary WebKit store. Real sign-in, audio
+permissions, sound quality and visual timing need a listening check on the Mac.
 
 ### Design and motion
 

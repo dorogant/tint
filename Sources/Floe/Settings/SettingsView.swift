@@ -159,8 +159,10 @@ struct SettingsView: View {
                  ? "Spotify Soloist is Spotify's official headless client. It works on every Premium account and manages lossless quality, normalization, gapless playback and crossfade natively."
                  : "librespot is an unofficial Rust client. Spotify only issues audio keys for older accounts that used it previously.")
         }
-        if settings.engine == .soloist {
+        if settings.engine == .soloist || player.showingYouTube {
             EqualizerSection()
+        }
+        if settings.engine == .soloist {
             SoloistSettingsSection()
         } else {
             SwiftUI.Section {

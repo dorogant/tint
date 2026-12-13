@@ -73,7 +73,7 @@ struct SidebarView: View {
                 // One plate per account, in the order of their shortcuts (⌘1, ⌘2).
                 VStack(spacing: scale(2)) {
                     ForEach(Array(MusicService.allCases.enumerated()), id: \.element) { index, service in
-                        AccountPlate(service: service, library: accounts.library(service), number: index + 1)
+                        AccountPlate(service: service, accounts: accounts, number: index + 1)
                     }
                 }
                 .padding(metrics.inset)
@@ -366,7 +366,8 @@ private struct PlaylistRow: View {
 /// number) shows its library; the music keeps playing.
 private struct AccountPlate: View {
     let service: MusicService
-    let library: LibraryModel
+    let accounts: MusicAccounts
+    private var library: LibraryModel { accounts.spotify }
     let number: Int
     @Environment(\.coverPalette) private var palette
     @Environment(PlayerModel.self) private var player
@@ -383,10 +384,10 @@ private struct AccountPlate: View {
         HStack(spacing: metrics.spacing) {
             Button { navigator.show(service) } label: {
                 HStack(spacing: metrics.spacing) {
-                    ArtworkView(images: library.profile?.images, size: metrics.column, circle: true)
+                    ArtworkView(images: service == .spotify ? library.profile?.images : nil, size: metrics.column, circle: true)
                         .overlay {
                             // No picture until signed in: the service's mark stands in.
-                            if library.profile?.images?.isEmpty != false {
+                            if service != .spotify || library.profile?.images?.isEmpty != false {
                                 Image(systemName: service == .spotify ? "music.note" : "play.fill")
                                     .floeFont(size: 11, weight: .semibold)
                                     .foregroundStyle(Theme.secondary)
@@ -440,15 +441,10 @@ private struct AccountPlate: View {
         Menu {
             Button("Reload Library") { Task { await library.refresh() } }
             Divider()
-            switch service {
-            case .spotify:
-                Button("Disconnect Library") { Task { await library.disconnect() } }
-                Button("Log Out of Spotify") {
-                    player.logOut()
-                    Task { await library.disconnect() }
-                }
-            case .youtubeMusic:
-                Button("Sign Out of YouTube Music") { Task { await library.disconnect() } }
+            Button("Disconnect Library") { Task { await library.disconnect() } }
+            Button("Log Out of Spotify") {
+                player.logOut()
+                Task { await library.disconnect() }
             }
         } label: {
             Image(systemName: "ellipsis.circle")
@@ -465,7 +461,7 @@ private struct AccountPlate: View {
     private var statusColor: Color {
         switch service {
         case .spotify: player.isConnected ? palette.accent : .orange
-        case .youtubeMusic: library.connection == .connected ? palette.accent : Color(white: 0.45)
+        case .youtubeMusic: accounts.youtube.opened ? palette.accent : Color(white: 0.45)
         }
     }
 
@@ -475,12 +471,7 @@ private struct AccountPlate: View {
             if !player.isConnected { return L10n.string("Reconnecting…") }
             return library.profile?.displayName ?? player.username ?? L10n.string("Connected")
         case .youtubeMusic:
-            switch library.connection {
-            case .connected: return library.profile?.displayName ?? L10n.string("Connected")
-            case .connecting: return L10n.string("Signing in…")
-            case .checking, .disconnected: return L10n.string("Not signed in")
-            case .failed: return L10n.string("Sign in again")
-            }
+            return L10n.string("Web player")
         }
     }
 }

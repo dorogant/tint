@@ -1,135 +1,133 @@
 import SwiftUI
+import WebKit
 
-/// YouTube Music's sign-in card, in place of its library until it is signed
-/// in. Laid out as Spotify's (`OnboardingView`): what the sign-in runs on,
-/// then the sign-in itself on Google's own page, each with its how-to.
 struct YouTubeConnectView: View {
-    @Environment(\.coverPalette) private var palette
-    @Environment(LibraryModel.self) private var library
     @Environment(MusicAccounts.self) private var accounts
-    /// Python and a JavaScript runtime as found on this Mac; nil while looking.
-    @ViewState private var tools: YouTubeEnvironment.Tools?
-
-    /// The browsers yt-dlp reads a sign-in from, by the names it knows them by.
-    private static let browsers = [("Chrome", "chrome"), ("Safari", "safari"), ("Firefox", "firefox"),
-                                   ("Brave", "brave"), ("Edge", "edge")]
-
-    /// `tools` set: the offscreen harness draws the card in a state of its choosing.
-    init(tools: YouTubeEnvironment.Tools? = nil) { _tools = ViewState(wrappedValue: tools) }
+    @Environment(\.interfaceScale) private var scale
 
     var body: some View {
-        let busy = library.connection == .connecting
-        let ready = tools?.ready == true
-        VStack(alignment: .leading, spacing: 22) {
-            SignInHeader(service: .youtubeMusic, busy: busy)
-            Text("Tint shows your YouTube Music library and plays its songs itself, with the same live backgrounds, lyrics and equalizer. You sign in on Google's own page; Tint never sees your password.")
+        let player = accounts.youtube
+        VStack(alignment: .leading, spacing: scale(20)) {
+            SignInHeader(service: .youtubeMusic, busy: player.clearing)
+            Text("Browse and play music on YouTube Music’s own site inside Tint. No extra software or browser import needed.")
                 .foregroundStyle(Theme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 14) {
-                SignInStep(number: 1, title: "Tools",
-                           detail: "Two open-source tools reach YouTube Music for Tint. They run on Python and a JavaScript runtime.",
-                           done: ready, busy: tools == nil, error: nil, actionTitle: "Check Again", action: look)
-                if let tools, !tools.ready { toolsGuide(tools) }
+            SignInInstruction(number: 1, text: "Open the player and sign in on Google’s page to see your library. Older Tint logins don’t carry over.")
+            SignInInstruction(number: 2, text: "For live visuals and EQ, allow System Audio Recording when macOS asks. Music still plays without it.")
+            HStack {
+                Button("Open YouTube Music") { player.open() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(player.clearing)
+                Button("Open in Browser") { player.openInBrowser() }
             }
-            VStack(alignment: .leading, spacing: 14) {
-                SignInStep(number: 2, title: "Sign in",
-                           detail: busy ? status : "Opens Google's sign-in page in a window of its own.",
-                           done: false, busy: busy, error: failure, enabled: ready,
-                           action: { Task { await accounts.connectYouTube() } })
-                if ready { signInGuide.disabled(busy) }
-            }
+            Text("If Google won’t sign in here, use your browser. Browser playback is separate from Tint.")
+                .floeFont(size: 12)
+                .foregroundStyle(Theme.secondary)
         }
-        .padding(30)
-        .frame(width: 540)
-        .glassPanel(cornerRadius: 24)
-        .floeAnimation(value: tools)
-        .animation(FloeMotion.fade, value: busy)
-        .task { if tools == nil { tools = await accounts.setup.findTools() } }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(scale(28))
+        .frame(width: scale(540))
+        .glassPanel(cornerRadius: scale(24))
     }
+}
 
-    private func look() {
-        tools = nil
-        Task { tools = await accounts.setup.findTools() }
-    }
+struct YouTubeLibrary: View {
+    let player: YouTubePlayback
+    @Environment(Navigator.self) private var navigator
+    @Environment(\.interfaceScale) private var scale
 
-    private var failure: String? {
-        if case let .failed(message) = library.connection { message } else { nil }
-    }
-
-    // MARK: - Step 1
-
-    private func toolsGuide(_ tools: YouTubeEnvironment.Tools) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if tools.python {
-                found("Python is installed.")
-            } else {
-                SignInInstruction(number: 1, text: "Install Python 3.10 or newer from [python.org/downloads](https://www.python.org/downloads/), or with Homebrew:")
-                command("brew install python")
-            }
-            if tools.javaScript != nil {
-                found("A JavaScript runtime is installed.")
-            } else {
-                SignInInstruction(number: 2, text: "Install Node.js from [nodejs.org](https://nodejs.org), or with Homebrew. YouTube gives a song's address only to a player that runs its script, and this is what runs it.")
-                command("brew install node")
-            }
-            Text("Then press Check Again.").foregroundStyle(Theme.secondary)
-        }
-        .font(.system(size: 12.5))
-        .padding(.leading, 42)
-        .transition(.opacity)
-    }
-
-    private func found(_ text: LocalizedStringKey) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            Text(text)
-        }
-    }
-
-    private func command(_ text: String) -> some View {
-        HStack(spacing: 8) {
-            Text(verbatim: text)
-                .font(.system(size: 11.5, design: .monospaced))
-                .textSelection(.enabled)
-            CopyButton(text: text)
-        }
-        .padding(.leading, 16)
-    }
-
-    // MARK: - Step 2
-
-    private var signInGuide: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SignInInstruction(number: 1, text: "Press Connect. The first time, Tint installs the two tools (ytmusicapi and yt-dlp) into its own folder, which takes about half a minute.")
-            SignInInstruction(number: 2, text: "In the window that opens, sign in with the Google account you use for YouTube Music. Closing the window calls the sign-in off.")
-            SignInInstruction(number: 3, text: "The window closes by itself once YouTube Music has loaded, and your library appears.")
-            VStack(alignment: .leading, spacing: 6) {
-                // For when Google won't sign in inside the window: a browser that already is.
-                Text("If Google won't sign in there, take the sign-in from a browser where you already use YouTube Music:")
-                    .fixedSize(horizontal: false, vertical: true)
-                Menu("Use a Browser's Sign-In") {
-                    ForEach(Self.browsers, id: \.1) { name, key in
-                        Button(name) { Task { await accounts.connectYouTube(fromBrowser: key) } }
-                    }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: scale(12)) {
+                Button { navigator.show(.spotify) } label: {
+                    Label("Spotify", systemImage: "chevron.left")
                 }
-                .fixedSize()
+                .help("Show the \(MusicService.spotify.name) library (⌘\(1))")
+                Text(verbatim: player.host).foregroundStyle(Theme.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                if player.failed {
+                    Text("Couldn’t load YouTube Music.").foregroundStyle(.orange)
+                } else if player.audioStatus == .unavailable {
+                    Button("Retry audio effects") { player.retryAudio?() }
+                        .help("Check System Audio Recording access for Tint. Effects also require an isolated player output.")
+                } else if player.audioStatus == .active {
+                    Image(systemName: "waveform").accessibilityLabel("Audio effects active")
+                }
+                Button { player.reload() } label: { Label("Reload", systemImage: "arrow.clockwise") }
+                    .labelStyle(.iconOnly).help("Reload")
+                Button("Open in Browser") { player.openInBrowser() }
+                Menu {
+                    Button("Sign Out of YouTube Music") { Task { await player.signOut() } }
+                } label: { Label("Account", systemImage: "ellipsis.circle") }
+                .labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize()
             }
-            Text("With YouTube Music Premium, songs play at 256 kbps. Without it they play at 128 kbps, and each takes a few seconds longer to start.")
-                .foregroundStyle(Theme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            .controlSize(.small)
+            .floeFont(size: 12)
+            .padding(.horizontal, scale(14))
+            .padding(.vertical, scale(9))
+            YouTubeBrowser(player: player)
         }
-        .font(.system(size: 12.5))
-        .padding(.leading, 42)
-        .transition(.opacity)
+        .clipShape(RoundedRectangle(cornerRadius: scale.corner, style: .continuous))
+        .glassPanel()
+    }
+}
+
+/// The site's thumbs-up for the playing song, where Tint's controls stand in
+/// for the site's bar. A click presses it there, and the site says back
+/// whether the song is liked.
+struct YouTubeLikeButton: View {
+    /// The symbol's size and the side of the square that takes the click, in Compact points.
+    var size: CGFloat = 13
+    var side: CGFloat = 22
+    @Environment(MusicAccounts.self) private var accounts: MusicAccounts?
+    @Environment(\.coverPalette) private var palette
+    @Environment(\.interfaceScale) private var scale
+    @ReducedMotion private var reduceMotion
+    /// Bounces on the user's click, not when the site reports the state.
+    @ViewState private var presses = 0
+
+    var body: some View {
+        let liked = accounts?.youtube.liked ?? false
+        Button {
+            presses += 1
+            accounts?.youtube.toggleLike()
+        } label: {
+            Image(systemName: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                .floeFont(size: size)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: reduceMotion ? 0 : presses)
+                .foregroundStyle(liked ? palette.highlight : Theme.tertiary)
+                .frame(width: scale(side), height: scale(side))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(liked ? "Remove like" : "Like")
+    }
+}
+
+private struct YouTubeBrowser: NSViewRepresentable {
+    let player: YouTubePlayback
+
+    final class Host: NSView {
+        weak var browser: WKWebView?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let browser else { return }
+            if window == nil {
+                if browser.superview === self { browser.removeFromSuperview() }
+            } else if browser.superview !== self {
+                browser.frame = bounds
+                browser.autoresizingMask = [.width, .height]
+                addSubview(browser)
+            }
+        }
     }
 
-    private var status: LocalizedStringKey {
-        switch accounts.setup.phase {
-        case .installing: "Installing what YouTube Music needs…"
-        case .signingIn: "Waiting for you to sign in…"
-        case .checking: "Checking the sign-in…"
-        case .idle: "Loading your library…"
-        }
+    func makeNSView(context: Context) -> Host {
+        let host = Host()
+        host.browser = player.webView()
+        return host
     }
+
+    func updateNSView(_ view: Host, context: Context) {}
 }

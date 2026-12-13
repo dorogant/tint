@@ -87,8 +87,12 @@ struct ToolbarSearch: ViewModifier {
     @ViewState private var acceptsFocus = false
 
     func body(content: Content) -> some View {
+        if navigator.service == .youtubeMusic { content } else { searchable(content) }
+    }
+
+    private func searchable(_ content: Content) -> some View {
         @Bindable var search = search
-        content
+        return content
             .searchable(text: $search.text, placement: .toolbar, prompt: Text("Search"))
             .searchFocused($focused)
             .onSubmit(of: .search) { showResults() }

@@ -20,8 +20,6 @@ final class CredentialStore: Sendable {
         case soloistAPIKey = "soloist-api-key"
         /// Web API tokens for the user's developer app (JSON: access + refresh token, client ID).
         case webAPI = "web-api"
-        /// The YouTube Music sign-in: the browser cookies of music.youtube.com (JSON array).
-        case youtubeCookies = "youtube-cookies"
     }
 
     /// Where earlier builds kept credentials; only touched to move each item out once.

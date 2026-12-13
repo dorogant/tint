@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# TV mode's rules without a window: Down on Now Playing, the pointer at the
-# bottom bringing the controls back, and whose full screen it is.
+# TV mode's rules without a window: Down on Now Playing, and the pointer at
+# the bottom bringing the controls back.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEMP="$(mktemp -d)"

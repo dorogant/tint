@@ -2,8 +2,8 @@ import Foundation
 
 /// The rules of TV mode (Now Playing or Lyrics with the controls put away,
 /// ⇧⌘H) that don't need a window, kept apart so `scripts/test-tvmode.sh` can
-/// check them: which key presses the Leave button, when the pointer brings the
-/// controls back, and whose full screen it is.
+/// check them: which key presses the Leave button, and when the pointer brings
+/// the controls back.
 enum TVMode {
     /// What a key press of the bare Down arrow does.
     enum DownArrow: Equatable {
@@ -62,89 +62,6 @@ enum TVMode {
                 return false
             }
             return armed
-        }
-    }
-
-    /// Putting the controls away takes the window to full screen, and bringing
-    /// them back leaves it, but only if TV mode is what entered it. Full screen
-    /// takes a moment each way and AppKit ignores a toggle while it moves, so a
-    /// change of mind mid-way is kept and acted on when the move ends. A person
-    /// leaving full screen by themselves (the green button, ⌃⌘F) keeps TV mode
-    /// in the window, as it was before it went full screen, and it is then not
-    /// TV mode's to leave.
-    struct FullScreen {
-        enum Phase: Equatable { case windowed, entering, full, exiting }
-
-        private(set) var phase = Phase.windowed
-        /// Whether TV mode put the window into full screen (or is putting it there).
-        private(set) var ours = false
-        private var tvMode = false
-        /// A toggle asked for while full screen was moving, to make when it stops.
-        private var pending = false
-
-        /// What the window was found in, read when nothing is moving: full screen
-        /// may have been entered before anyone here was watching.
-        mutating func sync(fullScreen: Bool) {
-            guard phase == .windowed || phase == .full else { return }
-            phase = fullScreen ? .full : .windowed
-        }
-
-        /// TV mode began or ended. True when the window should toggle full screen now.
-        mutating func setTVMode(_ on: Bool) -> Bool {
-            guard on != tvMode else { return false }
-            tvMode = on
-            switch (on, phase) {
-            // Back on before the way in had begun or ended: it simply goes on.
-            case (true, .entering) where ours, (true, .windowed) where ours:
-                pending = false
-            case (true, .windowed):
-                ours = true
-                pending = false
-                return true
-            case (true, .exiting):
-                pending = true
-            case (false, .full) where ours:
-                ours = false
-                return true
-            // Still windowed but ours: the toggle was asked for and AppKit hasn't
-            // said it began. It will, and leaving waits for it to end.
-            case (false, .entering) where ours, (false, .windowed) where ours:
-                pending = true
-            case (false, .exiting):
-                pending = false
-            default:
-                break
-            }
-            return false
-        }
-
-        mutating func willEnter() { phase = .entering }
-
-        /// True when full screen should be left again at once: TV mode ended on the way in.
-        mutating func didEnter() -> Bool {
-            phase = .full
-            guard pending else { return false }
-            pending = false
-            ours = false
-            return !tvMode
-        }
-
-        /// Anyone's exit but TV mode's own (which gives up `ours` as it asks)
-        /// means the person took the window out of full screen.
-        mutating func willExit() {
-            phase = .exiting
-            ours = false
-        }
-
-        /// True when full screen should be entered again: TV mode began on the way out.
-        mutating func didExit() -> Bool {
-            phase = .windowed
-            ours = false
-            guard pending else { return false }
-            pending = false
-            guard tvMode else { return false }
-            ours = true
-            return true
         }
     }
 }

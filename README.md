@@ -2,8 +2,8 @@
 
 A native Spotify client for macOS. It covers everyday listening (your library, search,
 playback, lyrics, Spotify Connect) without the embedded browser the official app is
-built on, and uses about a sixth of its memory. It can show and play a YouTube Music
-library as well.
+built on, and uses about a sixth of its memory. YouTube Music is there too, as its own
+website in a tab of Tint.
 
 ![Tint playing a song: the visualizer around the cover, synced lyrics beside it](docs/screenshots/now-playing.jpg)
 
@@ -18,7 +18,7 @@ Built with SwiftUI, Core Animation and Metal on top of
 ## Features
 
 - Home, playlists, albums, artists, Liked Songs and search
-- **YouTube Music** as a second account, or the only one: its library, search and playback beside Spotify's, with the same lyrics, visuals and equalizer
+- **YouTube Music**: its own site inside Tint, with Tint's lyrics, live visuals and equalizer
 - Official **Spotify Soloist** playback engine by default (works on all Spotify Premium accounts, lossless audio, crossfade & local cache), with optional `librespot` fallback
 - A Spotify Connect device: control it from your phone, see the queue, move playback
   between devices
@@ -29,6 +29,11 @@ Built with SwiftUI, Core Animation and Metal on top of
 - Your own listening stats
 - Media keys and the Control Center player
 - English and Ukrainian
+
+## What's new in 0.4.12
+
+- **YouTube Music plays through its own site.** ⌘2 opens music.youtube.com inside Tint, ⌘1 returns to Spotify. Sign in on Google's page; the site does the browsing, the queue and the streaming, and Tint adds lyrics, live visuals and the equalizer. Python and Node.js are no longer needed, and songs are no longer downloaded.
+- **Sign in again after updating.** The earlier sign-in doesn't carry over; Tint deletes its copy and the songs it had saved.
 
 ## What's new in 0.4.11
 
@@ -158,10 +163,11 @@ Spotify no longer issues `librespot` audio keys to newer accounts.
 Tint only streams: no downloads and no offline playback. Lyrics come from
 [LRCLIB](https://lrclib.net) and belong to their rights holders.
 
-YouTube Music has no official way in for other players. Tint reaches it through
-[ytmusicapi](https://github.com/sigma67/ytmusicapi) and [yt-dlp](https://github.com/yt-dlp/yt-dlp),
-signed in with your browser session, and keeps the songs it has played in a cache macOS may empty.
-It is not affiliated with Google or YouTube, and it can stop working when YouTube changes.
+YouTube Music runs as its own website inside Tint: the site does the library, the queue, the
+streaming and, without Premium, the advertisements. Tint doesn't copy your browser's cookies or
+download songs. Visuals and the equalizer listen to that player's sound, which needs macOS's
+System Audio Recording permission. Tint is not affiliated with Google or YouTube, and a change
+to the site can break Tint's controls for it.
 
 ## More
 

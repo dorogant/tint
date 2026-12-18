@@ -7,9 +7,10 @@ website in a tab of Tint.
 
 ![Tint playing a song: the visualizer around the cover, synced lyrics beside it](docs/screenshots/now-playing.jpg)
 
-https://github.com/user-attachments/assets/d1be912e-72f9-47e6-bd91-8671f65c4938
+https://github.com/user-attachments/assets/c8be48e4-fb05-46c6-9cb3-f02fec637562
 
-https://github.com/user-attachments/assets/71409bcd-6803-4178-b1d2-96befeec9820
+https://github.com/user-attachments/assets/a8ea6fbd-80d0-4d4a-918d-4289c1b24b92<img width="1822" height="1185" alt="Screenshot 2026-11-26 at 01 32 02" src="https://github.com/user-attachments/assets/899e817f-eac3-4e84-bca1-471cc386c390" />
+
 
 Built with SwiftUI, Core Animation and Metal on top of
 [Spotify Soloist](https://developer.spotify.com/documentation/soloist) (with optional
@@ -45,8 +46,11 @@ Built with SwiftUI, Core Animation and Metal on top of
 - **Songs start sooner.** Tint finds out where a song is served from before you click: for the row under the pointer, the top of a page and what comes next in the queue.
 
 <p>
-  <img src="docs/screenshots/live-background.jpg" width="49%" alt="The live background, lit in the colours of the cover">
-  <img src="docs/screenshots/visual-options.jpg" width="49%" alt="The options for the visualizer and the live background">
+  <img width="1822" height="1185" alt="Screenshot 2026-11-26 at 01 32 02" src="https://github.com/user-attachments/assets/1af8bb1a-1732-4fcf-a51a-8a4854948e68" />
+<img width="1822" height="1185" alt="Screenshot 2026-12-18 at 16 07 34" src="https://github.com/user-attachments/assets/5bf75528-1456-48c6-8dd5-a42d4fdb027e" />
+<img width="1822" height="1185" alt="Screenshot 2026-12-18 at 16 03 15" src="https://github.com/user-attachments/assets/9f67b648-39cd-4a46-b2cd-dbf5827e4fd3" />
+<img width="1822" height="1185" alt="Screenshot 2026-12-18 at 16 08 48" src="https://github.com/user-attachments/assets/14cf8cb8-a385-4179-963b-df45e2a7dbf9" />
+
 </p>
 
 ## Compared with the official app

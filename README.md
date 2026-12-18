@@ -9,7 +9,9 @@ website in a tab of Tint.
 
 https://github.com/user-attachments/assets/c8be48e4-fb05-46c6-9cb3-f02fec637562
 
-https://github.com/user-attachments/assets/a8ea6fbd-80d0-4d4a-918d-4289c1b24b92<img width="1822" height="1185" alt="Screenshot 2026-11-26 at 01 32 02" src="https://github.com/user-attachments/assets/899e817f-eac3-4e84-bca1-471cc386c390" />
+https://github.com/user-attachments/assets/a8ea6fbd-80d0-4d4a-918d-4289c1b24b92
+
+<img width="1822" height="1185" alt="Screenshot 2026-11-26 at 01 32 02" src="https://github.com/user-attachments/assets/899e817f-eac3-4e84-bca1-471cc386c390" />
 
 
 Built with SwiftUI, Core Animation and Metal on top of

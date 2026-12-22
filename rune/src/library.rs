@@ -7,6 +7,7 @@
 //! them is plain fills, with no edge of its own.
 
 pub mod collection;
+pub(crate) mod gleam;
 pub mod home;
 pub mod order;
 pub(crate) mod sheet;
@@ -20,6 +21,7 @@ use crate::fx;
 use crate::icons::{ALERT, MUSIC, STAR};
 use crate::model::{ArtId, Card, Library, Loadable, Play, ShelfKind};
 use crate::navigation::{Arrival, Route, Service};
+use crate::search::Past;
 use crate::theme::{WHITE, smooth, symbol};
 use crate::words::{relay, t};
 use order::Look;
@@ -74,6 +76,8 @@ pub struct LibraryState {
     /// Which way each strip of cards can still be moved: whether something is
     /// past its left end, and past its right.
     strips: HashMap<String, (bool, bool)>,
+    /// What the pointer does to the heading of the page.
+    pub(crate) gleam: gleam::Gleam,
 }
 
 /// A place a carried song is held over.
@@ -307,7 +311,8 @@ pub(crate) fn known<'a>(app: &'a State, uri: &str) -> Option<&'a Card> {
     let listed = library.playlists.ready().into_iter().chain(library.albums.ready()).flatten();
     let tiles = home.into_iter().flat_map(|home| &home.shortcuts);
     let shelves = home.into_iter().flat_map(|home| &home.shelves).chain(found.into_iter().flat_map(|found| &found.shelves));
-    listed.chain(tiles).chain(shelves.flat_map(|shelf| &shelf.cards)).find(|card| card.uri == uri)
+    let before = app.search.history.past().iter().filter_map(|past| if let Past::Card(card) = past { Some(card) } else { None });
+    listed.chain(tiles).chain(shelves.flat_map(|shelf| &shelf.cards)).chain(before).find(|card| card.uri == uri)
 }
 
 /// A number that changes when something the library was waiting for has come, or

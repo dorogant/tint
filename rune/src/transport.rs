@@ -46,17 +46,6 @@ pub enum Placement {
     Stage,
 }
 
-impl Placement {
-    /// Where the words for what a button does are shown. The bar is the last thing in the window:
-    /// under a button they would lie on the bar's own second row.
-    pub fn hint(self) -> Side {
-        match self {
-            Placement::Mini => Side::Top,
-            Placement::Stage => Side::Bottom,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Transport {
     pub playback: Playback,
@@ -65,12 +54,19 @@ pub struct Transport {
     pub repeat: Repeat,
 }
 
+/// Where the words for what a button does are shown: over it. On both pages the controls are the last
+/// thing in the window, and under a button of the bar is the bar's own second row.
+const HINT: Side = Side::Top;
+
+/// How wide the five are on Now Playing, in Compact points.
+pub(crate) const WIDE: f32 = 306.0;
+
 /// The five controls, for the bar or for Now Playing, measured with `s`.
 pub fn controls(app: &Tint, s: Scale, placement: Placement) -> El {
     let Transport { playback, shuffle, repeat } = app.player.transport;
     let (side, size, gap) = match placement {
         Placement::Mini => (s.px(44.0), 15.0, s.px(4.0)),
-        Placement::Stage => (s.px(58.0), 17.0, s.px(10.0)),
+        Placement::Stage => (s.px(68.0), 21.0, s.px(16.0)),
     };
     let enabled = playback != Playback::Unavailable;
     let small = |key: &'static str, name: &'static str, glyph: &'static Icon, size: f32, lit: bool, command: Command| {
@@ -90,7 +86,7 @@ pub fn controls(app: &Tint, s: Scale, placement: Placement) -> El {
         if !enabled {
             return body.disabled(true).opacity(0.35);
         }
-        body.focusable(true).help(name).help_side(placement.hint()).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        body.focusable(true).help(name).help_side(HINT).on_press(move |app: &mut Tint, tx: &mut Tx| {
             if matches!(command, Command::Shuffle | Command::CycleRepeat) {
                 app.answer(tx, key);
             }
@@ -112,7 +108,7 @@ pub fn controls(app: &Tint, s: Scale, placement: Placement) -> El {
         .gap(gap)
         .child(shuffle_button)
         .child(small("previous", t("Previous"), &PREV, size, false, Command::Previous))
-        .child(play(app, s, playback, side).help_side(placement.hint()))
+        .child(play(app, s, playback, side).help_side(HINT))
         .child(small("next", t("Next"), &NEXT, size, false, Command::Next))
         .child(repeat_button.checked(repeating))
 }

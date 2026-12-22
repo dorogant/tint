@@ -12,10 +12,11 @@ use tint_ui::backdrop::Backdrop;
 use tint_ui::faces::Face;
 use tint_ui::fx::Metal;
 use tint_ui::mix::{self, Ending, Energy, Mood, Problem};
-use tint_ui::model::{Account, Collection, CollectionKind, ConnectSection, Home, Library, Loadable, Lyrics, Stage};
+use tint_ui::model::{Account, ArtistRef, Collection, CollectionKind, ConnectSection, Home, Library, Loadable, Lyrics, Stage};
 use tint_ui::navigation::{Route, Surface};
 use tint_ui::preferences::Section;
 use tint_ui::player::{Disconnect, Notice};
+use tint_ui::search::History;
 use tint_ui::settings::{CoverShape, Language, Preset, Shape, Size, Style};
 use tint_ui::stats::Period;
 use tint_ui::transport::{Command, Playback, Repeat};
@@ -91,6 +92,17 @@ const SCENES: &[app::Scene] = &[
         app.player.transport.repeat = Repeat::Context;
     }),
     ("stage-gunmetal", |app| trimmed(app, Metal::Gunmetal)),
+    // Names that are too long for their place, a song of more than an hour, and a device that has fallen asleep.
+    ("stage-long", |app| {
+        app.nav.show(Surface::NowPlaying);
+        app.player.volume_available = false;
+        let track = app.player.track.as_mut().expect("a song");
+        track.name = "A Song About the Whole of a Very Long Winter and What Came After It".into();
+        track.artists = ["Mira Vale and the Others", "The Orchestra of a Small Town", "Iris Bloom"]
+            .map(|name| ArtistRef { uri: None, name: name.into() })
+            .into();
+        track.duration_ms = 4_321_000.0;
+    }),
     // The same pages with a song going: the materials flow only then.
     ("home-playing", play),
     ("home-fluid", |app| home(app, Backdrop::Fluid)),
@@ -152,9 +164,14 @@ const SCENES: &[app::Scene] = &[
     }),
     // The account's name came and its playlists didn't.
     ("playlists-failed", |app| app.library.playlists = Loadable::Failed("Spotify returned HTTP 500. Try again.".into())),
-    // Search before anything is typed, while the first answer is on its way, with one, with the last one
-    // still up while the next is on its way, with nothing found, and when it couldn't be asked.
+    // Search before anything is typed, with what was searched for before and without, while the first answer
+    // is on its way, with one, with the last one still up while the next is on its way, with nothing found,
+    // and when it couldn't be asked.
     ("search-idle", |app| app.nav.show_search()),
+    ("search-recent", |app| {
+        app.search.history = History::of(fixture::search::past());
+        app.nav.show_search();
+    }),
     ("search-loading", |app| sought(app, "in", Loadable::Loading)),
     ("search", |app| sought(app, "in", Loadable::Ready(fixture::search::find("in", 5)))),
     ("search-again", |app| {

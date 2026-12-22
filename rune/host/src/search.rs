@@ -71,16 +71,19 @@ impl Queries {
             }
             return true;
         }
-        if !more {
-            let shelves = self.search.results().map(shelves).unwrap_or_default();
-            shown.settle(Loadable::Ready(Results { shelves, ..Results::default() }));
-        }
-        if let Loadable::Ready(results) = &mut shown.results {
-            let from = results.songs.len();
-            let songs = self.search.songs();
-            results.songs.extend(songs.iter().enumerate().skip(from).map(|(index, track)| Entry::new(index as u64, catalog::track(track))));
-            results.can_load_more = self.search.can_load_more_songs() && songs.len() > from;
-            results.loading_more = false;
+        let songs = self.search.songs();
+        let after = |from: usize| songs.iter().enumerate().skip(from).map(|(index, track)| Entry::new(index as u64, catalog::track(track)));
+        let can_load_more = |from: usize| self.search.can_load_more_songs() && songs.len() > from;
+        match &mut shown.results {
+            Loadable::Ready(results) if more => {
+                let from = results.songs.len();
+                results.songs.extend(after(from));
+                (results.can_load_more, results.loading_more) = (can_load_more(from), false);
+            }
+            _ => {
+                let shelves = self.search.results().map(shelves).unwrap_or_default();
+                shown.settle(Loadable::Ready(Results { songs: after(0).collect(), shelves, can_load_more: can_load_more(0), ..Results::default() }));
+            }
         }
         true
     }

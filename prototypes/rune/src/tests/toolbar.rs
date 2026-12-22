@@ -355,8 +355,6 @@ fn with_the_queue_open_the_player_stays_in_sight_and_goes_on_working() {
             assert!(left >= 0.0 && top >= 0.0 && left + width <= size.0 && top + height <= size.1, "{surface} at {size:?}");
             for key in controls {
                 let [x, y, w, h] = rect(&runtime, key);
-                // The song's line is as wide as its column. What is written in it isn't.
-                let (x, w) = if *key == "stage-song" { (x + w / 2.0, 0.0) } else { (x, w) };
                 let clear = x + w <= left || x >= left + width || y + h <= top || y >= top + height;
                 assert!(clear, "{surface} at {size:?}: the panel lies on {key}");
             }
@@ -373,11 +371,10 @@ fn with_the_queue_open_the_player_stays_in_sight_and_goes_on_working() {
     }
 }
 
-/// Without the words the player stands in the middle of the page. Where its side was a little too
-/// narrow for the panel, that jumped across and lay on all of it.
+/// Whatever stands over them: without the words the cover is in the middle of the page.
 #[test]
-fn the_queue_keeps_to_the_side_of_a_player_in_the_middle() {
-    for (size, interface) in [(SIZE, Size::Standard), ((1374.0, 811.0), Size::Large), ((1100.0, 700.0), Size::Standard)] {
+fn the_queue_opens_over_the_controls_of_now_playing_and_at_their_end() {
+    for (size, interface) in [(MIN_SIZE, Size::Large), (SIZE, Size::Standard), ((1374.0, 811.0), Size::Large), ((1100.0, 700.0), Size::Standard)] {
         let mut runtime = open(size, 1.0);
         runtime.state.settings.size = interface;
         runtime.state.settings.split_lyrics = false;
@@ -385,12 +382,9 @@ fn the_queue_keeps_to_the_side_of_a_player_in_the_middle() {
         settle(&mut runtime);
         tap(&mut runtime, "tool-queue");
         settle(&mut runtime);
-        let [left, _, width, _] = rect(&runtime, "connect-panel");
-        assert!(left + width <= size.0 && left > size.0 / 2.0, "{interface:?} at {size:?}: the panel begins at {left}");
-        for key in ["play", "next", "volume", "tool-queue"] {
-            let [x, _, w, _] = rect(&runtime, key);
-            assert!(x + w <= left, "{interface:?} at {size:?}: the panel at {left} lies on {key}, which ends at {}", x + w);
-        }
+        let ([left, top, width, tall], [x, y, w, _]) = (rect(&runtime, "connect-panel"), rect(&runtime, "stage-deck"));
+        assert!(top >= 0.0 && top + tall <= y + 0.5, "{interface:?} at {size:?}: from {top}, {tall} tall, over controls at {y}");
+        assert!(close(left + width, x + w), "{interface:?} at {size:?}: it ends at {}, they at {}", left + width, x + w);
         tap(&mut runtime, "tool-devices");
         settle(&mut runtime);
         assert_eq!(runtime.state.toolbar.open, Some(ConnectSection::Devices), "the other button is still there to press");

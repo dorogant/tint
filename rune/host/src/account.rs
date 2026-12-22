@@ -13,7 +13,7 @@ use crate::looks::{self, Looks};
 use crate::lyrics::{self, Words};
 use crate::media::Media;
 use crate::place::Place;
-use crate::session::{Session, Setup};
+use crate::session::{Session, Setup, forget_searches};
 use crate::sound::{Ears, Sound, Source, Wants};
 use crate::updates::Updates;
 use crate::vault::{Vault, Wanted};
@@ -354,6 +354,7 @@ impl Live {
             session.sign_out();
         }
         self.clear(state, None);
+        forget_searches(&self.vault);
         GrantStore::clear(&self.vault);
     }
 
@@ -563,6 +564,8 @@ impl Backend for Live {
                 self.clear(state, None);
                 if gave_up {
                     self.restore(state, None);
+                } else {
+                    forget_searches(&self.vault);
                 }
             }
             Intent::ClientId(id) => {
@@ -636,6 +639,9 @@ impl Backend for Live {
         }
         self.keep_place();
         self.looks.keep(state);
+        if let Some(session) = &mut self.session {
+            session.keep_searches(state);
+        }
         self.vault.flush();
         // The song that is on ends with the program.
         if let Some(play) = self.recorder.follow(None, false, tint_history::now()) {
@@ -728,7 +734,9 @@ impl Live {
 mod tests {
     use super::*;
     use crate::computer::Bare;
+    use crate::session::searches;
     use std::time::Instant;
+    use tint_ui::search::Past;
     use tint_web::Grant;
 
     struct Folder(std::path::PathBuf);
@@ -924,6 +932,8 @@ mod tests {
         let mut bench = Bench::open(vault.clone());
         bench.until(&Account::SignedOut(None));
         vault.save(&kept);
+        let searched = [Past::Words("rain".into())];
+        vault.save_later("searches.json", &searched);
         // A browser sign-in under way, as `GrantConnect` leaves it.
         let (_sender, result) = mpsc::channel();
         bench.live.login = Some(Login { result, cancel: Default::default(), given_up: Arc::default(), asked: true });
@@ -931,6 +941,8 @@ mod tests {
         bench.live.send(&mut bench.state, Intent::DisconnectAccount);
         assert_eq!(bench.state.library.account, Some(Account::Restoring));
         assert_eq!(GrantStore::load(&vault), Some(kept), "only signing out forgets it");
+        vault.flush();
+        assert_eq!(searches(&vault), searched);
         // The one coming back is not opened here: its session would ask the real Spotify.
         bench.live.login = None;
     }

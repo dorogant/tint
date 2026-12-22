@@ -12,7 +12,7 @@ use crate::motion::{BOUNCE, answers};
 use crate::navigation::Surface;
 use crate::theme::Scale;
 use crate::words::t;
-use rune::{ChromeInsets, Cx, El, Icon, Tx, el, row, spacer};
+use rune::{ChromeInsets, El, Icon, TextStyle, Tx, el, row, spacer};
 
 /// What the toolbar keeps between view builds. Which popover is open is the
 /// interface's: closing one asks the backend for nothing. One at a time: the
@@ -44,7 +44,7 @@ impl ToolbarState {
 
 /// What the toolbar has open over the rest of the window (a popover), if
 /// anything. The root view draws it last, over the pages and the bar.
-pub fn overlay(app: &Tint, cx: &Cx<Tint>) -> Option<El> {
+pub fn overlay(app: &Tint) -> Option<El> {
     if app.toolbar.visuals {
         return Some(crate::visuals::panel(app));
     }
@@ -54,11 +54,7 @@ pub fn overlay(app: &Tint, cx: &Cx<Tint>) -> Option<El> {
     if app.toolbar.cover {
         return Some(crate::playing::cover::options(app));
     }
-    app.toolbar.open.map(|section| {
-        let (window, room) = (cx.window_size().0, crate::connect::beside(app));
-        let fits = cx.layout_with("tool-devices", move |[x, _, width, _]| window - x - width >= room);
-        crate::connect::panel(app, section, fits.unwrap_or(true))
-    })
+    app.toolbar.open.map(|section| crate::connect::panel(app, section))
 }
 
 /// The strip across the top: Back, the Library / Now Playing / Lyrics switch,
@@ -76,10 +72,12 @@ pub fn toolbar(app: &Tint, width: f32, chrome: ChromeInsets) -> El {
     let left = if chrome.leading > 0.0 { chrome.leading + s.px(14.0) } else { s.margin };
     let right = if chrome.trailing > 0.0 { chrome.trailing + s.px(8.0) } else { s.margin };
 
-    // Wide enough for the longer of the two languages' words.
+    // As wide as in the Mac app, and wider for a longer word: under the loupe on the chosen one
+    // letters that come near its rim are pressed together.
     let surface = |surface, key, name, width: f32| {
         let name = t(name);
-        Segment::new(surface, key, name, s.px(width.max(26.0 + 7.4 * name.chars().count() as f32)))
+        let word = rune::text::measure(name, &[], TextStyle::new(s.type_size(12.5), 600.0), None).0;
+        Segment::new(surface, key, name, s.px(width).max((word + s.px(40.0)).ceil()))
     };
     let surfaces = [
         surface(Surface::Library, "library", "Library", 84.0),

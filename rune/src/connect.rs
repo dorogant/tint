@@ -139,18 +139,11 @@ pub(crate) fn outline(app: &State) -> u64 {
     hasher.finish()
 }
 
-/// How wide the panel is, and its gap to the button it stands beside, in Compact points.
+/// How wide the panel is, in Compact points.
 const WIDE: f32 = 390.0;
-const GAP: f32 = 12.0;
 
-/// How much room the panel takes to the right of its button, with the air to the window's edge.
-pub(crate) fn beside(app: &Tint) -> f32 {
-    app.scale().px(WIDE + GAP) + 8.0
-}
-
-/// The open panel. Drawn only while one is open. `fits` says there is the room it takes to the
-/// right of its button.
-pub fn panel(app: &Tint, section: ConnectSection, fits: bool) -> El {
+/// The open panel. Drawn only while one is open.
+pub fn panel(app: &Tint, section: ConnectSection) -> El {
     let s = app.scale();
     let title = match section {
         ConnectSection::Queue => t("Queue"),
@@ -191,20 +184,18 @@ pub fn panel(app: &Tint, section: ConnectSection, fits: bool) -> El {
     // Whatever Spotify's list says, or while it says nothing yet.
     let here = if section == ConnectSection::Devices { this_computer(app) } else { None };
     let inside = if let Some(here) = here { inside.child(swapped(app, here)) } else { inside };
-    // Over the bar, and on Now Playing to the side: there it lies on the words, and what it would
-    // cover over the button is the song and its controls. Without the words the player stands in
-    // the middle, and where its side is too narrow the panel keeps to the window's edge.
-    let (side, align, gap) = match app.nav.surface() {
-        Surface::NowPlaying if fits => (Side::Right, Align::End, GAP),
-        Surface::NowPlaying => (Side::Top, Align::Start, GAP),
-        // The button stands in the middle of the bar, and the panel clear of it.
-        _ => (Side::Top, Align::End, (crate::player::bar::HEIGHT - TOOL) / 2.0 + 8.0),
+    // Over the bar, and on Now Playing over all of its controls, at their end: there it lies on the
+    // words, or beside the cover.
+    let (place, gap) = match app.nav.surface() {
+        Surface::NowPlaying => ("stage-deck", 0.0),
+        // The button stands in the middle of the bar, and the panel clear of it. By the second of the
+        // two buttons for both: from one to the other what is in it changes, and the panel itself
+        // jumped by a button's width.
+        _ => ("tool-devices", (crate::player::bar::HEIGHT - TOOL) / 2.0 + 8.0),
     };
     panel
         .child(inside.child(swapped(app, content)))
-        // By the second of the two buttons for both: from one to the other what is in it
-        // changes, and the panel itself jumped by a button's width.
-        .anchored_fit("tool-devices", side, align, s.px(gap))
+        .anchored_fit(place, Side::Top, Align::End, s.px(gap))
         .anchored_flip_align(false)
         .modal(true, |app: &mut Tint| app.toolbar.open = None)
 }

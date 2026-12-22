@@ -15,6 +15,7 @@ mod backdrop;
 mod controls;
 mod editing;
 mod evening;
+mod gleam;
 mod keys;
 mod library;
 mod mix;

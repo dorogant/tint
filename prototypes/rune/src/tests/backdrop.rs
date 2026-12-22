@@ -10,7 +10,7 @@ use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tint_ui::app::{Intent, SIZE, Tint};
+use tint_ui::app::{AHEAD, Intent, SIZE, Tint};
 use tint_ui::backdrop::Backdrop;
 use tint_ui::fx::{Gfx, is_slow};
 use tint_ui::navigation::{Route, Surface};
@@ -121,10 +121,16 @@ impl Screen {
     /// Then how many milliseconds a picture the processor took to tell. Where the two are nearly
     /// one the chip waited for it, and the first is no measure of the chip.
     fn chip_time(&mut self, step: f64) -> (f64, f64) {
+        self.chip_time_as(step, |_| {})
+    }
+
+    /// The same while `ahead` does something ahead of each picture.
+    pub(super) fn chip_time_as(&mut self, step: f64, mut ahead: impl FnMut(&mut Runtime<Tint>)) -> (f64, f64) {
         const AT_ONCE: usize = 24;
         let once = |_| {
             let began = Instant::now();
             for _ in 0..AT_ONCE {
+                ahead(&mut self.runtime);
                 self.runtime.frame(step);
                 let told = self.encode(step);
                 self.ui.submit(&self.gpu.queue, told);
@@ -139,6 +145,13 @@ impl Screen {
     /// The frame `dt` later, read back: RGBA, rows from the top.
     pub(super) fn draw(&mut self, dt: f64) -> Vec<u8> {
         self.render(dt, true)
+    }
+
+    /// Has what the window makes ahead once it rests, and waits for it.
+    pub(super) fn made_ahead(&mut self) {
+        self.ui.set_prewarm_effects(AHEAD);
+        self.ui.warm_effects(&self.gpu.device);
+        self.ui.bench_wait_effect_warm();
     }
 
     /// `seconds` of frames at the display's rate, none of them read back.
@@ -571,7 +584,11 @@ fn the_caret_on_the_wave_is_glass_as_long_as_it_is_seen() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     for kind in [Backdrop::Mercury, Backdrop::Beams, Backdrop::Gradient] {
         let mut runtime = open(SIZE, 1.0);
-        runtime.update(|app, _| app.settings.background = behind(kind));
+        runtime.update(|app, _| {
+            app.settings.background = behind(kind);
+            // Near the song's end, where the cover doesn't cross it on its way to the bar and back.
+            app.player.clock.position_ms = app.player.duration_ms() * 0.9;
+        });
         turn(&mut runtime, "now-playing");
         let caret = rect(&runtime, "wave-caret");
         let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };

@@ -499,6 +499,14 @@ impl Blit {
         Blit { blend: g::BlendState { color: under, alpha: under }, ..Blit::new(device) }
     }
 
+    /// As it is, but what its shader gives is no picture: it says how bright what is there comes out, twice as
+    /// bright at 1 and as it is at a half.
+    pub fn doubling(self) -> Blit {
+        let color = g::BlendComponent { src_factor: g::BlendFactor::Dst, dst_factor: g::BlendFactor::Src, operation: g::BlendOperation::Add };
+        let alpha = g::BlendComponent { src_factor: g::BlendFactor::Zero, dst_factor: g::BlendFactor::One, operation: g::BlendOperation::Add };
+        Blit { blend: g::BlendState { color, alpha }, ..self }
+    }
+
     /// One whose `quad_vertex` and `quad_fragment` are in `source`: the numbers come at
     /// binding 0 of group 0, the picture and its sampler at 0 and 1 of group 1.
     pub fn shaded(device: &g::Device, label: &'static str, source: &str, numbers: u64) -> Blit {

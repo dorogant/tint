@@ -6,11 +6,15 @@
 //! as often as it moves. What the glass then does to a pixel is one look at that and a few
 //! sums. Rune drew the cover into a layer, copied that, blurred the copy in nine passes, laid
 //! `rune-fx`'s glass over it and masked the layer, for every picture of the window.
+//!
+//! The pointer carries a lamp along behind the glass. The ribs near it light up, each as a thin
+//! light in the colour of what it shows, and the way it went stirs them (`wake`).
 
 use super::depth;
 use super::frost::{self, Window, Work};
 use super::gpu::{self, Blit, Canvas};
 use super::pane::{decoded, encoded};
+use super::wake::{self, Wake};
 use crate::fx;
 use crate::model::{ArtId, Artwork};
 use rune_fx::{FxRenderer, Shape};
@@ -27,6 +31,9 @@ const TAPS: isize = 6;
 /// cover is let through less than a dark one.
 const STRENGTH: f32 = 0.64;
 const BRIGHTEST: f32 = 0.36;
+/// The lamp makes that brighter up to here on the whole. From a brighter ground the smallest words of the
+/// heading stand out less than 4.5 to 1.
+const FULL: f32 = 0.3;
 
 /// The width of one rib of the glass, in Compact points. Narrow enough to read as glass: from
 /// twice as wide on, a busy cover breaks into bars.
@@ -71,8 +78,22 @@ pub(crate) struct Band {
     pub of: Of,
 }
 
-/// `Band` in band.wgsl, float for float.
-type Numbers = [[f32; 4]; 5];
+/// Where the pointer is, for the glass it is over.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Lamp {
+    /// In window pixels.
+    pub at: [f32; 2],
+    /// How brightly it is lit, 0 to 1.
+    pub lit: f32,
+    /// It was put there, and hasn't come from where it was.
+    pub put: bool,
+}
+
+/// `Band` in band.wgsl, float for float, as far as its cells.
+type Numbers = [[f32; 4]; 7];
+
+/// A cell is a byte.
+const CELLS: usize = wake::ROWS * wake::COLUMNS;
 
 /// What the glass makes of a colour behind it, in display values from 0 to 1: deeper, and its
 /// dark lifted. `rune-fx`'s, for ribs that are frosted (`fluted` in its fill.wgsl).
@@ -93,13 +114,18 @@ fn shown(picture: f32, rect: f32) -> [f32; 2] {
     if picture > rect { [rect / picture, 1.0] } else { [1.0, picture / rect] }
 }
 
+/// How many ribs there are on either side of a band's middle, where two of them meet.
+fn half(band: &Band) -> f32 {
+    (band.rect[2] * 0.5 / band.rib.max(1.0)).ceil()
+}
+
 /// A picture as the bands show it.
 struct Kept {
     of: Of,
     given: g::BindGroup,
     strength: f32,
-    /// Width over height. None for what is drawn to fit.
-    shape: Option<f32>,
+    /// A cover's, and its width over its height. What isn't one is drawn to fit.
+    cover: Option<(g::TextureView, f32)>,
     /// A gradient's, and when in its flow it was drawn last.
     flows: Option<(Canvas, f32)>,
 }
@@ -113,12 +139,16 @@ pub(crate) struct Bands {
     kept: Vec<Kept>,
     /// Which of `kept` each band of this frame shows. None until its cover is there.
     shows: Vec<Option<usize>>,
+    lamp: Lamp,
+    /// What the lamp stirred up on the band that is painted last, and what that one shows.
+    wake: Wake,
+    on: Option<Of>,
 }
 
 impl Bands {
     pub fn new(device: &g::Device) -> Bands {
-        let quads = Blit::shaded(device, "band", include_str!("band.wgsl"), size_of::<Numbers>() as u64);
-        Bands { quads, fx: None, kept: Vec::new(), shows: Vec::new() }
+        let quads = Blit::shaded(device, "band", include_str!("band.wgsl"), (size_of::<Numbers>() + CELLS) as u64);
+        Bands { quads, fx: None, kept: Vec::new(), shows: Vec::new(), lamp: Lamp::default(), wake: Wake::default(), on: None }
     }
 
     /// Makes the shaders for passes of these formats.
@@ -126,6 +156,46 @@ impl Bands {
         for format in formats {
             self.quads.ready(device, format, cache);
         }
+    }
+
+    /// Before `prepare`: `dt` seconds went by, and the pointer's lamp is there now. True while the ribs
+    /// still move from what it stirred up.
+    pub fn stir(&mut self, bands: &[Band], lamp: Option<Lamp>, dt: f32, still: bool) -> bool {
+        let lamp = lamp.unwrap_or(Lamp { lit: 0.0, put: true, ..self.lamp });
+        let was = std::mem::replace(&mut self.lamp, lamp);
+        let band = bands.last();
+        let on = band.map(|band| band.of);
+        if self.on != on || still {
+            self.on = on;
+            self.wake.calm();
+        }
+        let Some(band) = band.filter(|_| !still) else { return false };
+        self.wake.span(2 * half(band) as usize);
+        if !lamp.put {
+            let [left, top, width, _] = band.rect;
+            // The page may have been scrolled meanwhile. That alone stirs nothing.
+            let cell = |[x, y]: [f32; 2]| [(x - left - width * 0.5) / band.rib + half(band), (y - top) / band.rib];
+            self.wake.stir(cell(was.at), cell(lamp.at));
+        }
+        self.wake.step(dt);
+        self.wake.runs()
+    }
+
+    /// The lamp as `stir` was told of it last.
+    pub fn lamp(&self) -> Lamp {
+        self.lamp
+    }
+
+    /// The soft picture of the cover that has this number, `toned`, where one of these shows it, and how much of its
+    /// width and height a square has room for.
+    pub fn soft(&self, number: [f32; 2]) -> Option<(&g::TextureView, [f32; 2])> {
+        let (picture, shape) = self.kept.iter().find(|kept| kept.of == Of::Cover(number))?.cover.as_ref()?;
+        Some((picture, shown(*shape, 1.0)))
+    }
+
+    /// As `stir` said last.
+    pub fn stirred(&self) -> bool {
+        self.wake.runs()
     }
 
     /// Before the window is drawn: this frame's bands. `linear` is whether the window mixes colours
@@ -150,6 +220,7 @@ impl Bands {
         let spare = self.kept.len().saturating_sub(KEPT.max(bands.len()));
         self.kept.drain(..spare);
         let mut flows = false;
+        let lamp = self.lamp;
         for (at, band) in bands.iter().enumerate() {
             let found = self.kept.iter().position(|kept| kept.of == band.of);
             self.shows.push(found);
@@ -169,15 +240,22 @@ impl Bands {
                     frost::flow(fx, f, canvas, &fx::gradient(colors.map(glazed), seed, phase, shape), 1.0);
                 }
             }
-            let [across, down] = kept.shape.map_or([1.0; 2], |shape| shown(shape, width / height.max(1.0)));
+            let [across, down] = kept.cover.as_ref().map_or([1.0; 2], |(_, shape)| shown(*shape, width / height.max(1.0)));
+            let (first, cells) = if at + 1 == bands.len() { self.wake.told() } else { (0, Vec::new()) };
             let numbers: Numbers = [
                 band.rect,
                 [window.size[0] as f32, window.size[1] as f32, window.scale, band.cut],
                 band.clip,
                 [across, down, kept.strength, if linear { 1.0 } else { 0.0 }],
-                [band.rib, 0.6 * band.rib, 1.0 / 255.0, 0.0],
+                [band.rib, 0.6 * band.rib, 1.0 / 255.0, FULL],
+                [lamp.at[0], lamp.at[1], lamp.lit, 0.0],
+                [first as f32 - half(band), (cells.len() / wake::ROWS) as f32, 0.0, 0.0],
             ];
-            f.queue.write_buffer(self.quads.slot(f.device, at), 0, bytemuck::cast_slice(&numbers));
+            let told = self.quads.slot(f.device, at);
+            f.queue.write_buffer(told, 0, bytemuck::cast_slice(&numbers));
+            if !cells.is_empty() {
+                f.queue.write_buffer(told, size_of::<Numbers>() as u64, bytemuck::cast_slice(&cells));
+            }
         }
         flows
     }
@@ -196,15 +274,16 @@ impl Bands {
                     .collect();
                 let texture = gpu::written(f.device, "band", [SIDE as u32; 2]);
                 gpu::write(f.queue, &texture, [SIDE as u32; 2], &glazed);
-                let given = self.quads.picture(f.device, &texture.create_view(&Default::default()));
+                let view = texture.create_view(&Default::default());
+                let given = self.quads.picture(f.device, &view);
                 let (width, height) = pixels.size();
-                Some(Kept { of: band.of, given, strength: strength(light), shape: Some(width as f32 / height.max(1) as f32), flows: None })
+                Some(Kept { of: band.of, given, strength: strength(light), cover: Some((view, width as f32 / height.max(1) as f32)), flows: None })
             }
             Of::Mesh(colors, _) => {
                 let light = colors.map(|color| fx::luma(fx::channels(color))).into_iter().fold(0.0, f32::max);
                 let canvas = Canvas::new(f.device, "band", [1, 1], frost::LIGHT);
                 let given = self.quads.picture(f.device, &canvas.view);
-                Some(Kept { of: band.of, given, strength: strength(light), shape: None, flows: Some((canvas, f32::NAN)) })
+                Some(Kept { of: band.of, given, strength: strength(light), cover: None, flows: Some((canvas, f32::NAN)) })
             }
         }
     }
@@ -372,5 +451,88 @@ mod tests {
         assert!(rig.lights.kept.iter().any(|kept| kept.of == late), "what is on screen was let go of");
         rig.draw(&[], 0.0);
         assert!(rig.lights.shows.is_empty());
+    }
+
+    const FRAME: f32 = 1.0 / 60.0;
+
+    fn lamp(at: [f32; 2], put: bool) -> Option<Lamp> {
+        Some(Lamp { at, lit: 1.0, put })
+    }
+
+    #[test]
+    fn the_ribs_near_the_lamp_light_up_and_no_others() {
+        let Some(mut rig) = Rig::new() else { return };
+        let of = rig.cover("dark", |_, _| [60, 40, 90]);
+        let band = Band { rib: 4.0, ..band(of) };
+        let dark = rig.draw(&[band], 0.0).0;
+        assert!(!rig.lights.stir(&[band], lamp([90.0, 100.0], true), FRAME, false), "a lamp that is put there stirs the glass");
+        let lit = rig.draw(&[band], 0.0).0;
+        let more = |part| mean(&lit, part)[2] - mean(&dark, part)[2];
+        assert!(more([74, 84, 32, 32]) > 15.0, "{} brighter at the lamp", more([74, 84, 32, 32]));
+        assert_eq!(mean(&lit, [320, 34, 56, 160]), mean(&dark, [320, 34, 56, 160]), "sixty ribs away");
+        // No lamp is told while its element isn't in the window.
+        rig.lights.stir(&[band], None, FRAME, false);
+        assert!(rig.draw(&[band], 0.0).0 == dark, "it is still lit with no lamp");
+    }
+
+    #[test]
+    fn a_lamp_that_moves_leaves_a_wake_and_the_picture_is_as_it_was_once_that_has_gone() {
+        let Some(mut rig) = Rig::new() else { return };
+        let glass = [band(rig.cover("dark", |_, _| [60, 40, 90]))];
+        rig.lights.stir(&glass, lamp([240.0, 120.0], true), FRAME, false);
+        let calm = rig.draw(&glass, 0.0).0;
+        rig.lights.stir(&glass, lamp([120.0, 120.0], true), FRAME, false);
+        assert!(rig.lights.stir(&glass, lamp([240.0, 120.0], false), FRAME, false), "nothing is stirred up");
+        // It is on the way the lamp came, which the lamp itself doesn't light any more.
+        let way = [110, 100, 40, 40];
+        let mut most = 0.0f32;
+        let mut pictures = 1;
+        while rig.lights.stir(&glass, lamp([240.0, 120.0], false), FRAME, false) {
+            pictures += 1;
+            assert!(pictures < 150, "it never goes");
+            if pictures % 4 == 0 {
+                most = most.max((mean(&rig.draw(&glass, 0.0).0, way)[2] - mean(&calm, way)[2]).abs());
+            }
+        }
+        println!("{most} of 255 brighter, for {pictures} pictures");
+        assert!(most > 10.0 && pictures > 24, "{most} of 255 brighter, for {pictures} pictures");
+        assert!(rig.draw(&glass, 0.0).0 == calm, "something is left of it");
+    }
+
+    #[test]
+    fn only_a_lamp_that_moves_over_the_glass_stirs_it() {
+        let Some(mut rig) = Rig::new() else { return };
+        let (one, other) = (band(rig.cover("one", |_, _| [60; 3])), band(rig.cover("other", |_, _| [60; 3])));
+        let scrolled = Band { rect: [BAND[0], BAND[1] - 70.0, BAND[2], BAND[3]], ..one };
+        let stir = |rig: &mut Rig, bands: &[Band], lamp, still| rig.lights.stir(bands, lamp, FRAME, still);
+        let near = || lamp([120.0, 120.0], false);
+        assert!(!stir(&mut rig, &[one], lamp([120.0, 120.0], true), false));
+        assert!(!stir(&mut rig, &[one], near(), false), "it stands still");
+        assert!(!stir(&mut rig, &[scrolled], near(), false), "the page went by under it");
+        assert!(!stir(&mut rig, &[one], lamp([300.0, 60.0], true), false), "it was put elsewhere");
+        for (calms, still, why) in [(&[other][..], false, "another page came"), (&[], false, "the page went"), (&[one], true, "motion is off")] {
+            stir(&mut rig, &[one], lamp([300.0, 60.0], true), false);
+            assert!(stir(&mut rig, &[one], near(), false) && rig.lights.stirred());
+            assert!(!stir(&mut rig, calms, near(), still) && !rig.lights.stirred(), "{why}, and it goes on");
+            assert!(!stir(&mut rig, &[one], near(), false), "{why}, and it was there again afterwards");
+        }
+    }
+
+    /// A page is seen going as the next one comes.
+    #[test]
+    fn a_wake_is_on_the_page_in_front() {
+        let Some(mut rig) = Rig::new() else { return };
+        let (back, front) = (rig.cover("back", |_, _| [60; 3]), rig.cover("front", |_, _| [60; 3]));
+        let bands = [Band { rect: [20.0, 10.0, 360.0, 100.0], ..band(back) }, Band { rect: [20.0, 120.0, 360.0, 100.0], ..band(front) }];
+        let dark = |at| Some(Lamp { at, lit: 0.0, put: false });
+        rig.lights.stir(&bands, dark([60.0, 150.0]), FRAME, false);
+        while rig.lights.stir(&bands, dark([60.0, 150.0]), FRAME, false) {}
+        let calm = rig.draw(&bands, 0.0).0;
+        rig.lights.stir(&bands, dark([300.0, 150.0]), FRAME, false);
+        (0..4).for_each(|_| _ = rig.lights.stir(&bands, dark([300.0, 150.0]), FRAME, false));
+        let stirred = rig.draw(&bands, 0.0).0;
+        let row = |pictures: &[u8], y: usize| pictures[y * SIZE[0] as usize * 4..][..SIZE[0] as usize * 4].to_vec();
+        assert!((10..110).all(|y| row(&stirred, y) == row(&calm, y)), "it shows on the page behind");
+        assert!((130..170).any(|y| row(&stirred, y) != row(&calm, y)), "it shows nowhere");
     }
 }

@@ -22,8 +22,9 @@ use crate::library::song::answering;
 use crate::model::Track;
 use crate::motion::names;
 use crate::player::bar::{like, link};
-use crate::player::progress::{STAGE_HEIGHT, progress};
-use crate::player::volume::{LONG, volume};
+use crate::player::progress::progress;
+use crate::player::volume::{self, volume};
+use crate::player::wave;
 use crate::settings::CoverShape;
 use crate::theme::{SECONDARY, Scale, WHITE, accent, label, on_pane, on_words};
 use crate::transport::Placement;
@@ -106,110 +107,123 @@ pub fn lyrics_page(app: &Tint, width: f32, height: f32) -> El {
     page.child(tools.pin(None, Some(s.px(EDGE)), Some(s.px(EDGE)), None))
 }
 
-/// The heights of what stands under the cover on a page with room for all of it, in Compact
-/// points: the song's three lines, and the box the transport and the volume are given.
-/// The page is laid out round these and round `STAGE_HEIGHT`, never round what is drawn there.
-const TITLE: f32 = 36.0;
-const ARTISTS: f32 = 20.0;
-const ALBUM: f32 = 18.0;
-const TRANSPORT: f32 = 62.0;
-const VOLUME: f32 = 22.0;
+/// The page these sizes are for, in points, and how much less and more of them another one gets: all
+/// of it grows with the window, as a picture on a wall does. When nothing did, a large window was a
+/// phone's column of small controls with the night round it.
+const PAGE: (f32, f32) = (1344.0, 800.0);
+const LEAST: f32 = 0.84;
+const MOST: f32 = 1.3;
 
-/// The two buttons at the ends of the volume's row, a size up from the bar's.
-const TOOL: f32 = 30.0;
+/// The largest cover, in Compact points: Spotify's own pictures are 640 pixels across.
+const LARGEST: f32 = 640.0;
 
-/// The gaps between them: under the cover (none for a card, whose reflection has faded out
-/// where the words begin), over the artists, under the song, and between the controls.
+/// What lies round the player, the words and what is at the page's foot, and how far in from the
+/// page's sides the foot stands, in Compact points.
+const PAD: f32 = 8.0;
+const SIDE: f32 = 26.0;
+
+/// The page's foot with the controls there: the playhead from one side to the other, and under it a row
+/// with the song at its start, the transport in the middle and what stands with the volume at its end.
+/// Over the playhead, between the two and under the row, in Compact points.
+const ROW: f32 = 74.0;
+const OVER_HEAD: f32 = 10.0;
+const UNDER_HEAD: f32 = 8.0;
+const UNDER_ROW: f32 = 8.0;
+
+/// The buttons beside the volume, a size up from the bar's, between them, and between them and it.
+const TOOL: f32 = 36.0;
+const BETWEEN: f32 = 4.0;
+const APART: f32 = 14.0;
+
+/// What a long name keeps clear of the transport.
+const CLEAR: f32 = 18.0;
+
+/// The song's name and the line under it, in the row; without the controls it stands under the cover
+/// (`UNDER_COVER`, and right under a card, whose reflection has faded out there), and its album has a line too.
+const TITLE: f32 = 38.0;
+const CREDITS: f32 = 22.0;
+const ALBUM: f32 = 19.0;
 const UNDER_COVER: f32 = 10.0;
-const UNDER_TITLE: f32 = 3.0;
-const UNDER_SONG: f32 = 14.0;
-const BETWEEN: f32 = 8.0;
 
-/// The visualizer's strip along the foot of the page, and the gap over it. In a
-/// low window it gives way until the cover has `SMALLEST`, and under `LOW` it goes.
-const STRIP: (f32, f32) = (84.0, 12.0);
-const LOW: f32 = 40.0;
-const SMALLEST: f32 = 150.0;
+/// The visualizer's strip. With the controls there it is the playhead's line, and without them it
+/// stands on its own along the foot of the page.
+pub(crate) const STRIP: f32 = 78.0;
 
-/// How small everything but the cover may get.
-const LEAST: f32 = 0.78;
-
-/// How the page is shared out. The cover leads it at every height: in a window too low for
-/// everything at full size, all of it shrinks together, as a tall window seen from further
-/// away, and only below `LEAST` does the cover give way alone.
+/// How the page is shared out. Its foot has one height, and the cover all the rest.
 struct Plan {
-    /// The ruler for everything but the cover.
+    /// The ruler for everything but the words and the corners.
     s: Scale,
     cover: f32,
-    strip: Option<f32>,
+    /// What the foot takes, with the gap over it.
+    foot: f32,
+    /// How wide the player is: all of the page, or what the words leave it.
+    player: f32,
+    words: f32,
 }
 
 impl Plan {
-    /// For a player `width` by `height` with the strip under it.
     fn of(app: &Tint, width: f32, height: f32) -> Plan {
-        let s = app.scale();
-        let (ring, foot) = cover::room(app);
-        let (_, strip) = visualizer::shown(app, app.settings.cover == CoverShape::Card);
-        // With the controls away the cover has their room, and may grow larger. Beside the
-        // words it stays smaller, and what is under it doesn't grow into the difference.
-        let full = if app.away() { 520.0 } else { 420.0 };
-        let largest = if app.settings.split_lyrics { full * 0.86 } else { full };
-        let under = |s: Scale| song_height(s) + under_cover(app, s) + if app.away() { 0.0 } else { controls_height(s) };
-        let band = if strip { STRIP.0 + STRIP.1 } else { 0.0 };
-        let whole = s.px(full) * (ring + foot) + under(s) + s.px(band);
-        let own = s.by((height / whole).clamp(LEAST, 1.0));
-
-        let cover = |strip: f32| (height - under(own) - strip) / (ring + foot);
-        let tall = own.px(STRIP.0) - (s.px(SMALLEST) - cover(own.px(STRIP.0) + own.px(STRIP.1))).max(0.0) * (ring + foot);
-        let strip = (strip && tall >= s.px(LOW)).then(|| tall.floor());
-        let widest = (width - s.px(40.0)).max(0.0) / ring;
-        let cover = cover(strip.map_or(0.0, |tall| tall + own.px(STRIP.1)));
-        Plan { s: own, cover: cover.min(widest).clamp(s.px(60.0), s.px(largest)).floor(), strip }
+        let own = app.scale();
+        let s = own.by((width / PAGE.0).min(height / PAGE.1).clamp(LEAST, MOST));
+        let pad = own.px(PAD);
+        let words = if app.settings.split_lyrics { (width * 0.42).max(own.px(330.0)).round() } else { 0.0 };
+        let player = width - pad * 2.0 - if words > 0.0 { words + pad } else { 0.0 };
+        let (ring, below) = cover::room(app);
+        let foot = if !app.away() {
+            s.px(OVER_HEAD) + wave::height(app, s) + s.px(UNDER_HEAD) + s.px(ROW) + s.px(UNDER_ROW)
+        } else if strip(app) {
+            s.px(OVER_HEAD) + s.px(STRIP)
+        } else {
+            0.0
+        };
+        let under = if app.away() { under_cover(app, s) + s.px(TITLE) + s.px(CREDITS) + s.px(ALBUM) } else { 0.0 };
+        let tallest = (height - pad * 2.0 - foot - under) / (ring + below);
+        let widest = (player - own.px(40.0)) / ring;
+        Plan { s, cover: tallest.min(widest).clamp(own.px(60.0), own.px(LARGEST)).floor(), foot, player, words }
     }
+}
+
+/// Whether the visualizer is a strip here, and not a ring round the cover.
+pub(crate) fn strip(app: &Tint) -> bool {
+    visualizer::shown(app, app.settings.cover == CoverShape::Card).1
 }
 
 fn under_cover(app: &Tint, s: Scale) -> f32 {
     if app.settings.cover == CoverShape::Card { 0.0 } else { s.px(UNDER_COVER) }
 }
 
-fn song_height(s: Scale) -> f32 {
-    s.px(TITLE) + s.px(UNDER_TITLE) + s.px(ARTISTS) + s.px(ALBUM)
+/// What the controls take of a page `width` by `height`, from its foot: what is said in passing stands over them.
+pub(crate) fn foot(app: &Tint, width: f32, height: f32) -> f32 {
+    app.scale().px(PAD) + Plan::of(app, width, height).foot
 }
-
-/// The playhead, the transport and the volume, and the gaps over each.
-fn controls_height(s: Scale) -> f32 {
-    s.px(UNDER_SONG) + s.px(STAGE_HEIGHT) + s.px(BETWEEN) + s.px(TRANSPORT) + s.px(BETWEEN) + s.px(VOLUME)
-}
-
-/// What lies round the player, the words and the strip, in Compact points.
-const PAD: f32 = 8.0;
 
 pub fn stage(app: &Tint, width: f32, height: f32, still: bool) -> El {
     let s = app.scale();
     let live = app.settings.background.now.kind.is_live();
-    let split = app.settings.split_lyrics;
     let pad = s.px(PAD);
-    let right = (width * 0.42).max(s.px(330.0)).round();
-    let left = width - pad * 2.0 - if split { right + pad } else { 0.0 };
-    let plan = Plan::of(app, left, height - pad * 2.0);
-    let gap = plan.s.px(STRIP.1);
-    let inner = height - pad * 2.0 - plan.strip.map_or(0.0, |tall| tall + gap);
+    let plan = Plan::of(app, width, height);
+    let inner = height - pad * 2.0 - plan.foot;
 
-    let mut upper = row().h(inner).center_y().gap(pad).child(player(app, &plan, left, inner, still));
-    if split {
-        upper = upper.child(slab(app, right, inner));
+    let mut upper = row().h(inner).center_y().gap(pad).child(player(app, &plan, inner, still));
+    if plan.words > 0.0 {
+        upper = upper.child(slab(app, plan.words, inner));
     }
     // Keyed, as everything here is that has a sibling which comes and goes: Rune
     // knows an element without a key by its place among all of them, and would
     // take this page for another one when the controls round it are put away.
-    let mut layout = col().key("stage-layout").size(width, height).px(pad).py(pad).gap(gap).child(upper);
-    if let Some(tall) = plan.strip {
-        let side = s.px(24.0);
-        let mut strip = row().key("stage-strip").px(side).child(visualizer::strip(app, width - pad * 2.0 - side * 2.0, tall));
-        if !still {
-            strip = strip.transition(Transition::offset(0.0, s.px(24.0)).combined(Transition::opacity()));
-        }
-        layout = layout.child(strip);
+    let mut layout = col().key("stage-layout").size(width, height).px(pad).py(pad).child(upper);
+    let side = s.px(SIDE - PAD);
+    let wide = width - (pad + side) * 2.0;
+    // The controls and the strip alone take each other's place: they come up from under the page's edge.
+    let rises = |part: El| {
+        let part = part.mx(side).mt(plan.s.px(OVER_HEAD));
+        if still { part } else { part.transition(Transition::offset(0.0, s.px(24.0)).combined(Transition::opacity())) }
+    };
+    if !app.away() {
+        layout = layout.child(rises(deck(app, plan.s, wide, still)));
+    } else if strip(app) {
+        let strip = visualizer::strip(app).key("visualizer-strip").size(wide, plan.s.px(STRIP));
+        layout = layout.child(rises(row().key("stage-strip").child(strip)));
     }
 
     let corner = s.px(CORNER);
@@ -239,95 +253,110 @@ pub fn stage(app: &Tint, width: f32, height: f32, still: bool) -> El {
         .child(right.pin(None, Some(s.px(EDGE)), Some(s.px(EDGE)), None))
 }
 
-/// How wide the playhead is: this much of the cover, within these Compact points.
-const PLAYHEAD: f32 = 1.3;
-const WIDE: (f32, f32) = (360.0, 500.0);
-
-/// The cover, the song and its controls, in a column `width` by `height`.
-fn player(app: &Tint, plan: &Plan, width: f32, height: f32, still: bool) -> El {
+/// The cover in the middle of its part of the page, `height` tall, and under it the song while the
+/// controls, which have it otherwise, are away.
+fn player(app: &Tint, plan: &Plan, height: f32, still: bool) -> El {
     let s = plan.s;
-    let widest = (width - app.scale().px(40.0)).max(0.0);
-    let part = |key: &str, height: f32| row().key(key).size(widest, s.px(height)).center();
-    let column = col()
-        .key("stage-player")
-        .size(width, height)
-        .center()
-        .child(cover::stand(app, plan.cover, still))
-        .child(song(app, s, widest).mt(under_cover(app, s)));
-    if app.away() {
+    let column = col().key("stage-player").size(plan.player, height).center().child(cover::stand(app, plan.cover, still));
+    if !app.away() {
         return column;
     }
-    let long = (plan.cover * PLAYHEAD).clamp(s.px(WIDE.0), s.px(WIDE.1)).min(widest).round();
-    let playhead = progress(app, s, Placement::Stage, long, still);
-    let transport = beside_the_panel(app, crate::transport::controls(app, s, Placement::Stage));
-    // The volume in the middle, and under the ends of the playhead what comes next and where it
-    // plays. Their hints go inwards, where there is room for them.
-    let place = || el().size(s.px(TOOL), s.px(TOOL));
-    let sound = row()
-        .w(long)
-        .center_y()
-        .child(place().children(queue_tool(app, s, TOOL, Side::Right)))
-        .child(spacer())
-        .child(beside_the_panel(app, volume(app, s, Placement::Stage, s.px(LONG), still)))
-        .child(spacer())
-        .child(place().children(devices_tool(app, s, TOOL, Side::Left)));
-    column
-        .child(part("stage-playhead", STAGE_HEIGHT).mt(s.px(UNDER_SONG)).child(playhead))
-        .child(part("stage-transport", TRANSPORT).mt(s.px(BETWEEN)).child(transport))
-        .child(part("stage-volume", VOLUME).mt(s.px(BETWEEN)).child(sound))
+    let widest = (plan.player - app.scale().px(40.0)).max(0.0);
+    column.child(song(app, s, widest, true).mt(under_cover(app, s)))
 }
 
-/// The title with the star beside it, the artists and the album, each opening
-/// its page. Another song's rise into place as the last one's lift away.
-fn song(app: &Tint, s: Scale, width: f32) -> El {
-    let tall = song_height(s);
+/// The page's foot, `width` wide: the playhead, and under it one row, as on a desk and not in a hand.
+fn deck(app: &Tint, s: Scale, width: f32, still: bool) -> El {
+    let playhead = row().key("stage-playhead").h(wave::height(app, s)).child(progress(app, s, Placement::Stage, width, still));
+    let transport = beside_the_panel(app, crate::transport::controls(app, s, Placement::Stage));
+    // Both sides are as wide, so Play is in the middle of the window.
+    let side = ((width - s.px(crate::transport::WIDE)) / 2.0 - s.px(APART)).max(0.0).floor();
+    let room = side - s.px(TOOL) * 2.0 - s.px(BETWEEN) - s.px(APART);
+    let tools = row()
+        .center_y()
+        .gap(s.px(BETWEEN))
+        .children(queue_tool(app, s, TOOL, Side::Top))
+        .children(devices_tool(app, s, TOOL, Side::Top));
+    let sound = beside_the_panel(app, volume(app, s, Placement::Stage, volume::longest(s, room), still));
+    let controls = row()
+        .key("stage-row")
+        .w(width)
+        .h(s.px(ROW))
+        .center_y()
+        .child(row().w(side).child(song(app, s, (side - s.px(CLEAR)).max(0.0), false)))
+        .child(spacer())
+        .child(transport)
+        .child(spacer())
+        .child(row().w(side).center_y().justify_end().gap(s.px(APART)).child(tools).child(sound));
+    col().key("stage-deck").w(width).gap(s.px(UNDER_HEAD)).pb(s.px(UNDER_ROW)).child(playhead).child(controls)
+}
+
+/// The title with the star beside it, the artists and the album, each opening its page: in the row of
+/// controls, or `alone` under the cover, in the middle. Another song's rise into place as the last one's lift away.
+fn song(app: &Tint, s: Scale, width: f32, alone: bool) -> El {
+    let tall = s.px(TITLE) + s.px(CREDITS) + if alone { s.px(ALBUM) } else { 0.0 };
     let place = el().key("stage-song").size(width, tall);
     let Some(track) = &app.player.track else {
-        return place.center().child(s.label(t("Pick something to play"), 15.0, 500.0, SECONDARY));
+        let place = if alone { place.center() } else { place.center_y() };
+        return place.child(s.label(t("Pick something to play"), 16.0, 500.0, SECONDARY));
     };
-    let side = app.scale().px(27.0);
+    // The star is as large beside the title in every window as it is there.
+    let (star, grown) = (21.0, s.factor / app.scale().factor);
+    let side = app.scale().px(star * grown + 7.0);
+    let gap = s.px(10.0);
     // A long title is set smaller before it is cut: most fit at three quarters.
-    let room = width - (side + s.px(10.0)) * 2.0;
-    let fits = room / (track.name.chars().count().max(1) as f32 * s.type_size(28.0) * 0.56);
-    let size = (28.0 * fits.clamp(0.72, 1.0) * 2.0).round() / 2.0;
-    let title = row()
-        .h(s.px(TITLE))
-        .center_y()
-        .gap(s.px(10.0))
-        .max_w(width)
+    let room = width - (side + gap) * if alone { 2.0 } else { 1.0 };
+    let fits = room / (track.name.chars().count().max(1) as f32 * s.type_size(30.0) * 0.56);
+    let size = (30.0 * fits.clamp(0.72, 1.0) * 2.0).round() / 2.0;
+    let mut title = row().h(s.px(TITLE)).center_y().gap(gap).max_w(width);
+    if alone {
         // As wide as the save button, so the title stays on the centre line.
-        .child(el().w(side))
+        title = title.child(el().w(side));
+    }
+    let title = title
         .child(s.label(&track.name, size, 700.0, 0.96).shrink().truncate().role("heading").help_when_truncated(track.name.clone()))
-        .child(like(app, track, 20.0));
-    let words = col()
-        .absolute(0.0, 0.0)
-        .size(width, tall)
-        // Across the column: its children sit on its centre line.
-        .center_y()
-        .child(title)
-        .child(credits(app, s, track, width));
+        .child(like(app, track, star * grown).help_above());
+    let words = col().absolute(0.0, 0.0).size(width, tall);
+    // Across the column: its children sit on its centre line.
+    let words = if alone { words.center_y() } else { words };
+    let words = words.child(title).child(credits(app, s, track, width, alone));
     answering(place.child(names(&track.uri, s.px(14.0), words)), track, "like")
 }
 
-fn credits(app: &Tint, s: Scale, track: &Track, width: f32) -> El {
+/// Who it is by and what it is on: one after the other, or one under the other with the song `alone`.
+fn credits(app: &Tint, s: Scale, track: &Track, width: f32, alone: bool) -> El {
     let ink = tint(app);
     // The title may shrink a long way; these begin small, and stay fit to read.
     let words = |value: &str, size: f32, least: f32, weight: f32, opacity: f32| {
         label(value, s.type_size(size).max(app.scale().type_size(least)), weight, opacity)
     };
-    let mut artists = row().h(s.px(ARTISTS)).mt(s.px(UNDER_TITLE)).center_y().max_w(width).clip_x();
+    let mut artists = row().h(s.px(CREDITS)).center_y().max_w(width);
     for (index, artist) in track.artists.iter().enumerate() {
         if index > 0 {
-            artists = artists.child(words(", ", 15.0, 13.0, 500.0, 1.0).color(ink));
+            artists = artists.child(words(", ", 16.0, 13.0, 500.0, 1.0).color(ink));
         }
-        let name = words(&artist.name, 15.0, 13.0, 500.0, 1.0).color(ink).group_color(WHITE);
+        let name = words(&artist.name, 16.0, 13.0, 500.0, 1.0).color(ink).group_color(WHITE);
         artists = artists.child(link(format!("stage-artist-{index}"), name, artist.uri.clone(), None));
     }
-    let credits = col().w(width).center_y().child(artists);
-    let Some(album) = &track.album else { return credits };
-    let name = words(&album.name, 12.5, 11.5, 400.0, 0.62).truncate().group_color(WHITE);
-    let album = link("stage-album", name, album.uri.clone(), Some(track.uri.clone())).shrink();
-    credits.child(row().h(s.px(ALBUM)).center_y().max_w(width).child(album))
+    let album = track.album.as_ref().map(|album| {
+        let name = words(&album.name, if alone { 13.5 } else { 15.0 }, 12.0, 400.0, 0.62).truncate().group_color(WHITE);
+        link("stage-album", name, album.uri.clone(), Some(track.uri.clone())).shrink()
+    });
+    if alone {
+        let album = album.map(|album| row().h(s.px(ALBUM)).center_y().max_w(width).child(album));
+        return col().w(width).center_y().child(artists.clip_x()).children(album);
+    }
+    // The album gives way first: whose song it is, is asked more often than what it is on. Many names,
+    // which would leave it three letters, have the line to themselves and fade out at its end. Names
+    // that fit end before the fade.
+    let letters: usize = track.artists.iter().map(|artist| artist.name.chars().count() + 2).sum();
+    let many = letters as f32 * s.type_size(16.0) * 0.56 > width * 0.85;
+    let (fade, album) = if many { (s.px(48.0), None) } else { (s.px(10.0), album) };
+    let line = row().h(s.px(CREDITS)).center_y().max_w(width).child(artists.pr(fade).shrink().clip_fade_x_edges(0.0, fade));
+    line.children(album.map(|album| {
+        let dot = words("·", 15.0, 12.0, 400.0, 0.5).mr(fade);
+        row().center_y().shrink_by(1000.0).min_w(0.0).clip_x().child(dot).child(album)
+    }))
 }
 
 /// The words beside the player.

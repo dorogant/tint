@@ -11,11 +11,13 @@
 use super::{Loaded, Session, top};
 use crate::catalog;
 use crate::connect;
+use std::collections::HashSet;
+use std::thread;
 use tint_ui::app::State;
-use tint_ui::model::{Collection, CollectionKind, Kept, Library as Shown, Loadable, Play};
+use tint_ui::model::{Collection, CollectionKind, Entry, Kept, Library as Shown, Loadable, Play};
 use tint_ui::navigation::Route;
 use tint_web::uri::{self, Kind};
-use tint_web::{ApiError, ArtistPage, Paging, PlaylistRef, PopularSongs, SavedTrack, TrackEntry, TrackList};
+use tint_web::{Album, AlbumRef, ApiError, Artist, ArtistPage, Paging, PlaylistRef, PopularSongs, SavedTrack, TrackEntry, TrackList};
 
 /// Pages kept once left, so going back shows them at once. A long playlist is
 /// a few megabytes of rows; the oldest page goes when a thirteenth is opened.
@@ -34,6 +36,14 @@ const REFILL: usize = 500;
 
 /// What a page says that came without some of its songs.
 const SHORT: &str = "The rest couldn't be loaded.";
+
+/// A song picked on an artist's page is to have this many after it, about as many as
+/// Spotify tells of its queue.
+const COMPANY: usize = 20;
+
+/// How many of an artist's albums go on after their popular songs. Each is a request, and
+/// has as many songs as three of search's.
+const ALBUMS: usize = 2;
 
 /// A list that loads a page at a time: a playlist, or Liked Songs.
 pub(super) struct Listed {
@@ -85,6 +95,37 @@ impl Listed {
     pub(super) fn is_whole(&self) -> bool {
         !self.list.has_more() && !self.is_reading() && self.list.error().is_none()
     }
+}
+
+/// An artist whose page is kept, to find more of their songs by.
+pub(super) struct Known {
+    artist: Artist,
+    popular: PopularSongs,
+    /// Albums to go on with after the popular songs, by ID, until their songs are here.
+    albums: Vec<String>,
+    /// The songs of those that were asked for. The page doesn't show them.
+    beyond: Vec<tint_web::Track>,
+    /// More songs to go on with are on their way.
+    asked: bool,
+}
+
+impl Known {
+    fn new(artist: Artist, popular: PopularSongs, albums: &[AlbumRef]) -> Known {
+        Known { artist, popular, albums: to_go_on_with(albums), beyond: Vec::new(), asked: false }
+    }
+
+    /// The songs on their page.
+    pub(super) fn songs(&self) -> &[tint_web::Track] {
+        self.popular.tracks()
+    }
+}
+
+/// The newest albums of an artist, and for one without the longest of the singles: they
+/// come sorted by when they came out.
+fn to_go_on_with(albums: &[AlbumRef]) -> Vec<String> {
+    let mut albums: Vec<&AlbumRef> = albums.iter().collect();
+    albums.sort_by_key(|album| if album.album_type.as_deref() == Some("album") { 0 } else { u32::MAX - album.total_tracks.unwrap_or(0) });
+    albums.into_iter().take(ALBUMS).map(|album| album.id.clone()).collect()
 }
 
 /// A question for Spotify: which version of a playlist it has.
@@ -218,6 +259,9 @@ impl Session {
                 let come = old.shelves.is_empty() && !albums.is_empty();
                 if come {
                     old.shelves = albums;
+                    if let (Ok(page), Some(known)) = (&page, self.artists.get_mut(&key)) {
+                        known.albums = to_go_on_with(&page.albums);
+                    }
                 }
                 if let Err(error) = &page {
                     self.heard(error);
@@ -226,8 +270,8 @@ impl Session {
             }
             _ => {
                 let landed = self.paged(state, key.clone(), shown);
-                if let Some(ArtistPage { artist, popular, .. }) = page.ok().filter(|_| landed) {
-                    self.artists.insert(key.clone(), (artist, popular));
+                if let Some(ArtistPage { artist, popular, albums }) = page.ok().filter(|_| landed) {
+                    self.artists.insert(key.clone(), Known::new(artist, popular, &albums));
                 }
                 landed
             }
@@ -474,9 +518,7 @@ impl Session {
         }
         self.learn(state, key);
         self.go_on(state, key);
-        if key == Shown::SONGS {
-            self.follow_on(state);
-        }
+        self.follow_on(state, key);
     }
 
     /// What waited for its turn at the list `key`: changes to it first, for they
@@ -622,33 +664,100 @@ impl Session {
     // MARK: An artist's songs
 
     fn more_popular(&mut self, state: &mut State, key: &str) {
-        let Some((artist, popular)) = self.artists.get(key).filter(|(_, popular)| popular.has_more()).cloned() else { return };
+        let Some(known) = self.artists.get(key).filter(|known| known.popular.has_more()) else { return };
         let Some(Loadable::Ready(page)) = state.library.collections.get_mut(key) else { return };
         if std::mem::replace(&mut page.loading, true) {
             return;
         }
-        let key = key.to_owned();
+        let (key, artist, popular) = (key.to_owned(), known.artist.clone(), known.popular.clone());
         self.run(move |client| Loaded::Popular(key, client.more_popular(&popular, &artist)));
     }
 
     pub(super) fn popular(&mut self, state: &mut State, key: &str, found: Result<PopularSongs, ApiError>) -> bool {
-        let Some(Loadable::Ready(page)) = state.library.collections.get_mut(key) else { return false };
-        page.loading = false;
-        match found {
-            Ok(popular) => {
-                let here = page.entries.len();
-                page.entries.extend(popular.tracks().iter().enumerate().skip(here).map(catalog::popular_song));
-                page.more = popular.has_more();
-                page.revision += 1;
-                if let Some((_, known)) = self.artists.get_mut(key) {
-                    *known = popular;
-                }
-            }
+        let shown = match self.take_in(state, key, found) {
+            Ok(shown) => shown,
             Err(error) => {
-                self.heard(&error);
                 state.say(connect::message(&error), true);
+                true
+            }
+        };
+        self.follow_on(state, key);
+        shown
+    }
+
+    /// Takes more popular songs in, or that there are none to be had. False when the page was let go.
+    fn take_in(&mut self, state: &mut State, key: &str, found: Result<PopularSongs, ApiError>) -> Result<bool, ApiError> {
+        let Some(Loadable::Ready(page)) = state.library.collections.get_mut(key) else { return Ok(false) };
+        page.loading = false;
+        let popular = found.inspect_err(|error| self.heard(error))?;
+        let here = page.entries.len();
+        page.entries.extend(popular.tracks().iter().enumerate().skip(here).map(catalog::popular_song));
+        page.more = popular.has_more();
+        page.revision += 1;
+        if let Some(known) = self.artists.get_mut(key) {
+            known.popular = popular;
+        }
+        Ok(true)
+    }
+
+    /// The artist on whose page `play` starts a song that has few to come after it, when
+    /// more of theirs can be had. Spotify stops after the last of a list, or begins it again.
+    pub(super) fn runs_out(&self, state: &State, play: &Play) -> Option<String> {
+        let Play::InContext { context, track, .. } = play else { return None };
+        self.artists.get(context).filter(|known| known.asked || known.popular.has_more() || !known.albums.is_empty())?;
+        let rows = state.entries(context)?;
+        let place = rows.iter().position(|entry| entry.track.uri == track.uri)?;
+        let after = rows.len() - place - 1 + self.beyond(context, rows).count();
+        (after < COMPANY).then(|| context.clone())
+    }
+
+    /// Asks for what is to come after a song picked on an artist's page: the next of the
+    /// popular ones, and the songs of two albums. All at once, as the music waits for it.
+    pub(super) fn find_company(&mut self, state: &mut State, key: &str) {
+        let (Some(Loadable::Ready(page)), Some(known)) = (state.library.collections.get_mut(key), self.artists.get_mut(key)) else { return };
+        if std::mem::replace(&mut known.asked, true) {
+            return;
+        }
+        // The page's own button may have asked for the next popular ones already.
+        let popular = (known.popular.has_more() && !std::mem::replace(&mut page.loading, true)).then(|| known.popular.clone());
+        let (key, artist, albums) = (key.to_owned(), known.artist.clone(), std::mem::take(&mut known.albums));
+        self.run(move |client| {
+            thread::scope(|scope| {
+                let albums: Vec<_> = albums.into_iter().map(|id| scope.spawn(move || (client.album(&id), id))).collect();
+                let popular = popular.map(|popular| client.more_popular(&popular, &artist));
+                let albums = albums.into_iter().filter_map(|album| album.join().ok()).map(|(album, id)| (id, album)).collect();
+                Loaded::Company(key, popular, albums)
+            })
+        });
+    }
+
+    /// What is to come after a picked song has come, or some of it, or none.
+    pub(super) fn joined(&mut self, state: &mut State, key: &str, popular: Option<Result<PopularSongs, ApiError>>, albums: Vec<(String, Result<Album, ApiError>)>) -> bool {
+        // Nobody is told of what failed: the song that was picked plays, and the next that is picked asks again.
+        let changed = popular.is_some_and(|popular| self.take_in(state, key, popular).unwrap_or(true));
+        for (id, album) in albums {
+            if let Err(error) = &album {
+                self.heard(error);
+            }
+            let Some(known) = self.artists.get_mut(key) else { continue };
+            match album {
+                Ok(album) => known.beyond.extend(album.tracks.items),
+                Err(_) => known.albums.push(id),
             }
         }
-        true
+        if let Some(known) = self.artists.get_mut(key) {
+            known.asked = false;
+        }
+        self.follow_on(state, key);
+        changed
+    }
+
+    /// The songs that come after the last on an artist's page: those of their albums that aren't
+    /// on it. The same song from an album and from its deluxe edition has two addresses, so a
+    /// name counts once, as it does among the popular ones.
+    pub(super) fn beyond<'a>(&'a self, context: &str, rows: &[Entry]) -> impl Iterator<Item = &'a str> + use<'a> {
+        let songs = self.artists.get(context).map_or(&[][..], |known| &known.beyond);
+        let mut names: HashSet<String> = if songs.is_empty() { HashSet::new() } else { rows.iter().map(|entry| entry.track.name.to_lowercase()).collect() };
+        songs.iter().filter(|song| catalog::track(song).playable).filter(move |song| names.insert(song.name.to_lowercase())).map(|song| song.uri.as_str())
     }
 }

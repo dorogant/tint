@@ -11,26 +11,35 @@
 use crate::app::Tint;
 use crate::fx;
 use crate::player::progress::{Hand, Head};
+use crate::playing::{STRIP, strip};
 use crate::theme::{Scale, WHITE, accent, glide};
 use crate::visualizer;
 use rune::{Color, El, el};
 
-/// The caret in Compact points, across and tall, and the tallest bar beside it.
-const CARET: (f32, f32) = (14.0, 38.0);
-const TALL: f32 = 30.0;
+/// How wide the caret is, the tallest bar beside it, and how far it stands out over and under that,
+/// in Compact points.
+const CARET: f32 = 16.0;
+const TALL: f32 = 38.0;
+const OUT: f32 = 4.0;
 
 /// How strongly the bars the song has not reached yet are drawn.
 const AHEAD: f32 = 0.34;
 
+/// How tall the line is: as the visualizer's strip where that is drawn as one. Two rows of bars across
+/// the window, one over the other, were one too many.
+fn tall(app: &Tint, s: Scale) -> f32 {
+    s.px(if strip(app) { STRIP } else { TALL })
+}
+
 /// How tall the whole playhead is.
-pub(crate) fn height(s: Scale) -> f32 {
-    s.px(CARET.1)
+pub(crate) fn height(app: &Tint, s: Scale) -> f32 {
+    tall(app, s) + s.px(OUT) * 2.0
 }
 
 /// How far in from each end of the playhead the line begins: half the caret
 /// stands out past it at the start and at the end of a song.
 pub(crate) fn inset(s: Scale) -> f32 {
-    s.px(CARET.0 / 2.0)
+    s.px(CARET / 2.0)
 }
 
 /// A cover's colour made fit for a thin bar on a dark panel: half its grey taken
@@ -47,10 +56,13 @@ fn bright(color: u32) -> Color {
 /// The playhead `width` wide over all, the caret's room at the ends included. It
 /// is the slider's own box: `progress` gives it the key, the role and the handlers.
 pub(crate) fn wave(app: &Tint, s: Scale, width: f32, head: &Head, hand: Hand) -> El {
-    let (across, height, tall, inset) = (s.px(CARET.0), height(s), s.px(TALL), inset(s));
+    let (across, height, tall, inset) = (s.px(CARET), height(app, s), tall(app, s), inset(s));
     let span = (width - inset * 2.0).max(0.0);
     let inks = app.colours().map_or([accent(); 4], |palette| palette.colors.map(bright));
-    let line = || visualizer::line(app, s, inks).size(span, tall).absolute(0.0, (height - tall) / 2.0);
+    let line = || {
+        let line = if strip(app) { visualizer::strip(app) } else { visualizer::line(app, s, inks) };
+        line.size(span, tall).absolute(0.0, (height - tall) / 2.0)
+    };
     // While it stands, a seek or another song sends the caret gliding to its new place. Under
     // a hand it is where the hand is, and in a playing song where the song is: that one moves
     // on by a fraction of a point at a time, and gliding after it would never come to rest.

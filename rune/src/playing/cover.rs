@@ -194,12 +194,18 @@ const FOOT: f32 = 0.16;
 /// near edge, which perspective draws about 6% taller than the card.
 const INSET: f32 = 0.9;
 
+/// The room a disc with no ring round it has for its light, as a share of its size like `RING`.
+const LIGHT: f32 = 1.16;
+
 /// What stands round the cover, as shares of its size: how wide the whole is, and
 /// the room under it.
 pub(super) fn room(app: &Tint) -> (f32, f32) {
     let card = app.settings.cover == CoverShape::Card;
-    let (ring, _) = visualizer::shown(app, card);
-    (if ring { RING } else { 1.0 }, if card { FOOT } else { 0.0 })
+    match visualizer::shown(app, card) {
+        _ if card => (1.0, FOOT),
+        (true, _) => (RING, 0.0),
+        _ => (LIGHT, 0.0),
+    }
 }
 
 /// The playing cover `size` across with the ring round it or its reflection

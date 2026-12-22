@@ -350,6 +350,249 @@ fn more_of_an_artists_songs_come_when_they_are_asked_for_until_there_are_no_othe
     assert_eq!(host.to("GET", "/v1/search").len(), asked);
 }
 
+/// An artist of whom search knows so many songs, five an answer, with two albums and a single
+/// between them. An album has a popular song on it, one that is on the other as well, one of
+/// its own, and one that can't be played.
+pub(super) fn discography(request: &Request, popular: usize) -> Option<Reply> {
+    let path = request.path.strip_prefix("/v1/")?.replace(['0'], "");
+    let album = |name: &str, kind: &str, songs: u32| {
+        album_ref(name, "DaftPunk").replacen(r#""album_type":"album""#, &format!(r#""album_type":"{kind}","total_tracks":{songs}"#), 1)
+    };
+    match path.split('/').collect::<Vec<_>>().as_slice() {
+        ["me", "player", "devices"] => devices(&[device("desk", true, false)]),
+        ["artists", "DaftPunk"] => Reply::json(artist("DaftPunk")),
+        ["artists", "DaftPunk", "albums"] => {
+            let all = [album("Homework", "album", 4), album("Around", "single", 2), album("Discovery", "album", 4)];
+            Reply::json(page(&all, 3, 0, false))
+        }
+        ["search"] => {
+            let from = request.offset() / 2;
+            let found: Vec<String> = (from..(from + 5).min(popular)).map(|place| track(&format!("Hit{place}"), "DaftPunk", "Discovery")).collect();
+            Reply::json(format!(r#"{{"tracks":{}}}"#, page(&found, popular, request.offset(), false)))
+        }
+        ["albums", name] => {
+            let gone = album_track("Gone", "DaftPunk").replacen('{', r#"{"is_playable":false,"#, 1);
+            let songs = [album_track("Hit3", "DaftPunk"), album_track("Both", "DaftPunk"), album_track(&format!("Only{name}"), "DaftPunk"), gone];
+            let about = album_ref(name, "DaftPunk");
+            Reply::json(format!(r#"{{{},"tracks":{}}}"#, &about[1..about.len() - 1], page(&songs, 4, 0, false)))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn hits(count: usize) -> Vec<String> {
+    (0..count).map(|place| song_uri(&format!("Hit{place}"))).collect()
+}
+
+/// Opens the artist's page and waits until it is here.
+pub(super) fn meet(host: &mut Host) -> String {
+    host.show(Route::Artist(id("DaftPunk")));
+    host.rest();
+    format!("spotify:artist:{}", id("DaftPunk"))
+}
+
+/// Presses the song at a place of a page.
+pub(super) fn pick(host: &mut Host, uri: &str, index: usize) {
+    let track = host.collection(uri).unwrap().entries[index].track.clone();
+    host.send(Intent::Play(Play::InContext { context: uri.into(), track, index: Some(index) }));
+}
+
+/// The lists that were started, and where in them.
+fn starts(host: &Host) -> Vec<(Vec<String>, usize)> {
+    let bodies = host.to("PUT", "/v1/me/player/play").into_iter().map(|request| request.json());
+    bodies.map(|body| (serde_json::from_value(body["uris"].clone()).unwrap(), body["offset"]["position"].as_u64().unwrap_or(0) as usize)).collect()
+}
+
+/// The last of the ten songs an artist's page has at first was the last to play, or was
+/// followed by the first again.
+#[test]
+fn after_the_songs_on_an_artists_page_come_more_of_theirs() {
+    let mut host = Host::start(|request| discography(request, 20));
+    let uri = meet(&mut host);
+    assert_eq!(rows(&host, &uri).len(), 10);
+    assert_eq!((host.to("GET", "/v1/search").len(), host.to("GET", &format!("/v1/albums/{}", id("Homework"))).len()), (2, 0));
+
+    pick(&mut host, &uri, 9);
+    // It is on the bar at once, and is counted as one song when it starts.
+    assert_eq!((shown(&host), host.state.player.transport.playback), (Some("Hit9"), Playback::Loading));
+    let generation = host.state.player.generation;
+    host.until("the start", |host| starts(host).len() == 1);
+    assert_eq!((shown(&host), host.state.player.generation), (Some("Hit9"), generation));
+    // The next popular ones first, then what only the two albums have, the albums in their order.
+    let all = [hits(20), songs_of(&["Both", "OnlyHomework", "OnlyDiscovery"])].concat();
+    assert_eq!(starts(&host), [(all.clone(), 9)]);
+    // The page has the popular ones too, for when it is asked to show more, and not the others.
+    assert_eq!(rows(&host, &uri).len(), 20);
+    let page = host.collection(&uri).unwrap();
+    assert_eq!((page.more, page.loading), (true, false));
+
+    // The next song that is picked has enough after it: nothing is waited or asked for.
+    host.until("its answer", |host| host.session.rests() && host.settled());
+    let asked = host.to("GET", "/v1/search").len();
+    assert_eq!(asked, 4);
+    pick(&mut host, &uri, 2);
+    host.until("the second start", |host| starts(host).len() == 2);
+    assert_eq!(starts(&host)[1], (all.clone(), 2));
+    assert_eq!(host.to("GET", "/v1/search").len(), asked);
+
+    // Few come after the last. That search has no others takes one more question to know.
+    host.until("its answer", |host| host.session.rests() && host.settled());
+    pick(&mut host, &uri, 19);
+    host.until("the third start", |host| starts(host).len() == 3);
+    pick(&mut host, &uri, 18);
+    host.until("the fourth start", |host| starts(host).len() == 4);
+    assert_eq!(starts(&host)[2..], [(all.clone(), 19), (all, 18)]);
+    assert_eq!(host.to("GET", "/v1/search").len(), asked + 2);
+    for album in ["Homework", "Discovery"] {
+        assert_eq!(host.to("GET", &format!("/v1/albums/{}", id(album))).len(), 1);
+    }
+    assert!(host.to("GET", &format!("/v1/albums/{}", id("Around"))).is_empty(), "there are albums");
+}
+
+#[test]
+fn a_song_of_an_artists_plays_with_what_is_here_when_more_wont_come() {
+    let fails = Arc::new(AtomicBool::new(false));
+    let broken = fails.clone();
+    let mut host = Host::start(move |request| {
+        let further = request.path.starts_with("/v1/albums/") || (request.path == "/v1/search" && request.offset() >= 20);
+        if further && broken.load(Ordering::SeqCst) { Reply::status(500) } else { discography(request, 20) }
+    });
+    let uri = meet(&mut host);
+    fails.store(true, Ordering::SeqCst);
+    pick(&mut host, &uri, 9);
+    host.until("the start", |host| starts(host).len() == 1);
+    assert_eq!(starts(&host), [(hits(10), 9)]);
+    host.until("its answer", |host| host.session.rests() && host.settled());
+    // It plays, so there is nothing to tell, and the page can still be asked for more.
+    assert_eq!((host.state.saying(), host.message()), (None, None));
+    let page = host.collection(&uri).unwrap();
+    assert_eq!((page.entries.len(), page.more, page.loading), (10, true, false));
+
+    // The next one asks again.
+    fails.store(false, Ordering::SeqCst);
+    pick(&mut host, &uri, 8);
+    host.until("the second start", |host| starts(host).len() == 2);
+    assert_eq!(starts(&host)[1], ([hits(20), songs_of(&["Both", "OnlyHomework", "OnlyDiscovery"])].concat(), 8));
+}
+
+#[test]
+fn a_song_of_an_artists_doesnt_wait_long_for_more_and_not_at_all_once_another_is_picked() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let mut host = Host::start(move |request| {
+        if request.path.starts_with("/v1/albums/") {
+            held.wait();
+        }
+        discography(request, 20)
+    });
+    let uri = meet(&mut host);
+    pick(&mut host, &uri, 9);
+    host.until("the first look", |host| !host.to("GET", "/v1/me/player").is_empty());
+    host.until("the albums are asked for", |host| host.lines().iter().filter(|line| line.contains("/v1/albums/")).count() == 2);
+    // The window is woken for it.
+    assert!(host.session.wake_at().is_some_and(|due| due <= 2.0));
+    host.state.now = 1.9;
+    host.until("a poll", |_| true);
+    assert!(starts(&host).is_empty());
+    host.state.now = 2.0;
+    host.until("the start", |host| starts(host).len() == 1);
+    assert_eq!(starts(&host), [(hits(10), 9)]);
+
+    // One more, and before there is an answer a song from somewhere else.
+    pick(&mut host, &uri, 5);
+    assert_eq!(shown(&host), Some("Hit5"));
+    host.send(Intent::Play(Play::Track(song("Teardrop"))));
+    host.until("the second start", |host| starts(host).len() == 2);
+    gate.open();
+    host.until("the late answer", |host| host.session.rests() && host.settled());
+    assert_eq!(starts(&host)[1], (songs_of(&["Teardrop"]), 0));
+    assert_eq!((starts(&host).len(), shown(&host)), (2, Some("Teardrop")));
+
+    // What came late is there for the next one.
+    pick(&mut host, &uri, 9);
+    host.until("the third start", |host| starts(host).len() == 3);
+    assert_eq!(starts(&host)[2].0.len(), 23);
+}
+
+/// The bar shows the song that was picked, so a pause is for that one, though it hasn't started.
+#[test]
+fn a_pause_reaches_a_song_of_an_artists_that_waits_for_more() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let mut host = Host::start(move |request| {
+        if request.path.starts_with("/v1/albums/") {
+            held.wait();
+        }
+        if request.is("GET", "/v1/me/player") {
+            return playing(&track("Voyager", "DaftPunk", "Discovery"), true, 1_000);
+        }
+        discography(request, 20)
+    });
+    let uri = meet(&mut host);
+    host.until("a song is on", |host| shown(host) == Some("Voyager") && host.settled());
+    pick(&mut host, &uri, 9);
+    host.send(Intent::Transport(Command::TogglePlayPause));
+    assert_eq!((shown(&host), host.state.player.transport.playback), (Some("Hit9"), Playback::Paused));
+    gate.open();
+    host.until("both are answered", |host| host.session.rests() && host.settled());
+    let told: Vec<String> = host.lines().into_iter().filter(|line| line.starts_with("PUT")).collect();
+    assert_eq!(told, ["PUT /v1/me/player/play?device_id=desk", "PUT /v1/me/player/pause?device_id=desk"]);
+    assert_eq!(starts(&host), [(hits(10), 9)]);
+}
+
+/// Whoever has made singles only: the longest of them are what is most worth asking for.
+#[test]
+fn an_artist_without_an_album_goes_on_with_the_longest_singles() {
+    let mut host = Host::start(|request| {
+        let single = |name: &str, songs: u32| {
+            album_ref(name, "DaftPunk").replacen(r#""album_type":"album""#, &format!(r#""album_type":"single","total_tracks":{songs}"#), 1)
+        };
+        match request.path.strip_suffix("/albums") {
+            Some(_) if request.path.contains("artists") => Reply::json(page(&[single("New", 1), single("Long", 6), single("Old", 2)], 3, 0, false)),
+            _ => discography(request, 10),
+        }
+    });
+    let uri = meet(&mut host);
+    pick(&mut host, &uri, 9);
+    host.until("the start", |host| starts(host).len() == 1);
+    assert_eq!(starts(&host), [([hits(10), songs_of(&["Both", "OnlyLong", "OnlyOld"])].concat(), 9)]);
+    host.until("its answer", |host| host.session.rests() && host.settled());
+    // That is all there is. It isn't asked for again, though few songs come after this one too.
+    let asked = host.lines().iter().filter(|line| line.contains("/v1/albums/") || line.contains("/v1/search")).count();
+    pick(&mut host, &uri, 8);
+    host.until("the second start", |host| starts(host).len() == 2);
+    assert_eq!(host.lines().iter().filter(|line| line.contains("/v1/albums/") || line.contains("/v1/search")).count(), asked);
+}
+
+/// The button on the page and a song that is picked may want the next songs at the same time.
+#[test]
+fn an_artists_next_songs_are_asked_for_once_by_the_button_and_a_picked_song() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let mut host = Host::start(move |request| {
+        if request.path == "/v1/search" && request.offset() >= 20 {
+            held.wait();
+        }
+        discography(request, 40)
+    });
+    let uri = meet(&mut host);
+    more(&mut host, &uri, false);
+    pick(&mut host, &uri, 9);
+    more(&mut host, &uri, false);
+    // The albums are here first, and enough comes after the song with them.
+    host.until("the start", |host| starts(host).len() == 1);
+    gate.open();
+    host.rest();
+    assert_eq!((rows(&host, &uri).len(), host.to("GET", "/v1/search").len()), (20, 4));
+    assert_eq!(starts(&host), [([hits(10), songs_of(&["Both", "OnlyHomework", "OnlyDiscovery"])].concat(), 9)]);
+    // And the other way round: the page says that they are on their way.
+    pick(&mut host, &uri, 19);
+    assert!(host.collection(&uri).unwrap().loading);
+    more(&mut host, &uri, false);
+    host.rest();
+    assert_eq!((rows(&host, &uri).len(), host.to("GET", "/v1/search").len()), (30, 6));
+}
+
 /// Spotify was too busy for the albums of one and for the songs of the other.
 #[test]
 fn an_artists_page_that_came_in_part_is_asked_for_again() {

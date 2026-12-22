@@ -413,6 +413,7 @@ impl Host {
             finder,
             prefs: vault.load("library.json").unwrap_or_default(),
             recents: vault.load("recents.json").unwrap_or_default(),
+            searches: crate::session::searches(&vault),
             history: Keeper::new(vault.clone()),
             vault,
             neighbours,

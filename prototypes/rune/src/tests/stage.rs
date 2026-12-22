@@ -4,7 +4,7 @@ use super::*;
 use rune::{Cursor, Key, KeyEvent, Mods};
 use tint_ui::backdrop::Backdrop;
 use tint_ui::faces::Face;
-use tint_ui::model::Lyrics;
+use tint_ui::model::{ArtistRef, Lyrics};
 use tint_ui::settings::{CoverShape, Shape, Size, Style};
 
 fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
@@ -54,6 +54,7 @@ fn everything_on_the_stage_has_room_at_every_size() {
         (CoverShape::Card, Style::Circular, true),
         (CoverShape::Disc, Style::Circular, false),
     ];
+    let row = ["stage-song", "shuffle", "previous", "play", "next", "repeat", "tool-queue", "tool-devices", "mute", "volume"];
     for size in [MIN_SIZE, (1000.0, 1100.0), SIZE, (2200.0, 1240.0)] {
         let mut runtime = stage(size);
         for scale in [Size::Compact, Size::Standard, Size::Large] {
@@ -66,50 +67,93 @@ fn everything_on_the_stage_has_room_at_every_size() {
                     });
                     settle(&mut runtime);
                     let case = format!("{size:?} {scale:?} {cover:?} {style:?} shown {shown} split {split}");
-                    let [_, top, _, tall] = rect(&runtime, "stage");
-                    let mut foot = top;
                     // From the top down, nothing covers what is under it.
+                    let down = |runtime: &Runtime<Tint>, parts: &[&str]| {
+                        let [_, top, _, tall] = rect(runtime, "stage");
+                        let mut foot = top;
+                        for part in parts {
+                            let [_, y, _, h] = rect(runtime, part);
+                            assert!(y >= foot - 1.0, "{part} at {y} starts over {foot}: {case}");
+                            foot = y + h;
+                        }
+                        assert!(foot <= top + tall + 1.0, "{foot} runs out of {}: {case}", top + tall);
+                    };
+                    down(&runtime, &["stage-visual", "progress-stage", "play"]);
+                    let [.., picture, _] = rect(&runtime, "cover");
+                    assert!(picture >= 230.0, "a cover {picture} wide: {case}");
+                    // Nor does anything in the row of controls cover what comes after it.
+                    let [left, _, wide, _] = rect(&runtime, "stage-deck");
+                    let mut edge = left;
+                    for part in row {
+                        let [x, _, w, _] = rect(&runtime, part);
+                        assert!(x >= edge - 0.5, "{part} at {x} starts over {edge}: {case}");
+                        edge = x + w;
+                    }
+                    assert!(close(edge, left + wide), "the row ends at {edge} of {}: {case}", left + wide);
+                    assert!((centre(&runtime, "play") - size.0 / 2.0).abs() < 1.5, "Play isn't in the middle: {case}");
+
+                    // Without the controls the song stands under its cover, and over the visualizer.
+                    press(&mut runtime, TV.0, TV.1);
+                    run(&mut runtime, 1.0);
                     let words = format!("song-{}", playing(&runtime));
-                    let mut parts = vec!["stage-visual", &words, "progress-stage", "play", "volume"];
-                    if runtime.find("visualizer-strip").is_some() {
+                    let mut parts = vec!["stage-visual", &words];
+                    let strip = shown && (style, cover) != (Style::Circular, CoverShape::Disc);
+                    assert_eq!(runtime.find("visualizer-strip").is_some(), strip, "{case}");
+                    if strip {
                         parts.push("visualizer-strip");
-                    } else {
-                        assert!(!shown || (style, cover) == (Style::Circular, CoverShape::Disc) || (size == MIN_SIZE && scale != Size::Compact), "no strip: {case}");
                     }
-                    for part in parts {
-                        let [_, y, _, h] = rect(&runtime, part);
-                        assert!(y >= foot - 1.0, "{part} at {y} starts over {foot}: {case}");
-                        foot = y + h;
-                    }
-                    assert!(foot <= top + tall + 1.0, "{foot} runs out of {}: {case}", top + tall);
-                    let [.., cover, _] = rect(&runtime, "cover");
-                    assert!(cover >= 60.0, "a cover {cover} wide: {case}");
+                    down(&runtime, &parts);
+                    press(&mut runtime, TV.0, TV.1);
                 }
             }
         }
     }
 }
 
-/// The owner's PC, where the screen has room for a window 824 points tall: the cover stood
-/// there at 250 of them beside controls at full size.
+/// Beside the names of many artists the album had a dot and two letters, and the last name was cut
+/// through in the middle. And "Device volume" ended a long way before the window does.
 #[test]
-fn the_cover_leads_the_page_in_a_low_window_as_in_a_tall_one() {
+fn many_names_have_their_line_to_themselves_and_the_row_ends_where_the_window_does() {
+    for size in [MIN_SIZE, SIZE, (2200.0, 1240.0)] {
+        let mut runtime = stage(size);
+        settle(&mut runtime);
+        let [_, _, song, _] = rect(&runtime, "stage-song");
+        let [_, _, album, _] = rect(&runtime, "stage-album");
+        assert!(album > 40.0, "one short name leaves the album {album} of {song} at {size:?}");
+        runtime.update(|app, _| {
+            app.player.volume_available = false;
+            let artists = &mut app.player.track.as_mut().expect("a song").artists;
+            let one = artists[0].clone();
+            *artists = ["Mira Vale and the Others", "The Orchestra of a Small Town", "Iris Bloom", "A Quartet from the Coast"]
+                .map(|name| ArtistRef { name: name.into(), ..one.clone() })
+                .into();
+        });
+        settle(&mut runtime);
+        assert!(runtime.find("stage-album").is_none(), "{size:?}");
+        let ([left, _, wide, _], [x, _, w, _]) = (rect(&runtime, "stage-deck"), rect(&runtime, "device-volume"));
+        assert!(close(x + w, left + wide), "the words end at {} and the row at {}: {size:?}", x + w, left + wide);
+    }
+}
+
+/// It was a phone's: a narrow column of small controls with nothing at its sides, and a larger window
+/// only brought more of that. A friend of the owner's said so.
+#[test]
+fn the_page_is_one_for_a_desk_and_grows_with_its_window() {
     for (cover, part) in [(CoverShape::Card, "card"), (CoverShape::Disc, "disc")] {
         for split in [true, false] {
-            let look = |height: f32| {
-                let mut runtime = stage((1360.0, height));
+            // The owner's PC has room for a window 824 points tall.
+            for size in [(1360.0, 824.0), SIZE, (1728.0, 1080.0), (2560.0, 1440.0)] {
+                let mut runtime = stage(size);
                 runtime.update(|app, _| (app.settings.cover, app.settings.split_lyrics) = (cover, split));
                 settle(&mut runtime);
                 let [.., page] = rect(&runtime, "stage");
                 let wide = |key: &str| rect(&runtime, key)[2];
-                (wide(part), wide("play"), wide("progress-stage"), page)
-            };
-            let ((low, coin, line, page), (tall, whole, ..)) = (look(824.0), look(1200.0));
-            let case = format!("{cover:?} split {split}: {low} of {page}, a coin {coin}, a line {line}");
-            assert!(low >= page * 0.36, "the cover is small: {case}");
-            assert!(low >= coin * 5.5 && line <= low * 1.6, "the controls outweigh it: {case}");
-            // The same picture as a tall window's, seen from further away.
-            assert!(low / coin >= tall / whole * 0.95, "a tall window has {tall} to {whole}: {case}");
+                let (picture, coin, line) = (wide(part), wide("play"), wide("progress-stage"));
+                let case = format!("{cover:?} {size:?} split {split}: {picture} of {page}, a coin {coin}, a line {line}");
+                assert!(line >= size.0 * 0.85, "the playhead doesn't cross the window: {case}");
+                assert!(picture >= page * if cover == CoverShape::Card { 0.4 } else { 0.45 }, "the cover is small: {case}");
+                assert!((0.06..0.1).contains(&(coin / page)), "Play isn't the page's: {case}");
+            }
         }
     }
 }
@@ -358,11 +402,16 @@ fn words_opened_again_are_where_the_song_is() {
     follows(&mut runtime, "put away and brought back");
     // With the controls away it is still the same list, and stays where it was put.
     away(&mut runtime);
-    let strayed = rect(&runtime, "line-6")[1] - rect(&runtime, "stage-slab")[1];
+    // The column is taller then, and so the place where a sung line rests is lower.
+    let from_rest = |runtime: &Runtime<Tint>| {
+        let ([_, line, ..], [_, top, _, tall]) = (rect(runtime, "line-6"), rect(runtime, "stage-slab"));
+        line - top - tall * 0.4
+    };
+    let strayed = from_rest(&runtime);
     press(&mut runtime, TV.0, TV.1);
     settle(&mut runtime);
     assert!(runtime.find("follow-lyrics").is_some());
-    assert!((rect(&runtime, "line-6")[1] - rect(&runtime, "stage-slab")[1] - strayed).abs() < 60.0);
+    assert!((from_rest(&runtime) - strayed).abs() < 2.0);
 }
 
 #[test]

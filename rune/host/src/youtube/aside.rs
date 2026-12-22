@@ -30,6 +30,7 @@ impl Session {
             return;
         }
         self.held = None;
+        self.waiting = None;
         self.picked = None;
         let mut aside = Aside::since(state.now);
         // One that is being woken gets its pause after that.

@@ -1,6 +1,6 @@
-//! What the music is doing, drawn: the ring round the cover or the strip under
-//! it (`VisualizerView` on the Mac), and the line of bars the playhead's lens
-//! stands on.
+//! What the music is doing, drawn: the ring round the cover or the strip along the
+//! page's foot (`VisualizerView` on the Mac), and the line of bars the playhead's lens
+//! stands on. Where there is a strip, that is the lens's line.
 //!
 //! None of it costs a view build. The compositor moves the `Meter` on once a
 //! frame from what the analyzer heard, and Rune draws these shapes again from
@@ -164,18 +164,17 @@ pub(crate) fn ring(app: &Tint, diameter: f32) -> El {
     ring.key("visualizer-ring").size(side, side)
 }
 
-/// The visualizer unrolled into a strip, for under the cover.
-pub(crate) fn strip(app: &Tint, width: f32, height: f32) -> El {
+/// The visualizer unrolled into a strip, in the size the caller gives it.
+pub(crate) fn strip(app: &Tint) -> El {
     let (kind, gain, tints) = (app.settings.visualizer.shape, app.settings.visualizer.sensitivity, Tints::of(app));
-    let strip = app.meter.canvas(move |size, now, shape| {
+    app.meter.canvas(move |size, now, shape| {
         let levels = voiced(now, gain);
         match kind {
             Kind::Rays => rays(size, &levels, tints, shape),
             Kind::Bars => bars(size, &levels, tints, shape),
             Kind::Wave => beads(size, &levels, now.flow, tints, shape),
         }
-    });
-    strip.key("visualizer-strip").size(width, height)
+    })
 }
 
 /// Whether Now Playing shows the ring, and whether it shows the strip. A cover
@@ -478,7 +477,7 @@ pub(crate) fn gap(app: &Tint, size: f32, sung: bool) -> El {
 }
 
 /// How thick the playhead's bars are and how far apart, in Compact points.
-const BAR: (f32, f32) = (2.0, 3.0);
+const BAR: (f32, f32) = (3.0, 4.0);
 
 /// The playhead's line: bars that swell and pinch into a string of beads, each
 /// with a share of the spectrum of its own (bass in the middle of the line), and

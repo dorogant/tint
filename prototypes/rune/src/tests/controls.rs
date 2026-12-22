@@ -135,9 +135,8 @@ fn the_wheel_over_the_volume_turns_it_up_and_down() {
     assert!(runtime.accessibility_tree().nodes.iter().any(|(_, node)| node.label() == Some("Unmute")));
 }
 
-/// Over the bar, for under a button of it the words would lie on the bar's own second row,
-/// beside the volume of Now Playing, for over it is Play and under it the window ends, and on
-/// the cover there, for under it is the song's name.
+/// Over the bar and over the controls of Now Playing, for they are the last thing in the window, and
+/// on the cover there, for under it is the playhead.
 #[test]
 fn a_hint_opens_away_from_the_rest_of_the_player() {
     let mut runtime = open(SIZE, 2.0);
@@ -150,16 +149,18 @@ fn a_hint_opens_away_from_the_rest_of_the_player() {
         let (_, hint) = runtime.core_mut().help_tooltip().unwrap_or_else(|| panic!("{key} doesn't say what it is for"));
         (button, hint)
     };
-    for key in ["play", "next", "like", "bar-lyrics", "open-player", "mute", "volume"] {
-        let (button, hint) = said(&mut runtime, key);
+    let over = |runtime: &mut Runtime<Tint>, key: &str| {
+        let (button, hint) = said(runtime, key);
         assert!(hint[1] >= 0.0 && hint[1] + hint[3] <= button[1], "{key} is at {button:?}, and its hint at {hint:?}");
         assert!(hint[0] >= 0.0 && hint[0] + hint[2] <= SIZE.0, "{key}'s hint is at {hint:?}");
+    };
+    for key in ["play", "next", "like", "bar-lyrics", "open-player", "mute", "volume"] {
+        over(&mut runtime, key);
     }
     turn(&mut runtime, "now-playing");
-    let (volume, hint) = said(&mut runtime, "volume");
-    assert!(hint[0] >= volume[0] + volume[2], "the volume is at {volume:?}, and its hint at {hint:?}");
-    let (speaker, hint) = said(&mut runtime, "mute");
-    assert!(hint[0] + hint[2] <= speaker[0], "the speaker is at {speaker:?}, and its hint at {hint:?}");
+    for key in ["shuffle", "play", "next", "like", "tool-queue", "tool-devices", "mute", "volume"] {
+        over(&mut runtime, key);
+    }
     for beside in [true, false] {
         runtime.update(move |app, _| app.settings.split_lyrics = beside);
         settle(&mut runtime);

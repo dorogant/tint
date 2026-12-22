@@ -10,7 +10,7 @@ use crate::player::progress::{Hand, ball, groove};
 use crate::theme::{Scale, WHITE, accent, glide};
 use crate::transport::{Placement, face, mark};
 use crate::words::t;
-use rune::{Drag, El, Live, Phase, Side, Tx, WheelEvent, el, row};
+use rune::{Drag, El, Live, Phase, Tx, WheelEvent, el, row};
 
 pub struct Volume {
     /// The level drawn, 0 to 1, and the knob's place along the slider in points.
@@ -96,36 +96,60 @@ fn toggle_mute(app: &mut Tint, tx: &mut Tx) {
     }
 }
 
-/// The slider's length in Compact points: with room for it, and in a bar without.
+/// The slider's length in Compact points: in the bar with room for it and without, and on Now Playing.
 pub const LONG: f32 = 110.0;
 pub const SHORT: f32 = 64.0;
+const LONGEST: f32 = 160.0;
 
-/// The speaker before it, and what is between them.
-const SPEAKER: f32 = 26.0;
-const GAP: f32 = 6.0;
+/// What it is drawn with, in points.
+struct Look {
+    /// The button with the speaker, the picture on it, and what is between it and the slider.
+    speaker: f32,
+    picture: f32,
+    gap: f32,
+    /// How high the slider can be taken hold of: as high as its row lets it be, for the line is thin.
+    hit: f32,
+    /// The slider's groove and its ball, at rest and under the pointer.
+    groove: (f32, f32),
+    ball: (f32, f32),
+    words: f32,
+}
+
+fn look(placement: Placement, s: Scale) -> Look {
+    match placement {
+        // The groove stays a hairline measure at every interface size, as on the Mac.
+        Placement::Mini => {
+            let (groove, ball) = ((4.0, 6.0), (9.0, 12.0));
+            Look { speaker: s.px(26.0), picture: s.px(16.0), gap: s.px(6.0), hit: s.px(24.0), groove, ball, words: 11.0 }
+        }
+        Placement::Stage => {
+            let (groove, ball) = ((s.px(5.0), s.px(7.0)), (s.px(12.0), s.px(16.0)));
+            Look { speaker: s.px(34.0), picture: s.px(21.0), gap: s.px(8.0), hit: s.px(34.0), groove, ball, words: 13.0 }
+        }
+    }
+}
+
+/// How long the slider is on Now Playing where it has so much `room` with its speaker.
+pub(crate) fn longest(s: Scale, room: f32) -> f32 {
+    let look = look(Placement::Stage, s);
+    (room - look.speaker - look.gap).clamp(s.px(SHORT), s.px(LONGEST))
+}
 
 /// `width` is the slider's.
 pub fn volume(app: &Tint, s: Scale, placement: Placement, width: f32, still: bool) -> El {
-    // Hints open upwards in the bar. On Now Playing they open to the outside: over the volume
-    // is Play, and under it the window ends.
-    let (before, after) = match placement {
-        Placement::Mini => (Side::Top, Side::Top),
-        Placement::Stage => (Side::Left, Side::Right),
-    };
+    let look = look(placement, s);
     if !app.player.volume_available {
-        let words = s.label(t("Device volume"), 11.0, 500.0, 0.55).key("device-volume");
-        let words = words.help(t("Use the device's volume controls.")).help_side(after);
-        return match placement {
-            // As wide as the speaker and its slider. A device that Spotify has put to sleep has no volume
-            // either, and the buttons beside it went 63 points aside for these words, and back.
-            Placement::Mini => row().w(s.px(SPEAKER) + s.px(GAP) + width).child(words.shrink().truncate()),
-            Placement::Stage => words,
-        };
+        let words = s.label(t("Device volume"), look.words, 500.0, 0.55).key("device-volume");
+        let words = words.help(t("Use the device's volume controls.")).help_above();
+        // As wide as the speaker and its slider. A device that Spotify has put to sleep has no volume
+        // either, and the buttons beside it went 63 points aside for these words, and back.
+        let place = row().w(look.speaker + look.gap + width).child(words.shrink().truncate());
+        // On Now Playing that is the end of the row, over the end of the window.
+        return if placement == Placement::Stage { place.justify_end() } else { place };
     }
     let volume = &app.bar.volume;
     let level = volume.held.unwrap_or(app.player.volume).clamp(0.0, 1.0);
-    // As high as the row lets it be: a line this thin is hard to take hold of.
-    let hit = s.px(24.0);
+    let hit = look.hit;
     if volume.held.is_none() {
         volume.level.set(level);
         volume.knob.set([level * width, 0.0]);
@@ -134,12 +158,12 @@ pub fn volume(app: &Tint, s: Scale, placement: Placement, width: f32, still: boo
     let name = if muted { t("Unmute") } else { t("Mute") };
     // The same small button as shuffle and repeat, a size down.
     let glyph = if muted { &MUTED } else { &VOLUME };
-    let speaker = face(replaces(glyph, mark(glyph, s.px(16.0), false, true)), s.px(SPEAKER), false, true)
+    let speaker = face(replaces(glyph, mark(glyph, look.picture, false, true)), look.speaker, false, true)
         .key("mute")
         .role("button")
         .label(name)
         .help(name)
-        .help_side(before)
+        .help_above()
         .focusable(true)
         .on_press(toggle_mute);
 
@@ -154,7 +178,7 @@ pub fn volume(app: &Tint, s: Scale, placement: Placement, width: f32, still: boo
     };
     let reveal = |part: El| if held { part } else { part.group_opacity(0.0, 1.0) };
     // The level is a setting, not a moment in a song: its ball stays in sight.
-    let knob = ball(app, 12.0, hit, 9.0, false, Hand { held, enabled: true, still })
+    let knob = ball(app, look.ball.1, hit, look.ball.0, false, Hand { held, enabled: true, still })
         .live_offset(if still { (&volume.knob).into() } else { volume.knob.smooth(glide()) });
     let slider = el()
         .key("volume")
@@ -162,17 +186,17 @@ pub fn volume(app: &Tint, s: Scale, placement: Placement, width: f32, still: boo
         .role("slider")
         .label(t("Volume"))
         .help(t("Volume"))
-        .help_side(after)
+        .help_above()
         .a11y_value(format!("{}%", (level * 100.0).round() as i32))
         .range_value(f64::from(level * 100.0), 0.0, 100.0)
         .focusable(true)
         .hover_group_pointer()
         .on_drag(drag)
         .on_step(step)
-        .child(groove(width, 4.0, hit))
-        .child(reveal(groove(width, 6.0, hit)))
-        .child(fill(4.0))
-        .child(reveal(fill(6.0)))
+        .child(groove(width, look.groove.0, hit))
+        .child(reveal(groove(width, look.groove.1, hit)))
+        .child(fill(look.groove.0))
+        .child(reveal(fill(look.groove.1)))
         .child(knob);
-    row().center_y().gap(s.px(GAP)).child(speaker).child(slider).on_wheel(move |app: &mut Tint, wheel, tx: &mut Tx| turn(app, wheel, width, tx))
+    row().center_y().gap(look.gap).child(speaker).child(slider).on_wheel(move |app: &mut Tint, wheel, tx: &mut Tx| turn(app, wheel, width, tx))
 }

@@ -10,6 +10,9 @@
 "Nothing found" = "Нічого не знайдено";
 "Try a different search." = "Спробуйте інший запит.";
 "Couldn't search" = "Не вдалося виконати пошук";
+"Recent searches" = "Нещодавні пошуки";
+"Remove %@ from recent searches" = "Прибрати «%@» з нещодавніх пошуків";
+"Song" = "Пісня";
 "Metal" = "Метал";
 "Chrome" = "Хром";
 "Gunmetal" = "Воронений";

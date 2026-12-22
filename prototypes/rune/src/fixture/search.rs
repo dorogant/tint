@@ -1,10 +1,10 @@
 //! Search over what the study has made up. An answer takes a moment, as Spotify's
 //! does: the page has something to show meanwhile, and that has to be looked at too.
 
-use super::{Fixture, catalog::{ARTISTS, PLAYLISTS, SONGS}, art, by, entries, playlist_card, sleeve};
+use super::{Fixture, catalog::{ARTISTS, PLAYLISTS, SONGS}, art, by, entries, playlist_card, sleeve, track};
 use tint_ui::app::State;
 use tint_ui::model::{Card, Loadable, Shelf, ShelfKind};
-use tint_ui::search::{Action, Results};
+use tint_ui::search::{Action, Past, Results};
 
 /// From the last letter to the answer, in seconds.
 const TAKES: f64 = 0.45;
@@ -38,6 +38,30 @@ pub fn find(text: &str, songs: usize) -> Results {
         shelves: shelves.into_iter().filter(|shelf| !shelf.cards.is_empty()).collect(),
         ..Results::default()
     }
+}
+
+/// What was searched for before: some of everything, with a name too long for its place.
+pub fn past() -> Vec<Past> {
+    let artist = |index: usize| Past::Card(Card { uri: format!("spotify:artist:{index}"), title: ARTISTS[index].0.into(), subtitle: None, art: Some(art(ARTISTS[index].1)) });
+    let album = |song: usize| {
+        let (title, subtitle) = (SONGS[song].album.into(), Some(SONGS[song].artist.into()));
+        Past::Card(Card { uri: format!("spotify:album:{song}"), title, subtitle, art: Some(sleeve(song)) })
+    };
+    let playlist = |index: usize| Past::Card(Card { subtitle: Some("Alex".into()), ..playlist_card(index) });
+    let words = |text: &str| Past::Words(text.into());
+    vec![
+        artist(0),
+        Past::Song(track(0)),
+        words("rainy evening"),
+        album(3),
+        playlist(0),
+        Past::Song(track(4)),
+        words("songs for a long drive along the coast at night"),
+        artist(3),
+        playlist(PLAYLISTS.len() - 1),
+        album(6),
+        words("live 2019"),
+    ]
 }
 
 impl Fixture {

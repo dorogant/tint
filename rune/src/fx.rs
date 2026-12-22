@@ -40,6 +40,7 @@ const RIPPLE: u32 = 7;
 const BACKDROP: u32 = 8;
 const DEPTH: u32 = 9;
 const BAND: u32 = 10;
+const GLOSS: u32 = 11;
 
 /// What a piece of `GLASS` looks through, in the mark's second byte.
 ///
@@ -339,6 +340,13 @@ pub(crate) fn band(cover: &ArtId) -> El {
 /// The same for what has no picture: its mesh gradient, as `mesh_of` draws it.
 pub(crate) fn band_of(colors: [u32; 4], seed: u8) -> El {
     effect(BAND + ((u32::from(seed) + 1) << 8)).effect_data(colors.map(|color| (color & 0xff_ffff) as f32))
+}
+
+/// What the pointer's lamp (`library::gleam`) makes of the cover it is over, which this lies on: `cover`'s own colours
+/// brighter near the lamp, or those of the gradient that what has no picture has.
+pub(crate) fn gloss(cover: Option<&ArtId>) -> El {
+    let [a, b] = cover.map_or([0.0; 2], band::number);
+    effect(GLOSS + (u32::from(cover.is_none()) << 8)).effect_data([a, b, 0.0, 0.0])
 }
 
 /// A mesh gradient in four colours of your own (0xRRGGBB): a tile, a placeholder

@@ -6,7 +6,7 @@
 //! A playlist somebody changed elsewhere meanwhile is read again, and nothing is
 //! moved in it by places that aren't its own any more.
 
-use super::{Loaded, PREFS, RECENTS, Session};
+use super::{Known, Loaded, PREFS, RECENTS, Session};
 use crate::catalog;
 use crate::connect::{self, Job};
 use crate::remote::Remote;
@@ -429,7 +429,7 @@ impl Session {
     /// A song as Spotify described it on one of the pages.
     fn known(&self, song: &str) -> Option<&tint_web::Track> {
         let listed = self.lists.values().flat_map(|listed| listed.list.entries()).map(|entry| &entry.track);
-        let popular = self.artists.values().flat_map(|(_, popular)| popular.tracks());
+        let popular = self.artists.values().flat_map(Known::songs);
         let recent = self.library.recent().iter().map(|played| &played.track);
         listed.chain(popular).chain(self.queries.songs()).chain(recent).find(|track| track.uri == song)
     }

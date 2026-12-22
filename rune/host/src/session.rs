@@ -24,7 +24,7 @@ use crate::search::Queries;
 use crate::vault::Vault;
 use editing::{Edits, Made};
 use mix::Mixer;
-use pages::{Listed, Version};
+use pages::{Known, Listed, Version};
 use rune::Waker;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -39,12 +39,13 @@ use tint_ui::app::{Backend, Intent, State};
 use tint_ui::model::{Account, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, Secret, Stage, Track};
 use tint_ui::navigation::{Route, Service};
 use tint_ui::player::{Clock, Notice};
+use tint_ui::search::{History, Past};
 use tint_ui::settings::Range;
 use tint_ui::spotify::Spotify;
 use tint_ui::transport::{Command, Playback, Repeat, Transport};
 use tint_web::uri::{self, Kind};
 use tint_web::{
-    AlbumPage, ApiError, Artist, ArtistPage, Client, LibraryChanges, LibraryLoaded, LibraryPrefs, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem,
+    Album, AlbumPage, ApiError, ArtistPage, Client, LibraryChanges, LibraryLoaded, LibraryPrefs, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem,
     PlaylistRef, PopularSongs, Recents, SavedAlbumsState, SavedTrack, TopRange, play_rows,
 };
 
@@ -72,6 +73,10 @@ const CONFIRM: f64 = 2.5;
 /// How long a picked song is shown while Spotify still reports the one before.
 const PICK_PATIENCE: f64 = 6.0;
 
+/// How long a song picked on an artist's page waits for the ones to come after it. They
+/// take about as long as one answer of Spotify's, and no song is worth more silence.
+const COMPANY_PATIENCE: f64 = 2.0;
+
 /// How long Spotify isn't asked which songs are liked after it wouldn't say.
 const LIKED_REST: f64 = 10.0;
 
@@ -93,6 +98,8 @@ pub struct Setup {
     pub prefs: LibraryPrefs,
     /// And when each playlist was last used, which is their order.
     pub recents: Recents,
+    /// What was searched for, the latest first.
+    pub searches: Vec<Past>,
     pub vault: Vault,
     /// What was listened to on this computer, for a mix to start from.
     pub history: Keeper,
@@ -103,6 +110,7 @@ pub struct Setup {
 /// Where those are kept.
 const PREFS: &str = "library.json";
 const RECENTS: &str = "recents.json";
+const SEARCHES: &str = "searches.json";
 /// The device that was active last, by Spotify's ID for it.
 const DEVICE: &str = "device.json";
 
@@ -110,9 +118,21 @@ impl Setup {
     /// Reads files, so not on the interface's thread.
     pub fn new(client: Client, vault: Vault, history: Keeper) -> Setup {
         let (prefs, recents) = (vault.load(PREFS).unwrap_or_default(), vault.load(RECENTS).unwrap_or_default());
-        let finder = engine::soloist(vault.clone());
-        Setup { client, remote: Remote::spotify(), lyrics: Source::lrclib(), finder, prefs, recents, vault, history, neighbours: Arc::new(ReccoBeats::new()) }
+        let (finder, searches) = (engine::soloist(vault.clone()), searches(&vault));
+        let neighbours = Arc::new(ReccoBeats::new());
+        Setup { client, remote: Remote::spotify(), lyrics: Source::lrclib(), finder, prefs, recents, searches, vault, history, neighbours }
     }
+}
+
+/// What was searched for on this computer. One that can't be read is left out, and those around it stay.
+pub fn searches(vault: &Vault) -> Vec<Past> {
+    let kept: Vec<serde_json::Value> = vault.load(SEARCHES).unwrap_or_default();
+    kept.into_iter().filter_map(|past| serde_json::from_value(past).ok()).collect()
+}
+
+/// It belongs to the listener who signs out, and is not for the next one to see.
+pub fn forget_searches(vault: &Vault) {
+    vault.save_later(SEARCHES, &Vec::<Past>::new());
 }
 
 /// The player this computer plays through.
@@ -167,6 +187,8 @@ enum Loaded {
     Artist(String, Result<ArtistPage, ApiError>),
     /// An artist's popular songs with the next of them.
     Popular(String, Result<PopularSongs, ApiError>),
+    /// The same for a song that was picked among them, and albums of theirs by ID, to go on with.
+    Company(String, Option<Result<PopularSongs, ApiError>>, Vec<(String, Result<Album, ApiError>)>),
     Search(tint_web::SearchRequest, Result<tint_web::SearchResults, ApiError>),
     /// The album of a song, for the link that opens it.
     AlbumOf(String, Result<Option<String>, ApiError>),
@@ -255,6 +277,8 @@ pub struct Session {
     loaded: Receiver<Loaded>,
     library: tint_web::Library,
     queries: Queries,
+    /// Which of the lists of what was searched for is kept, by `History::revision`.
+    searches: u64,
     /// Parts of the library still to answer before Home is whole.
     parts: usize,
     /// When the library was last asked for: on the app clock, which stands still while the
@@ -263,7 +287,7 @@ pub struct Session {
     rankings: [Ranked; Range::ALL.len()],
     lists: HashMap<String, Listed>,
     /// The artists whose pages are kept, to find more of their songs by.
-    artists: HashMap<String, (Artist, PopularSongs)>,
+    artists: HashMap<String, Known>,
     /// Those of them whose pages came without their songs or without a single album.
     short: HashSet<String>,
     serial: u64,
@@ -328,8 +352,9 @@ pub struct Session {
     held: Option<Play>,
     /// Spotify is asked which song the account is on.
     asked_left: bool,
-    /// A song near the end of what has loaded of Liked Songs, picked before the next came.
-    waiting: Option<Play>,
+    /// A song picked before the ones to come after it were here, and until when it waits for
+    /// them: one near the end of what has loaded of Liked Songs, or one of an artist's.
+    waiting: Option<(Play, f64)>,
     /// Another service has the sound, and the bar with it.
     aside: Option<Aside>,
     mixer: Mixer,
@@ -354,7 +379,8 @@ impl Session {
     }
 
     pub fn open(setup: Setup, covers: Covers, state: &mut State, wake: Waker) -> Session {
-        let Setup { client, remote, lyrics, finder, prefs, recents, vault, history, neighbours } = setup;
+        let Setup { client, remote, lyrics, finder, prefs, recents, searches, vault, history, neighbours } = setup;
+        state.search.history = History::of(searches);
         let expired = Arc::new(AtomicBool::new(false));
         let (flag, heard) = (expired.clone(), wake.clone());
         client.tokens().on_authorization_expired(move || {
@@ -380,6 +406,7 @@ impl Session {
             loaded,
             library,
             queries: Queries::new(),
+            searches: state.search.history.revision(),
             parts: 0,
             refreshed: (state.now, tint_history::now()),
             rankings: Default::default(),
@@ -490,7 +517,8 @@ impl Session {
         let here = self.here.as_ref().and_then(Backend::wake_at);
         let look = self.looks().then_some(self.next_read);
         let search = self.queries.deadline().filter(|_| self.visible);
-        [here, look, search, self.liked_due].into_iter().flatten().reduce(f64::min)
+        let waits = self.waiting.as_ref().map(|(_, until)| *until);
+        [here, look, search, self.liked_due, waits].into_iter().flatten().reduce(f64::min)
     }
 
     fn search(&self, request: tint_web::SearchRequest) {
@@ -566,10 +594,16 @@ impl Session {
                     self.search(request);
                 }
             }
-            Intent::Transport(_) | Intent::Seek { .. } | Intent::Volume(_) => match &mut self.here {
-                Some(here) if self.playing_here => here.send(state, intent),
-                _ => self.control(state, &intent),
-            },
+            Intent::Transport(_) | Intent::Seek { .. } | Intent::Volume(_) => {
+                // A pause is for the song on the bar, and that one may still wait to be started.
+                if !matches!(intent, Intent::Volume(_)) {
+                    self.go_ahead(state);
+                }
+                match &mut self.here {
+                    Some(here) if self.playing_here => here.send(state, intent),
+                    _ => self.control(state, &intent),
+                }
+            }
             Intent::SetLiked { uri, liked } => self.set_liked(state, &uri, liked),
             Intent::Library(action) => self.act(state, action),
             Intent::HideArtist { uri, hidden } => self.hide(state, &uri, hidden),
@@ -588,12 +622,14 @@ impl Session {
             Intent::PlayQueued { position } => match &mut self.here {
                 Some(here) if self.playing_here => {
                     if let Some(start) = self.panel.start(state, position) {
+                        self.waiting = None;
                         let picked = state.connect.queue[position].clone();
                         here.start(state, request_here(start, Some(&picked)), Some(&picked), None);
                     }
                 }
                 _ => {
                     if self.panel.play(state, &self.worker, position, self.last.clone()) {
+                        self.waiting = None;
                         self.hushed = None;
                         self.commanded();
                     }
@@ -763,7 +799,8 @@ impl Session {
             }
             here.show(state);
             changed = true;
-        } else if self.playing_here && news {
+        } else if self.playing_here && news && self.waiting.is_none() {
+            // While a picked song waits, this would be about the one before it.
             here.show(state);
             changed = true;
         }
@@ -947,18 +984,40 @@ impl Session {
         // Liked Songs plays as the rows that are here, so with the last of them picked
         // the music would run out a few songs later: the next rows come first.
         if self.lists.get(Shown::SONGS).is_some_and(|listed| listed.is_near_end(&play)) {
-            self.picked = picked.as_ref().map(|_| state.now + PICK_PATIENCE);
-            Session::pick(state, picked);
-            self.waiting = Some(play);
+            self.put_off(state, play, PICK_PATIENCE);
             self.load_more(state, Shown::SONGS, false);
+            return;
+        }
+        // An artist's page does too, and has ten songs at first.
+        if let Some(artist) = self.runs_out(state, &play) {
+            self.put_off(state, play, COMPANY_PATIENCE);
+            self.find_company(state, &artist);
             return;
         }
         self.begin(state, play);
     }
 
-    /// The rows after a song picked near the end of Liked Songs are here, or won't come.
-    fn follow_on(&mut self, state: &mut State) {
-        if let Some(play) = self.waiting.take() {
+    /// Shows what was picked and starts it once it is known what comes after it, or in
+    /// `patience` seconds with what is here.
+    fn put_off(&mut self, state: &mut State, play: Play, patience: f64) {
+        let picked = play.song().cloned();
+        self.picked = picked.as_ref().map(|_| state.now + PICK_PATIENCE);
+        if let (Some(here), Some(song)) = (self.here.as_mut().filter(|_| self.playing_here), &picked) {
+            here.expect(song);
+        }
+        Session::pick(state, picked);
+        self.waiting = Some((play, state.now + patience));
+    }
+
+    /// What comes after a song that was picked in `list` is here, or won't come.
+    fn follow_on(&mut self, state: &mut State, list: &str) {
+        if matches!(&self.waiting, Some((Play::InContext { context, .. }, _)) if context == list) {
+            self.go_ahead(state);
+        }
+    }
+
+    fn go_ahead(&mut self, state: &mut State) {
+        if let Some((play, _)) = self.waiting.take() {
             self.begin(state, play);
         }
     }
@@ -1005,6 +1064,8 @@ impl Session {
         let now = state.now;
         let player = &mut state.player;
         match picked {
+            // It has been on the bar since it was pressed, while it waited for the ones after it.
+            Some(track) if player.transport.playback == Playback::Loading && player.track.as_ref().is_some_and(|shown| shown.uri == track.uri) => {}
             Some(track) => {
                 player.track = Some(track);
                 player.generation += 1;
@@ -1072,11 +1133,13 @@ impl Session {
                 };
                 Start { start: request(Some(context), None, offset), fallback: None, shuffle: None }
             }
-            // An artist takes no place to start at: the page's songs go as a list.
+            // An artist takes no place to start at: the page's songs go as a list, and what is
+            // known of their albums after them.
             Play::InContext { context, track, index } => {
                 let rows = state.entries(&context).unwrap_or_default();
-                let songs: Vec<(usize, &str)> = rows.iter().enumerate().filter(|(_, entry)| entry.track.playable).map(|(row, entry)| (row, entry.track.uri.as_str())).collect();
+                let mut songs: Vec<(usize, &str)> = rows.iter().enumerate().filter(|(_, entry)| entry.track.playable).map(|(row, entry)| (row, entry.track.uri.as_str())).collect();
                 let chosen = songs.iter().position(|(row, uri)| Some(*row) == index && *uri == track.uri).or_else(|| songs.iter().position(|(_, uri)| *uri == track.uri));
+                songs.extend(self.beyond(&context, rows).map(|uri| (usize::MAX, uri)));
                 match chosen {
                     Some(chosen) if songs.len() > 1 => {
                         let (window, position) = PlaybackStart::window(&songs, chosen);
@@ -1197,6 +1260,7 @@ impl Session {
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
             Loaded::Artist(key, page) => return self.artist(state, key, page),
             Loaded::Popular(key, found) => return self.popular(state, &key, found),
+            Loaded::Company(key, popular, albums) => return self.joined(state, &key, popular, albums),
             Loaded::Search(request, answer) => {
                 if let Err(error) = &answer { self.heard(error); }
                 return self.queries.finish(state, request, answer);
@@ -1333,6 +1397,10 @@ impl Session {
             }
             changed |= self.arrived(state, loaded);
         }
+        if self.waiting.as_ref().is_some_and(|(_, until)| state.now >= *until) {
+            self.go_ahead(state);
+            changed = true;
+        }
         while let Ok(reply) = self.worker.replies.try_recv() {
             changed |= self.replied(state, reply);
         }
@@ -1348,7 +1416,17 @@ impl Session {
             self.reading = true;
             self.worker.send(Job::Read(self.ticket));
         }
+        self.keep_searches(state);
         changed
+    }
+
+    /// Keeps what was searched for when it is another list than the one that was kept last.
+    pub fn keep_searches(&mut self, state: &State) {
+        let history = &state.search.history;
+        if self.searches != history.revision() {
+            self.searches = history.revision();
+            self.vault.save_later(SEARCHES, &history.past());
+        }
     }
 
     fn replied(&mut self, state: &mut State, reply: Reply) -> bool {

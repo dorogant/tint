@@ -15,7 +15,7 @@ use crate::theme::{BLACK, SECONDARY, Scale, WHITE, accent, duration};
 use crate::transport::{Placement, Playback};
 use crate::words::t;
 use rune::live::Binding;
-use rune::{Align, Color, Drag, El, Live, LiveText, Phase, PointerEvent, Tween, Tx, WakeKey, col, el, row, spacer};
+use rune::{Align, Color, Drag, El, Live, LiveText, Phase, PointerEvent, Tween, Tx, WakeKey, el, row};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
@@ -125,10 +125,6 @@ const WAKE: WakeKey = WakeKey::new(0x7469_6e74_0001);
 /// Seconds after which the playhead takes a step while music moves the page and no picture is asked
 /// for: the window is drawn at every refresh for something else then, as while a hand scrolls.
 const STEP: f64 = 0.05;
-
-/// How tall `progress` is on Now Playing, in Compact points, whatever it draws
-/// there. The stage is laid out round this number.
-pub const STAGE_HEIGHT: f32 = 56.0;
 
 /// Elapsed and remaining in whole seconds, so the two always add up to the length.
 fn times(position_ms: f64, duration_ms: f64) -> (String, String) {
@@ -393,11 +389,16 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
     let progress = &app.bar.progress;
     let large = placement == Placement::Stage;
     // The track's own thickness stays a hairline measure at every interface size, as on the Mac.
-    let m = Metrics { track: 4.0, active: 6.0, thumb: 12.0, hit: if large { wave::height(s) } else { s.px(12.0) } };
-    let (lead, trail, gap) = (s.px(36.0), s.px(40.0), s.px(8.0));
-    let track_width = if large { width } else { (width - lead - trail - gap * 2.0).max(0.0) };
-
+    let m = Metrics { track: 4.0, active: 6.0, thumb: 12.0, hit: if large { wave::height(app, s) } else { s.px(12.0) } };
     let length = player.duration_ms();
+    // The times stand at the track's two ends. On Now Playing they are a size up, and have the room this song's need.
+    let (lead, trail, gap) = if large {
+        let marks = duration(length).len() as f32;
+        (s.px(marks * 8.0), s.px((marks + 1.0) * 8.0), s.px(10.0))
+    } else {
+        (s.px(36.0), s.px(40.0), s.px(8.0))
+    };
+    let track_width = (width - lead - trail - gap * 2.0).max(0.0);
     let enabled = can_seek(player);
     let scrub = progress.scrub(player);
     let position = match scrub {
@@ -451,34 +452,23 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
         slider = slider.disabled(true);
     }
 
-    let size = if large { 11.0 } else { 10.5 };
-    let weight = if large { 500.0 } else { 400.0 };
+    // On Now Playing the first stands over the song's name, and begins where that does.
+    let (size, weight, tall, first) = if large { (13.0, 500.0, 18.0, Align::Start) } else { (10.5, 400.0, 14.0, Align::End) };
     let time = |text: &LiveText, width: f32, align: Align, opacity: f32| {
         s.digits(text.get().to_string(), size, weight, opacity)
-            .size(width, s.px(14.0))
+            .size(width, s.px(tall))
             .align(align)
             .live_text(text)
             .a11y_hidden()
     };
     let elapsed_ink = if scrub.is_some() { 1.0 } else { SECONDARY };
-    if large {
-        col().size(width, s.px(STAGE_HEIGHT)).justify_center().gap(s.px(3.0)).child(slider).child(
-            row()
-                .w(width)
-                .px(inset)
-                .child(time(&progress.elapsed, s.px(60.0), Align::Start, elapsed_ink))
-                .child(spacer())
-                .child(time(&progress.remaining, s.px(60.0), Align::End, SECONDARY)),
-        )
-    } else {
-        row()
-            .w(width)
-            .center_y()
-            .gap(gap)
-            .child(time(&progress.elapsed, lead, Align::End, elapsed_ink))
-            .child(slider)
-            .child(time(&progress.remaining, trail, Align::End, SECONDARY))
-    }
+    row()
+        .w(width)
+        .center_y()
+        .gap(gap)
+        .child(time(&progress.elapsed, lead, first, elapsed_ink))
+        .child(slider)
+        .child(time(&progress.remaining, trail, Align::End, SECONDARY))
 }
 
 fn scrub_handler(app: &mut Tint, drag: &mut Drag, tx: &mut Tx) {

@@ -414,6 +414,9 @@ impl Tint {
 
     pub fn send_at(&mut self, now: f64, intent: Intent) {
         self.state.now = now;
+        if let Intent::Play(play) = &intent {
+            crate::search::started(&mut self.state, play);
+        }
         self.backend.send(&mut self.state, intent);
     }
 
@@ -487,7 +490,8 @@ impl Tint {
         }
         let showing = (self.state.nav.service(), self.state.nav.current().clone());
         if self.state.shown.as_ref() != Some(&showing) {
-            self.state.shown = Some(showing.clone());
+            let before = self.state.shown.replace(showing.clone());
+            crate::search::turned(&mut self.state, before.as_ref());
             let (service, route) = showing;
             self.backend.send(&mut self.state, Intent::Show { service, route });
             changed = true;
@@ -550,6 +554,11 @@ impl Tint {
 pub const MIN_SIZE: (f32, f32) = (940.0, 600.0);
 pub const SIZE: (f32, f32) = (1360.0, 860.0);
 
+/// What Rune is asked to make ahead, once the window rests: what draws a layer that leans, as the cover on a
+/// list's page and the card on Now Playing do. The first picture that leaned held the window for 43 ms on an
+/// M3 with no shader kept from before, and takes 9 ms with this.
+pub const AHEAD: rune::PrewarmEffects = rune::PrewarmEffects::AFFINE;
+
 /// A named state the window can be photographed in from the command line (`--scene`).
 pub type Scene = (&'static str, fn(&mut Tint));
 
@@ -576,7 +585,8 @@ pub fn window(title: &'static str, init: fn() -> Tint, scenes: &'static [Scene])
     // Dark whatever the system is set to, as the Mac app is: on a light Windows
     // those buttons would be black on Tint's dark ground.
     .color_scheme(ColorScheme::Dark)
-    .compositor(crate::fx::Gfx::default());
+    .compositor(crate::fx::Gfx::default())
+    .prewarm_effects(AHEAD);
     // A display may refresh 120 times a second, and nothing that moves by itself here is fast enough
     // to show it: a Mac draws with every second refresh then. Windows would draw 14 ms after the
     // last, whenever that is, and `Pace` counts the refreshes there.
@@ -751,7 +761,8 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
         .child(backdrop)
         .child(if away { el().h(top) } else { crate::toolbar::toolbar(app, width, cx.chrome_insets()) }.window_drag())
         .child(body)
-        .child(app.pace.pulse());
+        .child(app.pace.pulse())
+        .children(crate::library::gleam::lamp(app));
     if app.nav.surface() != Surface::NowPlaying && !away && !sites_bar {
         let top = height - s.margin - stand - s.px(bar::HEIGHT);
         // It comes and goes with the pages that have it: two rows of controls lay over each other.
@@ -763,7 +774,7 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
             window = window.child(back);
         }
     }
-    if let Some(open) = crate::toolbar::overlay(app, cx) {
+    if let Some(open) = crate::toolbar::overlay(app) {
         window = window.child(open);
     }
     if let Some(sheet) = crate::library::sheet::sheet(app, width, height) {
@@ -771,7 +782,8 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
     }
     // Over the bar where there is one, and where it would be where there isn't.
     if let Some(said) = said::line(app, s.px(560.0).min(inside)) {
-        let foot = s.margin + if away { 0.0 } else { under.max(s.px(12.0)) };
+        let controls = if app.nav.surface() == Surface::NowPlaying { crate::playing::foot(app, inside, room) } else { under };
+        let foot = s.margin + if away { 0.0 } else { controls.max(s.px(12.0)) };
         let place = row().key("said-place").pin(Some(0.0), None, Some(0.0), Some(foot)).h(s.px(said::HEIGHT)).justify_center();
         window = window.child(place.child(said).inert());
     }

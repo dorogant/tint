@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::updates::bundle::{Bundle, KEY, clear_after};
+use crate::updates::feed::Web;
 use rune_update::trust::{public_key_from_secret, sign_message};
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
@@ -244,4 +245,31 @@ fn the_key_and_the_signatures_are_the_swift_app_s() {
     bench.refuses(&signed, (&file, signature), Problem::Damaged);
     fs::write(&file, "Tint (made up!)").unwrap();
     bench.refuses(&signed, (&file, signature), Problem::BadSignature);
+}
+
+/// The release that is out, through all that a copy in use does with it: what it is told, the
+/// download, the signature, and an older copy's place. Run it after `scripts/release-rune.sh`. It is
+/// the one test that asks anybody outside this computer, and GitHub is all it asks.
+#[test]
+#[ignore = "downloads the newest release from GitHub"]
+fn the_release_that_is_out_takes_an_older_copy_s_place() {
+    let script = include_str!("../../../../../scripts/build-rune-app.sh");
+    let address = script.lines().find_map(|line| line.strip_prefix("RELEASES=")).expect("what copies made for others ask");
+    let folder = Folder::new("released");
+    let older = Made { id: crate::ID, version: "0.4.99", note: "older", ..OLD };
+    let app = folder.0.join("Applications/Tint Rune.app");
+    older.at(&app);
+    let copy = Bundle { app, id: older.id.into(), running: v(older.version), key: KEY.into() };
+
+    let feed = Feed::new(address, Web::new(&copy.running));
+    let release = feed.latest().expect("an answer").expect("a release with a version");
+    let files = release.files.expect("its zip and that zip's signature");
+    let (archive, signature) = (folder.0.join("Tint.zip"), feed.signature(&files.signature).expect("a signature"));
+    feed.download(&files.archive, &archive, &mut |_, _| true).expect("the zip");
+    let staging = copy.replace(&archive, &signature).expect("a release this app installs");
+
+    let list = fs::read_to_string(copy.app.join("Contents/Info.plist")).unwrap();
+    assert!(list.contains(&format!("<string>{}</string>", release.version)), "it isn't {}", release.version);
+    assert!(older.stands_at(&staging.join("Unpacked/Tint Rune.app")));
+    fs::remove_dir_all(staging).unwrap();
 }

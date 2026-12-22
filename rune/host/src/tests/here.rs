@@ -8,6 +8,7 @@ use std::sync::mpsc::Sender;
 use tint_player::{CoreEvent, Engine, PlayRequest, RepeatMode, TrackInfo};
 use tint_ui::app::Backend;
 use tint_ui::model::{Secret, Stage};
+use tint_ui::search::Past;
 
 /// The made-up engine: it writes down what it is told.
 #[derive(Default)]
@@ -357,6 +358,70 @@ fn an_album_and_a_list_start_here_as_the_page_asked() {
     assert_eq!(shown(&host), Some("Voyager"));
 }
 
+/// The songs to come after one that was picked on an artist's page are asked for first, and the
+/// song before it goes on until then. The bar is about the one that was picked all the same.
+#[test]
+fn a_song_of_an_artists_starts_here_with_more_of_theirs_and_is_one_song() {
+    let (deck, gate) = (Arc::new(Deck::default()), Gate::default());
+    let held = gate.clone();
+    let api = move |request: &Request| {
+        if request.path.starts_with("/v1/albums/") {
+            held.wait();
+        }
+        pages::discography(request, 20)
+    };
+    let mut host = Host::open(api, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    deck.says(CONNECTED);
+    host.until("the bar is the engine's", |host| !host.state.connect.remote);
+    deck.plays("Voyager");
+    host.until("a song", |host| host.state.player.clock.running);
+    let uri = pages::meet(&mut host);
+    deck.told();
+
+    pages::pick(&mut host, &uri, 9);
+    let bar = |host: &Host| (shown(host).map(str::to_owned), host.state.player.transport.playback, host.state.player.generation);
+    let picked = bar(&host);
+    assert_eq!((picked.0.as_deref(), picked.1), (Some("Hit9"), Playback::Loading));
+    deck.says(CoreEvent::Playing { position_ms: 90_000.0 });
+    host.until("the albums are asked for", |host| host.lines().iter().filter(|line| line.contains("/v1/albums/")).count() == 2);
+    host.until("a poll", |_| true);
+    assert_eq!((bar(&host), deck.told()), (picked.clone(), Vec::new()));
+
+    gate.open();
+    host.until("the start", |_| !deck.told.lock().unwrap().is_empty());
+    assert_eq!(deck.told(), [format!("load - 23 {} Some(9)", song_uri("Hit9"))]);
+    assert_eq!(bar(&host), picked);
+    deck.plays("Hit9");
+    host.until("it plays", |host| host.state.player.clock.running);
+    assert_eq!((shown(&host), host.state.player.generation), (Some("Hit9"), picked.2));
+    // It can be moved, which only the song that is on can.
+    host.send(Intent::Seek { generation: picked.2, position_ms: 60_000.0 });
+    assert_eq!(deck.told(), ["seek 60000"]);
+    deck.plays("Hit10");
+    host.until("the next one", |host| shown(host) == Some("Hit10"));
+    assert_eq!(host.state.player.generation, picked.2 + 1);
+
+    // One that was to wait, and another picked meanwhile that needn't.
+    pages::pick(&mut host, &uri, 19);
+    assert_eq!(shown(&host), Some("Hit19"));
+    let before = host.state.player.generation;
+    host.send(Intent::Play(Play::Track(song("Hit10"))));
+    assert_eq!((shown(&host), deck.told()), (Some("Hit10"), vec![format!("load - 1 {} None", song_uri("Hit10"))]));
+    assert_eq!(host.state.player.generation, before + 1);
+    host.rest();
+    assert_eq!(deck.told(), Vec::<String>::new());
+
+    // A pause is for the song that is shown, and that one starts for it.
+    pages::pick(&mut host, &uri, 19);
+    host.send(Intent::Transport(Command::TogglePlayPause));
+    assert_eq!(deck.told(), [format!("load - 23 {} Some(19)", song_uri("Hit19")), "pause".to_owned()]);
+    deck.plays("Hit19");
+    deck.says(CoreEvent::Paused { position_ms: 0.0 });
+    host.until("it is stopped", |host| host.state.player.transport.playback == Playback::Paused);
+    assert_eq!((shown(&host), host.state.player.clock.running), (Some("Hit19"), false));
+}
+
 /// The listener's other device takes the song when this computer can't.
 fn goes_elsewhere(mut host: Host, stage: Stage) {
     host.send(Intent::Play(Play::Track(song("Voyager"))));
@@ -475,15 +540,21 @@ fn logging_out_forgets_the_key_and_whose_player_it_was_and_disconnecting_the_lib
     for (intent, forgets) in [(Intent::DisconnectAccount, false), (Intent::LogOut, true)] {
         fill();
         vault.set_soloist_key(Some("a-key"));
+        vault.save_later("searches.json", &[Past::Words("rain".into())]);
+        vault.flush();
         let deck = Arc::new(Deck::default());
         let mut host = Host::open(|_| None, chosen(), finds(&deck, None, vault.clone(), open_gate()), vault.clone());
         host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
         deck.says(CONNECTED);
         host.until("the bar is the engine's", |host| host.session.plays_here());
         let Host { spotify: _spotify, session, mut state, .. } = host;
+        assert_eq!(state.search.history.past(), [Past::Words("rain".into())]);
         let mut live = Live::over(session, vault.clone(), waker().0);
         live.send(&mut state, intent);
         assert_eq!(state.library.account, Some(Account::SignedOut(None)));
+        // What was searched for is not for whoever signs in next.
+        vault.flush();
+        assert!(state.search.history.past().is_empty() && crate::session::searches(&vault).is_empty());
         assert_eq!((state.settings.plays_here, state.engine.has_key), (!forgets, !forgets));
         engine::see_out();
         vault.flush();

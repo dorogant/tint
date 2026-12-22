@@ -157,6 +157,8 @@ pub struct Spotify<E: Engine> {
     awaiting: bool,
     /// A song has started since the last `show`, perhaps the same one again.
     restarted: bool,
+    /// The song a host shows and is still to `start`.
+    expected: Option<String>,
     /// What this last had to say, so that it takes back its own words and no one else's.
     said: Option<Notice>,
     published: bool,
@@ -181,6 +183,7 @@ impl<E: Engine + 'static> Spotify<E> {
             moved: None,
             awaiting: false,
             restarted: false,
+            expected: None,
             said: None,
             published: false,
             wake: None,
@@ -307,10 +310,28 @@ impl<E: Engine + 'static> Spotify<E> {
         if let Some(shuffle) = shuffle {
             self.player.set_shuffle(shuffle);
         }
-        // Picking the song that is already on starts it again.
-        self.restarted |= picked.is_some_and(|track| self.shown.as_deref() == Some(track.uri.as_str()));
+        let picks = |uri: Option<&str>| picked.is_some_and(|track| uri == Some(track.uri.as_str()));
+        let expected = picks(self.expected.take().as_deref()) && picks(state.player.track.as_ref().map(|track| track.uri.as_str()));
+        if expected {
+            // It is on the bar and has been counted.
+            self.shown = picked.map(|track| track.uri.clone());
+            (self.generation, self.restarted) = (state.player.generation, false);
+        } else {
+            // Picking the song that is already on starts it again.
+            self.restarted |= picks(self.shown.as_deref());
+        }
         self.player.play(request, picked.map(info), now);
+        if expected {
+            self.awaiting = self.player.state().pending_track.is_some();
+        }
         self.publish(state, now);
+    }
+
+    /// The host shows `picked` as the song that loads, and has yet to find out what is to come
+    /// after it. When it then calls `start`, that is no second song. Until then it keeps from
+    /// `show`, which would bring back the one that still plays.
+    pub fn expect(&mut self, picked: &Track) {
+        self.expected = Some(picked.uri.clone());
     }
 
     /// Adds a song to what plays next. False while there is no connection to add it over.

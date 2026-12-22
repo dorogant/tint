@@ -7,8 +7,8 @@
 //! for any of it: a slot that Rune moves on a spring or a `Tween` carries its material along.
 
 use super::{
-    BACKDROP, BAND, CLEAR, CRYSTAL, DEPTH, EDGED, FROSTED, GLASS, GLIMPSE, LENS, MESH, METAL, MISTED, OWN_PALETTE, PULSE, RIPPLE,
-    RIPPLE_LIFE, SHEER, Scene, VEIL, both, channels, hex, layer, metal_of, packed,
+    BACKDROP, BAND, CLEAR, CRYSTAL, DEPTH, EDGED, FROSTED, GLASS, GLIMPSE, GLOSS, LENS, MESH, METAL, MISTED, OWN_PALETTE, PULSE,
+    RIPPLE, RIPPLE_LIFE, SHEER, Scene, VEIL, both, channels, hex, layer, metal_of, packed,
 };
 use crate::app::{State, Tint};
 use crate::backdrop::band::{self, Band, Bands};
@@ -16,10 +16,12 @@ use crate::backdrop::clear::{self, Clear};
 use crate::backdrop::coin::{Coin, Coins};
 use crate::backdrop::crystal::{Crystal, Crystals};
 use crate::backdrop::frost::{self, Frost};
+use crate::backdrop::gloss::{Gloss, Glosses};
 use crate::backdrop::gpu::{self, Blit, Canvas, Place};
 use crate::backdrop::lens::{Lens, Lenses};
 use crate::backdrop::pane::{self, Pane, Panes};
 use crate::backdrop::{self, Backdrop, SpectrumFrame, Stage};
+use crate::library::gleam;
 use crate::navigation::Surface;
 use crate::pace::Pace;
 use crate::settings::CoverShape;
@@ -147,7 +149,7 @@ impl Gfx {
         }
         // A wave crosses the whole window in a second, on whichever page it was sent.
         let ripple = state.ripple.clone();
-        self.hurried = state.hurries() || ripple.is_some();
+        self.hurried = state.hurries() || ripple.is_some() || self.cache.as_ref().is_some_and(|cache| cache.bands.stirred());
         // At this page's own pace they wait for the picture that `Pace` asks for: shown now, they
         // would ask for one at the next refresh. What has come to rest is shown at rest.
         if self.hurried || !(sounding || swaying) {
@@ -192,6 +194,7 @@ impl Gfx {
             heard,
             stirring: sounding || swaying || (settling && visible),
             rib: state.scale().px(band::RIB),
+            lamp: f.rt.presented(gleam::LAMP).map(|([x, y, ..], lit)| band::Lamp { at: [x, y], lit, put: state.browse.gleam.was_put() }),
             chosen: settings.background.now.kind,
             scene: Scene { phase: self.phase as f32, waiting: self.waiting as f32, palette: shown.map(packed) },
             ripple: ripple.and_then(|(key, began)| {
@@ -281,6 +284,11 @@ impl Compositor<Tint> for Gfx {
         let mut moving = plan.moving || darkening || self.dawn.is_some();
         moving |= self.stage.prepare(f, &plan.behind, &feed, &moment.heard);
         let cache = self.cache.as_mut().expect("made above");
+        // What a hand stirs up is drawn as often as the display refreshes, like all that it moves.
+        let lamp = moment.lamp.map(|lamp| band::Lamp { at: lamp.at.map(|side| side * plan.scale), ..lamp });
+        let stirred = cache.bands.stir(&plan.bands, lamp, step, still) && moment.visible;
+        self.hurried |= stirred;
+        moving |= stirred;
         moving |= cache.prepare(f, &mut plan, &self.stage, &moment, feed.dusk);
         moving |= cache.draw(f, &plan, &self.stage, feed.dusk, step, still) && moment.visible;
         self.flowing = moving || moment.stirring;
@@ -310,8 +318,10 @@ struct Moment {
     heard: Vec<SpectrumFrame>,
     /// Something moves that no slot shows: the visualizer, the card, the window's colours.
     stirring: bool,
-    /// How wide a rib of the light behind a heading is, in points.
+    /// How wide a rib of the light behind a heading is, in points, and the lamp the pointer carries
+    /// behind it, in points as well.
     rib: f32,
+    lamp: Option<band::Lamp>,
     /// The background the listener chose.
     chosen: Backdrop,
     scene: Scene,
@@ -406,6 +416,8 @@ enum Piece {
     Lens(usize),
     /// The bar of clear glass on a page of words.
     Crystal(usize),
+    /// The pointer's lamp on a page's cover.
+    Gloss(usize),
 }
 
 /// What the window has behind everything, as the compositor draws it.
@@ -456,6 +468,7 @@ struct Plan {
     coins: Vec<Coin>,
     lenses: Vec<Lens>,
     crystals: Vec<Crystal>,
+    glosses: Vec<Gloss>,
     layers: Layers,
     /// For each layer that is glass, what it looks through and where it is.
     glass: Vec<Option<(u32, [f32; 4])>>,
@@ -507,6 +520,10 @@ impl Plan {
                 self.at.push((index, Piece::Band(self.bands.len())));
                 // Rune cuts it to the page, whose corners are as round as each other.
                 self.bands.push(Band { rect, clip, cut: slot.cut.unwrap_or(0.0), rib: moment.rib * scale, of });
+            }
+            GLOSS => {
+                self.at.push((index, Piece::Gloss(self.glosses.len())));
+                self.glosses.push(Gloss { rect, radius, of: (variant == 0).then_some([data[0], data[1]]) });
             }
             GLASS if variant == LENS => {
                 self.at.push((index, Piece::Lens(self.lenses.len())));
@@ -620,7 +637,7 @@ impl Plan {
         match piece {
             Piece::Layer(layer) => self.glass[layer].filter(|(looks, _)| *looks == FROSTED).map(|(_, rect)| rect),
             Piece::Pane(number) => (self.through[number] == FROSTED && !self.panes[number].film).then(|| self.panes[number].rect),
-            Piece::Depth(_) | Piece::Band(_) | Piece::Coin(_) | Piece::Lens(_) | Piece::Crystal(_) => None,
+            Piece::Depth(_) | Piece::Band(_) | Piece::Coin(_) | Piece::Lens(_) | Piece::Crystal(_) | Piece::Gloss(_) => None,
         }
     }
 
@@ -646,6 +663,7 @@ struct Cache {
     coins: Coins,
     lenses: Lenses,
     crystals: Crystals,
+    glosses: Glosses,
     /// What lays a picture of the whole window over it, and what lays its background under
     /// what is drawn apart from it.
     whole: Blit,
@@ -667,7 +685,7 @@ impl Cache {
         let dark = rune_gpu::Color { r: r * GLIMPSE, g: g * GLIMPSE, b: b * GLIMPSE, a: GLIMPSE };
         let glimpse = gpu::pixel(device, encoder, "glimpse", dark);
         let (mut panes, mut bands, mut coins) = (Panes::new(device, encoder), Bands::new(device), Coins::new(device, encoder));
-        let (mut lenses, mut crystals) = (Lenses::new(device), Crystals::new(device, encoder));
+        let (mut lenses, mut crystals, mut glosses) = (Lenses::new(device), Crystals::new(device, encoder), Glosses::new(device, encoder));
         let (mut whole, mut below) = (Blit::new(device), Blit::beneath(device));
         let (frost, clear) = thread::scope(|threads| {
             let (frost, clear) = (threads.spawn(|| Frost::new(device, cache)), threads.spawn(|| Clear::new(device, cache)));
@@ -676,19 +694,20 @@ impl Cache {
             threads.spawn(|| coins.ready(device, formats, cache));
             threads.spawn(|| lenses.ready(device, formats, cache));
             threads.spawn(|| crystals.ready(device, formats, cache));
+            threads.spawn(|| glosses.ready(device, formats, cache));
             threads.spawn(|| whole.ready(device, formats[0], cache));
             threads.spawn(|| below.ready(device, formats[1], cache));
             fx.prepare_with_slots(device, &card.queue, &layers.frame(), &layers.slots);
             (frost.join().expect("frost"), clear.join().expect("clear glass"))
         });
         let (on, compiled) = ((device.clone(), card.queue.clone()), fx.compiled_pipeline_count());
-        Cache { fit: card.fit, on, fx, frost, clear, panes, bands, coins, lenses, crystals, whole, below, glimpse, compiled }
+        Cache { fit: card.fit, on, fx, frost, clear, panes, bands, coins, lenses, crystals, glosses, whole, below, glimpse, compiled }
     }
 
     /// Makes the pictures that what is in the plan looks through, and tells the graphics card of
     /// each piece. True while any of that moves by itself.
     fn prepare(&mut self, f: &mut Frame<'_, Tint>, plan: &mut Plan, stage: &Stage, moment: &Moment, dusk: [f32; 4]) -> bool {
-        let Cache { fit: gpu::Fit { formats, linear, .. }, fx, frost, clear, panes, bands, coins, lenses, crystals, glimpse, .. } = self;
+        let Cache { fit: gpu::Fit { formats, linear, .. }, fx, frost, clear, panes, bands, coins, lenses, crystals, glosses, glimpse, .. } = self;
         let (device, queue, pipelines, linear) = (f.device, f.queue, f.pipeline_cache(), *linear);
         let Moment { visible, still, alive, ref scene, .. } = *moment;
         let (step, mut moving) = (moment.step as f32, false);
@@ -711,6 +730,7 @@ impl Cache {
         let playing = state.cover().and_then(|art| Some((art, state.art.held(art)?)));
         moving |= frost.deepen(&mut work, linear, &plan.pages, playing, step, still) && visible;
         moving |= bands.prepare(&mut work, window, linear, &plan.bands, scene.phase, &state.art) && alive;
+        glosses.prepare(&mut work, window, linear, &plan.glosses, bands);
         if let Some((kind, version, view)) = &background
             && plan.looks_through(&[FROSTED, MISTED, SHEER])
         {
@@ -769,7 +789,7 @@ impl Cache {
     /// Draws the window, `step` seconds after the last time, and at each slot in it what the
     /// plan has for it. True while some of its glass still changes by itself.
     fn draw(&mut self, f: &mut Frame<'_, Tint>, plan: &Plan, stage: &Stage, dusk: [f32; 4], step: f32, still: bool) -> bool {
-        let Cache { fit: gpu::Fit { linear, .. }, fx, frost, panes, bands, coins, lenses, crystals, below, .. } = self;
+        let Cache { fit: gpu::Fit { linear, .. }, fx, frost, panes, bands, coins, lenses, crystals, glosses, below, .. } = self;
         let (device, queue, linear) = (f.device, f.queue, *linear);
         let window = frost::Window { size: plan.layers.window, scale: plan.scale };
         let clear = f.rt.clear_color();
@@ -843,6 +863,7 @@ impl Cache {
                     Piece::Coin(number) => coins.draw(pass, site.format, site.origin, number),
                     Piece::Lens(number) => lenses.draw(pass, site.format, site.origin, number),
                     Piece::Crystal(number) => crystals.draw(pass, site.format, site.origin, number),
+                    Piece::Gloss(number) => glosses.draw(pass, site.format, site.origin, number),
                 },
             }
         });

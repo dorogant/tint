@@ -6,6 +6,7 @@
 //! that opened the page already knew: the cover that was pressed has somewhere
 //! to fly to at once, and the songs land under it when they come.
 
+use super::gleam;
 use super::order::{Look, Sort};
 use super::song::{At, Carried, credits, dots, keep, slip};
 use super::{Action, Landing, face, failed, flight, flying, ghost, home, known, name, picture, pressed, remark, song, waiting};
@@ -78,7 +79,8 @@ pub fn collection(app: &Tint, uri: &str, width: f32, tall: f32) -> El {
     if let Some(band) = band(app, uri) {
         page = page.child(band.h(art + s.px(BAND)));
     }
-    page.child(heading(app, uri, data, width, art).key("collection-heading")).child(songs)
+    let page = page.child(heading(app, uri, data, width, art).key("collection-heading")).child(songs);
+    gleam::lit(app, page, art + s.px(BAND))
 }
 
 /// The picture of the thing at `uri`: Some(None) for one that has no picture,
@@ -240,12 +242,12 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     let tint = picture_of.and_then(|art| app.art.palette(art)).filter(|palette| !palette.neutral).map(|palette| Color::srgb(palette.accent));
     // A page nothing is known of yet, opened by a link, has a quiet well for its cover.
     let cover = if shown.is_some() { picture(app, picture_of, uri, art, radius) } else { cover(app, None, art, radius) };
-    let mut cover = cover.key("library-cover").shadow(8.0, 24.0, BLACK.alpha(0.42));
+    let mut cover = gleam::glossy(app, cover, picture_of, art, radius).key("library-cover").shadow(8.0, 24.0, BLACK.alpha(0.42));
     if let Some(source) = app.browse.origin(uri) {
         cover = flying(app, cover, flight(source, uri));
     }
     let glow = el().absolute(0.0, 0.0).size(art, art).radius(radius).shadow(14.0, 68.0, tint.unwrap_or(BLACK).alpha(0.38));
-    let cover = el().size(art, art).child(glow).child(cover);
+    let cover = el().size(art, art).child(glow).child(gleam::leaning(app, cover, art));
 
     let chip = t(match kind {
         CollectionKind::Playlist => "Playlist",

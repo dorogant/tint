@@ -20,6 +20,7 @@ pub(crate) mod coin;
 pub(crate) mod crystal;
 mod depth;
 pub(crate) mod frost;
+pub(crate) mod gloss;
 pub(crate) mod gpu;
 mod highway;
 pub(crate) mod lens;
@@ -29,6 +30,7 @@ mod murmur;
 pub(crate) mod pane;
 mod ported;
 mod prism;
+mod wake;
 
 use crate::app::Tint;
 use crate::looks::sound::{Features, Listener};

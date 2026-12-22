@@ -2,6 +2,7 @@
 //! client or a Rune element: a backend fills these in and the views read them.
 
 use rune::Pixels;
+use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,7 +10,8 @@ use std::sync::Arc;
 /// A picture's identity: what the artwork store is asked for. It is the backend's
 /// to choose and nothing here reads into it; two rows that show one cover must get
 /// the same one, so they share a decode.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub struct ArtId(pub Arc<str>);
 
 impl From<&str> for ArtId {
@@ -18,20 +20,32 @@ impl From<&str> for ArtId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl From<String> for ArtId {
+    fn from(id: String) -> ArtId {
+        ArtId(id.into())
+    }
+}
+
+impl From<ArtId> for String {
+    fn from(id: ArtId) -> String {
+        id.0.as_ref().to_owned()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtistRef {
     pub name: String,
     /// None for a name with no page to open (a local file, a YouTube upload).
     pub uri: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlbumRef {
     pub name: String,
     pub uri: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub uri: String,
     pub name: String,
@@ -218,7 +232,7 @@ impl<T> Loadable<T> {
 }
 
 /// Something to open: a playlist, an album or an artist, as a tile or a shelf card.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     pub uri: String,
     pub title: String,

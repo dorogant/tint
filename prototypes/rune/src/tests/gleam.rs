@@ -1,0 +1,308 @@
+//! What the pointer does to the heading of a list's page: the cover leans to it, and the lamp it carries lights
+//! that up and the ribs of the glass behind it, which swing when it passes.
+
+use super::backdrop::{Screen, TURN, within};
+use super::*;
+use rune::{Key, KeyEvent, KeyPlatform, Mods};
+use std::time::Instant;
+use tint_ui::model::Collection;
+
+/// Opens the page of a playlist whose cover is all one colour, and waits until it is at rest.
+fn page(runtime: &mut Runtime<Tint>, [r, g, b]: [u8; 3]) {
+    let cover = rune::Pixels::from_rgba(8, 8, [r, g, b, 255].repeat(64));
+    runtime.update(move |app, _| {
+        app.art.insert("plain".into(), cover);
+        let list = Collection { art: Some("plain".into()), ..crate::fixture::playlist(1) };
+        app.library.collections.insert("spotify:playlist:1".into(), Loadable::Ready(list));
+        app.nav.select(Route::Playlist("1".into()));
+    });
+    settle(runtime);
+}
+
+/// The same drawn, with the pointer nowhere near. None without a graphics chip.
+fn drawn(mut runtime: Runtime<Tint>, cover: [u8; 3]) -> Option<Screen> {
+    page(&mut runtime, cover);
+    let mut screen = Screen::over(runtime, SIZE, 1.0)?;
+    // The window takes the colours of the song that is on over a second.
+    screen.run(1.5);
+    Some(screen)
+}
+
+/// The pointer goes there, and is given `seconds` to be followed.
+fn point(screen: &mut Screen, [x, y]: [f32; 2], seconds: f64) {
+    screen.runtime.pointer_move(x, y);
+    screen.run(seconds);
+}
+
+/// Where nothing in the window is.
+const AWAY: [f32; 2] = [3.0, 3.0];
+
+/// The glass past the words of the heading, `down` of the way from the cover's upper edge to its lower one.
+fn glass(screen: &Screen, down: f32) -> [f32; 2] {
+    let ([_, y, _, h], [x, _, w, _]) = (rect(&screen.runtime, "library-cover"), rect(&screen.runtime, "collection-heading"));
+    [x + w - 160.0, y + h * down]
+}
+
+/// What is `wide` points round a place.
+fn round([x, y]: [f32; 2], wide: f32) -> [f32; 4] {
+    [x - wide, y - wide, 2.0 * wide, 2.0 * wide]
+}
+
+/// The brightness of a part of the window, row by row, each pixel's from 0 to 1.
+fn lights(screen: &Screen, picture: &[u8], part: [f32; 4]) -> Vec<f32> {
+    let light = |p: &[u8; 4]| (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0;
+    within(screen, picture, part).as_chunks::<4>().0.iter().map(light).collect()
+}
+
+fn mean(values: &[f32]) -> f32 {
+    values.iter().sum::<f32>() / values.len().max(1) as f32
+}
+
+/// How `ink` of white stands out from a ground that is that bright, as WCAG counts it.
+fn contrast(ground: f32, ink: f32) -> f32 {
+    let light = |shown: f32| if shown <= 0.04045 { shown / 12.92 } else { ((shown + 0.055) / 1.055).powf(2.4) };
+    (light(ground + (1.0 - ground) * ink) + 0.05) / (light(ground) + 0.05)
+}
+
+/// Lets it come to rest, which takes a second or two. Then it asks for no picture any more, and all that
+/// built no view: there were `before`.
+fn rests(screen: &mut Screen, before: usize) -> bool {
+    let mut still = |_| { screen.render(FRAME, false); !screen.gfx.moves() && !screen.runtime.frame(0.0) };
+    (0..150).any(&mut still) && builds() == before
+}
+
+#[test]
+fn the_cover_leans_to_the_pointer_and_then_lies_as_it_lay() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let Some(mut screen) = drawn(counting(SIZE), [240; 3]) else { return };
+    let [x, y, side, _] = rect(&screen.runtime, "library-cover");
+    let (flat, before) = (screen.draw(FRAME), builds());
+    // How long the cover is along its left, right, upper and lower edge, inside its round corners.
+    let edges = |screen: &Screen, picture: &[u8]| {
+        let long = |part| lights(screen, picture, part).iter().filter(|light| **light > 0.6).count() as f32;
+        let upright = |x| long([x, y - 20.0, 1.0, side + 40.0]);
+        let level = |y| long([x - 20.0, y, side + 40.0, 1.0]);
+        [upright(x + 16.0), upright(x + side - 16.0), level(y + 16.0), level(y + side - 16.0)]
+    };
+    assert_eq!(edges(&screen, &flat), [side; 4]);
+    for (near, far, at) in [(0, 1, [0.05, 0.5]), (1, 0, [0.95, 0.5]), (2, 3, [0.5, 0.05]), (3, 2, [0.5, 0.95])] {
+        point(&mut screen, [x + side * at[0], y + side * at[1]], 0.0);
+        assert!(rests(&mut screen, before), "it is never done leaning");
+        let picture = screen.draw(FRAME);
+        let long = edges(&screen, &picture);
+        assert!((5.0..14.0).contains(&(long[near] - long[far])), "the pointer is at {at:?} of it: {long:?}");
+    }
+    point(&mut screen, AWAY, 0.0);
+    assert!(rests(&mut screen, before), "it is never done lying down");
+    assert!(screen.draw(FRAME) == flat, "it lies another way than it lay");
+}
+
+#[test]
+fn the_picture_is_lit_where_the_pointer_is_and_there_is_no_haze_on_it() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    // At the pointer and far from it: how much brighter each of these covers is there than it was, at least and at most.
+    for (shade, near, far) in [(12, 0.0..0.1, -0.03..0.02), (120, 0.12..0.3, -0.1..0.03), (245, -0.03..0.05, -0.2..-0.03)] {
+        let Some(mut screen) = drawn(open(SIZE, 1.0), [shade; 3]) else { return };
+        let [x, y, side, _] = rect(&screen.runtime, "library-cover");
+        let [here, there] = [0.25, 0.8].map(|part| round([x + side * part, y + side * part], 12.0));
+        let flat = screen.draw(FRAME);
+        point(&mut screen, [x + side * 0.25, y + side * 0.25], 0.8);
+        let lit = screen.draw(FRAME);
+        let more = |part| mean(&lights(&screen, &lit, part)) - mean(&lights(&screen, &flat, part));
+        assert!(near.contains(&more(here)) && far.contains(&more(there)), "a cover of {shade}: {} and {}", more(here), more(there));
+    }
+}
+
+/// Before the pointer is on the cover.
+#[test]
+fn the_light_goes_over_from_the_ribs_to_the_cover() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let Some(mut screen) = drawn(open(SIZE, 1.0), [120; 3]) else { return };
+    let [x, y, side, _] = rect(&screen.runtime, "library-cover");
+    let flat = screen.draw(FRAME);
+    let (edge, far) = ([x + side - 14.0, y + side * 0.4, 10.0, 20.0], [x + 4.0, y + side * 0.4, 10.0, 20.0]);
+    point(&mut screen, [x + side + 12.0, y + side * 0.45], 1.0);
+    let lit = screen.draw(FRAME);
+    let more = |part| mean(&lights(&screen, &lit, part)) - mean(&lights(&screen, &flat, part));
+    assert!(more(edge) > 0.08 && (-0.1..0.005).contains(&more(far)), "{} brighter at the edge it is at, and {} at the other", more(edge), more(far));
+    point(&mut screen, [x + side + 90.0, y + side * 0.45], 1.0);
+    let past = screen.draw(FRAME);
+    // The ribs show at its round corners, and they are lit.
+    let picture = round([x + side / 2.0, y + side / 2.0], side / 2.0 - 8.0);
+    assert!(within(&screen, &past, picture) == within(&screen, &flat, picture), "it is still lit with the pointer further away");
+}
+
+#[test]
+fn the_ribs_light_up_round_the_pointer_and_swing_when_it_passes() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let Some(mut screen) = drawn(counting(SIZE), [60, 40, 90]) else { return };
+    let (at, before) = (glass(&screen, 0.4), builds());
+    let (near, far) = (round(at, 20.0), [at[0] - 460.0, at[1] - 60.0, 120.0, 40.0]);
+    let dark = screen.draw(FRAME);
+    // It is put down there, and lights up: the pointer came from outside, and there is no way it went.
+    point(&mut screen, at, 0.1);
+    assert!(!screen.gfx.moves(), "a pointer that comes in from the side stirs the glass");
+    assert!(rests(&mut screen, before), "it is never done lighting up");
+    let lit = screen.draw(FRAME);
+    let more = |picture: &[u8], part| mean(&lights(&screen, picture, part)) - mean(&lights(&screen, &dark, part));
+    assert!(more(&lit, near) > 0.03, "{} brighter", more(&lit, near));
+    assert!(more(&lit, far).abs() < 0.0005, "{} brighter far away", more(&lit, far));
+    // It passes by, and comes back to where it was.
+    for step in (0..12).chain((0..12).rev()) {
+        point(&mut screen, [at[0] - 15.0 * step as f32, at[1]], FRAME);
+    }
+    screen.run(0.1);
+    assert!(screen.gfx.moves(), "nothing swings");
+    assert!(rests(&mut screen, before), "it swings for ever");
+    assert!(screen.draw(FRAME) == lit, "something is left of it");
+    // Over the songs there is no glass, and beside the page neither.
+    let below = rect(&screen.runtime, "collection-band");
+    for out in [[at[0], below[1] + below[3] + 60.0], AWAY] {
+        point(&mut screen, at, 1.0);
+        point(&mut screen, out, 1.0);
+        let picture = screen.draw(FRAME);
+        assert_eq!(within(&screen, &picture, near), within(&screen, &dark, near), "it is still lit with the pointer at {out:?}");
+    }
+}
+
+#[test]
+fn a_page_opens_in_the_dark_though_the_pointer_lies_on_it() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let Some(mut screen) = drawn(open(SIZE, 1.0), [60, 40, 90]) else { return };
+    let ([x, y, side, _], at) = (rect(&screen.runtime, "library-cover"), glass(&screen, 0.4));
+    // To another page and back, with the keyboard.
+    let again = |screen: &mut Screen| {
+        for (route, seconds) in [(Route::Stats, 0.6), (Route::Playlist("1".into()), 1.5)] {
+            screen.runtime.update(move |app, _| app.nav.select(route));
+            screen.run(seconds);
+        }
+        screen.draw(FRAME)
+    };
+    let dark = again(&mut screen);
+    for (lies, seen) in [([x + side * 0.2, y + side * 0.2], [x, y, side, side]), (at, round(at, 20.0))] {
+        point(&mut screen, lies, 1.0);
+        let picture = screen.draw(FRAME);
+        assert!(within(&screen, &picture, seen) != within(&screen, &dark, seen), "it takes no notice of a pointer at {lies:?}");
+        let picture = again(&mut screen);
+        assert!(within(&screen, &picture, seen) == within(&screen, &dark, seen), "it opened under a pointer at {lies:?} as if that had moved");
+    }
+}
+
+#[test]
+fn with_motion_off_the_heading_takes_no_notice_of_the_pointer() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| app.settings.reduce_motion = true);
+    let Some(mut screen) = drawn(runtime, [60, 40, 90]) else { return };
+    let ([x, y, side, _], at) = (rect(&screen.runtime, "library-cover"), glass(&screen, 0.4));
+    let still = screen.draw(FRAME);
+    for at in [[x + 20.0, y + 20.0], [x + side - 20.0, y + 60.0], [at[0] - 90.0, at[1]], at] {
+        point(&mut screen, at, FRAME);
+        assert!(screen.draw(FRAME) == still && !screen.gfx.moves(), "something moved with the pointer at {at:?}");
+    }
+}
+
+#[test]
+fn with_more_contrast_asked_for_no_light_falls_on_what_words_stand_on() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let Some(mut screen) = drawn(open(SIZE, 1.0), [60, 40, 90]) else { return };
+    let at = glass(&screen, 0.4);
+    point(&mut screen, at, 1.0);
+    // Asked for while the lamp is lit.
+    screen.runtime.set_system_increased_contrast(true);
+    screen.run(1.0);
+    let seen = screen.draw(FRAME);
+    point(&mut screen, AWAY, 1.0);
+    assert!(screen.draw(FRAME) == seen, "it is lit still");
+    point(&mut screen, at, 1.0);
+    assert!(screen.draw(FRAME) == seen, "it is lit again");
+}
+
+#[test]
+fn a_cover_that_leans_flies_home_all_the_same() {
+    let mut runtime = open(SIZE, 1.0);
+    let tile = rect(&runtime, "library-tile-cover-1");
+    turn(&mut runtime, "tile-1");
+    settle(&mut runtime);
+    let page = rect(&runtime, "library-cover");
+    runtime.pointer_move(page[0] + 10.0, page[1] + 10.0);
+    settle(&mut runtime);
+    // With the keyboard, so that the pointer stays where it is.
+    runtime.set_key_platform(KeyPlatform::Mac);
+    runtime.key(KeyEvent { key: Key::Command('['), mods: Mods::CMD });
+    let mut way = Vec::new();
+    for _ in 0..90 {
+        runtime.frame(FRAME);
+        way.push(rect(&runtime, "library-tile-cover-1"));
+    }
+    let apart = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(apart(way[0], page) < 40.0, "it set out from {:?}, the page's is at {page:?}", way[0]);
+    assert!(apart(way[89], tile) < 0.5, "it came back to {:?} and not to {tile:?}", way[89]);
+}
+
+/// A window that is covered draws nothing, and what was stirred up is no reason to.
+#[test]
+fn a_window_nobody_sees_asks_for_nothing_while_the_ribs_swing() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let Some(mut screen) = drawn(open(SIZE, 1.0), [60, 40, 90]) else { return };
+    let at = glass(&screen, 0.4);
+    point(&mut screen, at, 0.3);
+    point(&mut screen, [at[0] - 80.0, at[1]], 0.1);
+    assert!(screen.gfx.moves());
+    screen.runtime.update(|app, _| app.visible = false);
+    screen.run(0.1);
+    assert!(!screen.gfx.moves(), "it asks for frames");
+}
+
+/// The lamp lights the ground the heading's words stand on. The smallest of them, on a plate of their own, stood out
+/// 3.9 to 1 from the brightest covers before there was a lamp, and 3.3 under the first one there was.
+#[test]
+fn words_can_be_read_where_the_lamp_is() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    for cover in [[20, 20, 24], [90, 90, 90], [143, 143, 143], [255, 255, 255], [40, 170, 90]] {
+        let Some(mut screen) = drawn(open(SIZE, 1.0), cover) else { return };
+        // As high as the small word over the title stands, and past all words. Three ribs of it.
+        let at = glass(&screen, 0.4);
+        let ground = |screen: &mut Screen| mean(&{ let picture = screen.draw(FRAME); lights(screen, &picture, [at[0] - 10.0, at[1] - 6.0, 21.0, 12.0]) });
+        let dark = ground(&mut screen);
+        point(&mut screen, at, 1.0);
+        let lit = ground(&mut screen);
+        for (what, plate, ink) in [("PLAYLIST", 0.1, 0.72), ("whose it is", 0.0, 0.72), ("what is written about it", 0.0, 0.62)] {
+            let [before, now] = [dark, lit].map(|ground| contrast(ground + (1.0 - ground) * plate, ink));
+            println!("{cover:?}, {what}: {before:.2} and {now:.2} to 1");
+            assert!(now >= 4.5 || now > before - 0.15, "{what} stands out {now} to 1 from the light of {cover:?}, and {before} without");
+        }
+    }
+}
+
+/// What a picture costs the graphics chip, and what the processor took to tell it: with the pointer away, going round
+/// on the glass, and going round on the cover.
+///
+/// `cargo test --release --offline -p tint-rune-study --features rune/tooling what_the_pointer_costs -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a check"]
+fn what_the_pointer_costs() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let mut runtime = open(SIZE, 2.0);
+    page(&mut runtime, [60, 40, 90]);
+    let Some(mut screen) = Screen::over(runtime, SIZE, 2.0) else { return };
+    screen.run(1.0);
+    screen.made_ahead();
+    let [x, y, side, _] = rect(&screen.runtime, "library-cover");
+    for (what, about, wide) in [("away", AWAY, 0.0), ("on the glass", glass(&screen, 0.4), 90.0), ("on the cover", [x + side / 2.0, y + side / 2.0], side * 0.4)] {
+        // What is drawn for the first time has its shaders made ahead of that.
+        let mut first = 0.0f64;
+        for step in 0..12 {
+            let began = Instant::now();
+            point(&mut screen, [about[0] + step as f32, about[1]], FRAME);
+            first = first.max(began.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!("{first:6.2} ms for the longest of the first dozen");
+        let mut turn = 0.0f32;
+        let (chip, told) = screen.chip_time_as(FRAME, |runtime| {
+            turn += 0.2;
+            runtime.pointer_move(about[0] + wide * turn.cos(), about[1] + wide * turn.sin());
+        });
+        println!("{chip:6.2} ms, {told:5.2} of it to tell  the pointer {what}");
+    }
+}

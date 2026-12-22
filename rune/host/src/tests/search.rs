@@ -4,7 +4,7 @@ use super::*;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime, TextEdit};
 use tint_ui::app::{self, Backend, Tint};
 use tint_ui::navigation::Surface;
-use tint_ui::search::Action;
+use tint_ui::search::{Action, Past};
 
 fn edit(host: &mut Host, text: &str) {
     host.state.search.field = TextEdit::new(text);
@@ -241,4 +241,97 @@ fn search_field_ime_shortcuts_paging_playback_cards_and_back() {
     runtime.frame(0.016);
     assert_eq!(runtime.state.nav.current(), &Route::Home);
     assert!(runtime.state.search.field.text.is_empty());
+}
+
+/// What was searched for, by name.
+fn before(state: &State) -> Vec<String> {
+    let name = |past: &Past| match past {
+        Past::Words(words) => format!("\"{words}\""),
+        Past::Card(card) => card.title.clone(),
+        Past::Song(track) => track.name.clone(),
+    };
+    state.search.history.past().iter().map(name).collect()
+}
+
+fn type_in(runtime: &mut Runtime<Tint>, text: &str) {
+    runtime.key(KeyEvent { key: Key::Command('f'), mods: Mods { cmd: true, ..Mods::default() } });
+    runtime.frame(0.016);
+    runtime.key(KeyEvent { key: Key::Text(text.into()), mods: Mods::default() });
+    runtime.frame(0.31);
+    wait(runtime, |app| !app.search.looking && app.search.results.ready().is_some());
+}
+
+/// What was picked is kept by its name and cover, on this computer, and Spotify is told nothing of it.
+#[test]
+fn what_was_searched_for_is_kept_for_the_next_run_with_its_covers() {
+    let folder = std::env::temp_dir().join(format!("tint-rune-searches-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let vault = Vault::at(folder.clone());
+    // One an other build wrote, which this one can't read, takes nothing with it.
+    vault.save_later("searches.json", &serde_json::json!([{ "words": "rain" }, { "podcast": 1 }]));
+    vault.flush();
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let mut host = Host::open(|request| request.is("GET", "/v1/search").then(|| found("One", false)).flatten(), State::default(), nobody(), vault.clone());
+    assert_eq!(before(&host.state), ["\"rain\""]);
+    // Words that find something and are left, and some Spotify wouldn't look for.
+    edit(&mut host, "days");
+    host.state.now = 0.3;
+    host.until("found", |host| host.state.search.results.ready().is_some());
+    edit(&mut host, "");
+    host.session.poll(&mut host.state);
+    assert_eq!(before(&host.state), ["\"days\"", "\"rain\""]);
+    drop(host);
+    vault.flush();
+    let host = Host::open(|_| None, State::default(), nobody(), vault.clone());
+    assert_eq!(before(&host.state), ["\"days\"", "\"rain\""]);
+    drop(host);
+    crate::session::forget_searches(&vault);
+    vault.flush();
+    assert!(crate::session::searches(&vault).is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_search_that_fails_can_be_made_again_later_and_one_that_finds_nothing_is_no_loss() {
+    let calls = AtomicUsize::new(0);
+    let mut host = Host::start(move |request| {
+        if !request.is("GET", "/v1/search") { return None; }
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 { Reply::status(403) } else { Reply::json(format!(r#"{{"tracks":{}}}"#, page(&[], 0, 0, false))) }
+    });
+    edit(&mut host, "days");
+    host.state.now = 0.3;
+    host.until("refused", |host| matches!(host.state.search.results, Loadable::Failed(_)));
+    edit(&mut host, "");
+    edit(&mut host, "xyz");
+    host.state.now = 0.6;
+    host.until("nothing", |host| host.state.search.results.ready().is_some());
+    edit(&mut host, "");
+    assert_eq!(before(&host.state), ["\"days\""]);
+}
+
+/// A song that was found, a card that was opened and one that was only played: each is what was looked for.
+#[test]
+fn what_is_picked_from_the_results_is_what_was_searched_for() {
+    let mut runtime = app::window("Offline", offline, &[]).headless_runtime(app::SIZE, Env { system_dark: true, scale: 1.0 });
+    runtime.frame(0.0);
+    type_in(&mut runtime, "da");
+    tap(&mut runtime, "row-0-number");
+    tap(&mut runtime, "shelf-1-play-0");
+    assert_eq!(before(&runtime.state), ["Days", "One"]);
+    tap(&mut runtime, "shelf-0-card-0");
+    assert_eq!(runtime.state.nav.current(), &Route::Artist(id("Duo")));
+    assert_eq!(before(&runtime.state), ["Duo", "Days", "One"]);
+    let Past::Card(days) = &runtime.state.search.history.past()[1] else { panic!("an album") };
+    assert_eq!((days.uri.as_str(), days.subtitle.as_deref()), (format!("spotify:album:{}", id("Days")).as_str(), Some("Duo")));
+    // From there the song goes on with its album, where Spotify knows what comes next.
+    tap(&mut runtime, "back");
+    type_in(&mut runtime, "x");
+    tap(&mut runtime, "search-clear");
+    runtime.frame(0.3);
+    runtime.frame(0.3);
+    let song = runtime.state.search.history.past().iter().find_map(|past| if let Past::Song(track) = past { Some(track.clone()) } else { None }).expect("the song");
+    tap(&mut runtime, &format!("search-past:{}", song.uri));
+    let host = runtime.state.backend::<Host>().unwrap();
+    until(&host.woken, "the third start", || host.to("PUT", "/v1/me/player/play").len() == 3);
+    assert_eq!(host.to("PUT", "/v1/me/player/play")[2].json(), serde_json::json!({ "context_uri": song.album.unwrap().uri.unwrap(), "offset": { "uri": song.uri } }));
 }

@@ -14,7 +14,7 @@ use crate::words::{self, fill, t};
 use rune::{Color, El, GrowthSpec, Icon, Transition, Tx, col, el, icon, row, spacer};
 
 /// How many tiles and songs go on a line, and how wide each is.
-fn columns(s: Scale, width: f32) -> (usize, f32) {
+pub(crate) fn columns(s: Scale, width: f32) -> (usize, f32) {
     let columns = if width >= s.px(1000.0) {
         4
     } else if width >= s.px(640.0) {
@@ -92,7 +92,7 @@ fn outline(app: &Tint, columns: usize, cell: f32) -> El {
 /// is reordered every cell springs to its new place, and one that joins or
 /// leaves grows in or out. `reach` is how far a cell's plate goes past what it
 /// holds, on every side.
-fn grid(app: &Tint, columns: usize, size: (f32, f32), gap: (f32, f32), reach: f32, cells: Vec<(String, El)>) -> El {
+pub(crate) fn grid(app: &Tint, columns: usize, size: (f32, f32), gap: (f32, f32), reach: f32, cells: Vec<(String, El)>) -> El {
     let lines = cells.len().div_ceil(columns);
     let width = columns as f32 * (size.0 + gap.0) - gap.0;
     let height = (lines as f32 * (size.1 + gap.1) - gap.1).max(0.0);

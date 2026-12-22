@@ -1,14 +1,14 @@
 {
   "assets": [
     {
-      "browser_download_url": "https://github.com/dorogant/tint/releases/download/v0.5.1/Tint.zip",
+      "browser_download_url": "https://github.com/dorogant/tint/releases/download/v0.5.2/Tint.zip",
       "name": "Tint.zip"
     },
     {
-      "browser_download_url": "https://github.com/dorogant/tint/releases/download/v0.5.1/Tint.zip.sig",
+      "browser_download_url": "https://github.com/dorogant/tint/releases/download/v0.5.2/Tint.zip.sig",
       "name": "Tint.zip.sig"
     }
   ],
-  "html_url": "https://github.com/dorogant/tint/releases/tag/v0.5.1",
-  "tag_name": "v0.5.1"
+  "html_url": "https://github.com/dorogant/tint/releases/tag/v0.5.2",
+  "tag_name": "v0.5.2"
 }

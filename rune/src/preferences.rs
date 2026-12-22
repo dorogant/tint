@@ -6,12 +6,13 @@ use crate::app::{TOOLBAR, Tint};
 use crate::components::swapped;
 use crate::controls::{PRESSED, sheen};
 use crate::form::Slides;
-use crate::icons::{CLOSE, INFO, PALETTE, PERSON, PLAY, SPARKLES, WAVES};
+use crate::icons::{CLOSE, INFO, PALETTE, PERSON, PLAY, SPARKLES, TUNE, WAVES};
 use crate::theme::{BLACK, SECONDARY, WHITE, accent, hairline, hover, selection};
 use crate::words::t;
 use rune::{Color, Curve, Easing, El, Icon, Key, KeyEvent, ScrollSpec, TextEdit, Transition, Tx, col, el, row, spacer};
 
 mod about;
+mod equalizer;
 pub(crate) mod looks;
 mod sound;
 
@@ -24,13 +25,23 @@ pub enum Section {
     Visualizer,
     Background,
     Playback,
+    /// Only where Tint can take the player's sound over.
+    Equalizer,
     Appearance,
     Account,
     About,
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [Section::Visualizer, Section::Background, Section::Playback, Section::Appearance, Section::Account, Section::About];
+    pub const ALL: [Section; 7] = [
+        Section::Visualizer,
+        Section::Background,
+        Section::Playback,
+        Section::Equalizer,
+        Section::Appearance,
+        Section::Account,
+        Section::About,
+    ];
 
     /// Its name, its picture, and the line under its title, all in English.
     fn face(self) -> (&'static str, &'static Icon, &'static str) {
@@ -38,6 +49,7 @@ impl Section {
             Section::Visualizer => ("Visualizer", &WAVES, "Make the music visible."),
             Section::Background => ("Background", &SPARKLES, "Set the atmosphere behind your music."),
             Section::Playback => ("Playback", &PLAY, "Choose how your music sounds and flows."),
+            Section::Equalizer => ("Equalizer", &TUNE, "Shape what you hear."),
             Section::Appearance => ("Appearance", &PALETTE, "Make Tint feel like yours."),
             Section::Account => ("Account", &PERSON, "How Tint signs in to Spotify."),
             Section::About => ("About", &INFO, "A small, native home for your music."),
@@ -51,6 +63,7 @@ pub struct Preferences {
     /// The section it was left at.
     last: Section,
     pub(crate) slides: Slides,
+    pub(crate) equalizer: equalizer::Page,
     /// A Soloist key and a Client ID as they are typed. Emptied once used and
     /// when the sheet closes.
     pub(crate) key: TextEdit,
@@ -63,6 +76,7 @@ impl Default for Preferences {
             open: None,
             last: Section::default(),
             slides: Slides::default(),
+            equalizer: Default::default(),
             key: TextEdit::new("").secure(),
             client: TextEdit::new(""),
         }
@@ -74,6 +88,12 @@ impl crate::app::State {
     #[doc(hidden)]
     pub fn preferences_key(&self) -> &str {
         &self.preferences.key.text
+    }
+
+    /// Has the equalizer's page show the line as it comes out, or a preset being named. For pictures.
+    #[doc(hidden)]
+    pub fn pose_equalizer(&mut self, response: bool, naming: Option<&str>) {
+        self.preferences.equalizer.pose(response, naming);
     }
 }
 
@@ -94,6 +114,7 @@ impl Tint {
 
     pub(crate) fn close_settings(&mut self) {
         self.preferences.open = None;
+        self.preferences.equalizer.close();
         self.preferences.key = TextEdit::new("").secure();
         self.preferences.client = TextEdit::new("");
     }
@@ -158,7 +179,8 @@ fn sidebar(app: &Tint, open: Section, width: f32, height: f32) -> El {
         .corners([s.corner, 0.0, 0.0, s.corner])
         .fill(WHITE.alpha(0.025))
         .child(s.label(t("Settings"), 18.0, 700.0, 1.0).px(s.px(10.0)).pb(s.px(12.0)));
-    for section in Section::ALL {
+    let sections = Section::ALL.into_iter().filter(|section| *section != Section::Equalizer || app.engine.equalizer);
+    for section in sections {
         let (name, glyph, _) = section.face();
         let on = section == open;
         let mut line = row()
@@ -209,7 +231,7 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
         .pt(s.px(20.0))
         .pb(s.px(14.0))
         .child(
-            el().size(tile, tile).radius(s.px(13.0)).center().fill(accent().alpha(0.14)).child(swapped(
+            el().size(tile, tile).radius(s.px(13.0)).center().fill(accent().alpha(0.14)).a11y_hidden().child(swapped(
                 app,
                 s.symbol(glyph, 21.0, 1.0).color(accent()).key(format!("settings-face-{}", name.to_lowercase())),
             )),
@@ -229,7 +251,8 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
     let rows = match section {
         Section::Visualizer => looks::visualizer(app),
         Section::Background => looks::background(app, width - s.px(48.0)),
-        Section::Playback => sound::playback(app, width - s.px(48.0)),
+        Section::Playback => sound::playback(app),
+        Section::Equalizer => equalizer::equalizer(app, width - s.px(48.0)),
         Section::Appearance => looks::appearance(app, width - s.px(48.0)),
         Section::Account => about::account(app),
         Section::About => about::about(app),
@@ -294,6 +317,7 @@ mod tests {
                         equalizer: true,
                         shaping: crate::model::Shaping::Waiting,
                         unheard: true,
+                        output: None,
                     };
                     app.settings.equalizer.on = odd;
                     app.settings.plays_here = odd;

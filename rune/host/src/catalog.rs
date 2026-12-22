@@ -3,7 +3,9 @@
 
 use std::collections::HashSet;
 use tint_history::Play;
-use tint_ui::model::{AlbumRef, ArtId, ArtistRef, Card, Collection, CollectionKind, Entry, HiddenArtist, Home, Library, Profile, Recent, Shelf, ShelfKind, Track};
+use tint_ui::model::{
+    AlbumRef, ArtId, ArtistRef, Card, Collection, CollectionKind, Discography, Entry, HiddenArtist, Home, Library, Profile, Recent, Release, ReleaseKind, Shelf, ShelfKind, Track,
+};
 use tint_ui::navigation::Route;
 use tint_ui::stats::Ranking;
 use tint_web::format::plain_text;
@@ -228,26 +230,43 @@ pub fn album(page: &AlbumPage) -> Collection {
 }
 
 /// An artist's page: the songs search ranks first for the name, which is what
-/// Development Mode leaves of "Popular", over the albums.
-pub fn artist(artist: &Artist, popular: &PopularSongs, albums: &[tint_web::AlbumRef]) -> Collection {
-    let card = |album: &tint_web::AlbumRef| {
-        let kind = match album.album_type.as_deref() {
-            Some("compilation") => "Compilation",
-            kind if is_single(kind) => "Single",
-            _ => "Album",
-        };
-        // The view says the kind in its own language, and knows it by this shape.
-        Card { subtitle: album.year().map(|year| format!("{year} · {kind}")), ..album_card(album) }
-    };
-    let albums = Shelf { title: "Discography".into(), kind: ShelfKind::Covers, cards: albums.iter().map(card).collect(), more: None };
+/// Development Mode leaves of "Popular", over what the artist put out.
+pub fn artist(artist: &Artist, popular: &PopularSongs, releases: Discography) -> Collection {
     Collection {
         genres: artist.genres.clone(),
         art: art(&artist.images),
         entries: popular.tracks().iter().enumerate().map(popular_song).collect(),
         more: popular.has_more(),
-        shelves: Vec::from_iter((!albums.cards.is_empty()).then_some(albums)),
+        releases,
         ..Collection::new(artist.uri.clone(), CollectionKind::Artist, artist.name.clone())
     }
+}
+
+/// One thing an artist put out, of the kind it was asked for as.
+pub fn release(kind: ReleaseKind, album: &tint_web::AlbumRef) -> Release {
+    Release { card: album_card(album), kind, date: album.release_date.clone().unwrap_or_default(), songs: album.total_tracks.unwrap_or(0) as usize }
+}
+
+/// How many releases an artist is said to be known for, as on Spotify's own page.
+const KNOWN_FOR: usize = 10;
+
+/// What an artist is known for: the newest of everything, then what their best known songs are on,
+/// in the order of those, then the newest of the rest. Spotify has such a list and tells
+/// developer apps of none.
+pub fn known_for(artist: &Artist, popular: &PopularSongs, all: &Discography) -> Vec<Release> {
+    let kind = |album: &tint_web::AlbumRef| match album.album_type.as_deref() {
+        Some("compilation") => ReleaseKind::Compilation,
+        kind if is_single(kind) => ReleaseKind::Single,
+        _ => ReleaseKind::Album,
+    };
+    // A song is on other people's collections as well.
+    let theirs = |album: &&tint_web::AlbumRef| album.artists.iter().any(|credit| credit.id.as_deref() == Some(&artist.id));
+    let known = popular.tracks().iter().filter_map(|song| song.album.as_ref()).filter(theirs).map(|album| release(kind(album), album));
+    let newest = all.listed(None).0.into_iter().filter_map(|place| all.get(place)).cloned();
+    // An album and its deluxe edition have two addresses, and the same one with bad words and without has one name.
+    let mut had = HashSet::new();
+    let first = |release: &Release| had.insert((release.kind, release.card.title.to_lowercase()));
+    all.latest().cloned().into_iter().chain(known).chain(newest).filter(first).take(KNOWN_FOR).collect()
 }
 
 /// The song at a place of an artist's best known, counted from none.
@@ -286,6 +305,7 @@ pub fn songs_in(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tint_ui::model::Releases;
 
     fn image(url: &str, width: Option<u32>) -> Image {
         Image { url: url.into(), width, height: width }
@@ -328,6 +348,44 @@ mod tests {
         assert_eq!(web_address("ytmusic:track:made-Up_1").as_deref(), Some("https://music.youtube.com/watch?v=made-Up_1"));
         assert_eq!(web_address("ytmusic:track:a&b"), None);
         assert_eq!((web_address("spotify:album:one"), web_address("spotify:local:a:b:c:1")), (None, None));
+    }
+
+    fn put_out(name: &str, kind: &str, date: &str, by: &str) -> tint_web::AlbumRef {
+        let json = format!(r#"{{"id":"{name}","uri":"spotify:album:{name}","name":"{name}","album_type":"{kind}","release_date":"{date}","total_tracks":3,"artists":[{{"id":"{by}","name":"{by}"}}]}}"#);
+        serde_json::from_str(&json).unwrap()
+    }
+
+    /// The newest of all, what the best known songs are on, and the newest of the rest. Once each,
+    /// and nothing of anybody else's.
+    #[test]
+    fn an_artist_is_known_for_the_newest_and_for_what_their_songs_are_on() {
+        let someone: Artist = serde_json::from_str(r#"{"id":"me","uri":"spotify:artist:me","name":"me"}"#).unwrap();
+        let song = |album: tint_web::AlbumRef| {
+            let mut song: tint_web::Track = serde_json::from_str(&format!(r#"{{"id":"{0}","uri":"spotify:track:{0}","name":"{0}","duration_ms":1,"artists":[]}}"#, album.name)).unwrap();
+            song.album = Some(album);
+            song
+        };
+        let mut popular = PopularSongs::new();
+        let songs = [put_out("Hits of the Summer", "compilation", "2025", "Various Artists"), put_out("Old", "album", "2001", "me"), put_out("New", "single", "2026-05-01", "me"), put_out("OLD", "album", "2001", "me")];
+        popular.add(songs.into_iter().map(song).collect(), 2);
+        let releases = |kind: ReleaseKind, named: &[(&str, &str)]| Releases {
+            items: named.iter().map(|(name, date)| release(kind, &put_out(name, "", date, "me"))).collect(),
+            ..Releases::default()
+        };
+        let mut all = Discography {
+            kinds: [releases(ReleaseKind::Album, &[("Late", "2024"), ("Old", "2001")]), releases(ReleaseKind::Single, &[("New", "2026-05-01"), ("Late", "2023-11")]), Releases::default()],
+            ..Discography::default()
+        };
+        let names = |all: &Discography, popular: &PopularSongs| known_for(&someone, popular, all).into_iter().map(|release| (release.card.title.clone(), release.noun())).collect::<Vec<_>>();
+        let known = [("New", "Single"), ("Old", "Album"), ("Late", "Album"), ("Late", "Single")].map(|(name, noun)| (name.to_owned(), noun));
+        assert_eq!(names(&all, &popular), known);
+        // Without songs they are the newest, and with the singles refused nobody knows which that is.
+        assert_eq!(names(&all, &PopularSongs::new()).len(), 4);
+        all.kinds[ReleaseKind::Single as usize] = Releases { more: true, ..Releases::default() };
+        assert_eq!(names(&all, &popular), [("Old".to_owned(), "Album"), ("New".to_owned(), "Single")]);
+        // Ten of them, however many there are.
+        all.kinds[ReleaseKind::Single as usize] = Releases { items: (0..30).map(|number| release(ReleaseKind::Single, &put_out(&format!("No. {number}"), "single", "2020", "me"))).collect(), ..Releases::default() };
+        assert_eq!(names(&all, &popular).len(), KNOWN_FOR);
     }
 
     #[test]

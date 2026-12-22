@@ -12,6 +12,7 @@
 mod editing;
 mod mix;
 mod pages;
+mod releases;
 
 use crate::artwork::Covers;
 use crate::catalog;
@@ -25,8 +26,9 @@ use crate::vault::Vault;
 use editing::{Edits, Made};
 use mix::Mixer;
 use pages::{Known, Listed, Version};
+use releases::{Front, Sight};
 use rune::Waker;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -36,7 +38,7 @@ use tint_artwork::HttpFetcher;
 use tint_mix::{Catalog, ReccoBeats};
 use tint_player::PlayRequest;
 use tint_ui::app::{Backend, Intent, State};
-use tint_ui::model::{Account, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, Secret, Stage, Track};
+use tint_ui::model::{Account, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, ReleaseKind, Secret, Stage, Track};
 use tint_ui::navigation::{Route, Service};
 use tint_ui::player::{Clock, Notice};
 use tint_ui::search::{History, Past};
@@ -45,7 +47,7 @@ use tint_ui::spotify::Spotify;
 use tint_ui::transport::{Command, Playback, Repeat, Transport};
 use tint_web::uri::{self, Kind};
 use tint_web::{
-    Album, AlbumPage, ApiError, ArtistPage, Client, LibraryChanges, LibraryLoaded, LibraryPrefs, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem,
+    Album, AlbumPage, AlbumRef, ApiError, Client, LibraryChanges, LibraryLoaded, LibraryPrefs, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem,
     PlaylistRef, PopularSongs, Recents, SavedAlbumsState, SavedTrack, TopRange, play_rows,
 };
 
@@ -184,7 +186,11 @@ enum Loaded {
     /// made along with it was refused.
     Made(Box<Made>, Option<String>, Arc<AtomicBool>),
     Album(String, Result<AlbumPage, ApiError>),
-    Artist(String, Result<ArtistPage, ApiError>),
+    Artist(String, Result<Box<Front>, ApiError>),
+    /// Ten more of one kind of an artist's releases, from a place on.
+    Releases(String, ReleaseKind, usize, Result<Paging<AlbumRef>, ApiError>),
+    /// An artist, and one of their releases with its songs, both by address.
+    Release(String, String, Result<AlbumPage, ApiError>),
     /// An artist's popular songs with the next of them.
     Popular(String, Result<PopularSongs, ApiError>),
     /// The same for a song that was picked among them, and albums of theirs by ID, to go on with.
@@ -271,6 +277,8 @@ pub struct Session {
     seeker: Client,
     /// For what `client` doesn't ask. The worker and the thread that makes changes have their own.
     remote: Remote,
+    /// For what an artist put out, with a wait of its own.
+    discography: Remote,
     wake: Waker,
     worker: Worker,
     loads: Sender<Loaded>,
@@ -286,10 +294,10 @@ pub struct Session {
     refreshed: (f64, f64),
     rankings: [Ranked; Range::ALL.len()],
     lists: HashMap<String, Listed>,
-    /// The artists whose pages are kept, to find more of their songs by.
+    /// The artists whose pages are kept, to find more of their songs and releases by.
     artists: HashMap<String, Known>,
-    /// Those of them whose pages came without their songs or without a single album.
-    short: HashSet<String>,
+    /// The releases whose songs are wanted.
+    sight: Sight,
     serial: u64,
     /// The pages kept, the one shown longest ago first.
     kept: Vec<String>,
@@ -400,6 +408,7 @@ impl Session {
             askers: Vec::new(),
             seeker: apart(&client),
             client,
+            discography: remote.apart(),
             remote,
             wake,
             loads,
@@ -412,7 +421,7 @@ impl Session {
             rankings: Default::default(),
             lists: HashMap::new(),
             artists: HashMap::new(),
-            short: HashSet::new(),
+            sight: Sight::default(),
             serial: 0,
             kept: Vec::new(),
             showing: None,
@@ -518,7 +527,7 @@ impl Session {
         let look = self.looks().then_some(self.next_read);
         let search = self.queries.deadline().filter(|_| self.visible);
         let waits = self.waiting.as_ref().map(|(_, until)| *until);
-        [here, look, search, self.liked_due, waits].into_iter().flatten().reduce(f64::min)
+        [here, look, search, self.liked_due, self.sight.due, waits].into_iter().flatten().reduce(f64::min)
     }
 
     fn search(&self, request: tint_web::SearchRequest) {
@@ -587,7 +596,10 @@ impl Session {
     pub fn send(&mut self, state: &mut State, intent: Intent) {
         match intent {
             Intent::Show { service: Service::Spotify, route } => self.show(state, &route),
-            Intent::Show { .. } => self.showing = None,
+            Intent::Show { .. } => {
+                self.showing = None;
+                self.look_away(None);
+            }
             Intent::Play(play) => self.play(state, play),
             Intent::Search(action) => {
                 if let Some(request) = self.queries.send(state, action) {
@@ -1259,6 +1271,8 @@ impl Session {
             Loaded::Made(made, said, together) => self.made(state, *made, said, &together),
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
             Loaded::Artist(key, page) => return self.artist(state, key, page),
+            Loaded::Releases(artist, kind, from, answer) => return self.released(state, &artist, kind, from, answer),
+            Loaded::Release(artist, release, page) => return self.sung(state, &artist, release, page),
             Loaded::Popular(key, found) => return self.popular(state, &key, found),
             Loaded::Company(key, popular, albums) => return self.joined(state, &key, popular, albums),
             Loaded::Search(request, answer) => {
@@ -1403,6 +1417,9 @@ impl Session {
         }
         while let Ok(reply) = self.worker.replies.try_recv() {
             changed |= self.replied(state, reply);
+        }
+        if self.sight.due.is_some_and(|due| state.now >= due) {
+            self.sing(state);
         }
         changed |= self.follow_engine(state);
         changed |= self.follow_mix(state);

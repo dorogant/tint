@@ -188,6 +188,7 @@ fn address(link: Link) -> &'static str {
         Link::SpotifyDashboard => "https://developer.spotify.com/dashboard",
         Link::AboutSoloist => "https://developer.spotify.com/documentation/soloist",
         Link::AboutLyrics => "https://lrclib.net",
+        Link::AboutEqualizer => "https://github.com/Davidonchik/rustify",
     }
 }
 

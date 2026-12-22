@@ -7,7 +7,7 @@ use crate::controls::{Kit, PRESSED, Segment, Slide, segmented, sheen, slider, to
 use crate::icons::{ALERT, CLOSE, SEARCH};
 use crate::theme::{INK, SECONDARY, Scale, TERTIARY, TROUBLE, WHITE, accent, hairline, well};
 use crate::words::t;
-use rune::{Align, Color, El, Key, TextEdit, TextStyle, Tx, col, el, icon, row, spacer, text_input};
+use rune::{Align, Color, El, Icon, Key, TextEdit, TextStyle, Tx, col, el, icon, row, spacer, text_input};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
@@ -17,7 +17,7 @@ use std::ops::RangeInclusive;
 pub struct Slides(RefCell<HashMap<&'static str, Slide>>);
 
 impl Slides {
-    fn of(&self, key: &'static str) -> Slide {
+    pub(crate) fn of(&self, key: &'static str) -> Slide {
         self.0.borrow_mut().entry(key).or_insert_with(Slide::shown).clone()
     }
 }
@@ -150,18 +150,32 @@ pub fn pick<T: Copy + PartialEq + 'static>(
 
 /// A button that does something at once, in words.
 pub fn push(app: &Tint, key: impl Into<String>, name: &str, enabled: bool, press: impl Fn(&mut Tint, &mut Tx) + 'static) -> El {
+    marked(app, key, None, name, enabled, press)
+}
+
+/// The same with a mark before its words.
+pub fn marked(
+    app: &Tint,
+    key: impl Into<String>,
+    glyph: Option<&'static Icon>,
+    name: &str,
+    enabled: bool,
+    press: impl Fn(&mut Tint, &mut Tx) + 'static,
+) -> El {
     let s = app.scale();
     let height = s.px(28.0);
     let button = row()
         .key(key.into())
         .h(height)
         .px(s.px(13.0))
+        .gap(s.px(6.0))
         .radius(height / 2.0)
         .center_y()
         .fill(WHITE.alpha(0.1))
         .role("button")
         .label(t(name))
         .child(sheen(height / 2.0))
+        .children(glyph.map(|glyph| icon(glyph, s.px(12.0)).color(WHITE.alpha(0.8))))
         .child(s.label(t(name), 12.0, 600.0, 0.95));
     if enabled {
         button.focusable(true).hover_group_pointer().press_scale(PRESSED).on_press(press)

@@ -9,7 +9,7 @@ use tint_ui::faces::Face;
 use tint_ui::model::{Account, Link, Secret, Stage};
 use tint_ui::navigation::Route;
 use tint_ui::preferences::Section;
-use tint_ui::settings::{CoverShape, Curve, Language, Preset, Size, Style};
+use tint_ui::settings::{CoverShape, Language, Preset, Size, Style};
 use tint_ui::transport::Command;
 
 const COMMAND: Mods = Mods::CMD;
@@ -73,10 +73,11 @@ fn the_window_behind_settings_hears_no_key_but_the_musics() {
 #[test]
 fn every_section_fits_the_sheet_at_every_size() {
     // The last control of each section's widest rows.
-    let ends: [(Section, &[&str]); 6] = [
+    let ends: [(Section, &[&str]); 7] = [
         (Section::Visualizer, &["show-visualizer", "pick-20-1", "pick-21-2", "sensitivity", "pick-22-1", "cover-motion"]),
         (Section::Background, &["pick-beams", "preset-rainy", "reactivity", "strobe"]),
-        (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save", "band-9", "curve-smallspeakers"]),
+        (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save"]),
+        (Section::Equalizer, &["equalizer-on", "equalizer-reset", "band-11", "equalizer-effect", "equalizer-view"]),
         (Section::Appearance, &["pick-23-2", "face-modern", "face-wide", "glass", "pick-24-2", "accent-amber"]),
         (Section::Account, &["account-leave", "redirect-copy", "client-dashboard"]),
         (Section::About, &["about-soloist"]),
@@ -153,30 +154,6 @@ fn a_setting_takes_effect_at_once() {
     }
     tap(&mut runtime, "pick-23-2");
     assert_eq!(runtime.state.settings.size, Size::Large);
-}
-
-#[test]
-fn a_band_is_drawn_by_hand_and_a_curve_sets_them_all() {
-    let mut runtime = open(SIZE, 1.0);
-    runtime.update(|app, tx| {
-        app.settings.equalizer.on = true;
-        app.open_settings(Some(Section::Playback), tx);
-    });
-    settle(&mut runtime);
-    runtime.update(|_, tx| tx.scroll_center("band-0"));
-    settle(&mut runtime);
-    let [x, y, w, h] = rect(&runtime, "band-0");
-    runtime.pointer_down(x + w / 2.0, y + 2.0);
-    runtime.pointer_up(x + w / 2.0, y + 2.0);
-    runtime.frame(FRAME);
-    assert_eq!(runtime.state.settings.equalizer.gains[0], 12.0);
-    // The middle is flat, and close to it counts.
-    runtime.pointer_down(x + w / 2.0, y + h / 2.0 + 2.0);
-    runtime.pointer_up(x + w / 2.0, y + h / 2.0 + 2.0);
-    runtime.frame(FRAME);
-    assert_eq!(runtime.state.settings.equalizer.gains[0], 0.0);
-    tap(&mut runtime, "curve-vocal");
-    assert_eq!(runtime.state.settings.equalizer.curve(), Some(Curve::Vocal));
 }
 
 #[test]

@@ -12,7 +12,7 @@
 //! begins the slats slide into line and the glass opens, so the lamp is whole for a moment, and they
 //! part again. A phrase that comes back finds the lamp where it was, in its colours.
 
-use super::gpu::{self, Canvas, Gone, Pass, Reads};
+use super::gpu::{self, Canvas, Gone, Pass, Reads, Rough};
 use crate::app::Tint;
 use rune::compose::Frame;
 use rune_gpu as g;
@@ -47,10 +47,13 @@ const APART: f32 = 14.0;
 /// How soon the lamp's light falls off around it: a third is left at one over the root of this, in the
 /// window's heights. Without it a pale cover's chorus was too bright for white text, 0.24 on average.
 /// Behind a cover it falls off sooner, so that the light stays around it.
-const FALL: f32 = 1.3;
-const FALL_BEHIND: f32 = 2.0;
-/// How far a grain of the glass throws light along a slat, in the window's heights.
-const GRAIN: f32 = 0.03;
+const FALL: f32 = 1.6;
+const FALL_BEHIND: f32 = 2.3;
+/// How far a grain of the glass throws light along a slat, in the window's heights, and across it, in halves
+/// of a slat; and how much lighter or darker than its place it may be.
+const GRAIN: f32 = 0.09;
+const ACROSS: f32 = 0.45;
+const LIGHT: f32 = 0.35;
 
 /// `Prism` in prism.wgsl, float for float.
 #[repr(C)]
@@ -262,11 +265,19 @@ impl Glass {
         self.glint.1 *= (-dt / 0.42).exp();
     }
 
-    /// How far each grain of the glass throws what it shows along its slat, right and down, as
-    /// shares of a picture `aspect` as wide as it is high.
-    pub fn grain(&self, aspect: f32, blur: f32) -> [f32; 2] {
-        let far = GRAIN * (0.55 + 0.45 * blur) * (1.0 + 0.7 * self.hat) * std::f32::consts::FRAC_1_SQRT_2;
-        [far / aspect.max(0.1), far]
+    /// How rough the glass is over a picture `aspect` as wide as it is high, in a window with `scale` pixels
+    /// to a point, with `share` of what it has.
+    pub fn rough(&self, aspect: f32, scale: f32, share: f32) -> Rough {
+        let aspect = aspect.max(0.1);
+        let far = GRAIN * share * (1.0 + 0.7 * self.hat) * std::f32::consts::FRAC_1_SQRT_2;
+        let slats = std::f32::consts::FRAC_1_SQRT_2 / WIDTH;
+        Rough {
+            along: [far / aspect, far],
+            across: ACROSS * share,
+            slats: [slats * aspect, -slats, 0.5 - 0.5 * (slats * aspect - slats)],
+            large: (0.2 + 0.5 * (scale - 1.0)).clamp(0.2, 0.8),
+            light: LIGHT * share,
+        }
     }
 
     fn uniforms(&self, animator: &BackgroundAnimator, size: [u32; 2]) -> Uniforms {
@@ -312,7 +323,7 @@ impl Glass {
             lamp: [across, along, radius, 0.42],
             ring: [three * b, three * a, two * d, two * c],
             side: [other, below, 0.21 + 0.02 * self.breath.position, 0.75],
-            glass: [bend, 0.42 + 0.2 * wave(0.11, 0.3).0 + 0.2 * self.harmony, 0.05 + 0.06 * self.wide, self.light],
+            glass: [bend, 0.42 + 0.2 * wave(0.11, 0.3).0 + 0.2 * self.harmony, 0.12 + 0.06 * self.wide, self.light],
             turn: [round[0] / long, round[1] / long, 0.38 * tuning.glow, 0.09],
             glints: [self.glint.0, self.glint.1, AGAIN, fall],
             slats: std::array::from_fn(|index| {
@@ -444,6 +455,45 @@ mod tests {
         assert!(fastest < 2.0, "one shoots into line at {fastest} heights a second");
         run(&mut glass, 6.0, &song);
         assert!(furthest(&glass) > 0.3, "{} six seconds later", furthest(&glass));
+    }
+
+    /// The colours at the seams are the glass's own. With a cover that has none a slat is white in its middle and
+    /// loses blue first and red last on its way to a seam. The seam is a line of blue, and the grain, which knows
+    /// where the slats lie from numbers of its own, leaves it where it is.
+    #[test]
+    fn white_light_comes_apart_at_the_seams_and_the_grain_leaves_them_sharp() {
+        const SIZE: [u32; 2] = [1290, 860];
+        let Some(card) = rune::render::Gpu::test_headless() else { return };
+        let mut glass = Glass::default();
+        run(&mut glass, 8.0, &Pulse { energy: 0.9, ..Pulse::default() });
+        let mut numbers = glass.uniforms(&BackgroundAnimator::new(), SIZE);
+        numbers.colors = [[1.0; 4]; 4];
+        let module = gpu::module(&card.device, "prism", &format!("{}\n{SHADER}", tint_song::shader::PRELUDE));
+        let block = gpu::uniforms(&card.device, "prism", size_of::<Uniforms>() as u64);
+        card.queue.write_buffer(&block, 0, bytemuck::bytes_of(&numbers));
+        let pass = Pass::new(&card.device, None, "prism", &module, "prism_fragment", gpu::PICTURE, Reads::Nothing);
+        let group = pass.group(&card.device, &block, None);
+        for rough in [Rough::default(), glass.rough(1.5, 1.0, 1.0)] {
+            let pixels = gpu::seen_through(&card, &pass, &group, SIZE, rough);
+            // How much there is of each colour on average, by how far from its slat's middle a place is: a seam is at 1.
+            let [middle, near, nearer, seam] = [-0.4..0.4, 0.76..0.84, 0.92..0.955, 0.97..0.985].map(|zone: std::ops::Range<f32>| {
+                let (mut sum, mut count) = ([0.0_f32; 3], 0.0);
+                for (at, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                    let [right, down] = [at as u32 % SIZE[0], at as u32 / SIZE[0]].map(|at| (at as f32 + 0.5) / SIZE[1] as f32);
+                    let slat = turned([right - 0.75, down - 0.5])[0] / WIDTH + 0.5;
+                    if zone.contains(&(2.0 * slat.rem_euclid(1.0) - 1.0)) {
+                        (0..3).for_each(|channel| sum[channel] += f32::from(pixel[channel]) / 255.0);
+                        count += 1.0;
+                    }
+                }
+                sum.map(|channel| channel / count)
+            });
+            let all = format!("{middle:.3?} in its middle, {near:.3?} and {nearer:.3?} on the way, {seam:.3?} at the seam, {rough:?}");
+            assert!((middle[0] - middle[2]).abs() < 0.01 && middle[0] > 0.15, "{all}");
+            assert!(near[0] > 1.08 * near[1] && near[1] > 1.08 * near[2], "{all}");
+            assert!(nearer[0] > 1.2 * nearer[1].max(nearer[2]), "{all}");
+            assert!(seam[2] > 1.3 * seam[0].max(seam[1]), "{all}");
+        }
     }
 
     /// Where a slat begins to show the lamp anew there must be no light left, or it is cut off there.

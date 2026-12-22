@@ -11,6 +11,7 @@ pub(crate) mod gleam;
 pub mod home;
 pub mod order;
 pub(crate) mod sheet;
+pub(crate) mod releases;
 mod sidebar;
 pub(crate) mod song;
 
@@ -19,7 +20,7 @@ use crate::components::{cover, note};
 use crate::form;
 use crate::fx;
 use crate::icons::{ALERT, MUSIC, STAR};
-use crate::model::{ArtId, Card, Library, Loadable, Play, ShelfKind};
+use crate::model::{ArtId, Card, CollectionKind, Library, Loadable, Play, ReleaseKind, ShelfKind};
 use crate::navigation::{Arrival, Route, Service};
 use crate::search::Past;
 use crate::theme::{WHITE, smooth, symbol};
@@ -52,6 +53,13 @@ pub enum Action {
     /// Load the next songs of `list`, or every one of them: finding and sorting
     /// say nothing true about half a list. `all` false calls that off.
     More { list: String, all: bool },
+    /// Load what `artist` put out until the newest `upto` can be listed, of one kind or of every
+    /// kind. `usize::MAX` stands for all of it, which finding and sorting by name need, and a
+    /// number that is here already calls that off.
+    Releases { artist: String, of: Option<ReleaseKind>, upto: usize },
+    /// These releases of `artist` are in sight with their songs, the upper first: load those that
+    /// aren't here, should they stay. Each is a request. `again` asks at once for what couldn't be had.
+    Songs { artist: String, of: Vec<String>, again: bool },
 }
 
 /// What the library's pages keep between view builds.
@@ -73,9 +81,10 @@ pub struct LibraryState {
     landing: Option<Landing>,
     /// How far down the window it is held, over a list it can be put in.
     held_at: f32,
-    /// Which way each strip of cards can still be moved: whether something is
-    /// past its left end, and past its right.
-    strips: HashMap<String, (bool, bool)>,
+    /// How far each strip of cards has been moved sideways, by its page and its place there.
+    strips: HashMap<String, f32>,
+    /// How each artist's releases are looked through, by the artist's address.
+    releases: HashMap<String, releases::Browse>,
     /// What the pointer does to the heading of the page.
     pub(crate) gleam: gleam::Gleam,
 }
@@ -312,7 +321,9 @@ pub(crate) fn known<'a>(app: &'a State, uri: &str) -> Option<&'a Card> {
     let tiles = home.into_iter().flat_map(|home| &home.shortcuts);
     let shelves = home.into_iter().flat_map(|home| &home.shelves).chain(found.into_iter().flat_map(|found| &found.shelves));
     let before = app.search.history.past().iter().filter_map(|past| if let Past::Card(card) = past { Some(card) } else { None });
-    listed.chain(tiles).chain(shelves.flat_map(|shelf| &shelf.cards)).chain(before).find(|card| card.uri == uri)
+    let artists = library.collections.values().filter_map(Loadable::ready).filter(|page| page.kind == CollectionKind::Artist);
+    let releases = artists.flat_map(|artist| artist.releases.all()).map(|release| &release.card);
+    listed.chain(tiles).chain(shelves.flat_map(|shelf| &shelf.cards)).chain(before).chain(releases).find(|card| card.uri == uri)
 }
 
 /// A number that changes when something the library was waiting for has come, or
@@ -329,8 +340,7 @@ pub(crate) fn standing(app: &State) -> u32 {
         }
     }
     let library = &app.library;
-    let route = app.nav.current();
-    let page = if route == &Route::Songs { Some(Library::SONGS.to_owned()) } else { route.uri(app.nav.service()) };
+    let page = app.nav.current().source(app.nav.service());
     let lit = page.as_deref().is_some_and(|uri| collection::art(app, uri).flatten().is_some_and(|art| app.art.light(art).is_some()));
     let page = page.map_or(0, |uri| stage(library.collection(&uri)));
     let home = library.home.ready();
@@ -367,6 +377,13 @@ fn carrying(app: &Tint, height: f32, under: f32) -> DragAutoScroll {
     usual.edge_zone(under + DragAutoScroll::DEFAULT_EDGE_ZONE).max_speed(DragAutoScroll::DEFAULT_MAX_SPEED * 3.0)
 }
 
+/// The page that is open, as it is remembered by. One place to a page, so going back lands where
+/// it was left; what another search found is another page.
+pub(crate) fn place(app: &State) -> String {
+    let (scheme, route) = (app.nav.service().scheme(), app.nav.current());
+    if route == &Route::Search { format!("page:{scheme}:Search:{}", app.search.revision) } else { format!("page:{scheme}:{route:?}") }
+}
+
 /// `under` is how much of the bottom the floating bar covers: the panels run on
 /// beneath it, and what they hold stops short or scrolls clear of it. It is seen
 /// through the bar's glass and no further: between the bar and the panel's own edge
@@ -399,17 +416,11 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
             Route::Search => crate::search::page(app, content),
             Route::Songs => collection::collection(app, Library::SONGS, content, height - under),
             Route::Albums => home::albums(app, content),
+            Route::Releases(_) => releases::page(app, &route.source(service).expect("releases have an artist"), content),
             Route::Mix => crate::mix::page(app, content),
         }
     };
-    // One scroll position per page, so going back lands where the page was left.
-    let key = if welcome {
-        crate::welcome::PAGE.to_owned()
-    } else if route == &Route::Search {
-        format!("page:{}:Search:{}", service.scheme(), app.search.revision)
-    } else {
-        format!("page:{}:{route:?}", service.scheme())
-    };
+    let key = if welcome { crate::welcome::PAGE.to_owned() } else { place(app) };
     let (this, leaving) = (key.clone(), key.clone());
     let below = if under > 0.0 { s.px(STAND) } else { 0.0 };
     let viewport = col()
@@ -465,7 +476,7 @@ pub(crate) fn failed(app: &Tint, title: &str, message: &str, again: Intent) -> E
 }
 
 /// Asks once more for what failed to load.
-fn retry(app: &Tint, key: &'static str, again: Intent) -> El {
+fn retry(app: &Tint, key: impl Into<String>, again: Intent) -> El {
     form::push(app, key, "Try again", true, move |app: &mut Tint, tx: &mut Tx| app.send(tx, again.clone()))
 }
 
@@ -473,9 +484,14 @@ fn retry(app: &Tint, key: &'static str, again: Intent) -> El {
 /// be: why it isn't there or isn't whole, and where asking again could help, the
 /// way to. The heading stays, so a page that failed is still the page it was.
 fn remark(app: &Tint, glyph: &'static Icon, words: &str, again: Option<Intent>, width: f32) -> El {
-    let note = note(app, glyph, relay(words)).key("page-remark").self_start().max_w(width.min(app.scale().px(720.0)));
+    remark_on(app, "page", glyph, words, again, width)
+}
+
+/// The same about a part of a page, `part`, which can have more than one of them.
+fn remark_on(app: &Tint, part: &str, glyph: &'static Icon, words: &str, again: Option<Intent>, width: f32) -> El {
+    let note = note(app, glyph, relay(words)).key(format!("{part}-remark")).self_start().max_w(width.min(app.scale().px(720.0)));
     match again {
-        Some(again) => note.child(retry(app, "page-again", again)),
+        Some(again) => note.child(retry(app, format!("{part}-again"), again)),
         None => note,
     }
 }
@@ -500,7 +516,7 @@ pub(crate) fn waiting(outline: El) -> El {
 mod tests {
     use super::*;
     use crate::app::Backend;
-    use crate::model::{Collection, CollectionKind, Entry, Home, Profile, Recent, Shelf, ShelfKind, Track};
+    use crate::model::{Collection, CollectionKind, Discography, Entry, Home, Profile, Recent, Release, ReleaseKind, Releases, Shelf, ShelfKind, Track};
     use crate::words::untranslated;
 
     struct Nobody;
@@ -528,12 +544,18 @@ mod tests {
             shelves: ["Your top artists", "Saved albums", "Playlists"].map(shelf).into(),
             note: None,
         };
+        // Of each kind one that is here, a long one too, and more to come where it isn't `whole`.
+        let put_out = |whole: [bool; 3]| {
+            let released = |kind: ReleaseKind, songs| Release { card: card(&format!("spotify:album:{}{songs}", kind as usize)), kind, date: "2019-05-31".into(), songs };
+            let kinds = ReleaseKind::ALL.map(|kind| Releases { items: vec![released(kind, 1), released(kind, 5)], total: 4, more: !whole[kind as usize], ..Releases::default() });
+            Discography { popular: kinds.iter().flat_map(|kind| kind.items.clone()).collect(), kinds, revision: 1 }
+        };
         let page = |kind, full: bool, note: Option<&str>| Collection {
             byline: "Clouds".into(),
             single: full,
             note: note.map(str::to_owned),
             entries: if full { (1..9).map(|id| Entry::new(id, track())).collect() } else { Vec::new() },
-            shelves: if kind == CollectionKind::Artist { vec![shelf("Discography")] } else { Vec::new() },
+            releases: if kind == CollectionKind::Artist { put_out([full; 3]) } else { Discography::default() },
             ..Collection::new("", kind, "Rain")
         };
         let refusal = || "Couldn't reach Spotify. Check the connection and try again.".to_owned();
@@ -588,6 +610,33 @@ mod tests {
                 }
             }
             app.browse.looks.clear();
+            // An artist's releases in every order and as each kind, with songs and as covers, whole,
+            // with more to come, and with what is to come refused.
+            let artist = "spotify:artist:1";
+            app.library.collections.insert("spotify:album:01".into(), Loadable::Ready(page(CollectionKind::Album, true, None)));
+            app.library.collections.insert("spotify:album:11".into(), Loadable::Failed(refusal()));
+            for state in [Loadable::Loading, Loadable::Failed(refusal())] {
+                app.library.collections.insert(artist.into(), state);
+                draw(&mut app, &Route::Releases("1".into()));
+            }
+            for (whole, note, held) in [([true; 3], None, false), ([true, false, true], None, false), ([false; 3], Some(refusal()), false), ([false; 3], None, true)] {
+                let mut releases = put_out(whole);
+                for kind in &mut releases.kinds {
+                    (kind.note, kind.held) = (note.clone(), held);
+                }
+                app.library.collections.insert(artist.into(), Loadable::Ready(Collection { releases, ..page(CollectionKind::Artist, true, None) }));
+                for (number, look) in releases::every_look().into_iter().enumerate() {
+                    app.settings.releases_as_covers = number % 2 == 1;
+                    app.browse.releases.insert(artist.into(), look);
+                    draw(&mut app, &Route::Artist("1".into()));
+                    draw(&mut app, &Route::Releases("1".into()));
+                }
+                releases::every_row(&app, artist);
+            }
+            // One that nothing was put out by.
+            app.library.collections.insert(artist.into(), Loadable::Ready(Collection { releases: Discography::default(), ..page(CollectionKind::Artist, true, None) }));
+            app.browse.releases.clear();
+            draw(&mut app, &Route::Releases("1".into()));
             draw(&mut app, &Route::Mix);
             app.nav.show_service(Service::YouTubeMusic);
             drop(library(&app, 1200.0, 800.0, 90.0));

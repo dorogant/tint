@@ -333,7 +333,7 @@ fn an_artist_without_songs_can_be_asked_for_again() {
     (page.entries, page.more, page.note) = (Vec::new(), true, Some("The rest couldn't be loaded.".into()));
     runtime.update(|_, _| {});
     run(&mut runtime, 1.0);
-    assert!(runtime.find("collection-shelf-0").is_some());
+    assert!(runtime.find("collection-releases").is_some());
     log(&mut runtime);
     tap(&mut runtime, "page-again");
     assert_eq!(log(&mut runtime), [Intent::Show { service: Service::Spotify, route: Route::Artist("1".into()) }]);

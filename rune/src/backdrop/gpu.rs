@@ -448,6 +448,21 @@ impl Pass {
     }
 }
 
+/// Rough glass, in slats: each of its grains shows another place of the picture than its own, so that light
+/// runs out into the dark in single specks. As it is by default it is smooth.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Rough {
+    /// How far a grain looks along its slat, right and down, as shares of the picture, and across it, in
+    /// halves of a slat.
+    pub along: [f32; 2],
+    pub across: f32,
+    /// Which slat a place of the picture is on: its shares right and down times the first two, and the third.
+    pub slats: [f32; 3],
+    /// What share of the grains is two pixels wide, and how much lighter or darker than its place one may be.
+    pub large: f32,
+    pub light: f32,
+}
+
 /// Where one slot puts a picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Place {
@@ -462,9 +477,8 @@ pub(crate) struct Place {
     /// How many of eight bits' steps a grain of noise moves a channel by: some for a picture
     /// that holds more than eight, so that a gradient doesn't come out in bands.
     pub grain: f32,
-    /// How far a pixel may look past its own place in the picture, right and down, as shares of it:
-    /// each looks somewhere else along that line, as frosted glass has it. None where it is nothing.
-    pub scatter: [f32; 2],
+    /// The grain of the glass it is seen through, if that is rough.
+    pub rough: Rough,
     /// The colour it is darkened with, as the display takes it, and how much of that.
     pub dusk: [f32; 4],
 }
@@ -489,7 +503,7 @@ pub(crate) struct Blit {
 
 impl Blit {
     pub fn new(device: &g::Device) -> Blit {
-        Blit::shaded(device, "backdrop place", include_str!("place.wgsl"), size_of::<[f32; 16]>() as u64)
+        Blit::shaded(device, "backdrop place", include_str!("place.wgsl"), size_of::<[f32; 24]>() as u64)
     }
 
     /// As `new`, but what it lays comes under what its target holds already.
@@ -622,7 +636,7 @@ impl Blit {
 impl Place {
     /// The block as the shader reads it. `linear` when the frame blends in
     /// linear light and the picture must be decoded on the way in.
-    pub fn floats(self, picture: [u32; 2], linear: bool) -> [f32; 16] {
+    pub fn floats(self, picture: [u32; 2], linear: bool) -> [f32; 24] {
         let [_, _, width, height] = self.rect;
         // Cover the slot: the picture keeps its shape and loses what overhangs.
         let (own, slot) = (picture[0] as f32 / picture[1].max(1) as f32, width / height.max(1.0));
@@ -630,11 +644,34 @@ impl Place {
         let crop = if linear { 2.0 + crop } else { crop };
         let [x, y, ..] = self.rect;
         let [across, down] = self.window;
-        let [right, below] = self.scatter;
+        let Rough { along: [right, below], across: aside, slats: [a, d, from], large, light } = self.rough;
         let [r, g, b, much] = self.dusk;
         let [r, g, b] = [r, g, b].map(|channel| if linear { super::pane::decoded(channel) } else { channel });
-        [x, y, width, height, across, down, self.radius, crop, self.strength, self.grain / 255.0, right, below, r, g, b, much]
+        let (place, look) = ([x, y, width, height, across, down, self.radius, crop], [self.strength, self.grain / 255.0, large, light]);
+        let rows = [[place[0], place[1], place[2], place[3]], [place[4], place[5], place[6], place[7]], look, [r, g, b, much], [right, below, aside, 0.0], [a, d, from, 0.0]];
+        *rows.as_flattened().as_array().expect("six rows of four")
     }
+}
+
+/// What `pass` draws, `size` pixels large, as a window of that size shows it through glass as `rough`.
+#[cfg(test)]
+pub(crate) fn seen_through(card: &rune::render::Gpu, pass: &Pass, group: &g::BindGroup, size: [u32; 2], rough: Rough) -> Vec<u8> {
+    use rune::render::{OFFSCREEN_FORMAT, Offscreen};
+    let window = size.map(|side| side as f32);
+    let place = Place { rect: [0.0, 0.0, window[0], window[1]], window, radius: 0.0, strength: 1.0, grain: 0.0, rough, dusk: [0.0; 4] };
+    let picture = Canvas::new(&card.device, "test", size, PICTURE);
+    let mut blit = Blit::new(&card.device);
+    blit.ready(&card.device, OFFSCREEN_FORMAT, None);
+    blit.set_window(window);
+    card.queue.write_buffer(blit.slot(&card.device, 0), 0, bytemuck::cast_slice(&place.floats(size, false)));
+    let seen = blit.picture(&card.device, &picture.view);
+    let off = Offscreen::new(&card.device, size[0], size[1]);
+    let mut encoder = card.device.create_command_encoder(&Default::default());
+    pass.draw(&mut encoder, &picture.view, group);
+    blit.draw(&mut begin(&mut encoder, &off.view, g::LoadOp::Clear(g::Color::BLACK)), OFFSCREEN_FORMAT, [0.0; 2], 0, &seen);
+    off.copy(&mut encoder);
+    card.queue.submit([encoder.finish()]);
+    off.read(&card.device)
 }
 
 #[cfg(test)]
@@ -643,7 +680,7 @@ mod tests {
     use rune::render::{OFFSCREEN_FORMAT, Offscreen};
 
     fn crop(rect: [f32; 4], picture: [u32; 2], linear: bool) -> f32 {
-        Place { rect, window: [1360.0, 860.0], radius: 12.0, strength: 1.0, grain: 0.0, scatter: [0.0; 2], dusk: [0.0; 4] }.floats(picture, linear)[7]
+        Place { rect, window: [1360.0, 860.0], radius: 12.0, strength: 1.0, grain: 0.0, rough: Rough::default(), dusk: [0.0; 4] }.floats(picture, linear)[7]
     }
 
     #[test]
@@ -658,12 +695,65 @@ mod tests {
         assert!((wide + 0.5).abs() < 1e-5);
         // A frame that blends in linear light says so on top of the crop.
         assert!((crop([0.0, 0.0, 430.0, 860.0], [1360, 860], true) - 2.0 - narrow).abs() < 1e-5);
-        let place = Place { rect: [10.0, 20.0, 96.0, 58.0], window: [940.0, 600.0], radius: 9.0, strength: 0.4, grain: 1.0, scatter: [0.0; 2], dusk: [0.0, 0.5, 1.0, 0.2] };
+        let place = Place { rect: [10.0, 20.0, 96.0, 58.0], window: [940.0, 600.0], radius: 9.0, strength: 0.4, grain: 1.0, rough: Rough::default(), dusk: [0.0, 0.5, 1.0, 0.2] };
         assert_eq!(place.floats([96, 58], false)[..7], [10.0, 20.0, 96.0, 58.0, 940.0, 600.0, 9.0]);
         assert_eq!(place.floats([96, 58], false)[8..10], [0.4, 1.0 / 255.0]);
-        assert_eq!(place.floats([96, 58], false)[12..], [0.0, 0.5, 1.0, 0.2]);
+        assert_eq!(place.floats([96, 58], false)[12..], [0.0, 0.5, 1.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         // Where the frame blends in light, so does what darkens it.
         assert!((place.floats([96, 58], true)[13] - 0.214).abs() < 0.001);
+        let rough = Rough { along: [0.1, 0.2], across: 0.3, slats: [4.0, -5.0, 0.5], large: 0.6, light: 0.7 };
+        let floats = Place { rough, ..place }.floats([96, 58], false);
+        assert_eq!((&floats[8..12], &floats[16..]), (&[0.4, 1.0 / 255.0, 0.6, 0.7][..], &[0.1, 0.2, 0.3, 0.0, 4.0, -5.0, 0.5, 0.0][..]));
+    }
+
+    /// Slats from the upper left to the lower right, every other one green, and a line of red light across
+    /// all of them: what is left of both behind rough glass. A seam has to stay as sharp as it was, and the
+    /// light has to come out in single specks far from where it is, as far as the glass says and no further.
+    #[test]
+    fn a_grain_throws_light_along_its_slat_and_never_over_a_seam() {
+        let Some(card) = rune::render::Gpu::test_headless() else { return };
+        const SIDE: u32 = 512;
+        const SLATS: f32 = 4.0;
+        // The seams run between the picture's pixels.
+        const FROM: f32 = 0.5 + 0.5 * SLATS / SIDE as f32;
+        const FAR: f32 = 0.12;
+        const LINE: f32 = 0.02;
+        let slats = format!(
+            "@fragment fn slats(in: Vertex) -> @location(0) vec4f {{
+                let at = in.position.xy / {SIDE}.0;
+                let odd = abs(floor((at.x - at.y) * {SLATS:?} + {FROM:?})) % 2.0;
+                return vec4f(select(0.0, 1.0, abs(at.x + at.y - 1.0) < {LINE:?}), odd, 0.0, 1.0);
+            }}"
+        );
+        let module = module(&card.device, "test", &[tint_song::shader::PRELUDE, &slats].concat());
+        let pass = Pass::new(&card.device, None, "test", &module, "slats", PICTURE, Reads::Nothing);
+        let group = pass.group(&card.device, &uniforms(&card.device, "test", 256), None);
+        for large in [0.0, 0.5, 1.0] {
+            let rough = Rough { along: [0.5 * FAR; 2], across: 0.45, slats: [SLATS, -SLATS, FROM], large, light: 0.0 };
+            let pixels = seen_through(&card, &pass, &group, [SIDE; 2], rough);
+            let lit = |x: u32, y: u32| pixels[4 * (y * SIDE + x) as usize] > 127;
+            let (mut over, mut beyond, mut thrown, mut far, mut alone) = (0, 0, 0, 0, 0);
+            for (x, y) in (0..SIDE).flat_map(|y| (0..SIDE - 1).map(move |x| (x, y))) {
+                let [right, down] = [x, y].map(|at| (at as f32 + 0.5) / SIDE as f32);
+                let place = (right - down) * SLATS + FROM;
+                // The two pixels at a seam may show some of both.
+                let seam = (place - place.round()).abs() * SIDE as f32 / SLATS < 1.0;
+                let green = pixels[4 * (y * SIDE + x) as usize + 1] > 127;
+                over += usize::from(!seam && green != (place.floor() as i32 % 2 != 0));
+                let from = (right + down - 1.0).abs();
+                beyond += usize::from(from > FAR + LINE + 0.004 && lit(x, y));
+                if (0.5 * FAR + LINE..FAR).contains(&from) {
+                    thrown += 1;
+                    far += usize::from(lit(x, y));
+                    alone += usize::from(lit(x, y) && !lit(x + 1, y));
+                }
+            }
+            assert_eq!((over, beyond), (0, 0), "of {} pixels over a seam, and too far from the light, with {large} of them large", SIDE * SIDE);
+            let (share, single) = (far as f32 / thrown as f32, alone as f32 / far as f32);
+            assert!(share > 0.04, "{share} of what is far from the light shows some, with {large} of the grains large");
+            // Two pixels wide every second has a dark one on its right, and a single one nearly always.
+            assert!(single > 0.85 - 0.45 * large, "{single} of those are specks, with {large} of the grains large");
+        }
     }
 
     #[test]

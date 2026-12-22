@@ -6,6 +6,7 @@ use super::*;
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::mpsc;
+use tint_ui::settings::{Effect, Tone};
 
 /// What the made-up computer does, and what was asked of it.
 #[derive(Default)]
@@ -36,6 +37,9 @@ struct Room {
     asked: AtomicU64,
     /// The end of the last output, to ask for its sound as the system would.
     speaker: Mutex<Option<Reader>>,
+    /// The name of the output in use, and how often it was asked for.
+    output: Mutex<Option<&'static str>>,
+    looks: AtomicU64,
 }
 
 #[derive(Clone, Default)]
@@ -82,6 +86,11 @@ impl Desk for Made {
 
     fn place(&self) -> u64 {
         self.0.place.load(Ordering::Relaxed)
+    }
+
+    fn output(&self) -> Option<Output> {
+        self.0.looks.fetch_add(1, Ordering::Relaxed);
+        self.0.output.lock().unwrap().map(|name| Output { id: name.to_lowercase(), name: name.into() })
     }
 
     fn web_player(&self) -> Option<u32> {
@@ -191,8 +200,8 @@ impl Bench {
 }
 
 fn wants(playing: bool, seen: bool, equalizer: bool) -> Wants {
-    let mut equalizer = Equalizer { on: equalizer, ..Equalizer::default() };
-    equalizer.set(4, 3.0);
+    let mut equalizer = Voice { on: equalizer, ..Voice::default() };
+    equalizer.tone.set(5, 3.0);
     Wants { source: Some(Source::Process(7)), playing, sounding: playing, seen, song: 1, equalizer, ..Wants::default() }
 }
 
@@ -271,8 +280,8 @@ fn the_equalizer_takes_a_player_over_only_once_it_was_heard() {
 fn a_flat_equalizer_leaves_the_player_alone() {
     let curve = |gain| {
         let mut wants = wants(true, false, true);
-        wants.equalizer.gains = Default::default();
-        wants.equalizer.set(3, gain);
+        wants.equalizer.tone = Tone::default();
+        wants.equalizer.tone.set(3, gain);
         wants
     };
     let mut bench = Bench::new(true);
@@ -287,6 +296,75 @@ fn a_flat_equalizer_leaves_the_player_alone() {
     // Left there it does.
     assert_eq!(bench.pass(2.0), ["quiet", "end"]);
     assert_eq!((bench.keeper.standing, bench.due), (Shaping::Idle, None));
+}
+
+/// An effect is heard with every band in the middle, and so is a level set by hand. A band that only
+/// Pro has isn't, while it is off.
+#[test]
+fn whatever_can_be_heard_of_it_takes_the_sound_over() {
+    let flat = |change: fn(&mut Voice)| {
+        let mut wants = wants(true, false, true);
+        wants.equalizer.tone = Tone::default();
+        change(&mut wants.equalizer);
+        wants
+    };
+    let echo = flat(|voice| voice.effect = Effect::Echo);
+    let quieter = flat(|voice| voice.tone.trim(-3.0));
+    let pro = flat(|voice| (voice.tone.pro, voice.tone.gains[0]) = (true, 2.0));
+    for heard in [echo, quieter, pro] {
+        assert_eq!(Bench::new(true).want(&heard), ["take 7", "play"]);
+        let off = Wants { equalizer: Voice { on: false, ..heard.equalizer }, ..heard };
+        assert!(Bench::new(true).want(&off).is_empty());
+    }
+    assert!(Bench::new(true).want(&flat(|voice| voice.tone.gains[0] = 2.0)).is_empty());
+    // It is taken off again, and the player soon has its own voice back.
+    let mut bench = Bench::new(true);
+    assert_eq!(bench.want(&flat(|voice| voice.effect = Effect::Telephone)), ["take 7", "play"]);
+    assert!(bench.want(&flat(|_| {})).is_empty() && bench.pass(29.0).is_empty());
+    assert_eq!(bench.pass(2.0), ["quiet", "end"]);
+}
+
+/// Each output keeps a sound of its own, so it has to be known which one is in use. Asking costs
+/// little, and nobody asks when nothing depends on it.
+#[test]
+fn the_output_in_use_is_looked_at_only_while_it_matters() {
+    let looks = |bench: &Bench| bench.room.looks.swap(0, Ordering::Relaxed);
+    let uses = |bench: &Bench, output| *bench.room.output.lock().unwrap() = output;
+    let id = |bench: &Bench| bench.keeper.output.as_ref().map(|output| output.id.clone());
+    let mut bench = Bench::new(true);
+    uses(&bench, Some("Speakers"));
+    bench.want(&wants(true, true, true));
+    bench.pass(20.0);
+    assert_eq!((looks(&bench), id(&bench)), (0, None));
+    // At once when it begins to matter, and then once a second.
+    let matters = Wants { outputs: true, ..wants(true, true, true) };
+    assert!(bench.want(&matters).is_empty(), "nothing is taken over anew for it");
+    assert_eq!((looks(&bench), id(&bench).as_deref()), (1, Some("speakers")));
+    bench.pass(10.0);
+    assert!((9..=11).contains(&looks(&bench)));
+    // Headphones that come are known within a second. Between the two there may be none.
+    uses(&bench, None);
+    bench.pass(1.5);
+    assert_eq!(id(&bench).as_deref(), Some("speakers"));
+    uses(&bench, Some("Headphones"));
+    bench.pass(1.0);
+    assert_eq!(id(&bench).as_deref(), Some("headphones"));
+    // The page can be open with nothing playing at all.
+    let rests = Wants { outputs: true, ..Wants::default() };
+    bench.want(&rests);
+    looks(&bench);
+    assert!(bench.due.is_some());
+    bench.pass(5.0);
+    assert!((4..=6).contains(&looks(&bench)));
+    // Neither a band that is dragged nor a song that changes asks more often.
+    for step in 0..100 {
+        bench.now += 0.001;
+        bench.want(&Wants { song: step, ..rests.clone() });
+    }
+    assert!(looks(&bench) <= 1);
+    assert_eq!((bench.want(&Wants::default()), bench.due), (vec![], None), "and then the thread sleeps");
+    bench.pass(60.0);
+    assert_eq!(looks(&bench), 0);
 }
 
 #[test]
@@ -457,7 +535,7 @@ fn the_web_view_is_looked_for_and_never_muted_on_trust() {
 fn the_web_view_is_not_looked_for_more_often_than_it_needs() {
     let web = |gain| {
         let mut wants = Wants { source: Some(Source::WebView), ..wants(true, true, true) };
-        wants.equalizer.set(0, gain);
+        wants.equalizer.tone.set(1, gain);
         wants
     };
     let asked = |bench: &Bench| bench.room.asked.swap(0, Ordering::Relaxed);
@@ -475,10 +553,10 @@ fn the_web_view_is_not_looked_for_more_often_than_it_needs() {
     assert_eq!((bench.want(&web(0.0)), asked(&bench)), (vec!["listen 40".to_owned()], 1));
     bench.pass(60.0);
     assert!((59..=62).contains(&asked(&bench)), "once a second while it is heard");
-    // A band that is dragged says something new at every step.
+    // A band that is dragged says something new all the way.
     for step in 0..100 {
         bench.now += 0.001;
-        bench.want(&web(f32::from(step as u8) / 10.0));
+        bench.want(&web(f32::from(step as u8) / 10.0 - 5.0));
     }
     assert!(asked(&bench) <= 1);
 }
@@ -773,6 +851,31 @@ fn what_plays_is_analysed_until_it_stops() {
     drop(sound);
     assert_eq!(*room.log.lock().unwrap(), ["listen", "end", "listen", "end"]);
     assert!(remembered.try_iter().all(|known| known), "it only ever heard sound");
+}
+
+/// The interface is told of an output once, and woken for it.
+#[test]
+fn the_interface_hears_of_another_output_once() {
+    let room = Arc::new(Room::default());
+    let (wakes, woken) = mpsc::channel();
+    let wake = Mutex::new(wakes);
+    let ears = Ears {
+        hear: Box::new(|_| {}),
+        remember: Box::new(|_| {}),
+        known: false,
+        wake: Arc::new(move || {
+            let _ = wake.lock().unwrap().send(());
+        }),
+    };
+    let mut sound = Sound::new(Box::new(Made(room.clone())), ears);
+    assert_eq!(sound.moved(), None);
+    for name in ["Speakers", "Headphones"] {
+        *room.output.lock().unwrap() = Some(name);
+        sound.want(Wants { outputs: true, ..Wants::default() });
+        woken.recv_timeout(Duration::from_secs(5)).expect("the interface is woken");
+        assert_eq!(sound.moved(), Some(Output { id: name.to_lowercase(), name: name.into() }));
+        assert_eq!(sound.moved(), None, "and told once");
+    }
 }
 
 /// A call into the system's sound that never comes back doesn't keep the program from ending.

@@ -9,14 +9,14 @@
 use super::gleam;
 use super::order::{Look, Sort};
 use super::song::{At, Carried, credits, dots, keep, slip};
-use super::{Action, Landing, face, failed, flight, flying, ghost, home, known, name, picture, pressed, remark, song, waiting};
+use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, name, picture, pressed, releases, remark, song, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::backdrop::band::RIB;
 use crate::components::{coin, cover, swapped, waits};
 use crate::form;
 use crate::fx;
 use crate::icons::{ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PIN, PLAY, SHUFFLE, SORT, WAVES};
-use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play};
+use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play, ReleaseKind};
 use crate::motion::{BOUNCE, KICK, answers};
 use crate::navigation::Route;
 use crate::theme::{BLACK, WHITE, accent, duration, selection};
@@ -27,7 +27,7 @@ use std::rc::Rc;
 
 /// A row's height in Compact points, and an album's: its songs have no covers.
 const ROW: f32 = 56.0;
-const ALBUM_ROW: f32 = 48.0;
+pub(super) const ALBUM_ROW: f32 = 48.0;
 
 /// The air between a song and the album beside it, however long its title is.
 const BETWEEN: f32 = 16.0;
@@ -112,7 +112,7 @@ fn band(app: &Tint, uri: &str) -> Option<El> {
 }
 
 /// Asks for the page that is open once more.
-fn again(app: &Tint) -> Intent {
+pub(super) fn again(app: &Tint) -> Intent {
     Intent::Show { service: app.nav.service(), route: app.nav.current().clone() }
 }
 
@@ -128,8 +128,10 @@ fn songs(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
     let nothing = if collection.kind == CollectionKind::Playlist { "This playlist is empty." } else { "No songs here yet." };
     let note = match &collection.note {
         Some(note) if closed => Some(remark(app, &LOCK, note, None, width)),
+        // An artist's songs are asked for by themselves, and the releases stay up meanwhile.
+        Some(note) if collection.loading => Some(asking(app, &ALERT, note, width)),
         Some(note) => Some(remark(app, &ALERT, note, Some(again(app)), width)),
-        None if empty && collection.shelves.is_empty() => Some(remark(app, &MUSIC, nothing, None, width)),
+        None if empty && collection.releases.is_empty() => Some(remark(app, &MUSIC, nothing, None, width)),
         None => None,
     };
     if let Some(note) = note {
@@ -140,8 +142,8 @@ fn songs(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
         (false, CollectionKind::Artist) => page.child(popular(app, collection, uri, width).key("collection-popular")),
         (false, _) => listed(app, page, collection, uri, width),
     };
-    for (index, shelf) in collection.shelves.iter().enumerate() {
-        page = page.child(home::shelf(app, shelf, index, width).key(format!("collection-shelf-{index}")).mt(s.section_gap));
+    if !collection.releases.is_empty() {
+        page = page.child(releases::shelf(app, collection, uri, width).key("collection-releases").mt(s.section_gap));
     }
     page
 }
@@ -243,7 +245,8 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     // A page nothing is known of yet, opened by a link, has a quiet well for its cover.
     let cover = if shown.is_some() { picture(app, picture_of, uri, art, radius) } else { cover(app, None, art, radius) };
     let mut cover = gleam::glossy(app, cover, picture_of, art, radius).key("library-cover").shadow(8.0, 24.0, BLACK.alpha(0.42));
-    if let Some(source) = app.browse.origin(uri) {
+    // An artist's goes on to the page of all they put out, however this one was opened.
+    if let Some(source) = app.browse.origin(uri).or((kind == CollectionKind::Artist).then_some(releases::PORTRAIT)) {
         cover = flying(app, cover, flight(source, uri));
     }
     let glow = el().absolute(0.0, 0.0).size(art, art).radius(radius).shadow(14.0, 68.0, tint.unwrap_or(BLACK).alpha(0.38));
@@ -251,7 +254,7 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
 
     let chip = t(match kind {
         CollectionKind::Playlist => "Playlist",
-        CollectionKind::Album if loaded.is_some_and(|collection| collection.single) => "Single",
+        CollectionKind::Album if loaded.is_some_and(|collection| collection.single) => ReleaseKind::Single.noun(loaded.map_or(0, Collection::count)),
         CollectionKind::Album => "Album",
         CollectionKind::Songs => "Library",
         CollectionKind::Artist => "Artist",
@@ -498,7 +501,9 @@ fn listing(app: &Tint, uri: &str, width: f32, count: usize, order: Order) -> El 
             None => format!("gone-{index}").into(),
         },
         move |app: &Tint, index| {
-            let row = track_row(app, &rows, at(&order_of_rows, index).unwrap_or(usize::MAX), index, width);
+            let at = at(&order_of_rows, index).unwrap_or(usize::MAX);
+            let key = app.entries(&rows).and_then(|entries| entries.get(at)).map_or_else(String::new, |entry| format!("row-{}", entry.id));
+            let row = track_row(app, key, &rows, at, index, width);
             // The rest of what an artist is known for comes up as the shelf below makes room for it.
             if artist && index >= POPULAR { swapped(app, row) } else { row }
         },
@@ -576,8 +581,9 @@ fn arranged(app: &Tint, place: El, uri: &str, width: f32, count: usize) -> El {
     place.child(line)
 }
 
-/// The row of the song that is `at`th in its list and `shown`th on screen.
-fn track_row(app: &Tint, uri: &str, at: usize, shown: usize, width: f32) -> El {
+/// The row of the song that is `at`th in its list and `shown`th on screen. `key` is its own, and
+/// what its parts are called begins with it.
+pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: usize, width: f32) -> El {
     let s = app.scale();
     let album = kind_of(uri) == CollectionKind::Album;
     let height = s.px(if album { ALBUM_ROW } else { ROW });
@@ -585,7 +591,6 @@ fn track_row(app: &Tint, uri: &str, at: usize, shown: usize, width: f32) -> El {
         return el().h(height);
     };
     let (track, id) = (&entry.track, entry.id);
-    let key = format!("row-{id}");
     // The row of the song on the player, sounding or not; a playlist that holds
     // the song twice lights both, as the Mac does.
     let current = app.player.track.as_ref().is_some_and(|playing| playing.uri == track.uri);

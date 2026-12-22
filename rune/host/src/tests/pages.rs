@@ -362,8 +362,12 @@ pub(super) fn discography(request: &Request, popular: usize) -> Option<Reply> {
         ["me", "player", "devices"] => devices(&[device("desk", true, false)]),
         ["artists", "DaftPunk"] => Reply::json(artist("DaftPunk")),
         ["artists", "DaftPunk", "albums"] => {
-            let all = [album("Homework", "album", 4), album("Around", "single", 2), album("Discovery", "album", 4)];
-            Reply::json(page(&all, 3, 0, false))
+            let all = match request.param("include_groups") {
+                Some("album") => vec![album("Homework", "album", 4), album("Discovery", "album", 4)],
+                Some("single") => vec![album("Around", "single", 2)],
+                _ => Vec::new(),
+            };
+            Reply::json(page(&all, all.len(), 0, false))
         }
         ["search"] => {
             let from = request.offset() / 2;
@@ -548,7 +552,8 @@ fn an_artist_without_an_album_goes_on_with_the_longest_singles() {
             album_ref(name, "DaftPunk").replacen(r#""album_type":"album""#, &format!(r#""album_type":"single","total_tracks":{songs}"#), 1)
         };
         match request.path.strip_suffix("/albums") {
-            Some(_) if request.path.contains("artists") => Reply::json(page(&[single("New", 1), single("Long", 6), single("Old", 2)], 3, 0, false)),
+            Some(_) if request.param("include_groups") == Some("single") => Reply::json(page(&[single("New", 1), single("Long", 6), single("Old", 2)], 3, 0, false)),
+            Some(_) if request.path.contains("artists") => Reply::json(page(&[], 0, 0, false)),
             _ => discography(request, 10),
         }
     });
@@ -593,9 +598,10 @@ fn an_artists_next_songs_are_asked_for_once_by_the_button_and_a_picked_song() {
     assert_eq!((rows(&host, &uri).len(), host.to("GET", "/v1/search").len()), (30, 6));
 }
 
-/// Spotify was too busy for the albums of one and for the songs of the other.
+/// Spotify was too busy for the releases of one and for the songs of the other. What is asked for
+/// again is what wasn't there, and what was stays up.
 #[test]
-fn an_artists_page_that_came_in_part_is_asked_for_again() {
+fn an_artists_page_that_came_in_part_is_asked_for_the_rest() {
     let busy = Arc::new(AtomicBool::new(true));
     let fails = busy.clone();
     let mut host = Host::start(move |request| {
@@ -604,39 +610,58 @@ fn an_artists_page_that_came_in_part_is_asked_for_again() {
         match name.split_once('/').map_or(name, |(name, _)| name) {
             "DaftPunk" | "AphexTwin" if !name.contains('/') => Reply::json(artist(name)),
             "DaftPunk" if bad => Reply::status(500),
-            who @ ("DaftPunk" | "AphexTwin") => Reply::json(page(&[album_ref("Discovery", who)], 1, 0, false)),
+            who @ ("DaftPunk" | "AphexTwin") if request.param("include_groups") == Some("album") => Reply::json(page(&[album_ref("Discovery", who)], 1, 0, false)),
             _ if request.path != "/v1/search" => None,
             _ if bad && request.param("q").is_some_and(|words| words.contains("AphexTwin")) => Reply::status(500),
             _ => {
                 let by = if request.param("q").is_some_and(|words| words.contains("AphexTwin")) { "AphexTwin" } else { "DaftPunk" };
-                Reply::json(format!(r#"{{"tracks":{}}}"#, page(&[track("Hit", by, "Discovery")], 1, request.offset(), false)))
+                Reply::json(format!(r#"{{"tracks":{}}}"#, page(&[track("Hit", by, "Homework")], 1, request.offset(), false)))
             }
         }
     });
-    let [albumless, songless] = ["DaftPunk", "AphexTwin"].map(|name| (Route::Artist(id(name)), format!("spotify:artist:{}", id(name))));
-    let page = |host: &Host, uri: &str| host.collection(uri).map(|page| (page.entries.len(), page.shelves.len(), page.note.clone()));
-    for (route, _) in [&albumless, &songless] {
+    let [bare, songless] = ["DaftPunk", "AphexTwin"].map(|name| (Route::Artist(id(name)), format!("spotify:artist:{}", id(name))));
+    // The songs, what they are known for, the albums, and what is said to be missing.
+    let page = |host: &Host, uri: &str| {
+        let page = host.collection(uri)?;
+        let known: Vec<String> = page.releases.popular.iter().map(|release| release.card.title.clone()).collect();
+        let refused = page.releases.kinds.iter().filter(|kind| kind.note.is_some() && kind.more).count();
+        Some((page.entries.len(), known.join(" "), page.releases.kinds[0].items.len(), refused, page.note.is_some()))
+    };
+    for (route, _) in [&bare, &songless] {
         host.show(route.clone());
         host.rest();
     }
-    // Whether somebody has no albums isn't known, and isn't said. That songs are missing is.
-    assert_eq!(page(&host, &albumless.1), Some((1, 0, None)));
-    assert_eq!(page(&host, &songless.1), Some((0, 1, Some("The rest couldn't be loaded.".into()))));
+    assert_eq!(page(&host, &bare.1), Some((1, "Homework".into(), 0, 3, false)));
+    assert_eq!(page(&host, &songless.1), Some((0, "Discovery".into(), 1, 0, true)));
 
     // Asked again in vain, what is there stays.
-    host.show(albumless.0.clone());
-    assert_eq!(page(&host, &albumless.1), Some((1, 0, None)), "the page emptied");
+    let asked = host.lines().len();
+    host.show(bare.0.clone());
+    assert_eq!(page(&host, &bare.1).unwrap().1, "Homework", "the page emptied");
     host.rest();
-    assert_eq!(page(&host, &albumless.1), Some((1, 0, None)));
+    host.show(songless.0.clone());
+    // The button that asks can't be pressed twice.
+    assert!(host.collection(&songless.1).unwrap().loading);
+    host.rest();
+    assert!(!host.collection(&songless.1).unwrap().loading);
+    assert_eq!((page(&host, &bare.1).unwrap().3, page(&host, &songless.1).unwrap().4), (3, true));
+    // The page says it, and it isn't said over it as well.
+    assert_eq!(host.state.saying(), None);
+    let again: Vec<String> = host.lines().split_off(asked).into_iter().map(|line| line.split('?').next().unwrap_or_default().to_owned()).collect();
+    let releases = format!("GET /v1/artists/{}/albums", id("DaftPunk"));
+    assert_eq!(again, [vec![releases; 3], vec!["GET /v1/search".into(); 2]].concat());
+
     busy.store(false, Ordering::SeqCst);
-    for (route, uri) in [&albumless, &songless] {
+    for (route, _) in [&bare, &songless] {
         host.show(route.clone());
         host.rest();
-        assert_eq!(page(&host, uri), Some((1, 1, None)));
     }
+    // What came late counts for what they are known for: the newest, then what their songs are on.
+    assert_eq!(page(&host, &bare.1), Some((1, "Discovery Homework".into(), 1, 0, false)));
+    assert_eq!(page(&host, &songless.1), Some((1, "Discovery Homework".into(), 1, 0, false)));
     // And that is all there is to ask for.
     let asked = host.lines().len();
-    host.show(albumless.0.clone());
+    host.show(bare.0.clone());
     assert!(host.session.rests());
     assert_eq!(host.lines().len(), asked);
 }

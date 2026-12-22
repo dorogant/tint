@@ -5,12 +5,14 @@ use crate::catalog;
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 use tint_ui::app::{Intent, State};
+use tint_ui::model::ReleaseKind;
 use tint_ui::player::Clock;
 use tint_ui::spotify::Left;
 use tint_ui::transport::{Command, Playback, Repeat, Transport};
-use tint_web::{ApiError, Client, ConnectDevice, Track};
+use tint_web::{AlbumRef, ApiError, Client, ConnectDevice, Paging, Track};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::Url;
 
@@ -172,9 +174,12 @@ impl Control {
     }
 }
 
+/// A wait Spotify asks for is sat through when it is this short, in seconds, as `tint-web` does.
+const LONGEST_WAIT: f64 = 15.0;
+
 /// Spotify's player endpoints the way this host uses them: one look at what is
 /// playing, and the commands a transport sends. `tint-web` has the rest, but for
-/// which version of a playlist Spotify has now.
+/// which version of a playlist Spotify has now, and one kind of an artist's releases.
 #[derive(Clone)]
 pub struct Remote {
     agent: ureq::Agent,
@@ -227,6 +232,41 @@ impl Remote {
         url.query_pairs_mut().append_pair("fields", "snapshot_id");
         let bytes = self.request(client, Verb::Get, &url)?;
         serde_json::from_slice::<Version>(&bytes).map(|version| version.snapshot_id).map_err(|_| ApiError::Decode("playlist version".into()))
+    }
+
+    /// The same way to Spotify with a wait of its own. The player is told what to do, whatever
+    /// was refused to a page.
+    pub fn apart(&self) -> Self {
+        Self { retry: Arc::default(), ..self.clone() }
+    }
+
+    /// How many of an artist's releases Spotify names at once in Development Mode.
+    pub const RELEASES: usize = 10;
+
+    /// The releases of one kind that an artist put out, the newest first, from the place `from` on.
+    ///
+    /// `tint-web` asks for albums and singles together and takes the first thirty. Spotify lists
+    /// every album before any single: with thirty albums out, an artist had no singles here at all.
+    pub fn releases(&mut self, client: &Client, artist: &str, kind: ReleaseKind, from: usize) -> Result<Paging<AlbumRef>, ApiError> {
+        let group = match kind {
+            ReleaseKind::Album => "album",
+            ReleaseKind::Single => "single",
+            ReleaseKind::Compilation => "compilation",
+        };
+        let mut url = self.base.join("artists").unwrap();
+        url.path_segments_mut().unwrap().extend([artist, "albums"]);
+        url.query_pairs_mut().append_pair("include_groups", group).append_pair("limit", &Self::RELEASES.to_string()).append_pair("offset", &from.to_string());
+        let mut waits = 0;
+        let bytes = loop {
+            match self.request(client, Verb::Get, &url) {
+                Err(ApiError::RateLimited { retry_after }) if waits < 2 && retry_after <= LONGEST_WAIT => {
+                    thread::sleep(Duration::from_secs_f64(retry_after));
+                    waits += 1;
+                }
+                answer => break answer?,
+            }
+        };
+        serde_json::from_slice(&bytes).map_err(|_| ApiError::Decode("an artist's releases".into()))
     }
 
     pub fn control(&mut self, client: &Client, device: &str, action: Control) -> Result<(), ApiError> {

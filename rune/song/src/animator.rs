@@ -62,7 +62,8 @@ impl BackgroundKind {
             BackgroundKind::Beams => 1_600_000.0,
             BackgroundKind::Rain => 1_000_000.0,
             BackgroundKind::Highway => 750_000.0,
-            BackgroundKind::Prism => 1_300_000.0,
+            // Enough under its rough glass: with 1.3 million its seams were no sharper and it took a third longer.
+            BackgroundKind::Prism => 1_000_000.0,
         }
     }
 }

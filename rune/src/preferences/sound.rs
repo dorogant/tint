@@ -1,22 +1,15 @@
-//! Playback in Settings: this computer as a player, the Soloist it takes, and
-//! the equalizer.
+//! Playback in Settings: this computer as a player, and the Soloist it takes.
 
 use crate::app::{Intent, Tint};
-use crate::controls::{Kit, chip, toggle};
-use crate::form::{chief, field, group, line, named, push, trouble, words};
-use crate::fx;
-use crate::model::{Engine, Link, Secret, Shaping, Stage};
-use crate::settings::{Curve, Equalizer};
-use crate::theme::{BLACK, SECONDARY, TERTIARY, TROUBLE, WHITE, accent};
+use crate::controls::{Kit, toggle};
+use crate::form::{chief, field, group, line, named, push, trouble};
+use crate::model::{Engine, Link, Secret, Stage};
+use crate::theme::{SECONDARY, TROUBLE};
 use crate::words::{fill, relay, t};
-use rune::{Color, Drag, El, FileDialogOptions, Tx, col, el, row};
+use rune::{Color, El, FileDialogOptions, Tx, row};
 
-pub(super) fn playback(app: &Tint, width: f32) -> Vec<El> {
-    let mut groups = vec![here(app), soloist(app)];
-    if app.engine.equalizer {
-        groups.push(equalizer(app, width));
-    }
-    groups
+pub(super) fn playback(app: &Tint) -> Vec<El> {
+    vec![here(app), soloist(app)]
 }
 
 /// Where playback on this computer stands, in a sentence, and what can be done about it.
@@ -118,90 +111,4 @@ pub(crate) fn choose(_: &mut Tint, tx: &mut Tx) {
             app.send(tx, Intent::FindEngine);
         }
     });
-}
-
-// MARK: The equalizer
-
-fn equalizer(app: &Tint, width: f32) -> El {
-    let s = app.scale();
-    let held = &app.settings.equalizer;
-    let curve = held.curve();
-    let mut curves = row().w_full().flex_wrap().gap(s.px(7.0)).py(s.px(12.0));
-    for choice in Curve::ALL {
-        let choice = *choice;
-        curves = curves.child(chip(Kit::of(app), format!("curve-{choice:?}").to_lowercase(), t(choice.label()), curve == Some(choice), move |app: &mut Tint, _: &mut Tx| {
-            app.settings.equalizer.gains = choice.gains();
-        }));
-    }
-    let inside = width - s.px(28.0);
-    let tall = s.px(132.0);
-    let scale = col()
-        .h(tall)
-        .w(s.px(26.0))
-        .justify_between()
-        .child(s.digits("+12", 10.0, 500.0, TERTIARY))
-        .child(s.digits("0", 10.0, 500.0, TERTIARY))
-        .child(s.digits("\u{2212}12", 10.0, 500.0, TERTIARY));
-    let each = ((inside - s.px(26.0)) / Equalizer::BANDS.len() as f32).floor();
-    let mut bands = row().w_full().pt(s.px(4.0)).pb(s.px(14.0)).child(scale);
-    for index in 0..Equalizer::BANDS.len() {
-        bands = bands.child(band(app, index, each, tall));
-    }
-    if !held.on {
-        (curves, bands) = (curves.opacity(0.5), bands.opacity(0.5));
-    }
-    let mut rows = vec![crate::form::switch(app, "equalizer-on", "Equalizer", "", held.on, true, |app, on| app.settings.equalizer.on = on)];
-    if held.on && app.engine.shaping == Shaping::Waiting {
-        rows.push(words(app, crate::visuals::DEAF));
-    }
-    rows.extend([curves, bands]);
-    group(
-        app,
-        "Equalizer",
-        "The equalizer routes Spotify Soloist or YouTube Music through Tint, adding a short delay. Boosts lower the overall level to prevent distortion.",
-        rows,
-    )
-}
-
-/// One band: a track with its level in the middle, filled from there to the ball.
-fn band(app: &Tint, index: usize, width: f32, height: f32) -> El {
-    let s = app.scale();
-    let gain = app.settings.equalizer.gains[index];
-    let (low, high) = (*Equalizer::GAIN.start(), *Equalizer::GAIN.end());
-    let ball = s.px(16.0);
-    let travel = height - ball;
-    let place = |gain: f32| (high - gain) / (high - low) * travel;
-    let (at, middle) = (place(gain), place(0.0));
-    let bar = s.px(4.0);
-    let left = (width - bar) / 2.0;
-    let drag = move |app: &mut Tint, drag: &mut Drag, _: &mut Tx| {
-        let gain = high - ((drag.y - ball / 2.0) / travel).clamp(0.0, 1.0) * (high - low);
-        // Half a decibel at a time, and flat is easy to find again.
-        let gain = if gain.abs() < 0.7 { 0.0 } else { (gain * 2.0).round() / 2.0 };
-        app.settings.equalizer.set(index, gain);
-    };
-    let hertz = Equalizer::BANDS[index];
-    let name = if hertz >= 1000.0 { format!("{}k", hertz / 1000.0) } else { format!("{hertz}") };
-    let track = el()
-        .key(format!("band-{index}"))
-        .size(width, height)
-        .role("slider")
-        .label(format!("{name} Hz"))
-        .a11y_value(format!("{gain:+} dB"))
-        .range_value(f64::from(gain), f64::from(low), f64::from(high))
-        .focusable(true)
-        .on_drag(drag)
-        .on_step(move |app: &mut Tint, steps: i32, _: &mut Tx| {
-            let gain = app.settings.equalizer.gains[index];
-            app.settings.equalizer.set(index, gain + steps as f32);
-        })
-        .child(el().absolute(left, ball / 2.0).size(bar, travel).radius(bar / 2.0).fill(WHITE.alpha(0.13)))
-        .child(el().absolute(left, ball / 2.0 + at.min(middle)).size(bar, (at - middle).abs()).radius(bar / 2.0).fill(accent()))
-        .child(
-            fx::plate(fx::metal_own(app.settings.metal), ball, ball, ball / 2.0)
-                .key(format!("band-{index}-ball"))
-                .absolute((width - ball) / 2.0, at)
-                .shadow(1.0, 3.0, BLACK.alpha(0.35)),
-        );
-    col().w(width).center_y().gap(s.px(6.0)).child(track).child(s.digits(name, 10.0, 500.0, SECONDARY))
 }

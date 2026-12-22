@@ -290,6 +290,8 @@ impl Session {
             Action::Create { name, song } => self.create(state, &name, song),
             Action::Keep { song, places } => self.keep_in(state, &song, places),
             Action::More { list, all } => self.load_more(state, &list, all),
+            Action::Releases { artist, of, upto } => self.read_releases(state, &artist, of, upto),
+            Action::Songs { artist, of, again } => self.look_at(state, artist, of, again),
         }
     }
 

@@ -14,7 +14,7 @@ use crate::library::pressed;
 use crate::preferences::Section;
 use crate::stats::{Calendar, dates};
 use crate::theme::{SECONDARY, WHITE, accent, accent_hex, snappy};
-use crate::words::{fill, relay, t, ukrainian};
+use crate::words::{decimal, fill, relay, t};
 use rune::{Align, El, Live, LiveText, Tx, col, el, icon, row};
 use std::cell::Cell;
 
@@ -100,10 +100,9 @@ impl Progress {
     }
 }
 
-/// Counted as the Finder does, with each language's own decimal mark.
+/// Counted as the Finder does.
 fn megabytes(bytes: u64) -> String {
-    let said = format!("{:.1}", bytes as f64 / 1e6);
-    if ukrainian() { said.replace('.', ",") } else { said }
+    decimal(format!("{:.1}", bytes as f64 / 1e6))
 }
 
 /// What is known of a newer Tint. The host's to change, never a view's.

@@ -16,6 +16,8 @@
 
 // Windows can't keep a player quiet, so there is nothing to shape and play again there.
 #[cfg_attr(windows, allow(dead_code))]
+mod effects;
+#[cfg_attr(windows, allow(dead_code))]
 mod filter;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -39,7 +41,7 @@ use tint_audio::Feed;
 use tint_song::SpectrumFrame;
 use tint_ui::model::Shaping;
 use tint_ui::player::{Clock, Player};
-use tint_ui::settings::Equalizer;
+use tint_ui::settings::Voice;
 
 /// Whose sound it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +70,9 @@ pub struct Wants {
     /// How often a song was jumped in so far. What sounded before a jump says nothing
     /// about what comes after it.
     pub jumps: u64,
-    pub equalizer: Equalizer,
+    pub equalizer: Voice,
+    /// It matters which of the computer's outputs is in use.
+    pub outputs: bool,
 }
 
 /// A clock set this far from where it was going, in milliseconds, is a jump in the song.
@@ -115,6 +119,15 @@ pub trait Tap {
     }
 }
 
+/// One of the computer's outputs: its speakers, or somebody's headphones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Output {
+    /// The system's own name for it, the same whenever it is there.
+    pub id: String,
+    /// What the listener knows it by.
+    pub name: String,
+}
+
 pub enum Refused {
     /// The process hasn't opened an audio device yet. It will have by the time
     /// it plays. Windows taps a process whether or not it has.
@@ -145,6 +158,11 @@ pub trait Desk: Send {
         0
     }
 
+    /// The output in use.
+    fn output(&self) -> Option<Output> {
+        None
+    }
+
     /// The process that plays for this window's web view, once it does.
     fn web_player(&self) -> Option<u32> {
         None
@@ -173,9 +191,9 @@ pub fn this_computer() -> Option<Box<dyn Desk>> {
 /// it is still on its way out, and a pause between two songs shouldn't hand the
 /// sound back and forth.
 const LINGER: Duration = Duration::from_secs(3);
-/// How long it holds it with every band at nothing, which changes nothing and still costs an
-/// output and a delay. A drag goes through there, and so does a listener who compares, and the
-/// sound can be heard to change hands.
+/// How long it holds it with nothing set that can be heard, which still costs an output and a
+/// delay. A drag goes through there, and so does a listener who compares, and the sound can be
+/// heard to change hands.
 const FLAT: Duration = Duration::from_secs(30);
 const SECOND: Duration = Duration::from_secs(1);
 /// How soon a player that wasn't playing yet is looked at again.
@@ -231,7 +249,7 @@ struct Keeper {
     held: Option<Held>,
     /// The last moment something played.
     played: Option<Instant>,
-    /// The last moment the equalizer was on with a band that does something.
+    /// The last moment the equalizer was on and did something to the sound.
     curved: Option<Instant>,
     look: Instant,
     /// When a tap that was refused is asked for again, and how often it was.
@@ -253,6 +271,9 @@ struct Keeper {
     rebuilt: u32,
     steady: u32,
     standing: Shaping,
+    /// The output in use when it last mattered, and when it is looked at again.
+    output: Option<Output>,
+    output_at: Instant,
 }
 
 impl Keeper {
@@ -276,6 +297,8 @@ impl Keeper {
             rebuilt: 0,
             steady: 0,
             standing: Shaping::Idle,
+            output: None,
+            output_at: now,
         }
     }
 
@@ -287,11 +310,23 @@ impl Keeper {
     /// Brings what runs in line with what is wanted. Says when it needs to be
     /// asked again if nothing changes before that.
     fn attend(&mut self, wants: &Wants, now: Instant) -> Option<Instant> {
+        let again = self.tend(wants, now);
+        if !wants.outputs {
+            return again;
+        }
+        if now >= self.output_at {
+            self.output_at = now + SECOND;
+            // None as one goes and before the next has come.
+            self.output = self.desk.output().or(self.output.take());
+        }
+        Some(again.map_or(self.output_at, |again| again.min(self.output_at)))
+    }
+
+    fn tend(&mut self, wants: &Wants, now: Instant) -> Option<Instant> {
         if self.wants.playing || wants.playing {
             self.played = Some(now);
         }
-        let curved = |equalizer: &Equalizer| equalizer.on && equalizer.gains.iter().any(|gain| *gain != 0.0);
-        if curved(&self.wants.equalizer) || curved(&wants.equalizer) {
+        if self.wants.equalizer.shapes() || wants.equalizer.shapes() {
             self.curved = Some(now);
         }
         let starts = wants.playing && !self.wants.playing;
@@ -522,6 +557,8 @@ struct Shared {
     bell: Condvar,
     standing: AtomicU8,
     deaf: AtomicBool,
+    /// The output in use, until the interface was told of it.
+    moved: Mutex<Option<Output>>,
 }
 
 /// Where what is heard goes, and what must be remembered of it.
@@ -576,6 +613,11 @@ impl Sound {
         }
     }
 
+    /// The output in use, once for each time it is another than before.
+    pub fn moved(&self) -> Option<Output> {
+        self.shared.moved.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
     /// Whether the player has been playing for a while with none of it heard.
     pub fn is_deaf(&self) -> bool {
         self.shared.deaf.load(Ordering::Relaxed)
@@ -610,6 +652,7 @@ fn run(desk: Box<dyn Desk>, mut ears: Ears, shared: &Shared) {
     let mut keeper = Keeper::new(desk, ears.known, Instant::now());
     let mut pump = Pump::new();
     let mut wants = Wants::default();
+    let mut output = None;
     let mut attend: Option<Instant> = None;
     // The analysis counts its frames to find the tempo, so each is timed from
     // the first and not from the one before: late ones don't add up.
@@ -643,6 +686,11 @@ fn run(desk: Box<dyn Desk>, mut ears: Ears, shared: &Shared) {
             if keeper.known != ears.known {
                 ears.known = keeper.known;
                 (ears.remember)(keeper.known);
+            }
+            if keeper.output != output {
+                output.clone_from(&keeper.output);
+                shared.moved.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&output);
+                (ears.wake)();
             }
             let standing = match keeper.standing {
                 Shaping::Idle => 0,

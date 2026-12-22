@@ -27,6 +27,7 @@ use tint_artwork::HttpFetcher;
 use tint_ui::app::{Backend, Farewell, Intent, State, Tint};
 use tint_ui::model::{Account, Connect, DeveloperApp, Library, Secret, Stage};
 use tint_ui::navigation::{Route, Service};
+use tint_ui::preferences::Section;
 use tint_ui::settings::Settings;
 use tint_ui::stats::{Calendar, Own};
 use tint_ui::transport::Playback;
@@ -197,13 +198,20 @@ fn authorize(tokens: Tokens, id: &ClientId, cancel: &Arc<Mutex<Option<Cancel>>>,
 /// What the window needs of the sound of `source`, the player on this computer.
 /// Nothing, while no song plays here.
 fn wants(state: &State, source: Option<Source>) -> Wants {
+    let playing = source.is_some() && matches!(state.player.transport.playback, Playback::Playing | Playback::Loading);
+    let equalizer = &state.settings.equalizer;
+    // Each output has a sound of its own, once there is one worth keeping apart. The equalizer's
+    // page names the output it is set for, whether or not anything plays.
+    let kept = playing && (equalizer.on || !equalizer.outputs.is_empty());
+    let named = state.visible && state.preferences.open == Some(Section::Equalizer);
     Wants {
         source,
-        playing: source.is_some() && matches!(state.player.transport.playback, Playback::Playing | Playback::Loading),
+        playing,
         sounding: state.player.transport.playback == Playback::Playing && state.player.volume > 0.0,
         seen: state.moves_with_music(),
         song: state.player.generation,
-        equalizer: state.settings.equalizer.clone(),
+        equalizer: equalizer.voice(),
+        outputs: state.engine.equalizer && (kept || named),
         ..Wants::default()
     }
 }
@@ -446,12 +454,18 @@ impl Live {
         let source = self.source();
         let Some(sound) = &mut self.sound else { return false };
         let jumps = sound.jumps(&state.player, state.now);
+        let moved = sound.moved();
+        let elsewhere = moved.is_some();
+        if let Some(output) = moved {
+            state.settings.equalizer.go_to(&output.id);
+            state.engine.output = Some(output.name);
+        }
         sound.want(Wants { jumps, ..wants(state, source) });
         // Only a Mac asks its owner first. Elsewhere a player that isn't heard is a quiet one.
         let now = (sound.standing(), cfg!(target_os = "macos") && sound.is_deaf());
         let before = (state.engine.shaping, state.engine.unheard);
         (state.engine.shaping, state.engine.unheard) = now;
-        now != before
+        now != before || elsewhere
     }
 
     /// Does what was asked for with the media keys, as if it had been pressed in the window.
@@ -1051,6 +1065,82 @@ mod tests {
         assert_eq!(bench.state.engine.shaping, tint_ui::model::Shaping::Idle, "there is no player here to hear");
         bench.live.quit(&mut bench.state);
         assert!(bench.live.sound.is_none(), "the player has its voice back before it ends");
+    }
+
+    /// Which output is in use costs a look a second, so it is asked for only where the equalizer
+    /// has a sound to keep for it, or a page that names it.
+    #[test]
+    fn the_output_is_asked_for_where_the_equalizer_needs_it() {
+        let here = Some(Source::Process(77));
+        let mut state = State::default();
+        state.engine.equalizer = true;
+        state.player.transport.playback = Playback::Playing;
+        assert!(!wants(&state, here).outputs, "nothing was ever set");
+        state.settings.equalizer.on = true;
+        assert!(wants(&state, here).outputs);
+        assert!(!wants(&state, None).outputs, "nothing plays here");
+        // Off on these headphones, it may be on for the speakers.
+        state.settings.equalizer.go_to("speakers");
+        state.settings.equalizer.go_to("headphones");
+        state.settings.equalizer.on = false;
+        assert!(wants(&state, here).outputs);
+        state.preferences.open = Some(Section::Equalizer);
+        assert!(wants(&state, None).outputs, "its page says which it is set for");
+        state.visible = false;
+        assert!(!wants(&state, None).outputs);
+        state.visible = true;
+        state.engine.equalizer = false;
+        assert!(!wants(&state, here).outputs, "a computer without the equalizer");
+    }
+
+    /// Headphones and speakers seldom want the same, and each is given back what was set for it.
+    #[test]
+    fn another_output_brings_back_the_sound_that_was_set_for_it() {
+        use tint_ui::settings::{Curve, Effect};
+        #[derive(Clone)]
+        struct Ports(Arc<Mutex<&'static str>>);
+        impl crate::sound::Desk for Ports {
+            fn tap(&self, _: u32, _: &Arc<tint_audio::Feed>, _: Option<&Arc<crate::sound::Ring>>) -> Result<Box<dyn crate::sound::Tap>, crate::sound::Refused> {
+                panic!("no song plays")
+            }
+            fn takes_over(&self) -> bool {
+                true
+            }
+            fn output(&self) -> Option<crate::sound::Output> {
+                let name = *self.0.lock().unwrap();
+                Some(crate::sound::Output { id: name.to_lowercase(), name: name.into() })
+            }
+        }
+        impl Computer for Ports {
+            fn desk(&self) -> Option<Box<dyn crate::sound::Desk>> {
+                Some(Box::new(self.clone()))
+            }
+        }
+        let folder = Folder::new("outputs");
+        let ports = Ports(Arc::new(Mutex::new("Speakers")));
+        let mut bench = Bench::on(folder.vault(), Arc::new(ports.clone()));
+        assert_eq!(bench.state.engine.output, None);
+        let named = |bench: &mut Bench, name: &'static str| {
+            *ports.0.lock().unwrap() = name;
+            bench.wait(name, |bench| bench.state.engine.output.as_deref() == Some(name));
+        };
+        bench.state.preferences.open = Some(Section::Equalizer);
+        named(&mut bench, "Speakers");
+        (bench.state.settings.equalizer.on, bench.state.settings.equalizer.tone) = (true, Curve::Rock.tone(false));
+        named(&mut bench, "Headphones");
+        assert_eq!(bench.state.settings.equalizer.curve(), Some(Curve::Rock), "new ones begin with what was set");
+        (bench.state.settings.equalizer.on, bench.state.settings.equalizer.effect) = (false, Effect::Echo);
+        named(&mut bench, "Speakers");
+        let equalizer = &bench.state.settings.equalizer;
+        assert_eq!((equalizer.on, equalizer.curve(), equalizer.effect), (true, Some(Curve::Rock), Effect::None));
+        // Both are there after a restart.
+        bench.at(10.0);
+        bench.at(20.0);
+        bench.live.quit(&mut bench.state);
+        let mut kept = Bench::on(folder.vault(), Arc::new(ports.clone())).state.settings.equalizer;
+        assert_eq!((kept.output.as_deref(), kept.on), (Some("speakers"), true));
+        kept.go_to("headphones");
+        assert_eq!((kept.on, kept.effect), (false, Effect::Echo));
     }
 
     #[test]

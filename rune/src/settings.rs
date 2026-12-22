@@ -324,101 +324,376 @@ impl Default for Visualizer {
 }
 
 choices! {
-    /// Ready-made equalizer curves.
+    /// Ready-made equalizer curves. They, the bands and the effects are Rustify's
+    /// (https://github.com/Davidonchik/rustify), under its MIT licence, in THIRD_PARTY_LICENSES.md.
+    /// His Piano is not among them: it is his Jazz to the last decibel, and one of the two would
+    /// always show as the other.
     Curve {
         #[default]
         Flat => "Flat",
+        Acoustic => "Acoustic",
         BassBoost => "Bass boost",
         BassReducer => "Bass reducer",
-        TrebleBoost => "Treble boost",
-        Vocal => "Vocal",
-        Rock => "Rock",
+        Classical => "Classical",
+        Dance => "Dance",
+        Deep => "Deep",
         Electronic => "Electronic",
         HipHop => "Hip-hop",
-        Acoustic => "Acoustic",
+        Jazz => "Jazz",
+        Latin => "Latin",
+        Loudness => "Loudness",
+        Lounge => "Lounge",
+        Pop => "Pop",
+        RnB => "R&B",
+        Rock => "Rock",
         SmallSpeakers => "Small speakers",
+        SpokenWord => "Spoken word",
+        TrebleBoost => "Treble boost",
+        TrebleReducer => "Treble reducer",
+        Vocal => "Vocal",
     }
 }
 
 impl Curve {
-    pub fn gains(self) -> [f32; Equalizer::BANDS.len()] {
+    /// Its gains in the six bands of Basic.
+    fn gains(self) -> [f32; Tone::BASIC.len()] {
         match self {
-            Curve::Flat => [0.0; 10],
-            Curve::BassBoost => [6.0, 5.0, 4.0, 2.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            Curve::BassReducer => [-6.0, -5.0, -4.0, -2.5, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            Curve::TrebleBoost => [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.5, 4.0, 5.0, 6.0],
-            Curve::Vocal => [-2.0, -3.0, -3.0, 1.0, 3.5, 4.0, 3.0, 1.5, 0.0, -1.5],
-            Curve::Rock => [5.0, 4.0, 3.0, 1.5, -0.5, -1.0, 0.5, 2.5, 3.5, 4.5],
-            Curve::Electronic => [4.5, 4.0, 1.0, 0.0, -2.0, 2.0, 1.0, 1.5, 4.0, 5.0],
-            Curve::HipHop => [5.0, 4.5, 1.5, 3.0, -1.0, -1.0, 1.5, -0.5, 2.0, 3.0],
-            Curve::Acoustic => [4.0, 4.0, 3.0, 1.0, 2.0, 2.0, 3.0, 3.5, 3.0, 2.0],
-            // What a laptop can't play is left alone; the low mids it can are filled in.
-            Curve::SmallSpeakers => [0.0, 3.0, 5.0, 4.0, 2.0, 0.0, -1.0, -1.5, -2.0, -2.5],
+            Curve::Flat => [0.0; 6],
+            Curve::Acoustic => [4.0, 3.0, 1.0, 1.5, 2.5, 2.0],
+            Curve::BassBoost => [5.0, 4.0, 3.0, 1.0, 0.0, 0.0],
+            Curve::BassReducer => [-3.0, -3.0, -1.0, 0.0, 0.0, 0.0],
+            Curve::Classical => [4.0, 3.0, 0.0, 0.0, 0.0, 3.0],
+            Curve::Dance => [5.0, 3.0, 0.0, 1.0, 3.0, 4.0],
+            Curve::Deep => [4.0, 2.0, 0.0, 1.0, 3.0, 2.0],
+            Curve::Electronic => [4.0, 2.0, 0.0, 0.0, 3.0, 5.0],
+            Curve::HipHop => [5.0, 3.0, 0.0, 1.0, 2.0, 1.0],
+            Curve::Jazz => [3.0, 1.0, 0.0, 1.0, 2.0, 3.0],
+            Curve::Latin => [3.0, 0.0, 0.0, 1.0, 3.0, 4.0],
+            Curve::Loudness => [5.0, 3.0, 0.0, 0.0, 3.0, 4.0],
+            Curve::Lounge => [3.0, 0.0, 0.0, 0.0, 2.0, 3.0],
+            Curve::Pop => [-1.0, -1.0, 2.0, 3.0, 2.0, 0.0],
+            Curve::RnB => [4.0, 2.0, 0.0, 1.0, 2.0, 1.0],
+            Curve::Rock => [4.0, 2.0, 0.0, 1.0, 3.0, 4.0],
+            Curve::SmallSpeakers => [4.0, 2.0, 0.0, -1.0, -2.0, -2.0],
+            Curve::SpokenWord => [-2.0, -1.0, 0.0, 2.0, 3.0, 1.0],
+            Curve::TrebleBoost => [0.0, 0.0, 0.0, 1.0, 3.0, 5.0],
+            Curve::TrebleReducer => [0.0, 0.0, 0.0, -2.0, -3.0, -3.0],
+            Curve::Vocal => [-1.0, -2.0, 0.0, 3.0, 3.0, 2.0],
+        }
+    }
+
+    /// All of what it sets: nothing in the bands that only Pro has, and the level left to Tint.
+    pub fn tone(self, pro: bool) -> Tone {
+        let mut tone = Tone { pro, ..Tone::default() };
+        for (band, gain) in Tone::BASIC.into_iter().zip(self.gains()) {
+            tone.gains[band] = gain;
+        }
+        tone
+    }
+}
+
+choices! {
+    /// What the equalizer can do to the sound besides its bands.
+    Effect {
+        #[default]
+        None => "No effect",
+        Underwater => "Underwater",
+        UnderwaterWave => "Underwater wave",
+        LoFi => "Lo-fi",
+        Telephone => "Telephone",
+        Echo => "Echo",
+        Chorus => "Chorus",
+        Reverb => "Reverb",
+    }
+}
+
+impl Effect {
+    /// How it sounds, in a line beside its name.
+    pub fn about(self) -> &'static str {
+        match self {
+            Effect::None => "One can go on top of the bands",
+            Effect::Underwater => "Muffled and deep, as heard from under water",
+            Effect::UnderwaterWave => "The same, drifting slowly to and fro",
+            Effect::LoFi => "Narrow and crunchy, like an old sampler",
+            Effect::Telephone => "Thin and pushed too hard, like a phone call",
+            Effect::Echo => "Every sound comes back, softer each time",
+            Effect::Chorus => "Shimmers, as if two played the same",
+            Effect::Reverb => "A long tail, as in a cavern",
         }
     }
 }
 
-/// A ten-band graphic equalizer (`Playback/Equalizer.swift`): bands an octave
-/// apart and an octave wide, in decibels.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// What the equalizer's bands do: a gain in decibels each, and the level that goes with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Equalizer {
-    pub on: bool,
-    pub gains: [f32; Equalizer::BANDS.len()],
+pub struct Tone {
+    /// Those only Pro has keep their place while it is off.
+    pub gains: [f32; Tone::BANDS.len()],
+    /// All twelve bands, and not the six of Basic.
+    pub pro: bool,
+    /// Decibels on everything, set by hand. None leaves that to Tint (`headroom`).
+    pub preamp: Option<f32>,
 }
 
-impl Equalizer {
+impl Tone {
     /// The bands' centres in hertz.
-    pub const BANDS: [f32; 10] = [32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
-    pub const GAIN: RangeInclusive<f32> = -12.0..=12.0;
+    pub const BANDS: [f32; 12] = [30.0, 60.0, 95.0, 150.0, 250.0, 400.0, 630.0, 1000.0, 2400.0, 4800.0, 8000.0, 15_000.0];
+    /// The ones that Basic has, too.
+    pub const BASIC: [usize; 6] = [1, 3, 5, 7, 8, 11];
+    pub const GAIN: RangeInclusive<f32> = -6.0..=6.0;
+    pub const PREAMP: RangeInclusive<f32> = -18.0..=6.0;
+    /// What everything here is set in steps of.
+    pub const STEP: f32 = 0.5;
+    /// How narrow a band is: a little over an octave.
+    pub const Q: f64 = 1.15;
+    /// The share of the rate that a band's centre stays under.
+    pub const HIGHEST: f32 = 0.45;
 
-    /// The ready-made curve the bands stand at; None once one was moved by hand.
-    pub fn curve(&self) -> Option<Curve> {
-        Curve::ALL.iter().copied().find(|curve| curve.gains() == self.gains)
+    /// The bands there are to set, by their place among all twelve.
+    pub fn bands(&self) -> &'static [usize] {
+        const ALL: [usize; Tone::BANDS.len()] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        if self.pro { &ALL } else { &Self::BASIC }
+    }
+
+    /// The gains the sound gets: a band that isn't there to set does nothing.
+    pub fn heard(&self) -> [f32; Tone::BANDS.len()] {
+        std::array::from_fn(|band| if self.pro || Self::BASIC.contains(&band) { self.gains[band] } else { 0.0 })
     }
 
     pub fn set(&mut self, band: usize, gain: f32) {
         if let Some(held) = self.gains.get_mut(band) {
-            *held = gain.clamp(*Self::GAIN.start(), *Self::GAIN.end());
+            *held = step(gain, Self::GAIN);
         }
     }
 
-    /// The gain in decibels at `frequency`, by the standard peaking-filter
-    /// formulas (Bristow-Johnson's). In doubles: at a low frequency and a high
-    /// rate the terms nearly cancel.
-    pub fn response(&self, frequency: f32, rate: f32) -> f32 {
-        let turns = 2.0 * std::f64::consts::PI / f64::from(rate);
-        let w = turns * f64::from(frequency);
-        let mut total = 0.0;
-        for (centre, gain) in Self::BANDS.into_iter().zip(self.gains) {
-            if gain == 0.0 || centre >= rate / 2.0 {
-                continue;
-            }
-            let a = 10f64.powf(f64::from(gain) / 40.0);
-            let w0 = turns * f64::from(centre);
-            let alpha = w0.sin() * (std::f64::consts::LN_2 / 2.0 * w0 / w0.sin()).sinh();
-            let cosine = -2.0 * w0.cos();
-            let power = |b0: f64, b2: f64| {
-                let real = b0 + cosine * w.cos() + b2 * (2.0 * w).cos();
-                let imaginary = -cosine * w.sin() - b2 * (2.0 * w).sin();
-                real * real + imaginary * imaginary
-            };
-            total += 10.0 * (power(1.0 + alpha * a, 1.0 - alpha * a) / power(1.0 + alpha / a, 1.0 - alpha / a)).log10();
-        }
-        total as f32
+    /// The preamp set by hand.
+    pub fn trim(&mut self, preamp: f32) {
+        self.preamp = Some(step(preamp, Self::PREAMP));
     }
 
-    /// The gain in decibels put on everything so that no frequency leaves louder
-    /// than it came in: a song mastered to full scale has no room for a boost,
-    /// so boosts are had by turning the rest down.
+    /// The bands' gain in decibels at any frequency, for a sound of this rate.
+    pub fn sweep(&self, rate: f32) -> impl Fn(f32) -> f32 + use<> {
+        peaks(Self::BANDS.into_iter().zip(self.heard()), Self::Q, rate)
+    }
+
+    /// The gain put on everything so that no frequency leaves louder than it came in: a song
+    /// mastered to full scale has no room for a boost, so boosts are had by turning the rest
+    /// down. Bands beside each other add up, so the loudest of them alone doesn't tell.
     pub fn headroom(&self, rate: f32) -> f32 {
-        let mut peak = 0.0f32;
-        let mut frequency = 20.0;
-        while frequency <= (rate * 0.49).min(20_000.0) {
-            peak = peak.max(self.response(frequency, rate));
-            frequency *= 1.03;
+        if self.heard().iter().all(|gain| *gain <= 0.0) {
+            return 0.0;
         }
-        -peak
+        let (sweep, reach) = (self.sweep(rate), rate * 0.49 / 15.0);
+        let peak = (0..=512).map(|part| sweep(15.0 * reach.powf(part as f32 / 512.0))).fold(0.0, f32::max);
+        0.0 - (peak * 10.0).ceil() / 10.0
+    }
+
+    /// The gain on everything, whoever chose it.
+    pub fn level(&self, rate: f32) -> f32 {
+        self.preamp.unwrap_or_else(|| self.headroom(rate))
+    }
+
+    fn held(self) -> Tone {
+        Tone {
+            gains: self.gains.map(|gain| held(gain, Self::GAIN, 0.0)),
+            preamp: self.preamp.map(|preamp| held(preamp, Self::PREAMP, 0.0)),
+            ..self
+        }
+    }
+
+    /// What Tint's ten bands did before it had these: an octave wide each, and twelve decibels
+    /// either way. A curve that was ready-made is the one of that name now. One made by hand is
+    /// taken over by ear, so to say: these bands are set until together they do what it did at
+    /// each of their centres, as far as they reach.
+    fn from_octaves(gains: [f32; 10]) -> Tone {
+        const OCTAVES: [f32; 10] = [32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16_000.0];
+        const READY: [(Curve, [f32; 10]); 10] = [
+            (Curve::Flat, [0.0; 10]),
+            (Curve::BassBoost, [6.0, 5.0, 4.0, 2.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            (Curve::BassReducer, [-6.0, -5.0, -4.0, -2.5, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            (Curve::TrebleBoost, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.5, 4.0, 5.0, 6.0]),
+            (Curve::Vocal, [-2.0, -3.0, -3.0, 1.0, 3.5, 4.0, 3.0, 1.5, 0.0, -1.5]),
+            (Curve::Rock, [5.0, 4.0, 3.0, 1.5, -0.5, -1.0, 0.5, 2.5, 3.5, 4.5]),
+            (Curve::Electronic, [4.5, 4.0, 1.0, 0.0, -2.0, 2.0, 1.0, 1.5, 4.0, 5.0]),
+            (Curve::HipHop, [5.0, 4.5, 1.5, 3.0, -1.0, -1.0, 1.5, -0.5, 2.0, 3.0]),
+            (Curve::Acoustic, [4.0, 4.0, 3.0, 1.0, 2.0, 2.0, 3.0, 3.5, 3.0, 2.0]),
+            (Curve::SmallSpeakers, [0.0, 3.0, 5.0, 4.0, 2.0, 0.0, -1.0, -1.5, -2.0, -2.5]),
+        ];
+        if let Some((curve, _)) = READY.iter().find(|(_, ready)| *ready == gains) {
+            return curve.tone(false);
+        }
+        const RATE: f32 = 48_000.0;
+        let before = peaks(OCTAVES.into_iter().zip(gains), std::f64::consts::SQRT_2, RATE);
+        let mut tone = Tone { pro: true, ..Tone::default() };
+        // What one band takes up its neighbours have too much of, so it goes round until it settles.
+        for _ in 0..40 {
+            for (band, centre) in Self::BANDS.into_iter().enumerate() {
+                let missing = before(centre) - tone.sweep(RATE)(centre);
+                tone.gains[band] = held(tone.gains[band] + missing, Self::GAIN, 0.0);
+            }
+        }
+        tone.gains = tone.gains.map(|gain| step(gain, Self::GAIN));
+        tone
+    }
+}
+
+/// The nearest step inside the range.
+fn step(value: f32, range: RangeInclusive<f32>) -> f32 {
+    held((value / Tone::STEP).round() * Tone::STEP, range, 0.0)
+}
+
+/// The gain in decibels, at any frequency, of peaking filters one after another: a centre in
+/// hertz and a gain each. By the standard formulas (Bristow-Johnson's), which the host plays by.
+/// One the rate can't carry does nothing. In doubles: at a low frequency and a high rate the
+/// terms nearly cancel.
+fn peaks(bands: impl IntoIterator<Item = (f32, f32)>, q: f64, rate: f32) -> impl Fn(f32) -> f32 {
+    let turn = std::f64::consts::TAU / f64::from(rate);
+    let shape = |(centre, gain): (f32, f32)| {
+        let (sine, cosine) = (turn * f64::from(centre.min(rate * Tone::HIGHEST))).sin_cos();
+        (cosine, (sine / (2.0 * q)).powi(2), 10f64.powf(f64::from(gain) / 20.0))
+    };
+    let bands: Vec<_> = bands.into_iter().filter(|(centre, gain)| *gain != 0.0 && *centre < rate / 2.0).map(shape).collect();
+    move |frequency| {
+        let (sine, cosine) = (turn * f64::from(frequency)).sin_cos();
+        let through = |(centre, width, gain): &(f64, f64, f64)| {
+            let (away, near) = ((cosine - centre).powi(2), sine * sine * width);
+            (away + near * gain) / (away + near / gain)
+        };
+        (10.0 * bands.iter().map(through).product::<f64>().log10()) as f32
+    }
+}
+
+/// All that the sound is put through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Voice {
+    pub on: bool,
+    pub tone: Tone,
+    #[serde(deserialize_with = "known")]
+    pub effect: Effect,
+}
+
+impl Voice {
+    /// Something is heard of it. The player's sound is taken over for nothing less.
+    pub fn shapes(&self) -> bool {
+        let Voice { on, tone, effect } = self;
+        *on && (*effect != Effect::None || tone.preamp.is_some_and(|preamp| preamp != 0.0) || tone.heard() != [0.0; Tone::BANDS.len()])
+    }
+}
+
+/// A preset of the listener's own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Saved {
+    pub name: String,
+    pub tone: Tone,
+}
+
+/// What one of the computer's outputs was left with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Left {
+    pub output: String,
+    pub voice: Voice,
+}
+
+/// The equalizer: what it does now, the listener's own presets, and what each of the
+/// computer's outputs is to sound like. Headphones and speakers seldom want the same.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Equalizer {
+    pub on: bool,
+    pub tone: Tone,
+    #[serde(deserialize_with = "known")]
+    pub effect: Effect,
+    /// The song moves behind the bands.
+    pub spectrum: bool,
+    /// By name.
+    pub saved: Vec<Saved>,
+    /// The output all of this is for, by a name of the system's. None until a song has played here.
+    pub output: Option<String>,
+    /// The others, the one that was left last at the end.
+    pub outputs: Vec<Left>,
+    /// The ten bands of a Tint before this one (`Tone::from_octaves`), and so only ever read.
+    #[serde(rename = "gains", skip_serializing)]
+    octaves: Option<Vec<f32>>,
+}
+
+impl Default for Equalizer {
+    fn default() -> Equalizer {
+        Equalizer {
+            on: false,
+            tone: Tone::default(),
+            effect: Effect::None,
+            spectrum: true,
+            saved: Vec::new(),
+            output: None,
+            outputs: Vec::new(),
+            octaves: None,
+        }
+    }
+}
+
+impl Equalizer {
+    /// How many letters a preset's name may have.
+    pub const NAME: usize = 24;
+    /// How many outputs are remembered besides the one in use.
+    const OUTPUTS: usize = 24;
+
+    pub fn voice(&self) -> Voice {
+        Voice { on: self.on, tone: self.tone, effect: self.effect }
+    }
+
+    /// The listener's own preset that is set, by its place among them. None once anything in it
+    /// was moved by hand.
+    pub fn own(&self) -> Option<usize> {
+        self.saved.iter().position(|saved| (saved.tone.heard(), saved.tone.preamp) == (self.tone.heard(), self.tone.preamp))
+    }
+
+    /// The ready-made curve that is set.
+    pub fn curve(&self) -> Option<Curve> {
+        let heard = self.tone.heard();
+        Curve::ALL.iter().copied().find(|curve| self.tone.preamp.is_none() && curve.tone(self.tone.pro).heard() == heard)
+    }
+
+    /// The listener's own preset of this name, whatever its letters' case.
+    pub fn named(&self, name: &str) -> Option<usize> {
+        let name = name.trim().to_lowercase();
+        self.saved.iter().position(|saved| saved.name.to_lowercase() == name)
+    }
+
+    /// Keeps what is set under a name, in the place of what had it before.
+    pub fn save(&mut self, name: &str) {
+        let saved = Saved { name: name.trim().to_owned(), tone: self.tone };
+        match self.named(name) {
+            Some(at) => self.saved[at] = saved,
+            None => self.saved.push(saved),
+        }
+        self.saved.sort_by_key(|saved| saved.name.to_lowercase());
+    }
+
+    /// The sound goes to this output from now on. What was set stays with the one it left. The one
+    /// it comes to has what that was left with, and one that is new begins with what was set.
+    pub fn go_to(&mut self, output: &str) {
+        if self.output.as_deref() == Some(output) {
+            return;
+        }
+        let back = self.outputs.iter().position(|left| left.output == output).map(|at| self.outputs.remove(at).voice);
+        if let Some(left) = self.output.replace(output.to_owned()) {
+            self.outputs.push(Left { output: left, voice: self.voice() });
+            self.outputs.drain(..self.outputs.len().saturating_sub(Self::OUTPUTS));
+        }
+        if let Some(Voice { on, tone, effect }) = back {
+            (self.on, self.tone, self.effect) = (on, tone, effect);
+        }
+    }
+
+    fn held(mut self) -> Equalizer {
+        if let Some(octaves) = self.octaves.take().and_then(|octaves| octaves.try_into().ok()) {
+            self.tone = Tone::from_octaves(octaves);
+        }
+        self.tone = self.tone.held();
+        self.saved.iter_mut().for_each(|saved| saved.tone = saved.tone.held());
+        self.outputs.iter_mut().for_each(|left| left.voice.tone = left.voice.tone.held());
+        self
     }
 }
 
@@ -463,6 +738,8 @@ pub struct Settings {
     pub stats_period: Period,
     #[serde(deserialize_with = "known")]
     pub stats_range: Range,
+    /// An artist's releases are shown as covers alone, without their songs.
+    pub releases_as_covers: bool,
     /// What the listener last asked a mix to be.
     pub mix: Recipe,
     /// Which of Tint's defaults this was kept with (`DEFAULTS`), none in a file from before they were
@@ -505,9 +782,7 @@ impl Settings {
         }
         self.background.blur = held(self.background.blur, Background::BLUR, 1.0);
         self.background.figures = held(self.background.figures, Background::FIGURES, 1.0);
-        for gain in &mut self.equalizer.gains {
-            *gain = held(*gain, Equalizer::GAIN, 0.0);
-        }
+        self.equalizer = self.equalizer.held();
         self
     }
 }
@@ -535,6 +810,7 @@ impl Default for Settings {
             client_id: None,
             stats_period: Period::Week,
             stats_range: Range::Weeks,
+            releases_as_covers: false,
             mix: Recipe::default(),
             defaults: Self::DEFAULTS,
         }
@@ -553,7 +829,13 @@ mod tests {
             look.tuning.speed = 0.5;
         });
         settings.visualizer.shape = Shape::Wave;
-        settings.equalizer.gains[3] = -4.5;
+        settings.equalizer.effect = Effect::UnderwaterWave;
+        settings.equalizer.tone = Curve::Rock.tone(true);
+        settings.equalizer.save("Rock, but mine");
+        settings.equalizer.go_to("headphones");
+        settings.equalizer.go_to("speakers");
+        settings.equalizer.tone.set(3, -4.5);
+        settings.equalizer.tone.trim(-3.0);
         (settings.stats_period, settings.stats_range) = (Period::Month, Range::Year);
         let kept = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&kept).unwrap().held(), settings);
@@ -617,19 +899,131 @@ mod tests {
 
     #[test]
     fn a_band_moved_by_hand_leaves_its_curve_and_no_boost_can_clip() {
-        let mut equalizer = Equalizer { on: true, gains: Curve::BassBoost.gains() };
+        let mut equalizer = Equalizer { on: true, tone: Curve::BassBoost.tone(false), ..Equalizer::default() };
         assert_eq!(equalizer.curve(), Some(Curve::BassBoost));
-        // Each band is its own gain at its centre and a little of its neighbours'.
-        assert!((equalizer.response(32.0, 48_000.0) - 7.9).abs() < 0.8, "{}", equalizer.response(32.0, 48_000.0));
-        let headroom = equalizer.headroom(48_000.0);
-        assert!((-9.5..=-6.0).contains(&headroom), "{headroom}");
-        equalizer.set(9, 40.0);
-        assert_eq!((equalizer.curve(), equalizer.gains[9]), (None, 12.0));
-        equalizer.set(9, 0.0);
-        assert_eq!(equalizer.curve(), Some(Curve::BassBoost));
-        assert_eq!(Equalizer::default().headroom(44_100.0), 0.0);
-        let cut = Equalizer { on: true, gains: Curve::BassReducer.gains() };
-        assert!(cut.headroom(44_100.0) > -0.2, "a cut needs no room");
+        let tone = equalizer.tone;
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            // Each band is its own gain at its centre and a little of its neighbours'.
+            let bass = tone.sweep(rate)(60.0);
+            assert!((5.0..6.5).contains(&bass), "{bass} dB at {rate}");
+            let headroom = tone.headroom(rate);
+            assert!((-7.0..=-5.5).contains(&headroom), "{headroom} dB at {rate}");
+            let sweep = tone.sweep(rate);
+            assert!((20..20_000).step_by(7).all(|tone| sweep(tone as f32) + headroom <= 0.0));
+        }
+        equalizer.tone.set(11, 40.0);
+        assert_eq!((equalizer.curve(), equalizer.tone.gains[11]), (None, 6.0));
+        equalizer.tone.set(11, 0.2);
+        assert_eq!((equalizer.curve(), equalizer.tone.gains[11]), (Some(Curve::BassBoost), 0.0));
+        assert_eq!(Tone::default().headroom(44_100.0), 0.0);
+        assert_eq!(Curve::BassReducer.tone(false).headroom(44_100.0), 0.0, "a cut needs no room");
+        // Rustify's own numbers for a curve of his: neighbours add up to more than any of them.
+        let mut his = Tone::default();
+        for (band, gain) in Tone::BASIC.into_iter().zip([1.0, 4.5, 4.5, 2.0, 0.5, 0.0]) {
+            his.set(band, gain);
+        }
+        assert!((-5.6..=-5.4).contains(&his.headroom(48_000.0)), "{}", his.headroom(48_000.0));
+    }
+
+    #[test]
+    fn the_bands_only_pro_has_keep_their_place_and_do_nothing_without_it() {
+        let mut equalizer = Equalizer { on: true, tone: Curve::Jazz.tone(true), ..Equalizer::default() };
+        assert_eq!((equalizer.tone.bands().len(), equalizer.curve()), (12, Some(Curve::Jazz)));
+        equalizer.tone.set(9, 4.0);
+        assert_eq!(equalizer.curve(), None);
+        equalizer.tone.pro = false;
+        assert_eq!((equalizer.tone.bands().len(), equalizer.curve()), (6, Some(Curve::Jazz)));
+        assert_eq!(equalizer.tone.sweep(48_000.0)(4800.0), Curve::Jazz.tone(false).sweep(48_000.0)(4800.0));
+        equalizer.tone.pro = true;
+        assert_eq!(equalizer.tone.gains[9], 4.0);
+        // The level is part of what a ready-made curve is.
+        equalizer.tone = Curve::Jazz.tone(true);
+        equalizer.tone.trim(-20.0);
+        assert_eq!((equalizer.curve(), equalizer.tone.level(48_000.0)), (None, -18.0));
+    }
+
+    #[test]
+    fn only_what_can_be_heard_is_worth_taking_the_sound_over_for() {
+        let on = Voice { on: true, ..Voice::default() };
+        assert!(!on.shapes());
+        assert!(Voice { effect: Effect::Echo, ..on }.shapes());
+        assert!(!Voice { effect: Effect::Echo, on: false, ..on }.shapes());
+        let mut hidden = on;
+        hidden.tone.set(0, 3.0);
+        assert!(!hidden.shapes(), "a band of Pro's, and Pro is off");
+        hidden.tone.pro = true;
+        assert!(hidden.shapes());
+        let mut quiet = on;
+        quiet.tone.trim(0.0);
+        assert!(!quiet.shapes());
+        quiet.tone.trim(-2.0);
+        assert!(quiet.shapes());
+    }
+
+    #[test]
+    fn a_preset_of_ones_own_is_found_by_what_it_does_and_kept_by_name() {
+        let mut equalizer = Equalizer { tone: Curve::Rock.tone(false), ..Equalizer::default() };
+        equalizer.save(" Car ");
+        assert_eq!((equalizer.saved[0].name.as_str(), equalizer.own(), equalizer.curve()), ("Car", Some(0), Some(Curve::Rock)));
+        equalizer.tone.set(1, 1.5);
+        assert_eq!(equalizer.own(), None);
+        equalizer.save("attic");
+        assert_eq!((equalizer.own(), equalizer.named("CAR")), (Some(0), Some(1)));
+        // The same name again takes the place of what had it.
+        equalizer.save("CAR");
+        assert_eq!((equalizer.saved.len(), equalizer.saved[1].tone), (2, equalizer.tone));
+    }
+
+    #[test]
+    fn each_output_has_back_what_it_was_left_with() {
+        // What was set before any output was known is for the first there is.
+        let mut equalizer = Equalizer { tone: Curve::Rock.tone(false), ..Equalizer::default() };
+        equalizer.go_to("speakers");
+        assert_eq!((equalizer.curve(), equalizer.outputs.len()), (Some(Curve::Rock), 0));
+        equalizer.go_to("headphones");
+        assert_eq!(equalizer.curve(), Some(Curve::Rock), "a new one begins with what was set");
+        (equalizer.on, equalizer.tone, equalizer.effect) = (true, Curve::Jazz.tone(true), Effect::Reverb);
+        equalizer.go_to("speakers");
+        assert_eq!((equalizer.on, equalizer.curve(), equalizer.effect), (false, Some(Curve::Rock), Effect::None));
+        equalizer.go_to("speakers");
+        equalizer.go_to("headphones");
+        assert_eq!((equalizer.on, equalizer.curve(), equalizer.effect), (true, Some(Curve::Jazz), Effect::Reverb));
+        assert_eq!(equalizer.outputs.len(), 1);
+        // The ones that were left longest ago are forgotten first.
+        for number in 0..40 {
+            equalizer.go_to(&number.to_string());
+        }
+        assert_eq!((equalizer.outputs.len(), equalizer.outputs[0].output.as_str()), (Equalizer::OUTPUTS, "15"));
+    }
+
+    #[test]
+    fn the_ten_bands_of_an_older_tint_become_these_twelve() {
+        let open = |gains: &[f32]| {
+            let file = format!(r#"{{"equalizer":{{"on":true,"gains":{gains:?}}}}}"#);
+            serde_json::from_str::<Settings>(&file).unwrap().held().equalizer
+        };
+        let boost = open(&[6.0, 5.0, 4.0, 2.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!((boost.on, boost.curve(), boost.tone.pro), (true, Some(Curve::BassBoost), false));
+        assert_eq!(open(&[0.0; 10]).curve(), Some(Curve::Flat));
+        // One made by hand sounds as it did, as far as six decibels reach.
+        let octaves = [32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16_000.0];
+        for by_hand in [[2.0, 3.0, 1.5, 0.0, -1.0, -2.0, -1.0, 1.0, 2.5, 3.0], [0.0, 0.0, 0.0, 4.0, 0.0, 0.0, -3.0, 0.0, 0.0, 0.0], [-3.0; 10]] {
+            let before = peaks(octaves.into_iter().zip(by_hand), std::f64::consts::SQRT_2, 48_000.0);
+            let tone = open(&by_hand).tone;
+            assert!(tone.pro && tone.gains.iter().all(|gain| gain % 0.5 == 0.0), "{:?}", tone.gains);
+            let now = tone.sweep(48_000.0);
+            for part in 0..=100 {
+                let frequency = 30.0 * 500f32.powf(part as f32 / 100.0);
+                let (was, is) = (before(frequency), now(frequency));
+                assert!((was - is).abs() < 1.6, "{by_hand:?} at {frequency:.0} Hz: {is:.1} dB, and it was {was:.1}. {:?}", tone.gains);
+            }
+        }
+        assert!(open(&[12.0; 10]).tone.gains.iter().all(|gain| *gain <= 6.0));
+        // It happens once, and a file with something else there is no reason to lose the switch.
+        let kept = serde_json::to_value(Settings { equalizer: boost.clone(), ..Settings::default() }).unwrap();
+        assert_eq!(kept["equalizer"].get("gains"), None);
+        assert_eq!(serde_json::from_value::<Settings>(kept).unwrap().held().equalizer, boost);
+        assert_eq!((open(&[1.0, 2.0]).on, open(&[1.0, 2.0]).curve()), (true, Some(Curve::Flat)));
     }
 
     #[test]

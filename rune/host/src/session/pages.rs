@@ -8,6 +8,7 @@
 //! list they take turns: a change waits for the page that is on its way, and the
 //! next page for the answer to a change (`go_on`).
 
+use super::releases::{Front, Reading, first};
 use super::{Loaded, Session, top};
 use crate::catalog;
 use crate::connect;
@@ -17,7 +18,7 @@ use tint_ui::app::State;
 use tint_ui::model::{Collection, CollectionKind, Entry, Kept, Library as Shown, Loadable, Play};
 use tint_ui::navigation::Route;
 use tint_web::uri::{self, Kind};
-use tint_web::{Album, AlbumRef, ApiError, Artist, ArtistPage, Paging, PlaylistRef, PopularSongs, SavedTrack, TrackEntry, TrackList};
+use tint_web::{Album, ApiError, Artist, Paging, PlaylistRef, PopularSongs, SavedTrack, TrackEntry, TrackList};
 
 /// Pages kept once left, so going back shows them at once. A long playlist is
 /// a few megabytes of rows; the oldest page goes when a thirteenth is opened.
@@ -40,10 +41,6 @@ const SHORT: &str = "The rest couldn't be loaded.";
 /// A song picked on an artist's page is to have this many after it, about as many as
 /// Spotify tells of its queue.
 const COMPANY: usize = 20;
-
-/// How many of an artist's albums go on after their popular songs. Each is a request, and
-/// has as many songs as three of search's.
-const ALBUMS: usize = 2;
 
 /// A list that loads a page at a time: a playlist, or Liked Songs.
 pub(super) struct Listed {
@@ -97,35 +94,24 @@ impl Listed {
     }
 }
 
-/// An artist whose page is kept, to find more of their songs by.
+/// An artist whose page is kept, to find more of their songs and releases by.
 pub(super) struct Known {
-    artist: Artist,
-    popular: PopularSongs,
+    pub(super) artist: Artist,
+    pub(super) popular: PopularSongs,
     /// Albums to go on with after the popular songs, by ID, until their songs are here.
-    albums: Vec<String>,
+    pub(super) albums: Vec<String>,
     /// The songs of those that were asked for. The page doesn't show them.
-    beyond: Vec<tint_web::Track>,
+    pub(super) beyond: Vec<tint_web::Track>,
     /// More songs to go on with are on their way.
-    asked: bool,
+    pub(super) asked: bool,
+    pub(super) reading: Reading,
 }
 
 impl Known {
-    fn new(artist: Artist, popular: PopularSongs, albums: &[AlbumRef]) -> Known {
-        Known { artist, popular, albums: to_go_on_with(albums), beyond: Vec::new(), asked: false }
-    }
-
     /// The songs on their page.
     pub(super) fn songs(&self) -> &[tint_web::Track] {
         self.popular.tracks()
     }
-}
-
-/// The newest albums of an artist, and for one without the longest of the singles: they
-/// come sorted by when they came out.
-fn to_go_on_with(albums: &[AlbumRef]) -> Vec<String> {
-    let mut albums: Vec<&AlbumRef> = albums.iter().collect();
-    albums.sort_by_key(|album| if album.album_type.as_deref() == Some("album") { 0 } else { u32::MAX - album.total_tracks.unwrap_or(0) });
-    albums.into_iter().take(ALBUMS).map(|album| album.id.clone()).collect()
 }
 
 /// A question for Spotify: which version of a playlist it has.
@@ -140,6 +126,8 @@ pub(super) struct Version {
 impl Session {
     pub(super) fn show(&mut self, state: &mut State, route: &Route) {
         self.showing = None;
+        let artist = if let Route::Artist(id) | Route::Releases(id) = route { Some(uri::uri(Kind::Artist, id)) } else { None };
+        self.look_away(artist.as_deref());
         match route {
             Route::Home => {
                 state.hour = super::hour();
@@ -163,13 +151,7 @@ impl Session {
                     self.run(move |client| Loaded::Album(key, client.album_page(&id)));
                 }
             }
-            Route::Artist(id) => {
-                let (key, id) = (uri::uri(Kind::Artist, id), id.clone());
-                // What an artist's page lacked the last time may be there now.
-                if self.open_page(state, &key) | self.short.remove(&key) {
-                    self.run(move |client| Loaded::Artist(key, client.artist_page(&id)));
-                }
-            }
+            Route::Artist(id) | Route::Releases(id) => self.open_artist(state, id),
             Route::Stats => self.rank(state),
             // The covers of its songs are looked up while they are in sight.
             Route::Mix => drop(self.show_mix(state)),
@@ -205,9 +187,7 @@ impl Session {
         while self.kept.len() > PAGES_KEPT {
             let old = self.kept.remove(0);
             self.lists.remove(&old);
-            self.artists.remove(&old);
-            self.short.remove(&old);
-            state.library.collections.remove(&old);
+            self.let_go(state, &old);
             // What waited for a page of it can be sent as it is.
             self.release(state, &old);
         }
@@ -243,43 +223,43 @@ impl Session {
         true
     }
 
-    pub(super) fn artist(&mut self, state: &mut State, key: String, page: Result<ArtistPage, ApiError>) -> bool {
-        // A page is said to have come if the artist has. Songs that never came were never counted
-        // from; whether an artist has no album or none could be had isn't said.
-        let songless = page.as_ref().is_ok_and(|page| page.popular.next_offset() == 0);
-        let short = page.as_ref().map_or(true, |page| songless || page.albums.is_empty());
-        let shown = page.as_ref().map(|page| {
-            let shown = catalog::artist(&page.artist, &page.popular, &page.albums);
-            Collection { note: songless.then(|| SHORT.into()), ..shown }
-        });
-        let landed = match state.library.collections.get_mut(&key) {
-            // The songs were there before, and more of them may have been asked for since.
-            Some(Loadable::Ready(old)) => {
-                let albums = shown.map(|page| page.shelves).unwrap_or_default();
-                let come = old.shelves.is_empty() && !albums.is_empty();
-                if come {
-                    old.shelves = albums;
-                    if let (Ok(page), Some(known)) = (&page, self.artists.get_mut(&key)) {
-                        known.albums = to_go_on_with(&page.albums);
-                    }
-                }
-                if let Err(error) = &page {
-                    self.heard(error);
-                }
-                come
+    /// The page of an artist's songs, and that of everything they put out: one page is made from the other.
+    fn open_artist(&mut self, state: &mut State, id: &str) {
+        let key = uri::uri(Kind::Artist, id);
+        self.keep(state, &key);
+        match state.library.collection(&key) {
+            Loadable::Loading => {}
+            Loadable::Ready(_) => self.complete(state, &key),
+            Loadable::Idle | Loadable::Failed(_) => {
+                state.library.collections.insert(key.clone(), Loadable::Loading);
+                let (id, remote) = (id.to_owned(), self.discography.clone());
+                self.run(move |client| Loaded::Artist(key, Front::ask(client, &remote, &id).map(Box::new)));
             }
-            _ => {
-                let landed = self.paged(state, key.clone(), shown);
-                if let Some(ArtistPage { artist, popular, albums }) = page.ok().filter(|_| landed) {
-                    self.artists.insert(key.clone(), Known::new(artist, popular, &albums));
-                }
-                landed
-            }
-        };
-        if short && self.kept.contains(&key) {
-            self.short.insert(key);
         }
-        landed
+    }
+
+    pub(super) fn artist(&mut self, state: &mut State, key: String, front: Result<Box<Front>, ApiError>) -> bool {
+        // Let go and opened again, it was asked for twice. The one that is here may have more by now.
+        if state.library.collection(&key).ready().is_some() {
+            return false;
+        }
+        let front = match front {
+            Ok(front) => *front,
+            Err(error) => return self.paged(state, key, Err(&error)),
+        };
+        for error in front.releases.iter().filter_map(|ten| ten.as_ref().err()).chain(front.popular.as_ref().err()) {
+            self.heard(error);
+        }
+        let note = front.popular.is_err().then(|| SHORT.to_owned());
+        let (artist, popular) = (front.artist, front.popular.unwrap_or_default());
+        let (releases, reading) = first(front.releases);
+        let page = Collection { note, ..catalog::artist(&artist, &popular, releases) };
+        if !self.paged(state, key.clone(), Ok(page)) {
+            return false;
+        }
+        self.artists.insert(key.clone(), Known { artist, popular, albums: Vec::new(), beyond: Vec::new(), asked: false, reading });
+        self.known_for(state, &key);
+        true
     }
 
     // MARK: Lists
@@ -663,7 +643,7 @@ impl Session {
 
     // MARK: An artist's songs
 
-    fn more_popular(&mut self, state: &mut State, key: &str) {
+    pub(super) fn more_popular(&mut self, state: &mut State, key: &str) {
         let Some(known) = self.artists.get(key).filter(|known| known.popular.has_more()) else { return };
         let Some(Loadable::Ready(page)) = state.library.collections.get_mut(key) else { return };
         if std::mem::replace(&mut page.loading, true) {
@@ -677,7 +657,10 @@ impl Session {
         let shown = match self.take_in(state, key, found) {
             Ok(shown) => shown,
             Err(error) => {
-                state.say(connect::message(&error), true);
+                // A page that has none of the songs says so itself.
+                if state.library.collection(key).ready().is_none_or(|page| page.note.is_none()) {
+                    state.say(connect::message(&error), true);
+                }
                 true
             }
         };
@@ -694,8 +677,12 @@ impl Session {
         page.entries.extend(popular.tracks().iter().enumerate().skip(here).map(catalog::popular_song));
         page.more = popular.has_more();
         page.revision += 1;
+        let late = page.note.take().is_some();
         if let Some(known) = self.artists.get_mut(key) {
             known.popular = popular;
+        }
+        if late {
+            self.known_for(state, key);
         }
         Ok(true)
     }

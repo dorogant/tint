@@ -146,6 +146,11 @@ impl Desk for Mac {
     }
 
     // The sound's thread has no pool of its own, and these looks go on while the music does.
+    fn output(&self) -> Option<super::Output> {
+        let device: Object = read(SYSTEM, code(b"dOut"), GLOBAL)?;
+        autoreleasepool(|_| Some(super::Output { id: text(device, code(b"uid "))?, name: text(device, code(b"lnam"))? }))
+    }
+
     fn web_player(&self) -> Option<u32> {
         autoreleasepool(|_| web_player())
     }

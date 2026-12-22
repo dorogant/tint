@@ -100,6 +100,21 @@
 "Thanks to" = "Подяки";
 "Playback engine: Spotify Soloist" = "Рушій відтворення: Spotify Soloist";
 
+// An artist's releases
+"Popular releases" = "Популярні релізи";
+"Singles and EPs" = "Сингли й EP";
+"Singles" = "Сингли";
+"Compilations" = "Збірки";
+"EP" = "EP";
+"All" = "Усі";
+"Latest release" = "Останній реліз";
+"Release date" = "Дата виходу";
+"Find a release" = "Знайти реліз";
+"No releases match “%@”." = "Немає релізів за запитом «%@».";
+"Looked through %@ of %@." = "Переглянуто %@ з %@.";
+"With songs" = "З піснями";
+"Covers only" = "Лише обкладинки";
+
 // Stats
 "What you listened to in Tint on this computer, for 30 seconds or more." = "Те, що ви слухали в Tint на цьому комп'ютері 30 секунд або довше.";
 

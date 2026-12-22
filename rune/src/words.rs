@@ -22,6 +22,7 @@ const TABLES: &[&str] = &[
     include_str!("words/youtube.uk.strings"),
     include_str!("words/welcome.uk.strings"),
     include_str!("words/updates.uk.strings"),
+    include_str!("words/equalizer.uk.strings"),
 ];
 
 thread_local! {
@@ -179,6 +180,11 @@ pub fn length(seconds: i64) -> String {
     }
 }
 
+/// A number with each language's own decimal mark: "4.5" in English, "4,5" in Ukrainian.
+pub(crate) fn decimal(number: String) -> String {
+    if UKRAINIAN.get() { number.replace('.', ",") } else { number }
+}
+
 /// A count with its thousands told apart: "1,204" in English, "1 204" in Ukrainian.
 pub fn number(count: i64) -> String {
     let digits = count.to_string();
@@ -211,6 +217,10 @@ pub fn count(of: u64, english: [&str; 2], ukrainian: [&str; 3]) -> String {
 
 pub fn songs(number: u64) -> String {
     count(number, ["song", "songs"], ["пісня", "пісні", "пісень"])
+}
+
+pub fn releases(number: u64) -> String {
+    count(number, ["release", "releases"], ["реліз", "релізи", "релізів"])
 }
 
 pub fn albums(number: u64) -> String {

@@ -4,6 +4,7 @@
 //! player and the Web API instead, and none of this ships.
 
 mod editing;
+pub mod releases;
 pub mod search;
 
 use crate::catalog::{self, ARTISTS, LINES, PLAYLISTS, SONGS};
@@ -25,6 +26,9 @@ use tint_ui::updates::{Action, Activity, Offer, Updates};
 
 /// What another thread would have brought: a change to what the window shows.
 pub type Answer = Box<dyn FnOnce(&mut State)>;
+
+/// The same, brought by the study itself at a time of its own.
+type Later = Box<dyn FnOnce(&mut Fixture, &mut State)>;
 
 #[derive(Default)]
 pub struct Fixture {
@@ -63,6 +67,10 @@ pub struct Fixture {
     browser: Option<f64>,
     /// What the next poll brings, for a test.
     pub arrives: Option<Answer>,
+    /// What was asked for and comes in a while, each with when.
+    due: Vec<(f64, Later)>,
+    /// How many of an artist's releases are to be here.
+    wanted: usize,
 }
 
 fn art(index: usize) -> ArtId {
@@ -124,18 +132,11 @@ pub fn artist(index: usize) -> Collection {
     let own = || (0..SONGS.len()).filter(move |&song| SONGS[song].artist == name);
     // Their own songs first, then enough of the others' for a list worth opening out.
     let songs = own().chain((0..SONGS.len()).filter(move |&song| SONGS[song].artist != name)).take(9);
-    let album = |song: usize| Card {
-        uri: format!("spotify:album:{song}"),
-        title: SONGS[song].album.into(),
-        subtitle: Some(format!("{} · {}", 2016 + song % 9, if song % 3 == 2 { "Single" } else { "Album" })),
-        art: Some(sleeve(song)),
-    };
-    let albums = own().chain((0..SONGS.len()).filter(move |&song| SONGS[song].artist != name)).map(album).collect();
     Collection {
         genres: ["dream pop", "indie", "shoegaze"].map(str::to_owned).into(),
         art: Some(art(photo)),
         entries: entries(60 + index, songs),
-        shelves: vec![Shelf { title: "Discography".into(), kind: ShelfKind::Covers, cards: albums, more: None }],
+        releases: releases::discography(index, [10; 3]),
         ..Collection::new(format!("spotify:artist:{index}"), CollectionKind::Artist, name)
     }
 }
@@ -391,16 +392,15 @@ impl Fixture {
     }
 
     fn show(state: &mut State, route: &Route) {
-        let liked = (route == &Route::Songs).then(|| Library::SONGS.to_owned());
-        let Some(uri) = liked.or_else(|| route.uri(Service::Spotify)) else { return };
+        let Some(uri) = route.source(Service::Spotify) else { return };
         if state.library.collections.contains_key(&uri) {
             return;
         }
         let number = |id: &str, count: usize| id.parse::<usize>().ok().filter(|&index| index < count);
         let loaded = match route {
             Route::Playlist(id) => number(id, PLAYLISTS.len()).map(playlist),
-            Route::Album(id) => number(id, SONGS.len()).map(album),
-            Route::Artist(id) => number(id, ARTISTS.len()).map(artist),
+            Route::Album(id) => number(id, SONGS.len()).map(album).or_else(|| releases::album(id)),
+            Route::Artist(id) | Route::Releases(id) => number(id, ARTISTS.len()).map(artist),
             Route::Songs => Some(liked_songs()),
             _ => return,
         };
@@ -639,7 +639,7 @@ impl Backend for Fixture {
                 return true;
             }
         }
-        let told = self.found(state) | self.tell_saved(state);
+        let told = self.found(state) | self.answered(state) | self.tell_saved(state);
         let player = &state.player;
         let ended = player.clock.running && player.duration_ms() > 0.0 && player.position_ms(state.now) >= player.duration_ms();
         if ended {
@@ -667,9 +667,9 @@ impl Backend for Fixture {
         ended | told
     }
 
-    /// When a search is answered or the browser comes back, whichever is first.
+    /// When something that was asked for comes, or the browser comes back, whichever is first.
     fn wake_at(&self) -> Option<f64> {
-        [self.finds, self.browser].into_iter().flatten().reduce(f64::min)
+        [self.finds, self.browser].into_iter().flatten().chain(self.due.iter().map(|(at, _)| *at)).reduce(f64::min)
     }
 }
 
@@ -696,7 +696,8 @@ pub fn app() -> Tint {
     app.settings.size = if cfg!(windows) { Size::Standard } else { Size::Compact };
     app.settings.language = Language::English;
     app.connect.available = true;
-    app.engine = Engine { stage: Stage::Off, homebrew: true, equalizer: true, ..Engine::default() };
+    let output = Some("Made-up Headphones".into());
+    app.engine = Engine { stage: Stage::Off, homebrew: true, equalizer: true, output, ..Engine::default() };
     app.developer = DeveloperApp { id: Some("0123456789abcdef0123456789abcdef".into()), built_in: true, redirect: "http://127.0.0.1:8898/callback".into() };
     app.version = "0.0.0".into();
     for (index, (pixels, colors)) in catalog::artwork().into_iter().enumerate() {

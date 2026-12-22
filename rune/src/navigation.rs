@@ -1,6 +1,7 @@
 //! Which page the window shows and what Back returns to. Each service keeps its
 //! own pages; Now Playing and Lyrics lie over them.
 
+use crate::model::Library;
 use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -15,6 +16,8 @@ pub enum Route {
     Playlist(String),
     Album(String),
     Artist(String),
+    /// Everything this artist put out.
+    Releases(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -52,6 +55,15 @@ impl Route {
             _ => return None,
         };
         Some(format!("{}:{kind}:{id}", service.scheme()))
+    }
+
+    /// The address of the list this page is made from: an artist's releases come with the artist.
+    pub fn source(&self, service: Service) -> Option<String> {
+        match self {
+            Route::Songs => Some(Library::SONGS.to_owned()),
+            Route::Releases(id) => Some(format!("{}:artist:{id}", service.scheme())),
+            _ => self.uri(service),
+        }
     }
 
     /// The page for an address, and the service it belongs to. Songs and

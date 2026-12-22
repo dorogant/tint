@@ -623,7 +623,7 @@ fn an_artists_page_opens_with_a_few_songs_and_shows_the_rest_when_asked() {
     tap(&mut runtime, "popular-more");
     settle(&mut runtime);
     assert_eq!(shown(&runtime), 9);
-    assert!(runtime.find("popular-more").is_none() && runtime.find("collection-shelf-0").is_some());
+    assert!(runtime.find("popular-more").is_none() && runtime.find("collection-releases").is_some());
 }
 
 /// Spotify's first answer can be the same few songs over again, of which each is shown once.

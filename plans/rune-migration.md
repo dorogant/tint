@@ -8,7 +8,7 @@ Tint is a Spotify player. The Mac app people use is SwiftUI (`Sources/Floe`), th
 and Windows app buildable and available for comparison. This is a staged replacement, not a reskin or a flag day. Do not
 remove a working feature to get a green build.
 
-- **Where it is.** Every page of the Mac app has moved, and a program of its own signs in, plays and saves. About 790 tests
+- **Where it is.** Every page of the Mac app has moved, and a program of its own signs in, plays and saves. About 880 tests
   pass on made-up data, on a Mac and on Windows. On the owner's Mac and on their Windows PC it is signed in, plays, and was
   used by hand on 2026-12-22, page by page and background by background. On the Mac nobody has heard it yet: it was muted,
   and macOS' question about the sound is the owner's to answer.
@@ -107,8 +107,10 @@ rune/  tint-ui, the interface: no account, address, file path or sample data in 
   src/visualizer.rs, looks.rs, looks/   rays, bars, wave; the look that picks itself, by genre or by sound
   src/toolbar.rs, menus.rs      the toolbar, which is the title bar; the one table of shortcuts
   src/library.rs, library/      waiting, failed pages; home, sidebar, collection (any list), order (find, sort), song, sheet;
-                                gleam (what the pointer does to a page's heading)
+                                releases (what an artist put out: the shelf and the page of all of it); gleam (what the pointer
+                                does to a page's heading)
   src/{search,stats,mix,youtube,connect,welcome,updates,preferences,visuals,appearance}.rs   the other pages and panels
+  src/preferences/              the pages of Settings; equalizer has its points and lines in equalizer/chart
   src/search/history.rs         what was searched for before
   src/player.rs, player/        Player and its clock, Notice; bar, progress, wave (Now Playing's playhead), volume, notice
   src/transport.rs, said.rs     the five buttons; what is said in passing
@@ -121,11 +123,11 @@ rune/song/  tint-song: how a song is heard and what the live backgrounds make of
   tests/swift.rs                compiles the Mac app's files as they are and holds every number to theirs
 rune/host/  tint-rune, the program, for both systems
   src/account.rs                Live, the window's Backend: sign-in, settings, who has the sound, quitting
-  src/session.rs, session/      one signed-in account: pages, editing, mix
+  src/session.rs, session/      one signed-in account: pages, releases, editing, mix
   src/connect.rs, remote.rs     sends commands to Spotify's player, in order; that player as the bar shows it
   src/{catalog,search,artwork,lyrics,history,looks}.rs   what is loaded, and from where
   src/engine.rs, computer.rs    Soloist; the computer as a trait, so tests get a made-up one
-  src/sound.rs, sound/          the tap, the analysis, the equalizer
+  src/sound.rs, sound/          the tap, the analysis; the equalizer's bands and limiter (filter), what else it does (effects)
   src/media.rs, media/          Control Center, Windows' panel, media keys
   src/youtube.rs, youtube/      the site's web view, the script in it (page.js), which pages may open (address)
   src/vault.rs, place.rs        what is kept between runs; the window where it was left
@@ -230,8 +232,8 @@ CSS and matches none of them: don't write it from memory.
   rest are taken for each other. Key whatever has siblings that come and go. A debug build warns, but only of what can be
   pressed: nobody was told that the bars of one period in Stats flew across the lists to become the next one's. Two elements
   with one key make `find` ambiguous. A removed keyed element fades out and stays presented for some frames.
-- **Motion.** A change no input caused lands at once unless `tx.animated()` was called. A later builder call overrides an
-  earlier one. Back, search, sorting and filtering land at once.
+- **Motion.** A change no input caused lands at once unless `tx.animated()` was called, and what was picked in a menu is one
+  of those. A later builder call overrides an earlier one. Back, search, sorting and filtering land at once.
 - **Bound values.** `live_w_frac` scales the element and not its children, so a thumb is the fill's sibling, bound with
   `live_offset`. `live_text` paints in the box its first text was laid out in: give times a fixed width.
 - **Hover and press** without a view build: `hover_group()` on the parent, `group_opacity`, `group_fill` and `group_scale`
@@ -239,7 +241,8 @@ CSS and matches none of them: don't write it from memory.
 - **Keys.** Space is `Key::Text(" ")`. `cx.keyboard_focus_only()` in the root view keeps a press from taking the keyboard:
   without it Space after Next pressed Next again. Rune hands a held press to the newest handler at the same path.
 - **Layout.** `virtual_rows` builds only the rows in view, and its closures must stand an index that is gone. Nothing
-  shrinks unless told (`.shrink()`, `.truncate()`). `center_y()` on a `col()` centres across. Text needs `.wrap()`.
+  shrinks unless told (`.shrink()`, `.truncate()`). `center_y()` on a `col()` centres across. Text needs `.wrap()`, and in a
+  box of its own `.align(…)` and `.align_y(…)`: `.center()` is for children.
 - **An effect slot in what fades** is drawn in a layer of its own with nothing behind it. Glass there needs its picture from
   elsewhere, or it jumps when the page lands: a frosted pane is given the last one it had (`Frost::apart`), a lens the
   window's background, laid under Rune's copy of the layer (`lay_below`). Only `EffectSite.scissor` of such a copy is fresh.
@@ -292,6 +295,10 @@ CSS and matches none of them: don't write it from memory.
   colours one whole layer for each pair of them. The light on the playing card is a small picture for that reason, and the
   wave round the cover bands that follow it. `Shape::stroke_with` also looks for places where the line crosses itself, in every
   frame: three outlines were 3 to 4 % of a core. `visualizer.rs` lays its own quads (`closed_line`).
+- **An outline filled with a gradient** is cut into strips of triangles, and each softens its own edges only: where the corner
+  of another meets the outline a pixel is too bright, which is a row of dots along a level line, and now and then two pixels
+  are missing. A line in many colours is short strokes with butt ends, each in one of them and a quarter of a point under the
+  next, and a `rect_gradient` where it is level (`glowing` in `equalizer/chart.rs`). A faint light may stay an outline.
 - **Order.** `.paint_order(n)` is the order among siblings as they are painted, and leaves layout, Tab and what is read aloud
   alone. A state changed by a test outside a handler isn't drawn by `settle`.
 - **The wheel** is `.on_wheel(…)`, asked before a list behind it scrolls. The mouse's side buttons reach no view at this pin,
@@ -312,6 +319,7 @@ CSS and matches none of them: don't write it from memory.
 | Toolbar | `RootView` | it is the title bar; a small loupe lies on the chosen surface. Queue and Devices aren't in it: with Lyrics they stand beside the volume, in the bar and on Now Playing, and have keys and places in the menus |
 | Sidebar, Home, bar | `Sidebar`, `DiscoverPages`, `MiniPlayer` | the same; the wheel over the speaker or its slider turns the volume |
 | Playlists, albums, artists, Liked Songs | `CollectionPages`, `TrackList` | a page stands in the light of its cover, and the pointer carries a lamp over that; a list loads as far as it is looked at, and finding or sorting loads all of it |
+| An artist's Discography | `DiscoverPages`: one shelf, thirty releases at most | as in Spotify's own app, asked for on 2026-12-22: Popular releases, Albums, Singles and EPs and Compilations to choose from over the shelf, and behind "Show all" a page of every release, the newest first, each with its cover, its songs and Play, or as covers alone; narrowed to a kind, sorted by day or title, searched by name (`library/releases.rs`). Spotify's Plays column can't be had: no answer of its Web API has the number |
 | Editing, Queue and Devices | `AddToPlaylistSheet`, `PlaylistEditing`, `ConnectViews` | the same |
 | Search | `SearchView` | what was found stays, dimmed, until the next answer is in |
 | Mix | `MixView` | Mood and Energy are pickers, not steps called Sadder, Happier, Calmer and More energy |
@@ -319,7 +327,7 @@ CSS and matches none of them: don't write it from memory.
 | Lyrics, TV mode | `LyricsView`, `TVMode` | the same; the words have five faces (`faces.rs`), Rounded unless another is picked in Settings, Appearance |
 | Now Playing | `NowPlayingView`, `DiscCover` | laid out for a desk, where the Mac's is a column: the cover, a disc or a card, has the upper part of the page (beside the words if they are shown), and along the foot of the window goes the playhead, a glass caret on a line of live bars, over one row with the song, the transport, and Queue, Devices and the volume. All of it grows with the window (`playing::Plan`). A visualizer that is a strip is the playhead's line |
 | YouTube Music | `YouTube/` | the same: the real site, under its own bar on its page and Tint's elsewhere |
-| Settings | `SettingsView` | a sheet over the window. No Downloads page, no "Cover backdrop", nothing for librespot |
+| Settings | `SettingsView` | a sheet over the window. No Downloads page, no "Cover backdrop", nothing for librespot. The equalizer has a page of its own and is another one ("The equalizer", below) |
 | Visuals, Appearance | `VisualOptions` | Mercury (the default) and Prism are new, and so is the metal of the trim, chrome or gunmetal. The accent comes from the cover from the start. A background is picked by a mark and its name: no pictures of them that move, and no words about them, which are kept for those the picker is read out to |
 | Menus, shortcuts, media keys | `FloeApp`, `NowPlaying` | the same; Windows has no menu bar, keys of its own (`menus.rs`) and its own panel |
 | Updates | `Updates/` | a build that wasn't told where releases are says nothing of them; Windows only offers the page |
@@ -373,7 +381,7 @@ to nothing beside the bar.
 | `app.ripple(tx, key)` | one shockwave across the window, from the press that starts music |
 | `.help(name)`, `.help_above()` | what a button is for: the Mac's own little window there, `s.hint()` on Windows; upwards in the bar |
 
-Blob ids are 1 to 255 for the whole window: 1 the surface switch, 2 and 3 Stats, 20 to 26 the settings, 31 to 38 Mix.
+Blob ids are 1 to 255 for the whole window: 1 the surface switch, 2 and 3 Stats, 20 to 27 the settings, 31 to 38 Mix.
 
 **The owner's rules.** A lit or silver edge is for the surface switch and the playhead only ("the silver rims everywhere in
 library doesn't look nice"): small controls faintly, panels, bar and popovers not at all. No metal tubes. What is in the
@@ -455,7 +463,7 @@ of their own (`murmur.rs`). The study makes up a groove of 120 beats a minute, w
 | Intel UHD, ms a picture | 2.1 | 2.4 | 2.7 | 2.9 | 2.6 | 2.9 | 6.3 | 1.0 |
 | M3, ms a picture | 0.48 | 0.47 | 0.36 | 1.25 | 0.82 | 0.79 | 0.98 | 0.15 |
 | Pictures a second | 60 | 60 | 30 | 60 | 60 | 60 | 60 | every frame |
-| Million pixels at most | 1.6 | 1.3 | 0.6 | 1.6 | 1.0 | 0.75 | 1.5 | the window's |
+| Million pixels at most | 1.6 | 1.0 | 0.6 | 1.6 | 1.0 | 0.75 | 1.5 | the window's |
 
 - **Mercury** (new, the default) is a tray of liquid metal with a wave equation on it. Once in a bar or two, on a beat, a
   broad low wave runs out from the cover, and is seen by how it bends the lights it passes under (`apart`, `WIDE`). Thrown
@@ -467,9 +475,16 @@ of their own (`murmur.rs`). The study makes up a groove of 120 beats a minute, w
   cover's colours and has a part of the sound for itself, the lowest at the lower left. The slats slide along themselves, one
   up and the next down, each at a speed of its own that rises with its part of the sound (the owner's idea); a kick knocks on
   the middle one and runs outwards. Along a slat the lamp comes again every 1.3 window heights, so that it can slide for ever,
-  and as a section begins they slide into line and the lamp is whole for a moment. `place.wgsl` lays its grain on in the
-  window's own pixels, which is most of what makes it look like a photograph. On Now Playing the lamp stands behind the cover.
-  Its light falls off around it: without that a pale cover's chorus was too bright for white text (0.24 on average).
+  and as a section begins they slide into line and the lamp is whole for a moment. On Now Playing the lamp stands behind the
+  cover. Its light falls off around it: without that a pale cover's chorus was too bright for white text (0.24 on average).
+  - The glass is rough, as in that wallpaper (the owner asked for as much of it): in the window's own pixels `place.wgsl` has
+    each grain show the light of another place, up to 0.09 window heights along its slat, so that the edges of the light
+    break up into single white specks. A grain never looks over a seam, and those stay sharp. The grain before this one
+    threw a third as far and only along the slat, and was seen as a haze.
+  - At its seams the glass takes white light apart, whatever the cover's colours are (the owner's next wish): blue is lost
+    first and red last, so a slat ends in mint and wine red, and the seam is a thin line from violet to cyan. With the split
+    alone made wider, the colours were those of a rainbow and only a few pixels wide. All of it takes a chip a fifth longer
+    for a pixel, so Prism has a million of them now and not 1.3: under the grain nobody can tell, and it costs less than before.
 - **The Mac's five** move by the melody, the chords, the instruments and the phrases that come back, as they do there. All
   of that is `tint-song`: `tests/swift.rs` compiles the Mac's own files and holds each number to theirs, so change the two
   together. **Fluid, Beams and Rain** are drawn by `ported.rs`, **Highway** in passes of its own, and **Chladni** has its
@@ -545,6 +560,15 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   of questions, two pages of search and two albums side by side, at most two seconds: then the list has the next popular
   songs and what only the albums have, and the queue shows them. That is asked once for an artist. Should nothing come, it
   plays with what is here (`runs_out`, `find_company`).
+- **What an artist put out** (`session/releases.rs`). Asked for albums and singles together, Spotify tells all the albums
+  before the first single, ten at a time to a developer app. Thirty were asked for, as the Swift app still does: of an artist
+  with thirty albums no single ever came, and of others only the newest. Now each kind is asked for by itself, the first ten
+  with the page (six questions, as many as before), further tens as far as they are looked at. The page of all of them puts
+  the kinds together by their day, and ends where one that is still to come may be newer. A release's songs are a question
+  too: asked once it has been in sight for 0.2 s, two at a time, by a client of their own, so that a refusal there never holds
+  up Play. Finding by name and sorting by it need all, and get ten at a time of each kind; after three hundred of a kind
+  (`TENS`) the page says how many it has looked through and asks whether to go on. A refusal of up to 15 s is waited out
+  twice, a longer one is said where the list ends, with "Try again".
 - **What was searched for** (`search/history.rs`) is the Search page until something is typed: the 24 latest, each once. What
   was picked from the results stands there with its cover, not the half word it was found by. Words are kept when Return was
   pressed on them, or when what they found (or a refusal) was left with nothing picked. It costs Spotify no question until
@@ -555,6 +579,15 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   quiet and Tint plays its sound instead, about 32 ms later; the quiet ends with the tap, so a crash gives the player its
   voice back. macOS can't be asked whether it gave the permission: after some seconds of silence the listener is told, and
   the next song gets a new tap. In an audio callback there is no allocation, lock, log or call to the interface.
+- **The equalizer** is Rustify's (github.com/Davidonchik/rustify), which the owner asked for on 2026-12-22 with a picture of
+  it: its six or twelve bands of 6 dB either way, its ready-made curves, effects and limiter, and how its page looks and is
+  used. The code is MIT, and Rustify is named in the files it came to, in About and by `scripts/third-party-licenses.sh`. What
+  is ours: each output of the computer keeps a sound of its own (`Equalizer::go_to`), the bars behind the bands show the
+  song as it leaves the equalizer, though the tap hears it before, and a volume or an effect that is changed glides. The
+  sound is taken over only while something of it can be heard (`Voice::shapes`). The ten bands of 12 dB that this app had up
+  to 0.5.1, and the Swift app has, are read once from an older `settings.json` (`Tone::from_octaves`): a ready-made curve
+  becomes the one of its name, one made by hand is fitted to the twelve. In the thread that plays it takes 0.12 % of an M3's
+  core with six bands, and with twelve and an effect 0.4 % at most. Nobody has heard any of it: the tests measure it.
 - **YouTube Music** (`youtube.rs`) is the real site in WebKit or WebView2, made when it is first opened. `page.js` reports
   the player and presses the site's buttons, `address.rs` lists the pages that may open. The service started last is heard.
 - **Updates** (`updates.rs`) are looked for once a day while the window is seen, only in a build given `TINT_UPDATE_FEED`;
@@ -588,8 +621,10 @@ cargo build --locked --release -p tint-rune-study --features rune/tooling       
 
 The last prints the instructions a run took and the memory it reached; take a run of 30 frames from it to leave the start
 out. `--script steps.json` presses, types and drags at set times, `--tree tree.json` writes the layout down: Rune's README
-has both. The study is Compact and in English unless told otherwise. Prove a cost before you claim it: the same computer,
-size, scene and build, one after the other, with nothing compiling. A debug picture is not a measurement.
+has both. The study is Compact and in English unless told otherwise. In a picture only Now Playing goes on by itself: what
+the music moves on another page (`pace.rs`) stands there as it began, so the scenes of the equalizer lie over Now Playing.
+Prove a cost before you claim it: the same computer, size, scene and build, one after the other, with nothing compiling. A
+debug picture is not a measurement.
 
 `scripts/build-rune-app.sh [--debug] [--public] [--sign]` makes `build/rune/Tint Rune.app` for Apple Silicon. It installs,
 opens and publishes nothing, and its header lists its settings. It uses the Rust `core/rust-toolchain.toml` names; a plain `cargo` in
@@ -617,6 +652,11 @@ nothing and 118 MB.
 backgrounds: Home 17–23 %, Now Playing 25–29 %, TV mode and Lyrics 19–22 %, paused nothing; 290–360 MB, up to 410 with
 Chladni. The Swift app takes about half of that (`docs/REFERENCE.md`: 7 % and 13.5 %, about 160 MB).
 
+**The page of all of an artist's releases** costs what a playlist does, however many there are: every song is a row of one list,
+and only those in sight are made. With the wheel turning at 1440 points a second, on the M3 (2026-12-22,
+`what_the_long_page_costs`): a playlist of a thousand songs 0.37 ms of the processor a picture and 1.06 ms of the chip, 64
+releases with their songs 0.46 and 1.09, 900 releases 0.32 and 1.01, 900 as covers 0.33 and 1.58.
+
 The Swift app's own offline checks say what "as on the Mac" means. From the root, `scripts/test-….sh`: `stats`, `history`,
 `library`, `mix`; `transport`, `credentials`, `phase5`, `equalizer`, `youtube`, `updates`; `layout`, `artwork`, `palette`;
 `phase3`, `lyrics-follow`, `layers`, `background`, `autopreset`, `presence`, `tvmode`.
@@ -642,9 +682,13 @@ Both builds have been used by hand on the owner's computers, the Mac's with its 
 - [ ] The pointer over a list's heading: how bright its light is (`FULL` in `band.rs`, `near` in `gloss.wgsl`), how far the
   ribs swing (`PUSH` in `wake.rs`) and the cover leans (`LEAN` in `gleam.rs`). Nobody has seen it on Windows yet.
 - [ ] On the Mac, macOS' question about the sound (every build with a new seal asks once more), visuals that follow the song
-  after that, the equalizer, other headphones, media keys, a night's sleep.
+  after that, media keys, a night's sleep.
+- [ ] The equalizer: the bands, each of the effects, whether anything clicks as it goes on and off, and whether headphones and
+  speakers each come back with their own sound.
 - [ ] A phone playing: how soon Pause, a seek and the volume show, and whether anything jumps back.
 - [ ] Adding, removing and moving songs, then the same playlist in Spotify's own app.
+- [ ] An artist with many singles: whether everything Spotify's own app lists under Discography is here, and how soon the songs
+  of a release show when the page is scrolled. It has only met a stand-in: Spotify refused the account that evening.
 - [ ] YouTube Music: Google's question about cookies, signing in, its sound under the visuals, typing in its search.
 - [ ] Activity Monitor and Task Manager over an evening: playing, paused and hidden.
 

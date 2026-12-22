@@ -105,8 +105,15 @@ pub(super) fn about(app: &Tint) -> Vec<El> {
         .child(s.digits(fill("Version %@", &[&app.version]), 12.5, 500.0, SECONDARY));
     let link = |key, name: &'static str, link| line(app, name, "", push(app, key, "Open", true, move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Open(link))));
     let itself = group(app, "", "A Spotify client with a look of its own. Spotify Premium is required. Not affiliated with Spotify.", [name]);
+    let mut thanks = vec![
+        link("about-soloist", "Playback engine: Spotify Soloist", Link::AboutSoloist),
+        link("about-lyrics", "Lyrics: LRCLIB", Link::AboutLyrics),
+    ];
+    if app.engine.equalizer {
+        thanks.push(link("about-equalizer", "Equalizer: Rustify", Link::AboutEqualizer));
+    }
     let rest = [
-        group(app, "Thanks to", "", [link("about-soloist", "Playback engine: Spotify Soloist", Link::AboutSoloist), link("about-lyrics", "Lyrics: LRCLIB", Link::AboutLyrics)]),
+        group(app, "Thanks to", "", thanks),
         group(app, "Downloads", "", [words(app, "Offline downloads are unavailable. Tint does not save audio to disk.")]),
     ];
     [itself].into_iter().chain(crate::updates::section(app)).chain(rest).collect()

@@ -35,7 +35,7 @@ mod wake;
 use crate::app::Tint;
 use crate::looks::sound::{Features, Listener};
 use crate::settings::Background;
-use gpu::{Blit, Canvas, Place};
+use gpu::{Blit, Canvas, Place, Rough};
 use making::{Make, Making, Painter};
 use rune::compose::{DeviceKey, Frame};
 use std::collections::VecDeque;
@@ -534,7 +534,7 @@ impl Gpu {
         self.blit.ready(f.device, gpu::PICTURE, f.pipeline_cache().as_ref());
         let (_, covering) = self.shown(over);
         let rect = [0.0, 0.0, size[0], size[1]];
-        let place = Place { rect, window: size, radius: 0.0, strength, grain: 0.0, scatter: [0.0; 2], dusk: [0.0; 4] };
+        let place = Place { rect, window: size, radius: 0.0, strength, grain: 0.0, rough: Rough::default(), dusk: [0.0; 4] };
         let buffer = self.blit.slot(f.device, number).clone();
         f.write_buffer(&buffer, 0, bytemuck::cast_slice(&place.floats(covering, false)));
         let mut pass = gpu::onto(f.encoder, &view);
@@ -868,14 +868,14 @@ impl Stage {
                 _ => (Some(kind), 1.0),
             };
             let dusk = if fills { feed.dusk } else { [0.0; 4] };
-            let scatter = match shown {
+            let rough = match shown {
                 Some(kind) if kind != MERCURY => {
                     let whole = 1.0 - self.fades[kind].map_or(0.0, Fade::veil);
-                    self.motions[kind - 1].scatter(slot.rect[2] / slot.rect[3].max(1.0)).map(|far| far * whole)
+                    self.motions[kind - 1].rough(slot.rect[2] / slot.rect[3].max(1.0), feed.scale, whole)
                 }
-                _ => [0.0; 2],
+                _ => Rough::default(),
             };
-            let place = Place { rect: slot.rect, window: feed.window, radius: slot.radius, strength, grain: 0.0, scatter, dusk };
+            let place = Place { rect: slot.rect, window: feed.window, radius: slot.radius, strength, grain: 0.0, rough, dusk };
             let floats = place.floats(gpu.shown(shown).1, linear);
             let buffer = gpu.blit.slot(device, number).clone();
             f.write_buffer(&buffer, 0, bytemuck::cast_slice(&floats));

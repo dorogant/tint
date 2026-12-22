@@ -54,6 +54,7 @@ glyph!(
     "M5.5 4h13q3 0 3 3v10q0 3-3 3h-13q-3 0-3-3V7q0-3 3-3ZM2.8 15.6c3-4.2 5.9-4.2 9.2-1.3s6.2 2.8 9.2-1.2M17.4 8.6a1.3 1.3 0 1 1-2.6 0 1.3 1.3 0 1 1 2.6 0"
 );
 glyph!(QUEUE, "M8 5h13M8 12h13M8 19h13M3 5h.3M3 12h.3M3 19h.3");
+glyph!(GRID, "M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z");
 glyph!(
     DEVICE,
     "M4 3Q4 2 5 2H19Q20 2 20 3V21Q20 22 19 22H5Q4 22 4 21ZM16 15a4 4 0 1 1-8 0 4 4 0 1 1 8 0M13 6.5a1 1 0 1 1-2 0 1 1 0 1 1 2 0"
@@ -80,6 +81,8 @@ glyph!(CLOSE, "M6 6l12 12M18 6 6 18");
 glyph!(PLUS, "M12 5v14M5 12h14");
 glyph!(MORE, solid, "M7 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0");
 glyph!(COPY, "M9 9h11v12H9ZM5 15H4V3h11v2");
+glyph!(UNDO, "M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12H9");
+glyph!(REDO, "M16 4l5 5-5 5M21 9H10a6 6 0 0 0 0 12h5");
 glyph!(TUNE, "M3 6h9m6 0h3M18 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M3 12h1m6 0h11M10 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M3 18h7m6 0h5M16 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0");
 // One for each live background (`visuals::kinds`).
 glyph!(SWELL, "M2 7q5-5 10 0t10 0M2 12.5q5-5 10 0t10 0M2 18q5-5 10 0t10 0");

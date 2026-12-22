@@ -7,7 +7,7 @@
 //! its plates move by themselves.
 
 use super::chladni::{Plate, Sand};
-use super::gpu::{self, Canvas, Gone, Pass, Reads};
+use super::gpu::{self, Canvas, Gone, Pass, Reads, Rough};
 use super::highway::Highway;
 use super::murmur;
 use super::prism::{self, Glass};
@@ -157,10 +157,10 @@ impl Motion {
         self.glass.as_ref().map_or([0.0; 3], |glass| glass.gathered())
     }
 
-    /// How far a grain of the window's own throws what it shows, right and down, as shares of a
-    /// picture `aspect` as wide as it is high (`Place::scatter`).
-    pub fn scatter(&self, aspect: f32) -> [f32; 2] {
-        self.glass.as_ref().map_or([0.0; 2], |glass| glass.grain(aspect, self.animator.configuration().blur))
+    /// The grain of the glass in front of a picture `aspect` as wide as it is high, in a window with `scale`
+    /// pixels to a point, with `share` of its strength: Prism's is rough, and no other has any.
+    pub fn rough(&self, aspect: f32, scale: f32, share: f32) -> Rough {
+        self.glass.as_ref().map_or(Rough::default(), |glass| glass.rough(aspect, scale, share * (0.55 + 0.45 * self.animator.configuration().blur)))
     }
 }
 

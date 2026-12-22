@@ -1,0 +1,61 @@
+// The equalizer's page. What the Mac app's equalizer already said is in its own table.
+"Shape what you hear." = "Налаштуйте звук під себе.";
+"The equalizer sends Spotify Soloist or YouTube Music through Tint, which adds a short delay. Every output, your headphones for one, keeps a sound of its own." = "Еквалайзер пропускає звук Spotify Soloist або YouTube Music через Tint, тому з'являється невелика затримка. Кожен аудіовихід, як-от навушники, має власне звучання.";
+"What you set is kept for each output" = "Налаштування зберігаються окремо для кожного аудіовиходу";
+"Basic" = "Базовий";
+"Pro" = "Pro";
+"dB" = "дБ";
+"Hz" = "Гц";
+"kHz" = "кГц";
+"%@k" = "%@к";
+"Save as preset" = "Зберегти пресет";
+"Preset name" = "Назва пресета";
+"Save" = "Зберегти";
+"Replace" = "Замінити";
+"Delete “%@”" = "Видалити «%@»";
+"Spectrum" = "Спектр";
+"Reset" = "Скинути";
+"Auto preamp" = "Автопідсилення";
+"Turns everything down by as much as the boosts add, so that nothing distorts" = "Приглушує все настільки, наскільки підсилено смуги, щоб не було спотворень";
+"Preamp" = "Підсилення";
+"Limiter on" = "Лімітер працює";
+"Bypassed" = "Без обробки";
+"Effect" = "Ефект";
+"6 bands · Drag to adjust · Double-click to reset" = "6 смуг · Тягніть, щоб змінити · Двічі клацніть, щоб скинути";
+"12 bands · Drag to adjust · Double-click to reset · Arrow keys for fine tuning" = "12 смуг · Тягніть, щоб змінити · Двічі клацніть, щоб скинути · Стрілки для точності";
+"Frequency response · Includes preamp gain" = "Частотна характеристика · Разом із підсиленням";
+"Edit bands" = "Змінити смуги";
+"Response" = "Характеристика";
+"Hover to inspect gain" = "Наведіть курсор, щоб побачити підсилення";
+"Equalizer: Rustify" = "Еквалайзер: Rustify";
+
+// Ready-made curves.
+"Classical" = "Класика";
+"Dance" = "Танцювальний";
+"Deep" = "Глибокий";
+"Jazz" = "Джаз";
+"Latin" = "Латино";
+"Loudness" = "Гучність";
+"Lounge" = "Лаунж";
+"Pop" = "Поп";
+"R&B" = "R&B";
+"Spoken word" = "Мовлення";
+"Treble reducer" = "Менше верхів";
+
+// Effects, and how each sounds.
+"No effect" = "Без ефекту";
+"Underwater" = "Під водою";
+"Underwater wave" = "Підводна хвиля";
+"Lo-fi" = "Лоу-фай";
+"Telephone" = "Телефон";
+"Echo" = "Відлуння";
+"Chorus" = "Хорус";
+"Reverb" = "Реверберація";
+"One can go on top of the bands" = "Можна додати один поверх смуг";
+"Muffled and deep, as heard from under water" = "Приглушено й глибоко, ніби з-під води";
+"The same, drifting slowly to and fro" = "Те саме, але звук повільно погойдується";
+"Narrow and crunchy, like an old sampler" = "Вузько й шорстко, ніби зі старого семплера";
+"Thin and pushed too hard, like a phone call" = "Тонко й перевантажено, як у слухавці";
+"Every sound comes back, softer each time" = "Кожен звук повертається, щоразу тихіше";
+"Shimmers, as if two played the same" = "Мерехтить, ніби двоє грають те саме";
+"A long tail, as in a cavern" = "Довгий відгомін, як у печері";

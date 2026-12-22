@@ -584,13 +584,13 @@ mod tests {
     #[test]
     fn one_strange_value_in_a_file_costs_nothing_but_itself() {
         use tint_ui::backdrop::Backdrop;
-        use tint_ui::settings::{Accent, Settings};
+        use tint_ui::settings::{Accent, Settings, Tone};
         let folder = Folder::new("strange");
         fs::create_dir_all(folder.0.join("Rune")).unwrap();
         let kept = r#"{
             "client_id": "0123456789abcdef0123456789abcdef", "accent": "amber", "plays_here": true, "glass": "thick",
             "background": {"now": {"kind": "rain", "tuning": {"speed": 0.5, "beams": "many"}}, "blur": [1]},
-            "equalizer": {"on": true, "gains": [1, 2]}, "visualizer": 3
+            "equalizer": {"on": true, "tone": {"gains": [1, 2], "pro": true}}, "visualizer": 3
         }"#;
         fs::write(folder.0.join("Rune/settings.json"), kept).unwrap();
         let settings: Settings = folder.vault().load("settings.json").expect("the settings");
@@ -599,7 +599,7 @@ mod tests {
         assert_eq!((settings.background.now.kind, settings.background.now.tuning.speed), (Backdrop::Rain, 0.5));
         let usual = Settings::default();
         assert_eq!((settings.glass, settings.background.blur), (usual.glass, usual.background.blur));
-        assert_eq!((settings.equalizer.on, settings.equalizer.gains), (true, usual.equalizer.gains));
+        assert_eq!((settings.equalizer.on, settings.equalizer.tone), (true, Tone { pro: true, ..usual.equalizer.tone }));
         assert_eq!((settings.background.now.tuning.beams, settings.visualizer), (usual.background.now.tuning.beams, usual.visualizer));
     }
 

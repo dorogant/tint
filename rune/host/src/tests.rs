@@ -38,6 +38,7 @@ mod looks;
 mod media;
 mod mix;
 mod pages;
+mod releases;
 mod search;
 mod sound;
 mod stats;

@@ -24,6 +24,8 @@ type Levels = [f32; BANDS];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Reading {
     levels: Levels,
+    /// How loud each band is for itself, and not against how loud it has been: the equalizer's.
+    bands: Levels,
     /// Seconds the drifting shapes have drifted for. It runs faster when the
     /// music is louder, so their pace follows the song, and stops with it.
     flow: f64,
@@ -34,13 +36,25 @@ pub(crate) struct Reading {
 }
 
 impl Reading {
-    const REST: Reading = Reading { levels: [0.0; BANDS], flow: 0.0, awake: 0.0, hears: 0.0 };
+    const REST: Reading = Reading { levels: [0.0; BANDS], bands: [0.0; BANDS], flow: 0.0, awake: 0.0, hears: 0.0 };
+
+    /// How loud the song is round a frequency, 0 to 1 over the analyzer's `RANGE`. It hears from
+    /// 40 Hz to 16 kHz. Past either end the last band dies away, as a song's own ends do.
+    pub(crate) fn loudness(&self, hertz: f32) -> f32 {
+        const ENDS: (f32, f32) = (40.0, 16_000.0);
+        let past = (ENDS.0 / hertz).log2().max((hertz / ENDS.1).log2() * 2.0).clamp(0.0, 1.0);
+        let along = (hertz / ENDS.0).ln() / (ENDS.1 / ENDS.0).ln() * BANDS as f32 - 0.5;
+        sample(&self.bands, along / (BANDS - 1) as f32) * (1.0 - past)
+    }
 }
+
+/// Decibels from the quietest that the analyzer tells apart from silence to the loudest there is.
+pub(crate) const RANGE: f32 = 65.0;
 
 struct Dial {
     now: Cell<Reading>,
-    /// The latest frame's levels, which the ones shown are on their way to.
-    heard: Cell<Levels>,
+    /// The latest frame's levels and bands, which the ones shown are on their way to.
+    heard: Cell<(Levels, Levels)>,
     pace: Cell<f32>,
     /// Seconds since the analyzer said anything.
     silence: Cell<f32>,
@@ -57,7 +71,7 @@ pub(crate) struct Meter(Rc<Dial>);
 impl Default for Meter {
     fn default() -> Meter {
         let silence = Cell::new(f32::INFINITY);
-        let (now, heard, pace) = (Cell::new(Reading::REST), Cell::new([0.0; BANDS]), Cell::new(0.5));
+        let (now, heard, pace) = (Cell::new(Reading::REST), Cell::new(([0.0; BANDS], [0.0; BANDS])), Cell::new(0.5));
         Meter(Rc::new(Dial { now, heard, pace, silence, unseen: Cell::default(), rev: LiveRev::new() }))
     }
 }
@@ -76,13 +90,14 @@ impl Meter {
         let dial = &*self.0;
         dial.silence.set(dial.silence.get() + dt);
         if let Some(frame) = heard.last() {
-            dial.heard.set(frame.levels);
+            dial.heard.set((frame.levels, frame.bands));
             dial.pace.set(0.5 + (frame.rms * 5.0).min(1.5));
             dial.silence.set(0.0);
         }
         let before = dial.now.get();
         let hearing = alive && dial.silence.get() < HUSH;
-        let (goal, awake, hears) = if hearing { (dial.heard.get(), 1.0, 1.0) } else { ([0.0; BANDS], f32::from(u8::from(alive)), 0.0) };
+        let (awake, hears) = if hearing { (1.0, 1.0) } else { (f32::from(u8::from(alive)), 0.0) };
+        let (goal, loud) = if hearing { dial.heard.get() } else { ([0.0; BANDS], [0.0; BANDS]) };
         let ease = |rate: f32| 1.0 - (-dt * rate).exp();
         // Quick on the way between two frames, slower on the way to rest.
         let follow = ease(if hearing { 30.0 } else { 8.0 });
@@ -90,10 +105,17 @@ impl Meter {
         for (level, goal) in now.levels.iter_mut().zip(goal) {
             *level += (goal - *level) * follow;
         }
+        // A band jumps up with a beat and sinks at leisure, or its bar would only flicker.
+        let (rise, fall) = (ease(38.0), ease(7.0));
+        for (band, loud) in now.bands.iter_mut().zip(loud) {
+            *band += (loud - *band) * if loud > *band { rise } else { fall };
+        }
         now.awake += (awake - now.awake) * ease(5.0);
         now.hears += (hears - now.hears) * ease(5.0);
         now.flow += f64::from(dt * now.awake * if hearing { dial.pace.get() } else { 0.6 });
-        let arrived = now.levels.iter().zip(goal).all(|(level, goal)| (goal - level).abs() < THERE)
+        let near = |shown: &Levels, goal: &Levels| shown.iter().zip(goal).all(|(shown, goal)| (goal - shown).abs() < THERE);
+        let arrived = near(&now.levels, &goal)
+            && near(&now.bands, &loud)
             && (awake - now.awake).abs() < THERE
             && (hears - now.hears).abs() < THERE;
         let moving = !still && (alive || !arrived);
@@ -117,7 +139,7 @@ impl Meter {
 
     /// A shape drawn from the meter now and again whenever it moves, in the
     /// size it is laid out at.
-    fn canvas(&self, draw: impl Fn([f32; 2], &Reading, Shape) -> Shape + 'static) -> El {
+    pub(crate) fn canvas(&self, draw: impl Fn([f32; 2], &Reading, Shape) -> Shape + 'static) -> El {
         let dial = self.0.clone();
         canvas_with_live(&self.0.rev, move |size, _, shape| draw(size, &dial.now.get(), shape)).a11y_hidden()
     }
@@ -548,7 +570,7 @@ mod tests {
     const FRAME: f32 = 1.0 / 60.0;
 
     fn loud(level: f32) -> SpectrumFrame {
-        SpectrumFrame { levels: [level; BANDS], rms: 0.3, ..SpectrumFrame::QUIET }
+        SpectrumFrame { levels: [level; BANDS], bands: [level; BANDS], rms: 0.3, ..SpectrumFrame::QUIET }
     }
 
     fn run(meter: &Meter, heard: Option<f32>, seconds: f32, alive: bool) -> bool {
@@ -588,10 +610,34 @@ mod tests {
         run(&meter, Some(0.8), 1.0, true);
         assert!(run(&meter, None, 3.0, true));
         let now = meter.0.now.get();
-        assert!(now.levels.iter().all(|level| *level < 0.01) && now.hears < 0.01 && now.awake > 0.99);
+        assert!(now.levels.iter().chain(&now.bands).all(|level| *level < 0.01) && now.hears < 0.01 && now.awake > 0.99);
         let before = now.flow;
         run(&meter, None, 1.0, true);
         assert!(meter.0.now.get().flow > before + 0.3);
+    }
+
+    #[test]
+    fn a_bar_jumps_with_a_beat_and_sinks_at_leisure() {
+        let meter = Meter::default();
+        run(&meter, Some(0.1), 1.0, true);
+        run(&meter, Some(0.9), 0.05, true);
+        let up = meter.0.now.get().bands[7];
+        run(&meter, Some(0.1), 0.05, true);
+        let down = meter.0.now.get().bands[7];
+        assert!(up > 0.7 && down > up - 0.3 && down < up, "{up} and then {down}");
+    }
+
+    #[test]
+    fn a_frequency_is_as_loud_as_its_band_and_dies_away_past_the_ends() {
+        let mut now = Reading::REST;
+        // Two semitones to a band, from 40 Hz: the 24th begins at 800.
+        now.bands[24] = 0.8;
+        let at = |hertz: f32| now.loudness(hertz);
+        assert!((at(40.0 * 400f32.powf(24.5 / 48.0)) - 0.8).abs() < 0.001 && at(1000.0) < 0.4, "{} and {}", at(850.0), at(1000.0));
+        let now = Reading { bands: [0.6; BANDS], ..Reading::REST };
+        let ends: Vec<f32> = [16.0, 20.0, 30.0, 40.0, 1000.0, 16_000.0, 18_000.0, 22_000.0].map(|hertz| now.loudness(hertz)).to_vec();
+        assert_eq!((ends[0], ends[1], ends[3], ends[4], ends[5]), (0.0, 0.0, 0.6, 0.6, 0.6));
+        assert!(ends[2] > 0.2 && ends[2] < 0.5 && ends[6] < 0.5 && ends[7] < 0.1, "{ends:?}");
     }
 
     #[test]

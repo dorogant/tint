@@ -175,6 +175,9 @@ pub struct Engine {
     /// Something has played here for a while and Tint has heard none of it, so
     /// nothing moves with the music. Its owner hasn't let it, most likely.
     pub unheard: bool,
+    /// What everything is heard from here, by the name the system shows: speakers, or
+    /// somebody's headphones. None until it was looked for.
+    pub output: Option<String>,
 }
 
 /// Whether the equalizer shapes the sound, or only means to.
@@ -208,6 +211,8 @@ pub enum Link {
     SpotifyDashboard,
     AboutSoloist,
     AboutLyrics,
+    /// Whose the equalizer is.
+    AboutEqualizer,
 }
 
 /// Data a page waits for. A page draws all four: a view that only handles
@@ -305,6 +310,134 @@ impl Entry {
     }
 }
 
+/// What kind of thing an artist put out, as the service sorts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReleaseKind {
+    Album,
+    /// A single or an EP. The service tells no difference.
+    Single,
+    Compilation,
+}
+
+impl ReleaseKind {
+    pub const ALL: [ReleaseKind; 3] = [ReleaseKind::Album, ReleaseKind::Single, ReleaseKind::Compilation];
+
+    /// What one with this many songs is called. The service has no word for an EP and calls it a
+    /// single; four songs is where its own app begins to say otherwise.
+    pub fn noun(self, songs: usize) -> &'static str {
+        match self {
+            ReleaseKind::Album => "Album",
+            ReleaseKind::Single if songs >= 4 => "EP",
+            ReleaseKind::Single => "Single",
+            ReleaseKind::Compilation => "Compilation",
+        }
+    }
+}
+
+/// One thing an artist put out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Release {
+    /// Its second line is who made it.
+    pub card: Card,
+    pub kind: ReleaseKind,
+    /// `2019`, `2019-05` or `2019-05-31`, as precisely as the service knows it. A later day is a
+    /// greater text, and a day is greater than the year it is in.
+    pub date: String,
+    /// How many songs are on it.
+    pub songs: usize,
+}
+
+impl Release {
+    pub fn year(&self) -> &str {
+        self.date.split('-').next().unwrap_or_default()
+    }
+
+    pub fn noun(&self) -> &'static str {
+        self.kind.noun(self.songs)
+    }
+}
+
+/// One kind of an artist's releases as far as it has loaded, in the service's order: the newest first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Releases {
+    pub items: Vec<Release>,
+    /// How many the service says there are.
+    pub total: usize,
+    /// Some of them haven't loaded yet.
+    pub more: bool,
+    /// The next of them are on their way.
+    pub loading: bool,
+    /// Why the next of them couldn't be had.
+    pub note: Option<String>,
+    /// All of them were wanted, and so many have come that the rest waits to be asked for again.
+    pub held: bool,
+}
+
+/// Everything an artist put out. Each kind loads by itself: asked for together, the service lists
+/// every album before the first single.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Discography {
+    /// By `ReleaseKind`.
+    pub kinds: [Releases; ReleaseKind::ALL.len()],
+    /// What the artist is best known for, the newest of all in front.
+    pub popular: Vec<Release>,
+    /// Another number whenever the releases are others than they were.
+    pub revision: u64,
+}
+
+impl Discography {
+    pub fn of(&self, kind: ReleaseKind) -> &Releases {
+        &self.kinds[kind as usize]
+    }
+
+    /// The releases of one kind, or of every kind, the newest first: where each is in its own kind.
+    ///
+    /// The kinds are merged as far as anyone knows what comes next. One that has run out with more
+    /// to come ends the list, and is named: its next one may be newer than anything the others have
+    /// left. So what is listed stays where it is when more has loaded, which goes after it.
+    pub fn listed(&self, kind: Option<ReleaseKind>) -> (Vec<(ReleaseKind, usize)>, Option<ReleaseKind>) {
+        let kinds = ReleaseKind::ALL.into_iter().filter(|each| kind.is_none_or(|kind| kind == *each));
+        let mut at = [0; ReleaseKind::ALL.len()];
+        let mut listed = Vec::new();
+        loop {
+            let mut next: Option<(ReleaseKind, &Release)> = None;
+            for kind in kinds.clone() {
+                match self.of(kind).items.get(at[kind as usize]) {
+                    // Of the same day, the album comes before its single.
+                    Some(release) if next.is_none_or(|(_, first)| release.date > first.date) => next = Some((kind, release)),
+                    Some(_) => {}
+                    None if self.of(kind).more => return (listed, Some(kind)),
+                    None => {}
+                }
+            }
+            let Some((kind, _)) = next else { return (listed, None) };
+            listed.push((kind, at[kind as usize]));
+            at[kind as usize] += 1;
+        }
+    }
+
+    pub fn get(&self, (kind, place): (ReleaseKind, usize)) -> Option<&Release> {
+        self.of(kind).items.get(place)
+    }
+
+    /// Every release that is here, in no order.
+    pub fn all(&self) -> impl Iterator<Item = &Release> {
+        self.kinds.iter().flat_map(|releases| &releases.items).chain(&self.popular)
+    }
+
+    /// The newest of all. None while there is a kind of which the newest isn't known.
+    pub fn latest(&self) -> Option<&Release> {
+        let known = self.kinds.iter().all(|releases| !releases.items.is_empty() || !releases.more);
+        let first = self.kinds.iter().filter(|_| known).filter_map(|releases| releases.items.first());
+        first.reduce(|newest, release| if release.date > newest.date { release } else { newest })
+    }
+
+    /// Nothing was ever put out, or nothing is known of it.
+    pub fn is_empty(&self) -> bool {
+        self.kinds.iter().all(|releases| releases.items.is_empty() && !releases.more)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Collection {
     pub uri: String,
@@ -335,8 +468,8 @@ pub struct Collection {
     pub loading: bool,
     /// The listener may take songs out, put songs in and move them.
     pub editable: bool,
-    /// What stands under the songs: an artist's albums.
-    pub shelves: Vec<Shelf>,
+    /// What an artist put out.
+    pub releases: Discography,
     /// Something the page has to say about its list: that the service won't
     /// list these songs, or that the rest couldn't be loaded.
     pub note: Option<String>,
@@ -362,7 +495,7 @@ impl Collection {
             more: false,
             loading: false,
             editable: false,
-            shelves: Vec::new(),
+            releases: Discography::default(),
             note: None,
         }
     }
@@ -923,6 +1056,72 @@ mod tests {
         assert!(art.get(&of("known"), 40.0).is_some());
         art.take_wanted();
         assert!(art.get(&of("gone"), 40.0).is_some() && art.under(&of("gone"), 8.0).is_none());
+    }
+
+    fn release(kind: ReleaseKind, date: &str) -> Release {
+        let card = Card { uri: format!("spotify:album:{date}"), title: date.into(), subtitle: None, art: None };
+        Release { card, kind, date: date.into(), songs: 1 }
+    }
+
+    fn put_out(kind: ReleaseKind, dates: &[&str], more: bool) -> Releases {
+        Releases { items: dates.iter().map(|date| release(kind, date)).collect(), total: dates.len(), more, ..Releases::default() }
+    }
+
+    /// The dates of what is listed, and the kind that keeps the rest from being.
+    fn dates(all: &Discography, kind: Option<ReleaseKind>) -> (Vec<&str>, Option<ReleaseKind>) {
+        let (listed, waits) = all.listed(kind);
+        (listed.into_iter().map(|place| all.get(place).unwrap().date.as_str()).collect(), waits)
+    }
+
+    #[test]
+    fn albums_and_singles_are_listed_by_their_day_as_one() {
+        use ReleaseKind::{Album, Compilation, Single};
+        let all = Discography {
+            // Known to the day, to the month and to the year.
+            kinds: [put_out(Album, &["2026-03-01", "2024", "2019-05"], false), put_out(Single, &["2026-06-01", "2026-03-01", "2024-01-02"], false), put_out(Compilation, &["2020"], false)],
+            ..Discography::default()
+        };
+        assert_eq!(dates(&all, None), (vec!["2026-06-01", "2026-03-01", "2026-03-01", "2024-01-02", "2024", "2020", "2019-05"], None));
+        // The album and its single came out on one day: the album first.
+        let places: Vec<_> = all.listed(None).0.into_iter().take(3).collect();
+        assert_eq!(places, [(Single, 0), (Album, 0), (Single, 1)]);
+        assert_eq!(dates(&all, Some(Album)), (vec!["2026-03-01", "2024", "2019-05"], None));
+        assert_eq!(dates(&Discography::default(), None), (Vec::new(), None));
+    }
+
+    /// Thirty albums and ten of sixty singles are here. The eleventh single is newer than most of the albums.
+    #[test]
+    fn nothing_is_listed_that_something_still_to_come_may_go_before() {
+        use ReleaseKind::{Album, Single};
+        let mut all = Discography { kinds: [put_out(Album, &["2025", "2021", "2018", "2015"], false), put_out(Single, &["2026", "2023"], true), Releases::default()], ..Discography::default() };
+        assert_eq!(dates(&all, None), (vec!["2026", "2025", "2023"], Some(Single)));
+        // Albums alone have nothing to wait for.
+        assert_eq!(dates(&all, Some(Album)), (vec!["2025", "2021", "2018", "2015"], None));
+        assert_eq!(dates(&all, Some(Single)), (vec!["2026", "2023"], Some(Single)));
+
+        // What comes goes after what was listed, and never in between.
+        let before = all.listed(None).0;
+        all.kinds[Single as usize].items.extend(["2020", "2017"].map(|date| release(Single, date)));
+        assert_eq!(dates(&all, None), (vec!["2026", "2025", "2023", "2021", "2020", "2018", "2017"], Some(Single)));
+        assert_eq!(all.listed(None).0[..before.len()], before[..]);
+        all.kinds[Single as usize].more = false;
+        assert_eq!(dates(&all, None).0.last(), Some(&"2015"));
+
+        assert_eq!(all.latest().unwrap().date, "2026");
+
+        // Nothing of a kind is here, and there is some: nobody knows what is first.
+        all.kinds[Single as usize] = Releases { more: true, ..Releases::default() };
+        assert_eq!(dates(&all, None), (Vec::new(), Some(Single)));
+        assert_eq!(all.latest(), None);
+        assert!(!all.is_empty() && Discography::default().is_empty());
+    }
+
+    #[test]
+    fn a_release_is_called_what_it_is() {
+        let called = |kind: ReleaseKind, songs| Release { songs, ..release(kind, "2019-05-31") }.noun();
+        assert_eq!([1, 3, 4].map(|songs| called(ReleaseKind::Single, songs)), ["Single", "Single", "EP"]);
+        assert_eq!([called(ReleaseKind::Album, 1), called(ReleaseKind::Compilation, 40)], ["Album", "Compilation"]);
+        assert_eq!(["2019-05-31", "2019", ""].map(|date| release(ReleaseKind::Album, date).year().to_owned()), ["2019", "2019", ""]);
     }
 
     #[test]

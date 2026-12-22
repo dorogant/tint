@@ -299,8 +299,9 @@ impl State {
     /// Whether anything in sight moves with the music, or takes its look from how it sounds, so
     /// that hearing it is worth what it costs.
     pub fn moves_with_music(&self) -> bool {
+        let behind_the_bands = self.preferences.open == Some(crate::preferences::Section::Equalizer) && self.settings.equalizer.spectrum;
         let moves = self.settings.background.now.kind.is_live() || self.settings.visualizer.shown || self.looks.listens();
-        self.watched() && !self.settings.reduce_motion && moves
+        self.watched() && !self.settings.reduce_motion && (moves || behind_the_bands)
     }
 
     /// The ruler every view measures with.

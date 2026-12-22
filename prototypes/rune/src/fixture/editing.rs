@@ -166,8 +166,10 @@ impl Fixture {
                 }
                 state.say(words, false);
             }
-            // Everything the study has is here from the start.
+            // Every song the study has is here from the start.
             Action::More { .. } => {}
+            Action::Releases { artist, of, upto } => self.release(state, &artist, of, upto),
+            Action::Songs { of, .. } => self.sing(state, of),
         }
     }
 }

@@ -12,12 +12,12 @@ use tint_ui::backdrop::Backdrop;
 use tint_ui::faces::Face;
 use tint_ui::fx::Metal;
 use tint_ui::mix::{self, Ending, Energy, Mood, Problem};
-use tint_ui::model::{Account, ArtistRef, Collection, CollectionKind, ConnectSection, Home, Library, Loadable, Lyrics, Stage};
+use tint_ui::model::{Account, ArtistRef, Collection, CollectionKind, ConnectSection, Home, Library, Loadable, Lyrics, Shaping, Stage};
 use tint_ui::navigation::{Route, Surface};
 use tint_ui::preferences::Section;
 use tint_ui::player::{Disconnect, Notice};
 use tint_ui::search::History;
-use tint_ui::settings::{CoverShape, Language, Preset, Shape, Size, Style};
+use tint_ui::settings::{CoverShape, Effect, Language, Preset, Shape, Size, Style, Tone};
 use tint_ui::stats::Period;
 use tint_ui::transport::{Command, Playback, Repeat};
 use tint_ui::updates::{Activity, Offer, Updates};
@@ -130,6 +130,27 @@ const SCENES: &[app::Scene] = &[
     ("songs", |app| app.nav.select(Route::Songs)),
     ("albums", |app| app.nav.select(Route::Albums)),
     ("artist", |app| app.nav.select(Route::Artist("0".into()))),
+    // Everything an artist put out: with its songs, as covers alone, while the first of it loads, and when the next
+    // of it couldn't be had.
+    ("releases", |app| app.nav.select(Route::Releases("0".into()))),
+    ("releases-covers", |app| {
+        app.settings.releases_as_covers = true;
+        app.nav.select(Route::Releases("0".into()));
+    }),
+    ("releases-loading", |app| {
+        app.library.collections.insert("spotify:artist:0".into(), Loadable::Loading);
+        app.nav.select(Route::Releases("0".into()));
+    }),
+    ("releases-failed", |app| {
+        let words = "Couldn't reach Spotify. Check the connection and try again.";
+        let mut artist = fixture::artist(0);
+        for kind in &mut artist.releases.kinds {
+            kind.items.truncate(1);
+            kind.note = Some(words.into());
+        }
+        app.library.collections.insert(artist.uri.clone(), Loadable::Ready(artist));
+        app.nav.select(Route::Releases("0".into()));
+    }),
     // A playlist with no picture of its own.
     ("playlist-bare", |app| app.nav.select(Route::Playlist("9".into()))),
     // One the listener made, which can be changed, with two playlists pinned.
@@ -294,6 +315,20 @@ const SCENES: &[app::Scene] = &[
         app.engine.found = Some("Soloist 1.4.2 (made up)".into());
         settings(app, Section::Playback);
     }),
+    ("settings-equalizer", |app| equalizer(app, false, Effect::None)),
+    ("settings-equalizer-pro", |app| {
+        equalizer(app, true, Effect::Underwater);
+        app.settings.equalizer.tone.trim(-3.5);
+    }),
+    ("settings-equalizer-response", |app| {
+        equalizer(app, true, Effect::None);
+        app.pose_equalizer(true, None);
+    }),
+    ("settings-equalizer-naming", |app| {
+        equalizer(app, false, Effect::Echo);
+        app.pose_equalizer(false, Some("Late at night"));
+    }),
+    ("settings-equalizer-off", |app| settings(app, Section::Equalizer)),
     ("settings-appearance", |app| settings(app, Section::Appearance)),
     ("settings-account", |app| settings(app, Section::Account)),
     ("settings-about", |app| settings(app, Section::About)),
@@ -495,6 +530,22 @@ fn counted(app: &mut Tint, period: Period) {
 
 fn settings(app: &mut Tint, section: Section) {
     app.preferences.open = Some(section);
+}
+
+/// The equalizer in use while a song plays, with its bands pulled by hand. Over Now Playing: a
+/// picture of another page is of one that no wake has drawn again, and there the music stands still.
+fn equalizer(app: &mut Tint, pro: bool, effect: Effect) {
+    let (six, twelve) = ([1.0, 4.5, 4.5, 2.0, 0.5, 0.0], [2.0, 3.5, 4.5, 4.0, 2.5, 0.5, -1.0, -2.0, -0.5, 2.0, 3.0, 1.5]);
+    let mut tone = Tone { pro, ..Tone::default() };
+    for (at, band) in tone.bands().iter().enumerate() {
+        tone.set(*band, if pro { twelve[at] } else { six[at] });
+    }
+    let equalizer = &mut app.settings.equalizer;
+    (equalizer.on, equalizer.tone, equalizer.effect) = (true, tone, effect);
+    app.engine.shaping = Shaping::On;
+    app.nav.show(Surface::NowPlaying);
+    play(app);
+    settings(app, Section::Equalizer);
 }
 
 /// The page for `text`, with what came of it.

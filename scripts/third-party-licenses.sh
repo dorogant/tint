@@ -194,6 +194,9 @@ for key in order:
     anchor = re.sub(r"[^a-z0-9 -]", "", key.lower()).replace(" ", "-")
     count = len(rows[key])
     out.append(f"- [{key}](#{anchor}): {count} crate{'s' if count != 1 else ''}")
+# Source that was taken over is no crate. Whoever wrote it is named here.
+if app == "rune":
+    out.append("- [Rustify](#rustify): the equalizer")
 out.append("- [Copyright notices](#copyright-notices)")
 out.append("- [Licence texts](#licence-texts)\n")
 
@@ -216,6 +219,14 @@ for key in order:
             out.append("- priority-queue is offered under LGPL-3.0-or-later OR MPL-2.0; "
                        "Tint uses it under MPL-2.0.")
         out.append("")
+
+if app == "rune":
+    out.append("## Rustify\n")
+    out.append("The equalizer's bands, ready-made curves and effects, and what its page looks like, were taken "
+               "over from [Rustify](https://github.com/Davidonchik/rustify), under the MIT licence, whose text "
+               "is [below](#mit-1). They are in `rune/src/settings.rs`, `rune/src/preferences/equalizer.rs`, "
+               "`rune/src/preferences/equalizer/chart.rs` and `rune/host/src/sound/effects.rs`.\n")
+    out.append("    Copyright (c) 2026 Rustify contributors\n")
 
 out.append("## Copyright notices\n")
 out.append("Copyright lines found in each crate's licence files. Crates not listed ship "

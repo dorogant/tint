@@ -89,9 +89,7 @@ pub struct Progress {
     readout_at: Live<[f32; 2]>,
     readout_on: Live<f32>,
     generation: u64,
-    /// When the playhead last took a step, on the app's clock, and for what: the song, its own
-    /// clock, and whether anybody could see it.
-    stepped: f64,
+    /// What the playhead last took a step for: the song, its own clock, and whether anybody could see it.
     known: (u64, Clock, bool),
     /// Bumped whenever a running tween can no longer be trusted (the window was
     /// away, the app clock jumped), so the next build starts one from the clock.
@@ -113,7 +111,6 @@ impl Default for Progress {
             readout_at: Live::new([0.0; 2]),
             readout_on: Live::new(0.0),
             generation: 0,
-            stepped: 0.0,
             known: (0, Clock::STOPPED, false),
             epoch: 0,
         }
@@ -121,10 +118,6 @@ impl Default for Progress {
 }
 
 const WAKE: WakeKey = WakeKey::new(0x7469_6e74_0001);
-
-/// Seconds after which the playhead takes a step while music moves the page and no picture is asked
-/// for: the window is drawn at every refresh for something else then, as while a hand scrolls.
-const STEP: f64 = 0.05;
 
 /// Elapsed and remaining in whole seconds, so the two always add up to the length.
 fn times(position_ms: f64, duration_ms: f64) -> (String, String) {
@@ -179,11 +172,11 @@ impl Progress {
         let fraction = if length > 0.0 { (position / length) as f32 } else { 0.0 };
         let known = (player.generation, player.clock, visible);
         let steps = match paced {
-            Some(asked) => asked || now - self.stepped >= STEP,
+            Some(asked) => asked,
             None => self.tell(position, length) | (known != self.known),
         };
         if steps {
-            (self.stepped, self.known) = (now, known);
+            self.known = known;
             self.show(fraction, position, length);
         }
         if paced.is_none() && player.clock.running && visible && (length <= 0.0 || position < length) {

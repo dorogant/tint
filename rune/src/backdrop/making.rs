@@ -6,10 +6,9 @@
 //! through. A thread for each also means that whatever Metal hands over for the
 //! length of a pool goes with the thread that asked for it.
 
-use super::gpu::{self, Gone};
+use super::gpu::{self, Card, Gone};
 use super::{Backdrop, MERCURY, PORTED, mercury, ported};
 use rune::compose::DeviceKey;
-use rune_gpu as g;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{Builder, JoinHandle};
@@ -22,14 +21,14 @@ pub(super) enum Painter {
 }
 
 /// Makes a kind's painter, or gives up before it has begun on its shaders if the last argument says that nobody waits.
-pub(super) type Make = fn(&g::Device, Option<&g::PipelineCache>, usize, Gone<'_>) -> Option<Painter>;
+pub(super) type Make = fn(&Card, usize, Gone<'_>) -> Option<Painter>;
 
 /// `None` as well for a kind this device can't draw.
-pub(super) fn painter(device: &g::Device, cache: Option<&g::PipelineCache>, kind: usize, gone: Gone<'_>) -> Option<Painter> {
+pub(super) fn painter(card: &Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
     let name = Backdrop::ALL.into_iter().find(|backdrop| backdrop.live() == Some(kind)).map_or("a background", Backdrop::name);
-    gpu::sound(device, name, || match kind {
-        MERCURY => mercury::Renderer::new(device, cache, gone).map(|renderer| Painter::Mercury(Box::new(renderer))),
-        _ => ported::Painter::new(device, cache, PORTED[kind - 1], gone).map(|painter| Painter::Ported(Box::new(painter))),
+    gpu::sound(&card.device, name, || match kind {
+        MERCURY => mercury::Renderer::new(&card.device, card.cache.as_ref(), gone).map(|renderer| Painter::Mercury(Box::new(renderer))),
+        _ => ported::Painter::new(card, PORTED[kind - 1], gone).map(|painter| Painter::Ported(Box::new(painter))),
     })
 }
 
@@ -49,10 +48,10 @@ impl Making {
     const AHEAD: f32 = 0.1;
 
     /// `None` when there is no thread to be had.
-    pub fn start(make: Make, device: &g::Device, cache: Option<g::PipelineCache>, key: DeviceKey, kind: usize) -> Option<Making> {
+    pub fn start(make: Make, card: Card, kind: usize) -> Option<Making> {
         let gone = Arc::new(AtomicBool::new(false));
-        let (device, told) = (device.clone(), gone.clone());
-        let work = move || make(&device, cache.as_ref(), kind, &|| told.load(Ordering::Relaxed));
+        let (key, told) = (card.fit.device, gone.clone());
+        let work = move || make(&card, kind, &|| told.load(Ordering::Relaxed));
         let thread = Builder::new().name("tint-backdrop".into()).spawn(work).ok()?;
         Some(Making { kind, key, gone, thread: Some(thread), began: Instant::now(), waited: 0.0 })
     }

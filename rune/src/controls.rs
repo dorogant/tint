@@ -324,7 +324,8 @@ pub fn slider<S: 'static>(
     change: impl Fn(&mut S, f32, bool, &mut Tx) + 'static,
 ) -> El {
     let s = kit.scale;
-    let (hit, ball, bar) = (s.px(24.0), s.px(18.0), s.px(4.0));
+    // As high as a `toggle` at the least, for the same reason.
+    let (hit, ball, bar) = (s.px(24.0).max(24.0), s.px(18.0), s.px(4.0));
     let travel = (width - ball).max(1.0);
     let value = value.clamp(0.0, 1.0);
     if !slide.held.get() {

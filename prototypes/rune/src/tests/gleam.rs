@@ -6,6 +6,7 @@ use super::*;
 use rune::{Key, KeyEvent, KeyPlatform, Mods};
 use std::time::Instant;
 use tint_ui::model::Collection;
+use tint_ui::settings::Settings;
 
 /// Opens the page of a playlist whose cover is all one colour, and waits until it is at rest.
 fn page(runtime: &mut Runtime<Tint>, [r, g, b]: [u8; 3]) {
@@ -255,12 +256,16 @@ fn a_window_nobody_sees_asks_for_nothing_while_the_ribs_swing() {
 }
 
 /// The lamp lights the ground the heading's words stand on. The smallest of them, on a plate of their own, stood out
-/// 3.9 to 1 from the brightest covers before there was a lamp, and 3.3 under the first one there was.
+/// 3.9 to 1 from the brightest covers before there was a lamp, and 3.3 under the first one there was. The window's glass
+/// is as thin as it can be set: what is behind it makes the ground brighter, and with Windows' usual glass, thinner than
+/// the Mac's, a grey cover was already lit too brightly.
 #[test]
 fn words_can_be_read_where_the_lamp_is() {
     let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
     for cover in [[20, 20, 24], [90, 90, 90], [143, 143, 143], [255, 255, 255], [40, 170, 90]] {
-        let Some(mut screen) = drawn(open(SIZE, 1.0), cover) else { return };
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(|app, _| app.settings.glass = *Settings::GLASS.start());
+        let Some(mut screen) = drawn(runtime, cover) else { return };
         // As high as the small word over the title stands, and past all words. Three ribs of it.
         let at = glass(&screen, 0.4);
         let ground = |screen: &mut Screen| mean(&{ let picture = screen.draw(FRAME); lights(screen, &picture, [at[0] - 10.0, at[1] - 6.0, 21.0, 12.0]) });

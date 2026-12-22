@@ -32,8 +32,8 @@ const TAPS: isize = 6;
 const STRENGTH: f32 = 0.64;
 const BRIGHTEST: f32 = 0.36;
 /// The lamp makes that brighter up to here on the whole. From a brighter ground the smallest words of the
-/// heading stand out less than 4.5 to 1.
-const FULL: f32 = 0.3;
+/// heading stand out less than 4.5 to 1 where the window's glass is as thin as it can be set.
+const FULL: f32 = 0.25;
 
 /// The width of one rib of the glass, in Compact points. Narrow enough to read as glass: from
 /// twice as wide on, a busy cover breaks into bars.
@@ -89,11 +89,18 @@ pub(crate) struct Lamp {
     pub put: bool,
 }
 
-/// `Band` in band.wgsl, float for float, as far as its cells.
+/// `Band` in band.wgsl, float for float.
 type Numbers = [[f32; 4]; 7];
 
-/// A cell is a byte.
-const CELLS: usize = wake::ROWS * wake::COLUMNS;
+/// How large the picture is that the shader reads the wake from: a row for each rib, and for each place on that
+/// the four cells round it.
+const FOURS: [u32; 2] = [wake::ROWS as u32 + 1, wake::COLUMNS as u32];
+
+/// That picture, from the wake's cells as it tells them. The glass is a mirror at its upper and lower edge.
+fn fours(cells: &[u8]) -> Vec<u8> {
+    let round = |rib: &[u8; wake::ROWS], place: usize| [0, 1, 2, 3].map(|on| rib[(place + on).saturating_sub(2).min(wake::ROWS - 1)]);
+    cells.as_chunks().0.iter().flat_map(|rib| (0..=wake::ROWS).flat_map(move |place| round(rib, place))).collect()
+}
 
 /// What the glass makes of a colour behind it, in display values from 0 to 1: deeper, and its
 /// dark lifted. `rune-fx`'s, for ribs that are frosted (`fluted` in its fill.wgsl).
@@ -140,15 +147,18 @@ pub(crate) struct Bands {
     /// Which of `kept` each band of this frame shows. None until its cover is there.
     shows: Vec<Option<usize>>,
     lamp: Lamp,
-    /// What the lamp stirred up on the band that is painted last, and what that one shows.
+    /// What the lamp stirred up on the band that is painted last, as the shader reads it, and what that band shows.
     wake: Wake,
+    cells: g::Texture,
     on: Option<Of>,
 }
 
 impl Bands {
     pub fn new(device: &g::Device) -> Bands {
-        let quads = Blit::shaded(device, "band", include_str!("band.wgsl"), (size_of::<Numbers>() + CELLS) as u64);
-        Bands { quads, fx: None, kept: Vec::new(), shows: Vec::new(), lamp: Lamp::default(), wake: Wake::default(), on: None }
+        let cells = gpu::written(device, "wake", FOURS);
+        let beside = Some(cells.create_view(&Default::default()));
+        let quads = Blit::beside(device, "band", include_str!("band.wgsl"), size_of::<Numbers>() as u64, beside);
+        Bands { quads, fx: None, kept: Vec::new(), shows: Vec::new(), lamp: Lamp::default(), wake: Wake::default(), cells, on: None }
     }
 
     /// Makes the shaders for passes of these formats.
@@ -242,6 +252,7 @@ impl Bands {
             }
             let [across, down] = kept.cover.as_ref().map_or([1.0; 2], |(_, shape)| shown(*shape, width / height.max(1.0)));
             let (first, cells) = if at + 1 == bands.len() { self.wake.told() } else { (0, Vec::new()) };
+            let ribs = (cells.len() / wake::ROWS) as u32;
             let numbers: Numbers = [
                 band.rect,
                 [window.size[0] as f32, window.size[1] as f32, window.scale, band.cut],
@@ -249,12 +260,11 @@ impl Bands {
                 [across, down, kept.strength, if linear { 1.0 } else { 0.0 }],
                 [band.rib, 0.6 * band.rib, 1.0 / 255.0, FULL],
                 [lamp.at[0], lamp.at[1], lamp.lit, 0.0],
-                [first as f32 - half(band), (cells.len() / wake::ROWS) as f32, 0.0, 0.0],
+                [first as f32 - half(band), ribs as f32, 0.0, 0.0],
             ];
-            let told = self.quads.slot(f.device, at);
-            f.queue.write_buffer(told, 0, bytemuck::cast_slice(&numbers));
-            if !cells.is_empty() {
-                f.queue.write_buffer(told, size_of::<Numbers>() as u64, bytemuck::cast_slice(&cells));
+            f.queue.write_buffer(self.quads.slot(f.device, at), 0, bytemuck::cast_slice(&numbers));
+            if ribs > 0 {
+                gpu::write(f.queue, &self.cells, [FOURS[0], ribs], &fours(&cells));
             }
         }
         flows
@@ -381,6 +391,18 @@ mod tests {
             assert!(!numbers[..at].contains(one));
         }
         assert_eq!(numbers[7], number(&"https://i.scdn.co/image/7".into()));
+    }
+
+    #[test]
+    fn a_place_on_a_rib_has_the_four_cells_round_it() {
+        let two: Vec<u8> = (0..2 * wake::ROWS as u8).collect();
+        let fours = fours(&two);
+        let ribs: Vec<_> = fours.as_chunks::<4>().0.chunks(FOURS[0] as usize).collect();
+        assert!(ribs.len() == 2 && ribs.iter().all(|rib| rib.len() == wake::ROWS + 1));
+        assert_eq!([ribs[0][0], ribs[0][1], ribs[0][2], ribs[0][7]], [[0, 0, 0, 1], [0, 0, 1, 2], [0, 1, 2, 3], [5, 6, 7, 8]]);
+        assert_eq!([ribs[0][43], ribs[0][44], ribs[1][0]], [[41, 42, 43, 43], [42, 43, 43, 43], [44, 44, 44, 45]]);
+        let last = format!("const LAST: vec2<i32> = vec2<i32>({}, {});", FOURS[0] - 1, FOURS[1] - 1);
+        assert!(include_str!("band.wgsl").contains(&last), "the shader looks for them elsewhere");
     }
 
     #[test]

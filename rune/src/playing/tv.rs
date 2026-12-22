@@ -56,6 +56,13 @@ impl Tint {
         tx.set_cursor(None);
         tx.motion(smooth());
     }
+
+    /// Now Playing with the controls away and the pointer at rest. For pictures.
+    #[doc(hidden)]
+    pub fn pose_tv(&mut self) {
+        self.nav.show(Surface::NowPlaying);
+        self.tv = Tv { away: true, ..Tv::default() };
+    }
 }
 
 /// Run from `poll`. True when the mode ended with its page, or the pointer has rested.
@@ -77,11 +84,11 @@ pub(crate) fn tick(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     true
 }
 
-/// The keys of Now Playing and Lyrics.
+/// The keys of Now Playing and Lyrics, and Up, which opens the one as Down leaves it.
 pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     let surface = app.nav.surface();
     if surface == Surface::Library {
-        return false;
+        return on_key_in_the_library(app, event, tx);
     }
     if event.is_command('h') && event.mods.shift {
         app.put_away(!app.away(), tx);
@@ -94,9 +101,7 @@ pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(event.key, Key::Escape | Key::Down) || event.mods != Mods::NONE || tx.text_focused() {
         return false;
     }
-    // What is open over the page has the keyboard. Its own Escape closes it before this hears of
-    // one, and Down would take the page away from under it.
-    if app.toolbar.is_open() || tx.focus_within("save-sheet") {
+    if covered(app, tx) {
         return false;
     }
     // Down leaves Now Playing only: on Lyrics the list may want the arrows.
@@ -109,6 +114,25 @@ pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if app.away() { app.put_away(false, tx) } else { app.nav.back() }
     true
+}
+
+/// Up brings Now Playing up over the page. A list with the keyboard, a slider and a field have
+/// taken theirs before this hears of one, and the site's page scrolls with it.
+fn on_key_in_the_library(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let up = event.key == Key::Up && event.mods == Mods::NONE && !tx.text_focused();
+    if !up || covered(app, tx) || crate::youtube::has_the_keyboard(tx) {
+        return false;
+    }
+    if !tx.key_repeat() {
+        app.nav.show(Surface::NowPlaying);
+    }
+    true
+}
+
+/// What is open over the page has the keyboard. Its own Escape closes it before `on_key` hears of
+/// one, and an arrow would change the page under it.
+fn covered(app: &Tint, tx: &Tx) -> bool {
+    app.toolbar.is_open() || tx.focus_within("save-sheet")
 }
 
 /// Watches the pointer over the whole `window` while the controls are away.

@@ -1,14 +1,16 @@
 # Builds Tint on Rune (rune/) for Windows on a machine of GitHub's. The one Windows PC at hand
 # is a slow laptop, so this is the quicker compiler and a second screen: read what a run leaves
-# behind to see what a change did. Two jobs, side by side, so that neither waits for the
-# other or hides it:
+# behind to see what a change did. Three jobs, side by side, so that none waits for another
+# or hides it:
 #
-#   Tint.exe          the program, all in one file, with its licences. Downloaded, it is a zip
-#   Tests and pages   the tests, and a picture of every page of the study (prototypes/rune)
+#   Tint.exe                        the program, all in one file, with its licences and a quick start. A release
+#                                   hands on this very one (scripts/release-rune.sh)
+#   Tests and pages                 the tests, and a picture of every page of the study (prototypes/rune)
+#   Tests of the live backgrounds   the ones left out there, which take as long as all the others
 #
-# Nothing here signs in anywhere, and no Spotify client ID is built in: Tint asks for one. Nor
-# is it told where its releases are (TINT_UPDATE_FEED, as in scripts/build-rune-app.sh), so
-# it says nothing of updates. Once told, it offers a newer version's page.
+# Nothing here signs in anywhere, and no Spotify client ID is built in: Tint asks for one. Only
+# what is built from the branch the releases are made of is told where those are, and looks for a
+# newer version (TINT_UPDATE_FEED, as in scripts/build-rune-app.sh).
 name: Rune for Windows
 
 on:
@@ -82,10 +84,16 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
+          if [[ "$GITHUB_REF" == refs/heads/tint-rune ]]; then
+            TINT_UPDATE_FEED="$(sed -n 's/^RELEASES=//p' scripts/build-rune-app.sh)"
+            [[ "$TINT_UPDATE_FEED" == https://* ]]
+            export TINT_UPDATE_FEED
+          fi
           cargo build --locked --release --manifest-path rune/Cargo.toml --target "$TARGET" -p tint-rune --bin tint-rune
           mkdir -p build/rune-windows build/pictures
           cp "rune/target/$TARGET/release/tint-rune.exe" build/rune-windows/Tint.exe
           cp LICENSE build/rune-windows/
+          cp rune/host/assets/quickstart-windows.txt build/rune-windows/QUICKSTART.txt
 
       # Before anything can fail, so that the next run builds only what has changed.
       - uses: actions/cache/save@v4
@@ -166,10 +174,21 @@ jobs:
           path: build/pictures/
           retention-days: 14
 
+  # In two halves: without a graphics card the live backgrounds take longer to draw than all the rest does.
+  # On 2026-12-22 the whole took 85 minutes on one of these machines, and wasn't done on another after 115.
   tests:
-    name: Tests and pages
+    name: ${{ matrix.what }}
     runs-on: windows-latest
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: Tests of the live backgrounds
+            only: tests::backdrop
+          - what: Tests and pages
+            only: --skip tests::backdrop
+            pages: true
     steps:
       - run: git config --global core.autocrlf false
 
@@ -211,14 +230,14 @@ jobs:
 
       # No account, no network and no sound card: the answers they are given are made up.
       - name: Tests
-        run: cargo test --locked --manifest-path rune/Cargo.toml --workspace --all-features --no-fail-fast
+        run: cargo test --locked --manifest-path rune/Cargo.toml --workspace --all-features --no-fail-fast -- ${{ matrix.only }}
 
       # Windows has other fonts than the Mac, so a line that fits there may not fit here. Every
       # page in English, and the busiest in Ukrainian, whose words are longer, in the smallest
       # window. They are to be looked at: that a page can't be drawn on a machine with no
       # graphics card is a hint, too.
       - name: Photograph the pages
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.pages }}
         continue-on-error: true
         timeout-minutes: 30
         run: |
@@ -238,7 +257,7 @@ jobs:
           exit $failed
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.pages }}
         with:
           name: Tint-Rune-Windows-pages
           path: build/pages/

@@ -17,7 +17,7 @@ use crate::backdrop::coin::{Coin, Coins};
 use crate::backdrop::crystal::{Crystal, Crystals};
 use crate::backdrop::frost::{self, Frost};
 use crate::backdrop::gloss::{Gloss, Glosses};
-use crate::backdrop::gpu::{self, Blit, Canvas, Place, Rough};
+use crate::backdrop::gpu::{self, Blit, Canvas, Place};
 use crate::backdrop::lens::{Lens, Lenses};
 use crate::backdrop::pane::{self, Pane, Panes};
 use crate::backdrop::{self, Backdrop, SpectrumFrame, Stage};
@@ -895,7 +895,7 @@ fn lay_below(
     linear: bool,
 ) {
     let window = size.map(|side| side as f32);
-    let place = Place { rect: [0.0, 0.0, window[0], window[1]], window, radius: 0.0, strength: 1.0, grain: 0.0, rough: Rough::default(), dusk };
+    let place = Place { rect: [0.0, 0.0, window[0], window[1]], window, radius: 0.0, strength: 1.0, grain: 0.0, dusk };
     below.set_window(window);
     queue.write_buffer(below.slot(device, 0), 0, bytemuck::cast_slice(&place.floats(long, linear)));
     let picture = below.picture(device, picture);
@@ -979,7 +979,7 @@ impl Dawn {
     fn lay(&mut self, f: &mut Frame<'_, Tint>, whole: &mut Blit, step: f32) {
         let (window, left) = (self.size.map(|side| side as f32), self.left / Dawn::LONG);
         let strength = left * left * (3.0 - 2.0 * left);
-        let place = Place { rect: [0.0, 0.0, window[0], window[1]], window, radius: 0.0, strength, grain: 0.0, rough: Rough::default(), dusk: [0.0; 4] };
+        let place = Place { rect: [0.0, 0.0, window[0], window[1]], window, radius: 0.0, strength, grain: 0.0, dusk: [0.0; 4] };
         whole.set_window(window);
         let buffer = whole.slot(f.device, 0).clone();
         f.write_buffer(&buffer, 0, bytemuck::cast_slice(&place.floats(self.size, false)));

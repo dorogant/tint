@@ -286,7 +286,8 @@ CSS and matches none of them: don't write it from memory.
   window up for as long as Direct3D takes over it. What Direct3D made of one is kept for the next start (`host/src/shaders.rs`),
   under the text it was made from, so a changed shader needs nothing done about it. Direct3D makes one pipeline at a time,
   and Rune has ten of its own to make as the window opens: ask for all of a thing's at once (`gpu::at_once`), and they wait
-  for that once and not one after the other.
+  for that once and not one after the other. Its compiler goes through the whole of an array for each read whose place it
+  can't know: over the wake's 1,980 vectors it took 0.9 s, and 0.06 with a texture in their stead (`band.wgsl`).
 - **Two shaders paint the window.** One is for plain boxes, words and pictures, the other for everything, at about three times
   the price of a pixel (0.37 against 1.07 ms for a window of an M3 at 2x). Rune takes the first for a whole window or not at
   all, and one scrolling list with round corners or a faded edge is enough to lose it. So nothing that scrolls is cut round:
@@ -324,13 +325,13 @@ CSS and matches none of them: don't write it from memory.
 | Search | `SearchView` | what was found stays, dimmed, until the next answer is in |
 | Mix | `MixView` | Mood and Energy are pickers, not steps called Sadder, Happier, Calmer and More energy |
 | Stats | `StatsView` | the same numbers; the chart is a board of dots, a row of them a round length of time |
-| Lyrics, TV mode | `LyricsView`, `TVMode` | the same; the words have five faces (`faces.rs`), Rounded unless another is picked in Settings, Appearance |
+| Lyrics, TV mode | `LyricsView`, `TVMode` | the same; the words have five faces (`faces.rs`), Rounded unless another is picked in Settings, Appearance. The line being sung rests in the middle of its panel, and in TV mode the cover stays as large as it was: the owner's word on 2026-12-23 |
 | Now Playing | `NowPlayingView`, `DiscCover` | laid out for a desk, where the Mac's is a column: the cover, a disc or a card, has the upper part of the page (beside the words if they are shown), and along the foot of the window goes the playhead, a glass caret on a line of live bars, over one row with the song, the transport, and Queue, Devices and the volume. All of it grows with the window (`playing::Plan`). A visualizer that is a strip is the playhead's line |
 | YouTube Music | `YouTube/` | the same: the real site, under its own bar on its page and Tint's elsewhere |
 | Settings | `SettingsView` | a sheet over the window. No Downloads page, no "Cover backdrop", nothing for librespot. The equalizer has a page of its own and is another one ("The equalizer", below) |
 | Visuals, Appearance | `VisualOptions` | Mercury (the default) and Prism are new, and so is the metal of the trim, chrome or gunmetal. The accent comes from the cover from the start. A background is picked by a mark and its name: no pictures of them that move, and no words about them, which are kept for those the picker is read out to |
-| Menus, shortcuts, media keys | `FloeApp`, `NowPlaying` | the same; Windows has no menu bar, keys of its own (`menus.rs`) and its own panel |
-| Updates | `Updates/` | a build that wasn't told where releases are says nothing of them; Windows only offers the page |
+| Menus, shortcuts, media keys | `FloeApp`, `NowPlaying` | the same, and Up opens Now Playing from the library, as Down leaves it; Windows has no menu bar, keys of its own (`menus.rs`) and its own panel |
+| Updates | `Updates/` | a build that wasn't told where releases are says nothing of them. On Windows Tint.exe puts the next one in its own place, since 0.5.3 |
 
 Also left out on purpose: the equalizer on Windows, where nothing can keep the player quiet while Tint plays its sound
 instead; "Retry audio effects", since a tap that failed is made anew by itself; "Live background is unavailable".
@@ -399,7 +400,9 @@ edges as well, and quiet words nearly as strong as the rest. So a view gives wor
 picture is drawn. What only the music moves gets thirty pictures a second (`pace.rs`): the window is woken for each and rests
 in between. Now Playing is drawn as often as the display refreshes, unless the graphics are slow (`fx::is_slow`: those in a
 processor, under Windows), and a live background's own picture is made at the refresh nearest to its rate (`backdrop::is_due`).
-What a hand moves is drawn at the display's rate on every page, and the music goes along with it.
+What a hand moves is drawn at the display's rate on every page. The music's next picture isn't counted from one of those:
+under a pointer that moves there is one with every refresh, and the wave and the visualizer stood still for as long. "Second
+monitor mode" (`State::front`) has all of it go on while another program is in front; a covered window rests all the same.
 
 **The pointer's lamp** is one light for the whole heading of a list's page (`library/gleam.rs`). The ribs of the glass light up
 round it, each in the colour behind it, and swing when it passes: a wave that runs from rib to rib and dies down in a second
@@ -416,12 +419,12 @@ What draws a layer that leans is asked for ahead (`app::AHEAD`), or it would for
 
 | | Home | A playlist | Now Playing | Lyrics |
 |---|---|---|---|---|
-| Intel UHD at about 1050 MHz | 4.5 | 4.8 | 7.3 | 3.9 |
-| M3, whose clock is low for so little | 0.95 | 0.94 | 1.2 | 0.72 |
+| Intel UHD at about 1000 MHz | 4.3 | 4.7 | 6.9 | 3.6 |
+| M3, whose clock is low for so little | 0.92 | 0.92 | 1.2 | 0.74 |
 
-Now Playing took the Intel chip 6.8 before it was laid out for a desk, measured in turn with this one: its cover, the ring
-round it and Play are larger. Over Prism the four took 4.5, 4.8, 7.0 and 3.8 then. The clear glass round the sung line, with
-a shader of its own, costs no more than the frosted one before it did.
+Now Playing took the Intel chip half a millisecond less before it was laid out for a desk, measured in turn with this one:
+its cover, the ring round it and Play are larger. Over Prism, Home takes it 4.6 and Now Playing 7.0. The clear glass round the
+sung line, with a shader of its own, costs no more than the frosted one before it did.
 
 Glass is for a handful of places, never a row, a tile or a card. Those four took the Intel chip 6.9, 11.5, 9.1 and 6.1 ms in
 the first version that ran there. What made the difference, and is easily undone:
@@ -439,29 +442,33 @@ the first version that ran there. What made the difference, and is easily undone
 
 **To weigh a picture**, take an optimised build of the test and run it by turns with the build before, nothing else running:
 `cargo test --release --locked -p tint-rune-study a_picture_costs_the_chip -- --ignored --nocapture` (`TINT_ONLY=home`).
-Unoptimised it measures the processor. A chip with little to do turns its clock down, so a percentage in Task Manager says
-nothing without the clock beside it. `every_scene_costs_the_chip` (`TINT_SCALE=2`) does the same for every scene of the study,
-in a minute and a half: compare two runs of it before and after a change to anything many pages have. A real window takes
-its scene from `TINT_SCENE`, for the processor's share.
+Unoptimised it measures the processor. A chip with little to do turns its clock down, so neither a percentage in Task Manager
+nor milliseconds say much without the clock beside them. Milliseconds times the clock are the chip's steps, which differ far
+less from run to run: Mercury looked dearer once when only the clock was lower. `every_scene_costs_the_chip` (`TINT_SCALE=2`)
+does the same for every scene of the study, in a minute and a half: compare two runs of it before and after a change to
+anything many pages have. A real window takes its scene from `TINT_SCENE`, for the processor's share.
 
 ## Live backgrounds
 
 `fx::backdrop(kind)` is a slot like the others, and the window has one: Visuals had a small live picture of each kind and was
 the dearest page there was. The stage (`backdrop::Stage`) moves each kind that has a slot, draws it once into a picture of
-its own and lays that into the slot. Each has a pace and a budget of pixels, so a larger window hardly costs more. Behind
-frosted panes it gets half a pixel a point thirty times a second, on slow graphics a third of the pixels everywhere
-(`allowance`). Where clear glass on such a pane shows stripes, drops, lamps or sand, quick graphics give them more: 0.1 to
-0.3 ms of an M3. One that nobody shows gives its picture back, and so does a window that is hidden. Their shaders are made on a
-thread (`making.rs`), for Direct3D takes seconds over some, and a new kind fades in over the one before. They hear `Hearing`:
-the host's sound thread calls `hear` 30 times a second, and a kick in a frame the window skipped is folded into the next. A
-frame with `cut` is the first after a pause, a jump or a change of song; the phrases heard so far outlast only the first of
-those. A song that nobody here can hear, on a phone or in a player the system won't let Tint listen to, moves them in a time
-of their own (`murmur.rs`). The study makes up a groove of 120 beats a minute, with a verse and a chorus that come back.
+its own and lays that into the slot. A slot fills the window everywhere in the app, and the shader that lays a picture there
+does nothing else (`whole_fragment` in `place.wgsl`): with the corners, the noise and the blending that a smaller slot needs,
+laying it took the Intel chip a fifth of all that Mercury costs. Each has a pace and a budget of pixels, so a larger window
+hardly costs more. Behind frosted panes it gets half a pixel a point thirty times a second, on slow graphics a third of the
+pixels everywhere (`allowance`). Where clear glass on such a pane shows stripes, drops, lamps or sand, quick graphics give
+them more: 0.1 to 0.3 ms of an M3. One that nobody shows gives its picture back, and so does a window that is hidden. Their
+shaders are made on a thread (`making.rs`), for Direct3D takes seconds over some, and a new kind fades in over the one before.
+
+They hear `Hearing`: the host's sound thread calls `hear` 30 times a second, and a kick in a frame the window skipped is folded
+into the next. A frame with `cut` is the first after a pause, a jump or a change of song; the phrases heard so far outlast only
+the first of those. A song that nobody here can hear, on a phone or in a player the system won't let Tint listen to, moves them
+in a time of their own (`murmur.rs`). The study makes up a groove of 120 beats a minute, with a verse and a chorus that come back.
 
 | Alone, in the same window | Mercury | Prism | Fluid | Beams | Rain | Highway | Chladni | Gradient |
 |---|---|---|---|---|---|---|---|---|
-| Intel UHD, ms a picture | 2.1 | 2.4 | 2.7 | 2.9 | 2.6 | 2.9 | 6.3 | 1.0 |
-| M3, ms a picture | 0.48 | 0.47 | 0.36 | 1.25 | 0.82 | 0.79 | 0.98 | 0.15 |
+| Intel UHD, ms a picture | 2.0 | 2.4 | 2.6 | 2.8 | 2.8 | 3.2 | 6.2 | 1.1 |
+| M3, ms a picture | 0.44 | 0.48 | 0.30 | 1.24 | 0.78 | 0.76 | 0.97 | 0.14 |
 | Pictures a second | 60 | 60 | 30 | 60 | 60 | 60 | 60 | every frame |
 | Million pixels at most | 1.6 | 1.0 | 0.6 | 1.6 | 1.0 | 0.75 | 1.5 | the window's |
 
@@ -477,14 +484,16 @@ of their own (`murmur.rs`). The study makes up a groove of 120 beats a minute, w
   the middle one and runs outwards. Along a slat the lamp comes again every 1.3 window heights, so that it can slide for ever,
   and as a section begins they slide into line and the lamp is whole for a moment. On Now Playing the lamp stands behind the
   cover. Its light falls off around it: without that a pale cover's chorus was too bright for white text (0.24 on average).
-  - The glass is rough, as in that wallpaper (the owner asked for as much of it): in the window's own pixels `place.wgsl` has
+  - The glass is rough, as in that wallpaper (the owner asked for as much of it): in the window's own pixels `rough.wgsl` has
     each grain show the light of another place, up to 0.09 window heights along its slat, so that the edges of the light
     break up into single white specks. A grain never looks over a seam, and those stay sharp. The grain before this one
-    threw a third as far and only along the slat, and was seen as a haze.
+    threw a third as far and only along the slat, and was seen as a haze. What a grain does is worked out once, for 256 by
+    256 of them that lie side by side over the window (`rough.rs`), and nobody can see that they repeat. Worked out for
+    every pixel of every picture it took the Intel chip 1.3 ms to lay Prism, and 0.6 to lay a smooth picture.
   - At its seams the glass takes white light apart, whatever the cover's colours are (the owner's next wish): blue is lost
     first and red last, so a slat ends in mint and wine red, and the seam is a thin line from violet to cyan. With the split
     alone made wider, the colours were those of a rainbow and only a few pixels wide. All of it takes a chip a fifth longer
-    for a pixel, so Prism has a million of them now and not 1.3: under the grain nobody can tell, and it costs less than before.
+    for a pixel, so Prism has a million of them at most and not 1.3 as before: under the grain nobody can tell.
 - **The Mac's five** move by the melody, the chords, the instruments and the phrases that come back, as they do there. All
   of that is `tint-song`: `tests/swift.rs` compiles the Mac's own files and holds each number to theirs, so change the two
   together. **Fluid, Beams and Rain** are drawn by `ported.rs`, **Highway** in passes of its own, and **Chladni** has its
@@ -592,7 +601,10 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   the player and presses the site's buttons, `address.rs` lists the pages that may open. The service started last is heard.
 - **Updates** (`updates.rs`) are looked for once a day while the window is seen, only in a build given `TINT_UPDATE_FEED`;
   one built for yourself gets none. The Mac takes `Tint.zip` with `Tint.zip.sig`: signature, bundle ID, a newer version and
-  Apple's own check, then the two apps change places in one step.
+  Apple's own check, then the two apps change places in one step. Windows takes `Tint-Windows.zip` with its signature
+  (`updates/program.rs`): nobody may write over a program that runs there, but it may be renamed, so Tint.exe steps aside, the
+  new one takes its name, and the next start clears the old one away. A copy opened from inside its zip, or in a folder that
+  isn't the listener's, says so before anything is fetched.
 - **Quitting** gives the player its voice back first, writes what is left, and waits a few seconds for edits and the engine.
 
 ## Build, test, photograph, measure
@@ -631,13 +643,15 @@ opens and publishes nothing, and its header lists its settings. It uses the Rust
 `rune/` uses yours. `rune/target` grows to many gigabytes: look at `df -h` before you debug an odd build failure.
 `.github/workflows/rune-windows.yml` builds one `Tint.exe`, tests and photographs at GitHub, since 2026-12-22.
 
-**A release for the Mac.** `scripts/release-rune.sh` makes the public build, with no client ID in it, zips it and signs the
-zip; `--publish --notes <file>` puts it on GitHub as the pre-release `v<rune/VERSION>`. Raise `rune/VERSION`, commit, push
-those files to `tint-rune`, run it, then commit and push the `rune/latest.json` it wrote. Installed copies ask that file once
-a day, at the address `RELEASES` names in the build script, so it has to stay where it is. Then have the app's own code take
-the release from there and put it in a throwaway copy's place: `cargo test --locked -p tint-rune the_release_that_is_out --
---ignored`, the one test that asks anybody outside this computer. A pre-release, because every copy
-of the Swift app installs what GitHub calls the latest release and would refuse this one for its bundle ID.
+**A release, for both systems.** Raise `rune/VERSION`, commit, push those files to `tint-rune`, and run
+`scripts/release-rune.sh --publish --notes <file>`. It makes the Mac's public build, with no client ID in it, waits for the
+`Tint.exe` GitHub builds from the same files, about ten minutes after the push, zips and signs both, and puts them on GitHub
+as the pre-release `v<rune/VERSION>`. Nobody is offered it yet, so have the app's own code take it from there and put it in
+throwaway copies' places, the Mac's and Windows': `the_release_that_is_out`, the two tests that ask anybody outside this
+computer; the script says how. Then commit and push the `rune/latest.json` it wrote. The copies in use ask that file once a
+day, at the address `RELEASES` names in the build script, so it has to stay where it is. A pre-release, because every copy of
+the Swift app installs what GitHub calls the latest release and would refuse this one for its bundle ID. Windows copies up to
+0.5.2 were never told where the releases are: theirs is replaced by hand once.
 
 **On a real Windows PC.** Since 2026-12-22 each version is built, tested and used on the owner's laptop: Windows 10, an Intel
 UHD beside an NVIDIA MX350, 1920x1080 at 125 %. What a type check couldn't tell, for whoever writes the next test: Windows'
@@ -700,13 +714,12 @@ beside the Swift app and is installed by hand once.
 1. What is on GitHub is the branch `tint-rune`: one commit for each push, with the files of `liquid-look` in it. Never push
    `liquid-look` itself: five sample photos that showed a recognisable face are gone from `prototypes/rune/assets`, but not
    from its history, and what was pushed once stays.
-2. Read what the Windows job says of its first runs, and give Windows a zip in the release too.
-3. What the owner's first days with it turn up. For each, first a test in `rune/host/src/tests` with the shape Spotify really
+2. What the owner's first days with it turn up. For each, first a test in `rune/host/src/tests` with the shape Spotify really
    answered, without real names, IDs or tokens, then the fix.
-4. The change-over. A Swift copy refuses an app with another bundle ID, and so does a copy of this one: either this app takes
+3. The change-over. A Swift copy refuses an app with another bundle ID, and so does a copy of this one: either this app takes
    the old ID, or a last Swift version lets the new one through. Its users sign in once more either way.
-5. Keep the library's last answers on disk. The pages would be there at once, also offline and while Spotify refuses, and a
+4. Keep the library's last answers on disk. The pages would be there at once, also offline and while Spotify refuses, and a
    start would ask for less. `LibraryLoaded` has private fields, so it begins in `tint-web`.
-6. One local workspace for the shared crates in place of revisions from GitHub. `tint-audio` still brings the analysis from
+5. One local workspace for the shared crates in place of revisions from GitHub. `tint-audio` still brings the analysis from
    before `tint-song`, unused.
-7. The last box of step 5.
+6. The last box of step 5.

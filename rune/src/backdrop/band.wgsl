@@ -12,8 +12,6 @@
 // lamp: where the pointer is in window pixels, and how brightly the lamp it carries is lit.
 // wake: the first of the ribs the lamp's wake is on, counted from the one right of the middle, and
 //       how many there are.
-// cells: how high the wake stands there (wake.rs), rib by rib and from the top down, a cell as high
-//       as a rib is wide. A byte each, sixteen to a vector: 128 is flat, and 255 is 1.
 struct Band {
     rect: vec4<f32>,
     window: vec4<f32>,
@@ -22,14 +20,17 @@ struct Band {
     ribs: vec4<f32>,
     lamp: vec4<f32>,
     wake: vec4<f32>,
-    cells: array<vec4<u32>, 1980>,
 }
-
-const ROWS: i32 = 44;
 
 @group(0) @binding(0) var<uniform> band: Band;
 @group(1) @binding(0) var soft: texture_2d<f32>;
 @group(1) @binding(1) var smoothing: sampler;
+// How high the wake stands (wake.rs) in each of its cells, which are as high as a rib is wide: a row for
+// each rib it is on, from the top of that down. In each pixel are the four cells `height` wants at once.
+// As an array beside the numbers above they took Direct3D's compiler a second.
+@group(1) @binding(2) var cells: texture_2d<f32>;
+
+const LAST: vec2<i32> = vec2<i32>(44, 719);
 
 struct Corner {
     @builtin(position) position: vec4<f32>,
@@ -54,26 +55,17 @@ fn luma(color: vec3<f32>) -> f32 {
     return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
-// How high the wake stands in one cell of a rib. The glass is a mirror at its upper and lower edge.
-fn cell(rib: i32, row: i32) -> f32 {
-    let along = rib - i32(band.wake.x);
-    if along < 0 || along >= i32(band.wake.y) {
-        return 0.0;
-    }
-    let at = u32(along * ROWS + clamp(row, 0, ROWS - 1));
-    let four = band.cells[at / 16u][(at / 4u) % 4u];
-    return (f32((four >> (8u * (at % 4u))) & 255u) - 128.0) / 127.0;
-}
-
-// And anywhere on a rib, `down` cells from its top: a cubic B-spline over four of them, which shows
-// neither the cells nor where one ends.
+// How high the wake stands on a rib, `down` cells from its top: a cubic B-spline over four of them, which
+// shows neither the cells nor where one ends.
 fn height(rib: i32, down: f32) -> f32 {
     let row = floor(down - 0.5);
     let t = down - 0.5 - row;
     let s = 1.0 - t;
     let share = vec4<f32>(s * s * s, 4.0 + (3.0 * t - 6.0) * t * t, 4.0 + (3.0 * s - 6.0) * s * s, t * t * t) / 6.0;
-    let at = i32(row);
-    return dot(share, vec4<f32>(cell(rib, at - 1), cell(rib, at), cell(rib, at + 1), cell(rib, at + 2)));
+    let along = rib - i32(band.wake.x);
+    // A byte each: 128 is flat, and 255 is 1.
+    let four = textureLoad(cells, clamp(vec2<i32>(i32(row) + 1, along), vec2<i32>(0), LAST), 0) * 255.0 - 128.0;
+    return select(0.0, dot(share, four) / 127.0, along >= 0 && along < i32(band.wake.y));
 }
 
 // What the pointer adds to the pixel at `at` in the window and `from` in the band, `across` of a rib

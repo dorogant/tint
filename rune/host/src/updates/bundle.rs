@@ -4,8 +4,7 @@
 //! that a whole Tint is there at every moment, whatever stops this halfway.
 
 use super::feed::Version;
-use super::{Install, Problem};
-use base64::prelude::{BASE64_STANDARD, Engine};
+use super::{Install, KEY, Problem, signed};
 use objc2::rc::Retained;
 use objc2_foundation::{NSBundle, NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask, NSString, NSURL, ns_string};
 use std::ffi::CString;
@@ -15,10 +14,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{env, fs, io};
 use tint_ui::app::Farewell;
-
-/// The public half of Tint's update key, as the Swift app has it. The private half signs
-/// each release's zip (`scripts/update-signature.swift`).
-pub const KEY: &str = "ND+Gp0F7mde7yKGwrDdCXOsFEXBZiLuNbHfSm/xplwQ=";
 
 /// The copy to replace.
 #[derive(Clone)]
@@ -43,7 +38,7 @@ impl Bundle {
     /// is in from then on.
     pub fn replace(&self, archive: &Path, signature: &str) -> Result<PathBuf, Problem> {
         self.preflight()?;
-        self.verify(archive, signature)?;
+        signed(archive, signature, &self.key)?;
         let staging = self.staging()?;
         let replaced = unpack(archive, &staging).and_then(|fresh| {
             self.check(&fresh)?;
@@ -54,12 +49,6 @@ impl Bundle {
             return Err(problem);
         }
         Ok(staging)
-    }
-
-    fn verify(&self, archive: &Path, signature: &str) -> Result<(), Problem> {
-        let key = BASE64_STANDARD.decode(&self.key).ok().and_then(|key| key.try_into().ok()).ok_or(Problem::Damaged)?;
-        let zip = fs::read(archive).map_err(|_| Problem::Damaged)?;
-        rune_update::trust::verify_signature_strict(&[key], &zip, signature).map_err(|_| Problem::BadSignature)
     }
 
     /// A folder of the system's on the disk the app is on: two things can only change

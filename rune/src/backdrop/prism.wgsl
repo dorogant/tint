@@ -133,7 +133,7 @@ fn prism_fragment(in: Vertex) -> @location(0) vec4<f32> {
 
     color = limit_luma(color, 0.34, 0.58);
     // The brightest line of each ring may pass that limit, for nobody sees it as a line: the grain laid
-    // over it (`place.wgsl`) throws it apart into single white specks, which is what makes the glass rough.
+    // over it (`rough.wgsl`) throws it apart into single white specks, which is what makes the glass rough.
     let edge_light = (first.edge + second.edge * u.side.w) * strong * kept.b;
     color = mix(color, mix(hue, vec3<f32>(1.0), 0.7) * 0.95, min(0.75 * edge_light, 0.9));
     return vec4<f32>(min(color, vec3<f32>(1.0)) + dither(in.position.xy), 1.0);

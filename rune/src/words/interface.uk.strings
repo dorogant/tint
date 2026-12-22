@@ -95,6 +95,9 @@
 
 // Settings
 "The computer's own Reduce Motion setting is always respected." = "Системне налаштування зменшення руху завжди враховується.";
+"Second monitor mode" = "Режим другого монітора";
+"Everything keeps moving while you work or play in another window. Uses more energy." = "Усе рухається й тоді, коли ви працюєте або граєте в іншому вікні. Споживає більше енергії.";
+"Motion stops when playback pauses. It also stops while another program is in front, unless Second monitor mode is on in Appearance. Reduce Motion keeps the effects still. Live backgrounds use extra energy." = "Рух зупиняється на паузі, а також коли попереду інша програма, якщо в розділі «Вигляд» не ввімкнено режим другого монітора. Зменшення руху вимикає анімацію. Живе тло споживає більше енергії.";
 "To hide an artist from Your top artists on Home, right-click it. Spotify's own ranking doesn't change." = "Щоб прибрати виконавця з ваших улюблених на головній, клацніть його правою кнопкою. Рейтинг самого Spotify не зміниться.";
 "A Spotify client with a look of its own. Spotify Premium is required. Not affiliated with Spotify." = "Клієнт Spotify з власним обличчям. Потрібен Spotify Premium. Не пов'язаний зі Spotify.";
 "Thanks to" = "Подяки";

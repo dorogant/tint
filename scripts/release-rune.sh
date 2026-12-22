@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# Makes the release of Tint on Rune for the Mac: what others download, and what the copies
-# they have installed move to.
-#   build/rune/release/Tint.zip      the app (scripts/build-rune-app.sh --public)
-#   build/rune/release/Tint.zip.sig  the zip's signature, made with the update key
+# Makes the release of Tint on Rune: what others download, and what the copies they have
+# move to by themselves. In build/rune/release:
+#   Tint.zip          the Mac's app (scripts/build-rune-app.sh --public)
+#   Tint-Windows.zip  Tint.exe with its licences and a quick start, as GitHub built them from
+#                     these files (.github/workflows/rune-windows.yml): no Mac can
+#   *.zip.sig         the signature of each, made with the update key, which never leaves this Mac
 #
 # Usage: scripts/release-rune.sh [--publish --notes <file>]
-#   --publish  also put both on GitHub, as the pre-release v<rune/VERSION>, and write
-#              rune/latest.json, which installed copies read: commit and push that file to the
+#   --publish  also put all of it on GitHub, as the pre-release v<rune/VERSION>, and write
+#              rune/latest.json, which the copies in use read: commit and push that file to the
 #              branch tint-rune afterwards, and they offer the new version. Needs gh, nothing
-#              uncommitted, these very files pushed there, and a version no release has
+#              uncommitted, these very files pushed there, and a version no release has. It waits
+#              for GitHub's Tint.exe, about ten minutes after the push. Without --publish it
+#              makes the Mac's files alone
 #   --notes    the release's text (Markdown), for its page
+#
+# Both systems' files are named at once or not at all: a copy that finds a release without its
+# own can only send the listener to the page.
 #
 # A pre-release, and a file of its own that says which is the newest, for one reason: every
 # copy of the Swift app installs whatever GitHub calls the latest release, and this app isn't
@@ -40,9 +47,9 @@ cd "$ROOT"
 
 [[ -f "$KEY" ]] || fail "no update key at $KEY (FLOE_UPDATE_KEY)."
 # A zip signed with another key would be refused by every installed copy.
-BUILT_IN="$(sed -n 's/^pub const KEY: &str = "\(.*\)";$/\1/p' rune/host/src/updates/bundle.rs)"
+BUILT_IN="$(sed -n 's/^pub const KEY: &str = "\(.*\)";$/\1/p' rune/host/src/updates.rs)"
 [[ -n "$BUILT_IN" && "$(sign_tool public "$KEY")" == "$BUILT_IN" ]] \
-    || fail "the key at $KEY isn't the one built into Tint (rune/host/src/updates/bundle.rs)."
+    || fail "the key at $KEY isn't the one built into Tint (rune/host/src/updates.rs)."
 
 VERSION="$(head -n 1 rune/VERSION)"
 if [[ $PUBLISH == 1 ]]; then
@@ -54,6 +61,8 @@ if [[ $PUBLISH == 1 ]]; then
     [[ "$(git rev-parse 'HEAD^{tree}')" == "$(git rev-parse 'FETCH_HEAD^{tree}')" ]] || fail "these files aren't what $BRANCH has on GitHub."
     COMMIT="$(git rev-parse FETCH_HEAD)"
     if gh release view "v$VERSION" >/dev/null 2>&1; then fail "release v$VERSION exists already. Raise rune/VERSION."; fi
+    RUN="$(gh run list --workflow rune-windows.yml --branch "$BRANCH" --commit "$COMMIT" --json databaseId --jq '.[0].databaseId // empty')"
+    [[ -n "$RUN" ]] || fail "GitHub isn't building Tint.exe from $COMMIT (gh workflow run rune-windows.yml --ref $BRANCH)."
 fi
 
 scripts/build-rune-app.sh --public
@@ -61,19 +70,52 @@ APP="$ROOT/build/rune/Tint Rune.app"
 [[ "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" == "$VERSION" ]] || fail "TINT_VERSION made another version of it."
 
 rm -rf "$OUT" && mkdir -p "$OUT"
+# Signs one zip, and has that proved with the key the copies in use have.
+sign() {
+    sign_tool sign "$KEY" "$OUT/$1" > "$OUT/$1.sig"
+    sign_tool verify "$BUILT_IN" "$OUT/$1" "$(cat "$OUT/$1.sig")"
+    printf 'Release %s: %s (%s) and its signature\n' "$VERSION" "$OUT/$1" "$(du -h "$OUT/$1" | cut -f1)"
+}
 ditto -c -k --keepParent "$APP" "$OUT/Tint.zip"
-sign_tool sign "$KEY" "$OUT/Tint.zip" > "$OUT/Tint.zip.sig"
-sign_tool verify "$BUILT_IN" "$OUT/Tint.zip" "$(cat "$OUT/Tint.zip.sig")"
-printf '\nRelease %s: %s (%s) and its signature\n' "$VERSION" "$OUT/Tint.zip" "$(du -h "$OUT/Tint.zip" | cut -f1)"
+sign Tint.zip
 if [[ $PUBLISH == 0 ]]; then
-    echo "Not published. scripts/release-rune.sh --publish --notes <file> puts it on GitHub."
+    echo "Not published. scripts/release-rune.sh --publish --notes <file> puts it on GitHub, with Windows' own."
     exit 0
 fi
 
+# Only that one job of the run: the tests beside it take hours.
+echo "Waiting for GitHub's Tint.exe (run $RUN)"
+for (( asked = 1; ; asked++ )); do
+    case "$(gh run view "$RUN" --json jobs --jq '.jobs[] | select(.name == "Tint.exe") | .status + " " + .conclusion' || true)" in
+        "completed success") break ;;
+        completed*) fail "GitHub couldn't build Tint.exe: gh run view $RUN" ;;
+    esac
+    (( asked < 120 )) || fail "GitHub's Tint.exe isn't there after an hour: gh run view $RUN"
+    sleep 30
+done
+WINDOWS="$OUT/Windows"
+gh run download "$RUN" --name Tint-Rune-Windows-x64 --dir "$WINDOWS"
+# What the copies in use would refuse is found out here, and so is one that would never look for
+# the version after it: its number, where Windows keeps it, and the address of the releases.
+python3 -I - "$WINDOWS/Tint.exe" "$VERSION" "$(sed -n 's/^RELEASES=//p' scripts/build-rune-app.sh)" <<'EOF' || fail "GitHub's Tint.exe can't be released."
+import struct, sys
+program = open(sys.argv[1], "rb").read()
+minor, major, _, patch = struct.unpack_from("<4H", program, program.index(bytes.fromhex("bd04effe00000100")) + 8)
+if f"{major}.{minor}.{patch}" != sys.argv[2]: sys.exit(f"it is {major}.{minor}.{patch}")
+if not sys.argv[3] or sys.argv[3].encode() not in program: sys.exit("it doesn't know where its releases are")
+EOF
+(cd "$WINDOWS" && zip -q -X -9 "$OUT/Tint-Windows.zip" Tint.exe QUICKSTART.txt LICENSE THIRD_PARTY_LICENSES.md)
+sign Tint-Windows.zip
+
 # With files named, gh publishes a release only once they are uploaded.
-gh release create "v$VERSION" "$OUT/Tint.zip" "$OUT/Tint.zip.sig" \
+gh release create "v$VERSION" "$OUT/Tint.zip" "$OUT/Tint.zip.sig" "$OUT/Tint-Windows.zip" "$OUT/Tint-Windows.zip.sig" \
     --prerelease --target "$COMMIT" --title "Tint $VERSION" --notes-file "$NOTES"
 gh release view "v$VERSION" --json tagName,url,assets \
     --jq '{tag_name: .tagName, html_url: .url, assets: [.assets[] | {name, browser_download_url: .url}]}' \
     | python3 -m json.tool --indent 2 > rune/latest.json
-echo "Commit and push rune/latest.json to $BRANCH: installed copies offer $VERSION from then on."
+cat <<EOF
+Nobody is offered it yet. Have the app take it from there first, on both systems:
+  TINT_TEST_FEED=https://api.github.com/repos/$(gh repo view --json nameWithOwner --jq .nameWithOwner)/releases/tags/v$VERSION \\
+    cargo test --locked --manifest-path rune/Cargo.toml -p tint-rune the_release_that_is_out -- --ignored
+Then commit and push rune/latest.json to $BRANCH: the copies in use offer $VERSION from then on.
+EOF

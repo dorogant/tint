@@ -6,9 +6,9 @@
 //! There the window is woken for one picture at a time and rests in between. So it is on
 //! Now Playing with graphics that are too slow for more: they took all of their time over it.
 //!
-//! This is only for what moves by itself. A hand that scrolls, a page that opens, a
-//! button that lights up are drawn at the display's own rate on every page, and what the
-//! music moves goes along with them.
+//! This is only for what moves by itself. A hand that scrolls, a pointer that is followed, a page
+//! that opens are drawn at the display's own rate on every page, and between those pictures the
+//! music has its own as if they weren't there.
 //!
 //! A Mac draws a window that was woken with the display's next refresh. Windows draws it at
 //! once, whenever that is, and shows it with the next: there the refreshes are counted here
@@ -80,8 +80,8 @@ pub(crate) struct Pace(Rc<Beat>);
 struct Beat {
     /// The last picture had something in it that the music moves.
     moving: Cell<bool>,
-    /// When it was drawn, on the app's clock. The next is counted from here and not from when
-    /// this one was asked for, or a wake's lateness would add up from picture to picture.
+    /// When the last one for the music was drawn, on the app's clock. The next is counted from here and
+    /// not from when this one was asked for, or a wake's lateness would add up from picture to picture.
     drawn: Cell<f64>,
     /// The next has been asked for and isn't drawn yet.
     due: Cell<bool>,
@@ -182,10 +182,16 @@ impl Pace {
     }
 
     /// The window was drawn at `now`, and `moving` is whether another picture should follow.
+    ///
+    /// One that nobody asked for here is a hand's, and the next isn't counted from it. Under a pointer that
+    /// moves there is one of those with every refresh, and each put the music's off again: the wave and the
+    /// visualizer stood still for as long as the pointer moved over them.
     pub(crate) fn drawn(&self, now: f64, moving: bool) {
-        self.0.drawn.set(now);
-        self.0.moving.set(moving);
-        self.0.due.set(false);
+        let beat = &*self.0;
+        let (asked, went_on) = (beat.due.replace(false), beat.moving.replace(moving));
+        if asked || !went_on {
+            beat.drawn.set(now);
+        }
     }
 
     /// Whether a page that is there to be watched is drawn with every refresh. Otherwise it goes by

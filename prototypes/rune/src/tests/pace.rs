@@ -46,6 +46,17 @@ impl Window {
         self.draw(FRAME);
     }
 
+    /// The bars in the middle of the playhead's line on Now Playing, as they are painted: where each is and how large.
+    fn wave(&self) -> Vec<[u32; 4]> {
+        let runtime = &self.screen.runtime;
+        let [left, top, width, height] = rect(runtime, "progress-stage");
+        let bars = |place: &[f32; 4]| {
+            let [x, y, w, h] = *place;
+            (left + width * 0.45..left + width * 0.6).contains(&x) && y >= top - 1.0 && y + h <= top + height + 1.0 && w < 12.0
+        };
+        runtime.instances().iter().map(|instance| instance.rect).filter(bars).map(|place| place.map(f32::to_bits)).collect()
+    }
+
     fn draw(&mut self, step: f64) {
         self.screen.runtime.frame(step);
         self.screen.compose(self.undrawn + step, false);
@@ -263,6 +274,47 @@ fn a_page_that_is_open_goes_by_the_display_it_is_on_now() {
     }
 }
 
+/// The pointer over the wave has the window drawn at every refresh, for the bubble that follows it. The next picture
+/// for the music was counted from the last one of any kind, so it never came: the wave and the visualizer stood still
+/// for as long as the pointer moved, and the playhead went on in steps.
+#[test]
+fn what_the_music_moves_goes_on_under_a_pointer_that_moves() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Hertz, whether the graphics are slow, and the pictures a second that the music has.
+    for (hertz, slow, wanted) in [(144.0, false, 72.0), (60.0, true, 30.0), (165.0, false, 55.0), (60.0, false, 60.0)] {
+        display::NOW.set((3.0, 1.0 / hertz));
+        let Some(mut window) = Window::playing(open(SIZE, 1.0), Backdrop::Mercury) else { return };
+        // After some moves of the pointer a debug build makes the views again, to see that they are the same.
+        window.screen.runtime.check_live_only(false);
+        window.screen.runtime.state.watch_display(display::refresh);
+        window.screen.gfx.set_slow(slow);
+        window.change(|app| app.settings.split_lyrics = false);
+        window.out_of_step();
+        turn(&mut window.screen.runtime, "open-player");
+        window.woken(1.5, hertz);
+        let [left, top, width, height] = rect(&window.screen.runtime, "progress-stage");
+        let every = 1.0 / hertz;
+        let (began, _) = display::NOW.get();
+        let (mut shown, mut before) = (0_u32, window.wave());
+        for at in 1..=hertz as usize {
+            let now = began + at as f64 * every + 0.0002;
+            let gap = now - display::NOW.get().0;
+            display::NOW.set((now, every));
+            // There and back over its end, away from the bars that are looked at.
+            let along = 0.8 + 0.15 * (at as f32 * 0.05).sin();
+            window.screen.runtime.pointer_move(left + width * along, top + height / 2.0);
+            window.screen.runtime.frame_after_gap(gap);
+            window.undrawn = 0.0;
+            window.screen.compose(gap, false);
+            let wave = window.wave();
+            shown += u32::from(wave != before);
+            before = wave;
+        }
+        let near = (f64::from(shown) - wanted).abs() <= 2.0;
+        assert!(near, "{hertz} Hz, slow: {slow}: the wave had {shown} shapes in a second under the pointer, and {wanted} without it");
+    }
+}
+
 /// What a frosted pane shows of the background is blurred: few pixels are enough for it. A page
 /// without panes has all of them from the moment it is asked for.
 #[test]
@@ -319,6 +371,43 @@ fn a_window_nobody_looks_at_and_a_paused_song_are_not_drawn() {
         window.screen.toggle_playback();
         window.draw(FRAME);
         seen(&mut window, "paused", 0.0);
+    }
+}
+
+/// Somebody works on one monitor, or plays there, and has Tint on the other.
+#[test]
+fn on_a_second_monitor_everything_goes_on_while_another_program_is_in_front() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (now_playing, wanted) in [(false, 29.0..32.5), (true, 59.0..61.0)] {
+        let Some(mut window) = Window::playing(open(SIZE, 1.0), Backdrop::Mercury) else { return };
+        window.change(|app| (app.settings.split_lyrics, app.settings.second_monitor) = (false, true));
+        if now_playing {
+            turn(&mut window.screen.runtime, "open-player");
+        }
+        window.screen.runtime.window_focus(false);
+        window.draw(FRAME);
+        // As long as what moves needs to come to rest in a window that isn't in front.
+        window.watch(3.0, FRAME);
+        let caret = |window: &Window| now_playing.then(|| rect(&window.screen.runtime, "wave-caret")[0]);
+        let from = caret(&window);
+        let seen = rate(&window.watch(2.0, FRAME), 2.0);
+        assert!(wanted.contains(&seen), "{seen:.1} pictures a second, on Now Playing: {now_playing}");
+        assert!(caret(&window) > from || !now_playing, "the playhead stands still");
+        assert!(window.screen.runtime.state.moves_with_music(), "nobody listens to the song for it");
+        // Nobody sees a window that is covered or put away, whatever it is set to.
+        let rests = |window: &mut Window, what: &str| {
+            window.watch(3.0, FRAME);
+            let rate = rate(&window.watch(4.0, FRAME), 4.0);
+            assert!(rate <= 3.0, "{what}: {rate:.1} pictures a second, on Now Playing: {now_playing}");
+        };
+        window.change(|app| app.set_visible(false, app.now));
+        rests(&mut window, "covered");
+        window.change(|app| app.set_visible(true, app.now));
+        window.watch(1.0, FRAME);
+        let seen = rate(&window.watch(2.0, FRAME), 2.0);
+        assert!(wanted.contains(&seen), "back in sight: {seen:.1} pictures a second, on Now Playing: {now_playing}");
+        window.change(|app| app.settings.second_monitor = false);
+        rests(&mut window, "with the mode off again");
     }
 }
 

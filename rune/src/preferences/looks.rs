@@ -75,7 +75,7 @@ pub(super) fn background(app: &Tint, width: f32) -> Vec<El> {
         group(
             app,
             "Fine-tune",
-            "Motion stops when playback pauses or Tint is in the background. Reduce Motion keeps the effects still. Live backgrounds use extra energy.",
+            "Motion stops when playback pauses. It also stops while another program is in front, unless Second monitor mode is on in Appearance. Reduce Motion keeps the effects still. Live backgrounds use extra energy.",
             visuals::tuning(app, look),
         ),
     ]
@@ -126,6 +126,15 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
                 line(app, "Lyrics font", "", faces(app, width - app.scale().px(28.0))).flex_wrap(),
                 dial(app, "glass", "Glass intensity", settings.glass, Settings::GLASS, true, |app, value| app.settings.glass = value),
                 switch(app, "settings-reduce-motion", "Reduce motion", "", settings.reduce_motion, true, |app, on| app.settings.reduce_motion = on),
+                switch(
+                    app,
+                    "second-monitor",
+                    "Second monitor mode",
+                    "Everything keeps moving while you work or play in another window. Uses more energy.",
+                    settings.second_monitor,
+                    !settings.reduce_motion,
+                    |app, on| app.settings.second_monitor = on,
+                ),
             ],
         ),
         group(

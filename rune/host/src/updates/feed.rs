@@ -15,9 +15,10 @@ use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::Url;
 
-/// What a release calls the zipped app, and the signature of that zip.
-pub const ARCHIVE: &str = "Tint.zip";
-pub const SIGNATURE: &str = "Tint.zip.sig";
+/// What a release calls the zipped app for this system, and the signature of that zip. The
+/// Mac's have no system in their names: copies from before Windows had any look for these.
+pub const ARCHIVE: &str = if cfg!(windows) { "Tint-Windows.zip" } else { "Tint.zip" };
+pub const SIGNATURE: &str = if cfg!(windows) { "Tint-Windows.zip.sig" } else { "Tint.zip.sig" };
 
 /// An answer about a release is mostly what its author wrote of it.
 pub const LONGEST_ANSWER: u64 = 1 << 20;

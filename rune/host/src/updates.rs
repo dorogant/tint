@@ -2,9 +2,9 @@
 //! a day, and only while the window is there to be seen: no timer runs for it. Nothing is
 //! downloaded or replaced until the listener says so.
 //!
-//! `feed` asks and downloads, `bundle` puts the new copy in this one's place on the Mac,
-//! and this is when they do, on a thread of their own. A copy that can't be replaced from
-//! inside, as none can on Windows, is offered the release's page.
+//! `feed` asks and downloads. `bundle` puts the new copy in this one's place on the Mac, and
+//! `program` on Windows, where Tint is a single file. This is when they do, on a thread of
+//! their own. A release without the files for this system is offered by its page.
 //!
 //! A build is told where its releases are by `TINT_UPDATE_FEED`. One that isn't asks
 //! nobody, and its window says nothing of updates.
@@ -12,9 +12,13 @@
 #[cfg(target_os = "macos")]
 pub mod bundle;
 pub mod feed;
+// Tested on the Mac as well: only the name of its archive is Windows' own.
+#[cfg(any(windows, test))]
+pub mod program;
 
 use crate::computer::Computer;
 use crate::vault::Vault;
+use base64::prelude::{BASE64_STANDARD, Engine};
 use feed::{Feed, Files, Release, Version, Web};
 use rune::Waker;
 use serde::{Deserialize, Serialize};
@@ -31,6 +35,10 @@ use tint_ui::updates::{Action, Activity, Offer};
 /// next day's look.
 pub const FILE: &str = "updates.json";
 
+/// The public half of Tint's update key, as the Swift app has it. The private half signs each
+/// release's archives (`scripts/update-signature.swift`).
+pub const KEY: &str = "ND+Gp0F7mde7yKGwrDdCXOsFEXBZiLuNbHfSm/xplwQ=";
+
 /// Between two looks of its own.
 pub const DAY: f64 = 24.0 * 3600.0;
 /// After one that failed, so that a computer that is offline isn't kept at it.
@@ -40,7 +48,7 @@ pub const STEP: Duration = Duration::from_millis(100);
 
 /// Why a look or an install came to nothing. Each has words of its own in Settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-// Most are only met where a copy can replace itself.
+// Not every one of them can be met on every system.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub enum Problem {
     /// No answer: offline, or the server is down.
@@ -61,17 +69,19 @@ pub enum Problem {
     NewerSystem,
     /// The disk is full.
     NoRoom,
-    /// macOS runs this copy from a hidden read-only folder, as it does an app that was
-    /// opened straight from Downloads.
+    /// This copy isn't where the listener keeps it. macOS runs an app that was opened straight
+    /// from Downloads from a hidden read-only folder, and Windows one that was opened from
+    /// inside its zip from a passing one.
     Translocated,
     /// The folder this copy is in can't be changed by this listener.
     NotWritable,
-    /// macOS stopped Tint from replacing itself.
+    /// The system, or a virus scanner, stopped Tint from replacing itself.
     Refused,
 }
 
 impl Problem {
-    fn words(self) -> &'static str {
+    /// What to do about it isn't the same on Windows.
+    pub fn words(self, windows: bool) -> &'static str {
         match self {
             Problem::Unreachable => "GitHub can't be reached. Check the connection and try again.",
             Problem::Stopped => "The download stopped before all of it was here. Check the connection and try again.",
@@ -82,11 +92,20 @@ impl Problem {
             Problem::NotNewer => "The download is no newer than this copy, so it wasn't installed.",
             Problem::NewerSystem => "The new version needs a newer macOS than this Mac has, so it wasn't installed.",
             Problem::NoRoom => "There isn't enough room on the disk for the download. Free some and try again.",
+            Problem::Translocated if windows => {
+                "Tint can't replace itself where it is. Extract Tint.exe from the ZIP to a folder of yours, open it from there and try again."
+            }
             Problem::Translocated => {
                 "Tint can't replace itself where it is. Quit, move Tint to the Applications folder, open it from there and try again."
             }
+            Problem::NotWritable if windows => {
+                "Tint can't change the folder it's in. Move Tint.exe to another folder, or download the new version from its page."
+            }
             Problem::NotWritable => {
                 "Tint can't change the folder it's in. Move Tint to the Applications folder, or download the new version from its page."
+            }
+            Problem::Refused if windows => {
+                "Windows stopped Tint from replacing itself. A virus scanner may be reading it: try again in a minute, or download the new version from its page."
             }
             Problem::Refused => {
                 "macOS stopped Tint from replacing itself. Allow Tint in System Settings → Privacy & Security → App Management, then try again."
@@ -103,6 +122,19 @@ pub trait Install: Send + Sync {
     /// Has an archive prove that it is a newer Tint, and puts that in place. What comes back
     /// is for the end of the program, which still runs from the old copy.
     fn install(&self, archive: &Path, signature: &str) -> Result<Farewell, Problem>;
+
+    /// As a copy opens: clears away what the one before it could not, while it still ran.
+    fn tidy(&self) {}
+}
+
+/// An archive that carries a signature made with the private half of `key`. What is in one that
+/// doesn't is never looked at.
+#[cfg(any(target_os = "macos", windows, test))]
+fn signed(archive: &Path, signature: &str, key: &str) -> Result<Vec<u8>, Problem> {
+    let key = BASE64_STANDARD.decode(key).ok().and_then(|key| key.try_into().ok()).ok_or(Problem::Damaged)?;
+    let zip = fs::read(archive).map_err(|_| Problem::Damaged)?;
+    rune_update::trust::verify_signature_strict(&[key], &zip, signature).map_err(|_| Problem::BadSignature)?;
+    Ok(zip)
 }
 
 /// Where a build's releases are, and what can install one.
@@ -119,8 +151,9 @@ impl Source {
         let version = Version::parse(crate::account::VERSION)?;
         #[cfg(target_os = "macos")]
         let installer = bundle::Bundle::this(version.clone()).map(|bundle| Box::new(bundle) as Box<dyn Install>);
-        // Tint.exe is wherever the listener put it, and its page has the next one.
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        let installer = program::Program::this(version.clone()).map(|program| Box::new(program) as Box<dyn Install>);
+        #[cfg(not(any(target_os = "macos", windows)))]
         let installer = None;
         Some(Source { feed: Feed::new(address, Web::new(&version)), installer, version })
     }
@@ -217,6 +250,9 @@ impl Updates {
         // An offer of the version that runs now is the update that was just installed.
         self.kept.release.take_if(|release| release.version <= source.version);
         (state.updates.on, state.updates.installs) = (true, source.installer.is_some());
+        if let Some(installer) = &source.installer {
+            installer.tidy();
+        }
         (self.source, self.wake) = (Some(Arc::new(source)), Some(wake));
         self.show(state);
     }
@@ -357,7 +393,7 @@ impl Updates {
                 Activity::Idle
             }
             News::Looked(Err(problem)) | News::Installed(Err(problem)) => {
-                state.updates.problem = Some(problem.words().into());
+                state.updates.problem = Some(problem.words(cfg!(windows)).into());
                 Activity::Idle
             }
         };

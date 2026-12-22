@@ -1,0 +1,48 @@
+Tint for Windows
+================
+
+A Spotify player with live backgrounds. You need Windows 10 or 11 (64-bit) and
+Spotify Premium. This is an early version.
+
+Start it
+--------
+1. Extract the ZIP to a folder where Tint can stay, and open Tint.exe there.
+   Opened from inside the ZIP, it can't update itself later.
+2. Windows may say that it protected your PC, because this build isn't signed.
+   Click "More info", then "Run anyway". Only do that with a copy from someone
+   you trust.
+
+You have Tint 0.5.2? Close it and put this Tint.exe in the place of yours. It
+is the last time you do that by hand. Your settings and your sign-in stay.
+
+Set it up (once)
+----------------
+Tint's first page takes you through it:
+
+1. Your library. Open Spotify's developer dashboard from that page, make an app
+   there (it's free), and paste its Client ID into Tint. Then sign in on
+   Spotify's own page. Never paste a client secret.
+2. Playing on this computer. Press "Set up". Tint needs Soloist, Spotify's own
+   small player, and a Soloist API key. The page has a button for each. Press
+   "Play here", then open Spotify on your phone or computer and pick Tint once
+   under Devices. The page says which name to look for.
+
+You had a Tint for Windows from before 0.5? Sign in once more with the same
+Client ID. Your Soloist key and your listening history come over by themselves.
+
+Good to know
+------------
+- Space plays and pauses. Ctrl+F searches. Ctrl+Left and Ctrl+Right go to the
+  song before and the next one. Ctrl+Up and Ctrl+Down change the volume.
+- While Tint is minimised or a game covers it, it draws nothing and the music
+  plays on.
+- The backgrounds, the visualizer and the size of everything are in Settings
+  (the gear at the top, or Ctrl+comma).
+- Once a day Tint looks for a newer version. When there is one, a line in the
+  sidebar says so, and "Install and Reopen" in Settings, About brings it.
+- The equalizer is only in the Mac version.
+
+If something goes wrong
+-----------------------
+Update your graphics driver first. If that doesn't help, write down your
+Windows version, what you did and what happened.

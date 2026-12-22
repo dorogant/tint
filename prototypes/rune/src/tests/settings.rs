@@ -78,7 +78,7 @@ fn every_section_fits_the_sheet_at_every_size() {
         (Section::Background, &["pick-beams", "preset-rainy", "reactivity", "strobe"]),
         (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save"]),
         (Section::Equalizer, &["equalizer-on", "equalizer-reset", "band-11", "equalizer-effect", "equalizer-view"]),
-        (Section::Appearance, &["pick-23-2", "face-modern", "face-wide", "glass", "pick-24-2", "accent-amber"]),
+        (Section::Appearance, &["pick-23-2", "face-modern", "face-wide", "glass", "second-monitor", "pick-24-2", "accent-amber"]),
         (Section::Account, &["account-leave", "redirect-copy", "client-dashboard"]),
         (Section::About, &["about-soloist"]),
     ];
@@ -152,6 +152,13 @@ fn a_setting_takes_effect_at_once() {
         tap(&mut runtime, &format!("face-{}", face.label().to_lowercase()));
         assert_eq!(runtime.state.settings.face, face);
     }
+    // It says how motion goes on, and there is none to go on.
+    tap(&mut runtime, "settings-reduce-motion");
+    tap(&mut runtime, "second-monitor");
+    assert!(runtime.state.settings.reduce_motion && !runtime.state.settings.second_monitor);
+    tap(&mut runtime, "settings-reduce-motion");
+    tap(&mut runtime, "second-monitor");
+    assert!(!runtime.state.settings.reduce_motion && runtime.state.settings.second_monitor);
     tap(&mut runtime, "pick-23-2");
     assert_eq!(runtime.state.settings.size, Size::Large);
 }
@@ -209,6 +216,10 @@ fn a_hidden_artist_leaves_home_and_can_be_shown_again() {
     });
     runtime.frame(FRAME);
     assert_eq!((shown(&runtime), runtime.state.library.hidden.len()), (all - 1, 1));
+    // It is the last thing in the section.
+    let [x, y, w, h] = rect(&runtime, "settings");
+    runtime.wheel(x + w * 0.7, y + h / 2.0, -2000.0);
+    settle(&mut runtime);
     tap(&mut runtime, "show-spotify:artist:1");
     assert_eq!((shown(&runtime), runtime.state.library.hidden.len()), (all, 0));
 }

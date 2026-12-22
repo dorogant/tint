@@ -253,10 +253,10 @@ impl State {
         still
     }
 
-    /// Tint is the program in front. Nothing moves with the music while it isn't, though the
-    /// window may be in sight beside another: `WindowPresence` on the Mac.
+    /// Tint is the program in front, or the listener said that it is looked at beside the one that is.
+    /// Nothing moves with the music otherwise, though the window may be in sight: `WindowPresence` on the Mac.
     pub fn front(&self) -> bool {
-        self.focused || self.leads
+        self.focused || self.leads || self.settings.second_monitor
     }
 
     /// Somebody is looking, and motion is allowed.

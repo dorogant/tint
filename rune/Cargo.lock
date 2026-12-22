@@ -2118,6 +2118,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-web-kit",
  "rune",
+ "rune-deflate",
  "rune-update",
  "serde",
  "serde_json",

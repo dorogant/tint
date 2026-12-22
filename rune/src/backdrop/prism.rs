@@ -12,11 +12,13 @@
 //! begins the slats slide into line and the glass opens, so the lamp is whole for a moment, and they
 //! part again. A phrase that comes back finds the lamp where it was, in its colours.
 
-use super::gpu::{self, Canvas, Gone, Pass, Reads, Rough};
+use super::gpu::{self, Canvas, Card, Gone, Pass, Reads};
+use super::rough::{Rough, Sheet};
 use crate::app::Tint;
 use rune::compose::Frame;
 use rune_gpu as g;
 use std::f64::consts::TAU;
+use std::thread;
 use tint_song::{BANDS, BackgroundAnimator, BackgroundConfiguration, BeatDetector, Change, Pulse, SpectrumFrame, Spring};
 
 const SHADER: &str = include_str!("prism.wgsl");
@@ -335,24 +337,36 @@ impl Glass {
     }
 }
 
-/// The shader that draws it.
+/// The shader that draws it, and the rough glass that its picture is seen through.
 pub(crate) struct Renderer {
     pass: Pass,
     numbers: g::Buffer,
     group: g::BindGroup,
+    pub(super) sheet: Sheet,
 }
 
 impl Renderer {
     /// Nothing if `gone` says that nobody waits for it.
-    pub fn new(device: &g::Device, cache: Option<&g::PipelineCache>, gone: Gone<'_>) -> Option<Renderer> {
+    pub fn new(card: &Card, gone: Gone<'_>) -> Option<Renderer> {
+        let (device, cache) = (&card.device, card.cache.as_ref());
         let module = gpu::module(device, "prism", &format!("{}\n{SHADER}", tint_song::shader::PRELUDE));
         let numbers = gpu::uniforms(device, "prism", size_of::<Uniforms>() as u64);
         if gone() {
             return None;
         }
-        let pass = Pass::new(device, cache, "prism", &module, "prism_fragment", gpu::PICTURE, Reads::Nothing);
+        let glazed = || {
+            let mut sheet = Sheet::new(device);
+            sheet.ready(device, card.fit.formats, cache);
+            Some(sheet)
+        };
+        // At once, for what `gpu::at_once` says.
+        let (pass, sheet) = thread::scope(|threads| {
+            let sheet = threads.spawn(|| gpu::sound(device, "rough glass", glazed));
+            let pass = Pass::new(device, cache, "prism", &module, "prism_fragment", gpu::PICTURE, Reads::Nothing);
+            (pass, sheet.join().expect("a shader"))
+        });
         let group = pass.group(device, &numbers, None);
-        Some(Renderer { pass, numbers, group })
+        Some(Renderer { pass, numbers, group, sheet: sheet? })
     }
 
     pub fn draw(&self, f: &mut Frame<'_, Tint>, glass: &Glass, animator: &BackgroundAnimator, picture: &Canvas) {
@@ -363,6 +377,7 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    use super::super::rough::seen_through;
     use super::*;
 
     const FRAME: f32 = 1.0 / 60.0;
@@ -474,7 +489,7 @@ mod tests {
         let pass = Pass::new(&card.device, None, "prism", &module, "prism_fragment", gpu::PICTURE, Reads::Nothing);
         let group = pass.group(&card.device, &block, None);
         for rough in [Rough::default(), glass.rough(1.5, 1.0, 1.0)] {
-            let pixels = gpu::seen_through(&card, &pass, &group, SIZE, rough);
+            let pixels = seen_through(&card, &pass, &group, SIZE, rough);
             // How much there is of each colour on average, by how far from its slat's middle a place is: a seam is at 1.
             let [middle, near, nearer, seam] = [-0.4..0.4, 0.76..0.84, 0.92..0.955, 0.97..0.985].map(|zone: std::ops::Range<f32>| {
                 let (mut sum, mut count) = ([0.0_f32; 3], 0.0);

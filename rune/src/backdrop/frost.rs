@@ -14,7 +14,7 @@
 //! after, a channel differs by 0.5 to 2.3 of 255 on average.
 
 use super::depth::{self, Depth};
-use super::gpu::{self, Blit, Canvas, Pass, Place, Reads, Rough};
+use super::gpu::{self, Blit, Canvas, Pass, Place, Reads};
 use super::{Backdrop, GROUND};
 use crate::model::ArtId;
 use rune_fx::{FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot};
@@ -281,7 +281,7 @@ impl Frost {
             return false;
         }
         for (number, (rect, radius)) in pages.iter().enumerate() {
-            let place = Place { rect: *rect, window: window.size.map(|side| side as f32), radius: *radius, strength: 1.0, grain: 1.0, rough: Rough::default(), dusk: [0.0; 4] };
+            let place = Place { rect: *rect, window: window.size.map(|side| side as f32), radius: *radius, strength: 1.0, grain: 1.0, dusk: [0.0; 4] };
             f.queue.write_buffer(quads.slot(f.device, 1 + number), 0, bytemuck::cast_slice(&place.floats(Depth::SIZE, linear)));
         }
         depth.follow(f.queue, playing, step, still)
@@ -484,7 +484,7 @@ impl Gradient {
         }
         quads.set_window([width, height]);
         // Its last row of pixels may reach past the window's end.
-        let place = Place { rect: [0.0, 0.0, width, down * width / across], window: [width, height], radius: 0.0, strength: 1.0, grain: 1.0, rough: Rough::default(), dusk: [0.0; 4] };
+        let place = Place { rect: [0.0, 0.0, width, down * width / across], window: [width, height], radius: 0.0, strength: 1.0, grain: 1.0, dusk: [0.0; 4] };
         f.queue.write_buffer(quads.slot(f.device, 0), 0, bytemuck::cast_slice(&place.floats(canvas.size, linear)));
         let given = quads.picture(f.device, &canvas.view);
         Gradient { fx, canvas, window, of: None, waited: 0.0, drawn, quads, given, depth }

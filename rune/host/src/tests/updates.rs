@@ -1,14 +1,15 @@
 //! Updates without GitHub and without the real app: versions, what the feed makes of its
 //! answers, the daily look, and the way from an offer to the new copy. Putting that in
-//! place is tested in `bundles`, on the Mac.
+//! place is tested in `bundles`, on the Mac, and in `programs` for Windows.
 
 #[cfg(target_os = "macos")]
 mod bundles;
+mod programs;
 
 use super::{Duration, Instant};
 use crate::account::{self, Live};
 use crate::computer::{Bare, Computer};
-use crate::updates::feed::{Address, Feed, Files, LARGEST_ARCHIVE, LONGEST_ANSWER, LONGEST_SIGNATURE, Release, Reply, Transport, Version};
+use crate::updates::feed::{self, Address, Feed, Files, LARGEST_ARCHIVE, LONGEST_ANSWER, LONGEST_SIGNATURE, Release, Reply, Transport, Version};
 use crate::updates::{DAY, Install, Problem, RETRY, STEP, Source, Updates};
 use crate::vault::Vault;
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -24,8 +25,12 @@ use tint_ui::updates::{Action, Activity, Offer};
 
 const FEED: &str = "https://releases.test/latest";
 const PAGE: &str = "https://releases.test/tag/v0.4.1";
-const ZIP: [&str; 2] = ["Tint.zip", "https://releases.test/files/Tint.zip"];
-const SIGNATURE: [&str; 2] = ["Tint.zip.sig", "https://releases.test/files/Tint.zip.sig"];
+/// The files for this system, and those for the other.
+const ZIP: [&str; 2] = [feed::ARCHIVE, "https://releases.test/files/ours.zip"];
+const SIGNATURE: [&str; 2] = [feed::SIGNATURE, "https://releases.test/files/ours.zip.sig"];
+const OTHER_ZIP: [&str; 2] = [if cfg!(windows) { "Tint.zip" } else { "Tint-Windows.zip" }, "https://releases.test/files/other.zip"];
+const OTHER_SIGNATURE: [&str; 2] =
+    [if cfg!(windows) { "Tint.zip.sig" } else { "Tint-Windows.zip.sig" }, "https://releases.test/files/other.zip.sig"];
 
 /// A time of day, in seconds since 1970.
 const NOW: f64 = 1_800_000_000.0;
@@ -53,6 +58,14 @@ impl Drop for Folder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Where the release that is out is looked for: where every copy made for others looks, or, for one
+/// that nobody is offered yet, the address given as `TINT_TEST_FEED`.
+fn released() -> String {
+    let script = include_str!("../../../../scripts/build-rune-app.sh");
+    let address = script.lines().find_map(|line| line.strip_prefix("RELEASES="));
+    std::env::var("TINT_TEST_FEED").unwrap_or_else(|_| address.expect("what copies made for others ask").to_owned())
 }
 
 // MARK: A stand-in for GitHub
@@ -134,7 +147,7 @@ fn versions_are_compared_number_by_number() {
 
 #[test]
 fn the_latest_release_is_read_with_its_page_and_its_files() {
-    let github = GitHub::new(|_| release("v0.4.1", &[["notes.txt", "https://releases.test/notes"], ZIP, SIGNATURE]));
+    let github = GitHub::new(|_| release("v0.4.1", &[OTHER_ZIP, OTHER_SIGNATURE, ["notes.txt", "https://releases.test/notes"], ZIP, SIGNATURE]));
     let feed = Feed::new(FEED, github.clone());
     let files = Files { archive: https(ZIP[1]), signature: https(SIGNATURE[1]) };
     let known = Release { version: v("0.4.1"), page: https(PAGE), files: Some(files) };
@@ -145,10 +158,12 @@ fn the_latest_release_is_read_with_its_page_and_its_files() {
     assert_eq!(serde_json::from_str::<Release>(&kept).unwrap(), known);
     assert!(serde_json::from_str::<Release>(&kept.replace("https", "http")).is_err());
 
-    // Without both files, or with one where anybody could have changed it, there is only its page.
-    let plain = ["Tint.zip.sig", "http://releases.test/files/Tint.zip.sig"];
-    let local = ["Tint.zip", "file:///tmp/Tint.zip"];
-    for files in [&[][..], &[ZIP], &[SIGNATURE], &[ZIP, plain], &[local, SIGNATURE]] {
+    // Without both files, with the other system's alone, or with one where anybody could have
+    // changed it, there is only its page.
+    let plain = [SIGNATURE[0], "http://releases.test/files/ours.zip.sig"];
+    let local = [ZIP[0], "file:///tmp/ours.zip"];
+    let without = [&[][..], &[ZIP], &[SIGNATURE], &[ZIP, OTHER_SIGNATURE], &[OTHER_ZIP, OTHER_SIGNATURE], &[ZIP, plain], &[local, SIGNATURE]];
+    for files in without {
         let files: Vec<[&'static str; 2]> = files.to_vec();
         github.answers(move |_| release("v0.4.1", &files));
         assert_eq!(feed.latest(), Ok(Some(Release { files: None, ..known.clone() })));
@@ -504,7 +519,8 @@ fn an_offer_is_taken_from_the_download_to_the_new_copy() {
     assert_eq!(github.asked(), [FEED]);
 
     // Every way it can go wrong is said, and leaves the offer to be tried again.
-    let refusals = [(0, Problem::Refused, "macOS stopped Tint"), (1, Problem::BadSignature, "The download doesn't carry")];
+    let system = if cfg!(windows) { "Windows stopped Tint" } else { "macOS stopped Tint" };
+    let refusals = [(0, Problem::Refused, system), (1, Problem::BadSignature, "The download doesn't carry")];
     for (step, problem, words) in refusals {
         *hands().refuses[step].lock().unwrap() = Some(problem);
         run.send(Action::Install);

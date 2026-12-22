@@ -5,3 +5,7 @@
 "%@ of %@ MB" = "%@ із %@ МБ";
 "%@ MB" = "%@ МБ";
 "The download stopped before all of it was here. Check the connection and try again." = "Завантаження обірвалося на півдорозі. Перевірте з'єднання і спробуйте ще раз.";
+// Windows' own, where Tint is one file and there is no Applications folder.
+"Tint can't replace itself where it is. Extract Tint.exe from the ZIP to a folder of yours, open it from there and try again." = "Tint не може замінити себе там, де він зараз. Розпакуйте Tint.exe з архіву ZIP до своєї папки, відкрийте звідти і спробуйте ще раз.";
+"Tint can't change the folder it's in. Move Tint.exe to another folder, or download the new version from its page." = "Tint не може змінювати папку, в якій лежить. Перемістіть Tint.exe до іншої папки або завантажте нову версію зі сторінки випуску.";
+"Windows stopped Tint from replacing itself. A virus scanner may be reading it: try again in a minute, or download the new version from its page." = "Windows не дозволила Tint замінити себе. Можливо, його саме перевіряє антивірус: спробуйте ще раз за хвилину або завантажте нову версію зі сторінки випуску.";

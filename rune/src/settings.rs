@@ -713,6 +713,9 @@ pub struct Settings {
     /// How much the panels' glass hides.
     pub glass: f32,
     pub reduce_motion: bool,
+    /// The window is looked at while another program is in front, as on a second monitor: nothing in it
+    /// stops for that.
+    pub second_monitor: bool,
     pub background: Background,
     pub visualizer: Visualizer,
     #[serde(deserialize_with = "known")]
@@ -797,6 +800,7 @@ impl Default for Settings {
             metal: Metal::Chrome,
             glass: Self::DEFAULT_GLASS,
             reduce_motion: false,
+            second_monitor: false,
             background: Background::default(),
             visualizer: Visualizer::default(),
             cover: CoverShape::Disc,

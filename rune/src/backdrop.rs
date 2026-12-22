@@ -30,12 +30,13 @@ mod murmur;
 pub(crate) mod pane;
 mod ported;
 mod prism;
+mod rough;
 mod wake;
 
 use crate::app::Tint;
 use crate::looks::sound::{Features, Listener};
 use crate::settings::Background;
-use gpu::{Blit, Canvas, Place, Rough};
+use gpu::{Blit, Canvas, Place};
 use making::{Make, Making, Painter};
 use rune::compose::{DeviceKey, Frame};
 use std::collections::VecDeque;
@@ -490,6 +491,17 @@ impl Fade {
 
 type Picture = (Canvas, rune_gpu::BindGroup);
 
+/// How a slot's picture is laid into the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// Cut to the slot's corners, and over what is under it.
+    Cut,
+    /// Over all of the window, which is less work.
+    Whole,
+    /// The same through the kind's own rough glass.
+    Rough,
+}
+
 pub(crate) struct Gpu {
     key: DeviceKey,
     blit: Blit,
@@ -511,13 +523,22 @@ impl Gpu {
     pub(crate) fn ready(card: &gpu::Card, kind: usize) -> Gpu {
         let (device, cache) = (&card.device, card.cache.as_ref());
         let mut made = card.handing(|encoder| Gpu::new(device, encoder, card.fit.device));
-        card.fit.formats.into_iter().for_each(|format| made.blit.ready(device, format, cache));
-        made.painters[kind] = making::painter(device, cache, kind, &|| false).map_or(Made::Never, Made::Ready);
+        card.fit.formats.into_iter().for_each(|format| made.blit.whole_ready(device, format, cache));
+        made.painters[kind] = making::painter(card, kind, &|| false).map_or(Made::Never, Made::Ready);
         made
     }
 
     fn can_draw(&self, kind: usize) -> bool {
         matches!(self.painters[kind], Made::Ready(_))
+    }
+
+    /// The rough glass in front of a kind's picture, where it has any.
+    fn sheet(&self, kind: usize) -> Option<&rough::Sheet> {
+        if let Made::Ready(Painter::Ported(painter)) = &self.painters[kind] { painter.sheet() } else { None }
+    }
+
+    fn sheet_mut(&mut self, kind: usize) -> Option<&mut rough::Sheet> {
+        if let Made::Ready(Painter::Ported(painter)) = &mut self.painters[kind] { painter.sheet_mut() } else { None }
     }
 
     /// The picture of a kind, or the window's own dark, as a slot samples it, and its size.
@@ -534,7 +555,7 @@ impl Gpu {
         self.blit.ready(f.device, gpu::PICTURE, f.pipeline_cache().as_ref());
         let (_, covering) = self.shown(over);
         let rect = [0.0, 0.0, size[0], size[1]];
-        let place = Place { rect, window: size, radius: 0.0, strength, grain: 0.0, rough: Rough::default(), dusk: [0.0; 4] };
+        let place = Place { rect, window: size, radius: 0.0, strength, grain: 0.0, dusk: [0.0; 4] };
         let buffer = self.blit.slot(f.device, number).clone();
         f.write_buffer(&buffer, 0, bytemuck::cast_slice(&place.floats(covering, false)));
         let mut pass = gpu::onto(f.encoder, &view);
@@ -566,8 +587,8 @@ pub(crate) struct Stage {
     version: u64,
     versions: [u64; LIVE],
     /// This frame's slots: paint index, the kind that is laid there or the window's own dark,
-    /// and which place of the blit's it took.
-    placed: Vec<(u32, Option<usize>, usize)>,
+    /// which place of the blit's it took, and how it is laid.
+    placed: Vec<(u32, Option<usize>, usize, Way)>,
     song: Option<u64>,
 }
 
@@ -715,7 +736,7 @@ impl Stage {
             unmade.max_by(|a, b| a.area().total_cmp(&b.area())).and_then(|slot| Some((slot.kind.live()?, slot.fills(feed.window))))
         };
         let here = |gpu: &mut Gpu, kind: usize| {
-            gpu.painters[kind] = make(f.device, f.pipeline_cache().as_ref(), kind, &|| false).map_or(Made::Never, Made::Ready);
+            gpu.painters[kind] = make(&gpu::Card::of(f), kind, &|| false).map_or(Made::Never, Made::Ready);
             f.note_pipeline_compiled();
         };
         // The window isn't there before its first frame, so nobody sees that one wait, and with it
@@ -725,7 +746,7 @@ impl Stage {
         }
         let Some((kind, _)) = next(gpu) else { return false };
         if making.is_none() {
-            *making = Making::start(*make, f.device, f.pipeline_cache(), gpu.key, kind);
+            *making = Making::start(*make, gpu::Card::of(f), kind);
             if making.is_none() {
                 here(gpu, kind);
             }
@@ -762,8 +783,20 @@ impl Stage {
         {
             let gpu = self.gpu.as_mut().expect("made above");
             gpu.blit.set_window(feed.window);
-            gpu.blit.ready(device, f.format, cache.as_ref());
-            gpu.blit.ready(device, f.ui.layer_format(), cache.as_ref());
+            // What the app itself asks for is whole. The rest is made for the first slot that isn't.
+            let cut = linear || slots.iter().any(|slot| !slot.fills(feed.window));
+            let formats = [f.format, f.ui.layer_format()];
+            for format in formats {
+                gpu.blit.whole_ready(device, format, cache.as_ref());
+                if cut {
+                    gpu.blit.ready(device, format, cache.as_ref());
+                }
+            }
+            for kind in 0..LIVE {
+                if let Some(sheet) = gpu.sheet_mut(kind) {
+                    sheet.ready(device, formats, cache.as_ref());
+                }
+            }
             let mut ask = |kind: usize, [width, height]: [f32; 2]| {
                 if asked[kind].is_none_or(|most| most[0] * most[1] < width * height) {
                     asked[kind] = Some([width, height]);
@@ -814,6 +847,9 @@ impl Stage {
             if gpu.pictures[kind].as_ref().is_none_or(|(canvas, _)| canvas.size != size) {
                 let canvas = Canvas::new(device, "backdrop", size, gpu::PICTURE);
                 let picture = gpu.blit.picture(device, &canvas.view);
+                if let Some(sheet) = gpu.sheet_mut(kind) {
+                    sheet.put_over(device, &canvas.view);
+                }
                 gpu.pictures[kind] = Some((canvas, picture));
                 self.drawn[kind] = None;
             }
@@ -868,18 +904,24 @@ impl Stage {
                 _ => (Some(kind), 1.0),
             };
             let dusk = if fills { feed.dusk } else { [0.0; 4] };
-            let rough = match shown {
-                Some(kind) if kind != MERCURY => {
-                    let whole = 1.0 - self.fades[kind].map_or(0.0, Fade::veil);
-                    self.motions[kind - 1].rough(slot.rect[2] / slot.rect[3].max(1.0), feed.scale, whole)
+            let size = gpu.shown(shown).1;
+            // Whatever fills the window is at its full strength, and no picture has a gap in it.
+            let way = match shown.filter(|_| fills && !linear).and_then(|kind| Some((kind, gpu.sheet_mut(kind)?))) {
+                Some((kind, sheet)) => {
+                    let share = 1.0 - self.fades[kind].map_or(0.0, Fade::veil);
+                    let rough = self.motions[kind - 1].rough(feed.window[0] / feed.window[1].max(1.0), feed.scale, share);
+                    sheet.tell(device, f.queue, rough, size, feed.window, dusk);
+                    Way::Rough
                 }
-                _ => Rough::default(),
+                None if fills && !linear => Way::Whole,
+                None => Way::Cut,
             };
-            let place = Place { rect: slot.rect, window: feed.window, radius: slot.radius, strength, grain: 0.0, rough, dusk };
-            let floats = place.floats(gpu.shown(shown).1, linear);
-            let buffer = gpu.blit.slot(device, number).clone();
-            f.write_buffer(&buffer, 0, bytemuck::cast_slice(&floats));
-            self.placed.push((slot.index, shown, number));
+            if way != Way::Rough {
+                let place = Place { rect: slot.rect, window: feed.window, radius: slot.radius, strength, grain: 0.0, dusk };
+                let buffer = gpu.blit.slot(device, number).clone();
+                f.write_buffer(&buffer, 0, bytemuck::cast_slice(&place.floats(size, linear)));
+            }
+            self.placed.push((slot.index, shown, number, way));
         }
         // While one kind fades into the next both fill the window, and the one that leaves is the last.
         match slots.iter().filter(|slot| slot.fills(feed.window)).find_map(|slot| slot.kind.live()) {
@@ -909,8 +951,17 @@ impl Stage {
     pub(crate) fn draw(&self, pass: &mut rune_gpu::RenderPass<'_>, index: u32, format: rune_gpu::TextureFormat, origin: [f32; 2]) {
         let Some(gpu) = &self.gpu else { return };
         let Ok(found) = self.placed.binary_search_by_key(&index, |placed| placed.0) else { return };
-        let (_, shown, number) = self.placed[found];
-        gpu.blit.draw(pass, format, origin, number, gpu.shown(shown).0);
+        let (_, shown, number, way) = self.placed[found];
+        let picture = gpu.shown(shown).0;
+        match way {
+            Way::Cut => gpu.blit.draw(pass, format, origin, number, picture),
+            Way::Whole => gpu.blit.lay(pass, format, origin, number, picture),
+            Way::Rough => {
+                if let Some(sheet) = shown.and_then(|kind| gpu.sheet(kind)) {
+                    sheet.draw(pass, format, origin);
+                }
+            }
+        }
     }
 }
 
@@ -1044,17 +1095,17 @@ mod tests {
     /// How long Beams' shaders take where they are slow, besides what this computer needs for them.
     const SLOW: Duration = Duration::from_millis(400);
 
-    fn slow(device: &rune_gpu::Device, cache: Option<&rune_gpu::PipelineCache>, kind: usize, gone: Gone<'_>) -> Option<Painter> {
+    fn slow(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
         if Some(kind) != Backdrop::Beams.live() {
-            return making::painter(device, cache, kind, gone);
+            return making::painter(card, kind, gone);
         }
         std::thread::sleep(SLOW);
-        making::painter(device, cache, kind, gone)
+        making::painter(card, kind, gone)
     }
 
     /// The same, counting the kinds given up on the way.
-    fn counting(let_go: &AtomicUsize, device: &rune_gpu::Device, cache: Option<&rune_gpu::PipelineCache>, kind: usize, gone: Gone<'_>) -> Option<Painter> {
-        let made = slow(device, cache, kind, gone);
+    fn counting(let_go: &AtomicUsize, card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
+        let made = slow(card, kind, gone);
         let_go.fetch_add(usize::from(gone() && made.is_none()), Ordering::Relaxed);
         made
     }
@@ -1062,9 +1113,9 @@ mod tests {
     #[test]
     fn the_window_goes_on_with_what_it_had_until_a_kind_s_shaders_are_there() {
         static TOOK: AtomicU64 = AtomicU64::new(0);
-        fn timed(device: &rune_gpu::Device, cache: Option<&rune_gpu::PipelineCache>, kind: usize, gone: Gone<'_>) -> Option<Painter> {
+        fn timed(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
             let began = Instant::now();
-            let made = slow(device, cache, kind, gone);
+            let made = slow(card, kind, gone);
             TOOK.store(began.elapsed().as_millis() as u64, Ordering::Relaxed);
             made
         }
@@ -1098,10 +1149,10 @@ mod tests {
 
     #[test]
     fn a_kind_that_cannot_be_drawn_is_waited_for_once_and_leaves_the_window_what_it_had() {
-        fn broken(device: &rune_gpu::Device, cache: Option<&rune_gpu::PipelineCache>, kind: usize, gone: Gone<'_>) -> Option<Painter> {
+        fn broken(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
             // One that is told of, and one that takes its thread with it.
             assert!(Some(kind) != Backdrop::Rain.live(), "as a driver that gives up would have it");
-            if Some(kind) == Backdrop::Beams.live() { None } else { making::painter(device, cache, kind, gone) }
+            if Some(kind) == Backdrop::Beams.live() { None } else { making::painter(card, kind, gone) }
         }
         let Some(mut rig) = Rig::new(broken) else { return };
         rig.until(Backdrop::Mercury);
@@ -1125,7 +1176,7 @@ mod tests {
     #[test]
     fn a_kind_nobody_wants_any_more_is_let_go_and_made_when_it_is_asked_for_again() {
         static LET_GO: AtomicUsize = AtomicUsize::new(0);
-        let Some(mut rig) = Rig::new(|device, cache, kind, gone| counting(&LET_GO, device, cache, kind, gone)) else { return };
+        let Some(mut rig) = Rig::new(|card, kind, gone| counting(&LET_GO, card, kind, gone)) else { return };
         rig.until(Backdrop::Mercury);
         rig.frame(Backdrop::Beams);
         assert!(rig.stage.making.is_some());
@@ -1149,7 +1200,7 @@ mod tests {
     #[test]
     fn a_device_that_goes_while_a_kind_is_made_leaves_nothing_behind_and_the_next_one_starts_afresh() {
         static LET_GO: AtomicUsize = AtomicUsize::new(0);
-        let Some(mut rig) = Rig::new(|device, cache, kind, gone| counting(&LET_GO, device, cache, kind, gone)) else { return };
+        let Some(mut rig) = Rig::new(|card, kind, gone| counting(&LET_GO, card, kind, gone)) else { return };
         rig.until(Backdrop::Mercury);
         rig.frame(Backdrop::Beams);
         assert!(rig.stage.making.is_some());

@@ -51,6 +51,16 @@ const SCENES: &[app::Scene] = &[
         app.settings.visualizer.shape = Shape::Bars;
         behind(app, Backdrop::Mercury);
     }),
+    // TV mode: with the words beside the cover, and a card alone over its strip.
+    ("tv", |app| {
+        behind(app, Backdrop::Chladni);
+        app.pose_tv();
+    }),
+    ("tv-card", |app| {
+        (app.settings.cover, app.settings.split_lyrics) = (CoverShape::Card, false);
+        behind(app, Backdrop::Mercury);
+        app.pose_tv();
+    }),
     ("cover-options", |app| {
         drawn(app, Style::Circular, Shape::Rays);
         app.toolbar.cover = true;

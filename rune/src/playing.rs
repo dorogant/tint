@@ -12,7 +12,7 @@ pub(crate) mod tv;
 
 pub(crate) use lyrics::Follow;
 
-use crate::app::Tint;
+use crate::app::{TOOLBAR, Tint};
 use crate::components::pill;
 use crate::connect::{beside_the_panel, devices_tool, queue_tool};
 use crate::controls::{PRESSED, sheen};
@@ -163,20 +163,34 @@ struct Plan {
 
 impl Plan {
     fn of(app: &Tint, width: f32, height: f32) -> Plan {
+        let plan = Plan::made(app, width, height, app.away());
+        if !app.away() {
+            return plan;
+        }
+        // The cover is as large as it is with the controls, and only moves: when it grew into the room they
+        // leave, it was 57 hundredths of the window's height and not 50, and the owner found it too big.
+        let own = app.scale();
+        let under_the_toolbar = height + own.margin - own.px(TOOLBAR);
+        let cover = Plan::made(app, width, under_the_toolbar, false).cover.min(plan.cover);
+        Plan { cover, ..plan }
+    }
+
+    /// `away`: without the controls, as large as it all can be there.
+    fn made(app: &Tint, width: f32, height: f32, away: bool) -> Plan {
         let own = app.scale();
         let s = own.by((width / PAGE.0).min(height / PAGE.1).clamp(LEAST, MOST));
         let pad = own.px(PAD);
         let words = if app.settings.split_lyrics { (width * 0.42).max(own.px(330.0)).round() } else { 0.0 };
         let player = width - pad * 2.0 - if words > 0.0 { words + pad } else { 0.0 };
         let (ring, below) = cover::room(app);
-        let foot = if !app.away() {
+        let foot = if !away {
             s.px(OVER_HEAD) + wave::height(app, s) + s.px(UNDER_HEAD) + s.px(ROW) + s.px(UNDER_ROW)
         } else if strip(app) {
             s.px(OVER_HEAD) + s.px(STRIP)
         } else {
             0.0
         };
-        let under = if app.away() { under_cover(app, s) + s.px(TITLE) + s.px(CREDITS) + s.px(ALBUM) } else { 0.0 };
+        let under = if away { under_cover(app, s) + s.px(TITLE) + s.px(CREDITS) + s.px(ALBUM) } else { 0.0 };
         let tallest = (height - pad * 2.0 - foot - under) / (ring + below);
         let widest = (player - own.px(40.0)) / ring;
         Plan { s, cover: tallest.min(widest).clamp(own.px(60.0), own.px(LARGEST)).floor(), foot, player, words }

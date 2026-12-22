@@ -1140,7 +1140,8 @@ fn the_toolbars_glass_keeps_its_ground_dark_under_a_lamp() {
 fn the_lyrics_lie_on_clear_glass_and_words_stand_out_from_it() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     // The steepest step between two pixels side by side and the brightest pixel, over some seconds: on the glass
-    // round the sung line past its last word, and on the pane as far right under it.
+    // round the sung line past its last word, where one of Prism's seams crosses it, and on the pane as far right
+    // under it.
     let seen = |look: fn(&mut Tint)| -> Option<[(f32, f32); 2]> {
         let mut runtime = open(SIZE, 1.0);
         runtime.update(|app, _| {
@@ -1155,7 +1156,7 @@ fn the_lyrics_lie_on_clear_glass_and_words_stand_out_from_it() {
             screen.run(0.4);
             let picture = screen.draw(FRAME);
             let [x, y, w, h] = rect(&screen.runtime, "stage-sung").map(f32::round);
-            let (from, wide) = ((x + w * 0.72).round(), (w * 0.28 - 30.0).round());
+            let (from, wide) = ((x + w * 0.65).round(), (w * 0.35 - 30.0).round());
             for (most, (top, tall)) in most.iter_mut().zip([(y + 8.0, h - 16.0), (y + h + 12.0, h * 2.0)]) {
                 let pixels = within(&screen, &picture, [from, top, wide, tall]);
                 let light = |p: &[u8; 4]| (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0;

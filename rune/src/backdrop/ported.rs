@@ -7,10 +7,11 @@
 //! its plates move by themselves.
 
 use super::chladni::{Plate, Sand};
-use super::gpu::{self, Canvas, Gone, Pass, Reads, Rough};
+use super::gpu::{self, Canvas, Card, Gone, Pass, Reads};
 use super::highway::Highway;
 use super::murmur;
 use super::prism::{self, Glass};
+use super::rough::{Rough, Sheet};
 use super::{Cover, Feed, HOUR};
 use crate::app::Tint;
 use crate::settings::Background;
@@ -185,11 +186,12 @@ pub(crate) enum Painter {
 
 impl Painter {
     /// Nothing if `gone` says that nobody waits for it, asked before each shader.
-    pub fn new(device: &g::Device, cache: Option<&g::PipelineCache>, kind: BackgroundKind, gone: Gone<'_>) -> Option<Painter> {
+    pub fn new(card: &Card, kind: BackgroundKind, gone: Gone<'_>) -> Option<Painter> {
+        let (device, cache) = (&card.device, card.cache.as_ref());
         Some(match kind {
             BackgroundKind::Highway => Painter::Highway(Highway::new(device, cache, gone)?),
             BackgroundKind::Chladni => Painter::Chladni(Box::new(Sand::new(device, cache, gone)?)),
-            BackgroundKind::Prism => Painter::Prism(prism::Renderer::new(device, cache, gone)?),
+            BackgroundKind::Prism => Painter::Prism(prism::Renderer::new(card, gone)?),
             _ => Painter::Plain(Plain::new(device, cache, kind, gone)?),
         })
     }
@@ -212,13 +214,22 @@ impl Painter {
         }
     }
 
-    /// True while it keeps something it drew into on the way to its picture.
+    /// The rough glass in front of its picture, where it has any.
+    pub fn sheet(&self) -> Option<&Sheet> {
+        if let Painter::Prism(prism) = self { Some(&prism.sheet) } else { None }
+    }
+
+    pub fn sheet_mut(&mut self) -> Option<&mut Sheet> {
+        if let Painter::Prism(prism) = self { Some(&mut prism.sheet) } else { None }
+    }
+
+    /// True while it keeps something it drew into on the way to its picture, or the picture itself.
     pub fn holds(&self) -> bool {
         match self {
             Painter::Plain(plain) => plain.smoke.as_ref().is_some_and(|smoke| smoke.haze.is_some()),
             Painter::Highway(highway) => highway.holds(),
             Painter::Chladni(sand) => sand.holds(),
-            Painter::Prism(_) => false,
+            Painter::Prism(prism) => prism.sheet.is_over_a_picture(),
         }
     }
 
@@ -228,7 +239,7 @@ impl Painter {
             Painter::Plain(plain) => plain.release(),
             Painter::Highway(highway) => highway.release(),
             Painter::Chladni(sand) => sand.release(),
-            Painter::Prism(_) => {}
+            Painter::Prism(prism) => prism.sheet.release(),
         }
     }
 }

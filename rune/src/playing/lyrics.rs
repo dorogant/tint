@@ -6,17 +6,16 @@
 use crate::app::{Intent, Tint};
 use crate::components::pill;
 use crate::controls::{PRESSED, sheen};
-use crate::faces::Face;
 use crate::form;
 use crate::fx::{self, On};
-use crate::icons::{CAPTION, CHECK, MUSIC, PLAY};
+use crate::icons::{CAPTION, MUSIC, PLAY};
 use crate::model::{Line, Lyrics};
 use crate::player::Player;
 use crate::playing::tint;
-use crate::theme::{BLACK, TERTIARY, WHITE, accent, accent_hex, duration, ink, on_words, snappy};
+use crate::theme::{BLACK, TERTIARY, WHITE, accent_hex, duration, ink, on_words, snappy};
 use crate::visualizer;
 use crate::words::{relay, t};
-use rune::{Align, Curve, Easing, El, Icon, Live, ScrollPos, ScrollSource, ScrollSpec, Side, Transition, Tx, WakeKey, col, el, icon, row, spacer, text};
+use rune::{Curve, Easing, El, Icon, Live, ScrollPos, ScrollSource, ScrollSpec, Transition, Tx, WakeKey, col, el, icon, row, text};
 use std::cell::Cell;
 
 /// How the lyrics follow the song, between view builds.
@@ -371,47 +370,6 @@ fn sung(app: &Tint, line: &Line, index: usize, distance: i32, size: f32, width: 
             tx.live_only();
         }
     })
-}
-
-/// What the words are set in: each face says its name in itself.
-pub(crate) fn options(app: &Tint) -> El {
-    let s = app.scale();
-    let mut faces = col().gap(s.px(4.0)).role("radiogroup").label(t("Lyrics font"));
-    for &face in Face::ALL {
-        let on = app.settings.face == face;
-        faces = faces.child(
-            row()
-                .key(format!("face-{}", face.label().to_lowercase()))
-                .h(s.px(40.0))
-                .px(s.px(12.0))
-                .center_y()
-                .radius(s.px(12.0))
-                .fill(if on { accent().alpha(0.16) } else { WHITE.alpha(0.0) })
-                .role("radio")
-                .label(t(face.label()))
-                .checked(on)
-                .focusable(true)
-                .hover_fill(if on { accent().alpha(0.2) } else { WHITE.alpha(0.07) })
-                .press_scale(PRESSED)
-                .on_press(move |app: &mut Tint| app.settings.face = face)
-                .child(text(t(face.label())).font(face.words(s.type_size(17.0))).color(ink(if on { 1.0 } else { 0.84 })))
-                .child(spacer())
-                .children(on.then(|| icon(&CHECK, s.px(15.0)).color(accent()))),
-        );
-    }
-    s.popover()
-        .key("face-panel")
-        .role("dialog")
-        .label(t("Lyrics font"))
-        .w(s.px(236.0))
-        .gap(s.px(10.0))
-        .px(s.px(10.0))
-        .pt(s.px(16.0))
-        .pb(s.px(10.0))
-        .child(s.label(t("Lyrics font"), 15.0, 600.0, 1.0).px(s.px(12.0)))
-        .child(faces)
-        .anchored_fit("lyrics-face", Side::Bottom, Align::End, s.px(10.0))
-        .modal(true, |app: &mut Tint| app.toolbar.face = false)
 }
 
 /// Goes back to the line being sung.

@@ -230,7 +230,7 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
         Section::Visualizer => looks::visualizer(app),
         Section::Background => looks::background(app, width - s.px(48.0)),
         Section::Playback => sound::playback(app, width - s.px(48.0)),
-        Section::Appearance => looks::appearance(app),
+        Section::Appearance => looks::appearance(app, width - s.px(48.0)),
         Section::Account => about::account(app),
         Section::About => about::about(app),
     };

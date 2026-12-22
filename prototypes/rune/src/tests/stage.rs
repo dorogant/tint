@@ -390,59 +390,26 @@ fn down_leaves_the_page_only_with_nothing_open_over_it() {
     }
 }
 
-/// The service that knows the words is one listener's work and is often busy.
-/// Over the page of words and beside the player: each face can be tried with the choice still open, and
-/// no line gets another height or another place for it.
+/// Over the page of words and beside the player no line gets another height or another place with
+/// another face. Which one it is, is chosen in Settings: over the words nothing asks.
 #[test]
-fn the_words_are_set_in_the_face_that_is_picked_and_no_line_moves() {
-    for (size, page) in [(MIN_SIZE, "now-playing"), (SIZE, "lyrics"), (SIZE, "now-playing")] {
-        let mut runtime = open(size, 1.0);
-        turn(&mut runtime, page);
-        settle(&mut runtime);
-        let lines = |runtime: &Runtime<Tint>| ["line-5", "line-6", "line-7"].map(|line| rect(runtime, line));
-        let before = lines(&runtime);
-        tap(&mut runtime, "lyrics-face");
-        settle(&mut runtime);
-        let ([x, y, w, h], button) = (rect(&runtime, "face-panel"), rect(&runtime, "lyrics-face"));
-        assert!(y >= button[1] + button[3] && x >= 0.0 && x + w <= size.0 && y + h <= size.1, "{page} at {size:?}: it lies at {:?}", [x, y, w, h]);
-        for &face in Face::ALL {
-            tap(&mut runtime, &format!("face-{}", face.label().to_lowercase()));
-            settle(&mut runtime);
-            assert_eq!(runtime.state.settings.face, face);
-            assert!(runtime.find("face-panel").is_some(), "{face:?}: the choice closed");
-            // Wide letters may take a second line where the others need one.
-            if size == SIZE {
-                assert_eq!(lines(&runtime), before, "{page}: the lines moved for {face:?}");
-            }
-        }
-        press(&mut runtime, Key::Escape, Mods::default());
-        assert!(!runtime.state.toolbar.is_open());
-        assert_eq!(runtime.state.nav.surface(), if page == "lyrics" { Surface::Lyrics } else { Surface::NowPlaying }, "Escape closed more than the choice");
-    }
-    // With no words on the page there is nothing to set.
-    let mut runtime = stage(SIZE);
-    tap(&mut runtime, "toggle-lyrics");
-    settle(&mut runtime);
-    assert!(runtime.find("lyrics-face").is_none());
-}
-
-/// Back and the words' own key take the choice of face away with its page: open and unseen it would
-/// swallow the next press, and be there by itself when the words are back.
-#[test]
-fn the_choice_of_face_closes_with_the_words_it_is_for() {
+fn no_line_moves_when_the_words_are_set_in_another_face() {
     for page in ["lyrics", "now-playing"] {
         let mut runtime = open(SIZE, 1.0);
         turn(&mut runtime, page);
         settle(&mut runtime);
-        tap(&mut runtime, "lyrics-face");
-        settle(&mut runtime);
-        assert!(runtime.find("face-panel").is_some());
-        runtime.update(move |app, _| if page == "lyrics" { app.nav.show(Surface::Library) } else { app.settings.split_lyrics = false });
-        settle(&mut runtime);
-        assert!(!runtime.state.toolbar.is_open() && runtime.find("face-panel").is_none(), "{page}");
+        assert!(runtime.find("tv-mode").is_some() && runtime.find("lyrics-face").is_none(), "{page}");
+        let lines = |runtime: &Runtime<Tint>| ["line-5", "line-6", "line-7"].map(|line| rect(runtime, line));
+        let before = lines(&runtime);
+        for &face in Face::ALL {
+            runtime.update(move |app, _| app.settings.face = face);
+            settle(&mut runtime);
+            assert_eq!(lines(&runtime), before, "{page}: the lines moved for {face:?}");
+        }
     }
 }
 
+/// The service that knows the words is one listener's work and is often busy.
 #[test]
 fn words_that_could_not_be_had_are_asked_for_again() {
     let mut runtime = open(SIZE, 1.0);

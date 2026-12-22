@@ -20,7 +20,7 @@ static FILES: [&[u8]; 5] = [
 
 choices! {
     /// What the words of a song are set in.
-    Face { #[default] Modern => "Modern", Classic => "Classic", Rounded => "Rounded", Serif => "Serif", Wide => "Wide" }
+    Face { Modern => "Modern", Classic => "Classic", #[default] Rounded => "Rounded", Serif => "Serif", Wide => "Wide" }
 }
 
 impl Face {

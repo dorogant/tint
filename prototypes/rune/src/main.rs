@@ -54,15 +54,6 @@ const SCENES: &[app::Scene] = &[
         drawn(app, Style::Circular, Shape::Rays);
         app.toolbar.cover = true;
     }),
-    // What the words can be set in, over the page of them and beside the player.
-    ("lyrics-font", |app| {
-        app.nav.show(Surface::Lyrics);
-        app.toolbar.face = true;
-    }),
-    ("lyrics-font-beside", |app| {
-        app.nav.show(Surface::NowPlaying);
-        app.toolbar.face = true;
-    }),
     ("alone", |app| {
         app.settings.split_lyrics = false;
         drawn(app, Style::Circular, Shape::Wave);
@@ -99,7 +90,6 @@ const SCENES: &[app::Scene] = &[
         app.player.transport.shuffle = Some(true);
         app.player.transport.repeat = Repeat::Context;
     }),
-    ("stage-gold", |app| trimmed(app, Metal::Gold)),
     ("stage-gunmetal", |app| trimmed(app, Metal::Gunmetal)),
     // The same pages with a song going: the materials flow only then.
     ("home-playing", play),
@@ -214,10 +204,8 @@ const SCENES: &[app::Scene] = &[
         app.library.collections.insert("spotify:album:unheard".into(), Loadable::Failed("Couldn't reach Spotify. Check the connection and try again.".into()));
         app.nav.select(Route::Album("unheard".into()));
     }),
-    ("gold", |app| app.settings.metal = Metal::Gold),
     // What the toolbar opens.
     ("appearance", |app| {
-        app.settings.metal = Metal::Gold;
         app.settings.accent_from_cover = true;
         app.toolbar.appearance = true;
     }),

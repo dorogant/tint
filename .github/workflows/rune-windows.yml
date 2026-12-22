@@ -1,7 +1,7 @@
 # Builds Tint on Rune (rune/) for Windows on a machine of GitHub's. The one Windows PC at hand
 # is a slow laptop, so this is the quicker compiler and a second screen: read what a run leaves
-# behind to see what a change did. It has never been run (December 2026), as nothing of the port
-# has been pushed. Two jobs, side by side, so that neither waits for the other or hides it:
+# behind to see what a change did. Two jobs, side by side, so that neither waits for the
+# other or hides it:
 #
 #   Tint.exe          the program, all in one file, with its licences. Downloaded, it is a zip
 #   Tests and pages   the tests, and a picture of every page of the study (prototypes/rune)
@@ -15,8 +15,9 @@ on:
   push:
     paths:
       - 'rune/**'
+      # Written after a release, for the copies that look for one: no program has it in it.
+      - '!rune/latest.json'
       - 'prototypes/rune/**'
-      - 'Support/Info.plist'
       - 'Support/Localizations/**'
       - 'core/rust-toolchain.toml'
       - 'scripts/third-party-licenses.sh'
@@ -55,11 +56,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # The pinned Rust, and the Swift app's version until this one has releases of its own.
+      # The pinned Rust, and the version the Mac's bundle has too (scripts/build-rune-app.sh).
       - name: Rust and the version
         run: |
           channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' core/rust-toolchain.toml)"
-          version="$(sed -n '/<key>CFBundleShortVersionString</{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' Support/Info.plist)"
+          version="$(head -n 1 rune/VERSION)"
           echo "Rust $channel, Tint $version"
           [[ -n "$channel" && "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]
           rustup toolchain install "$channel" --profile minimal --no-self-update

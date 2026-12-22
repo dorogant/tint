@@ -79,7 +79,7 @@ boundary, both target checks and a comparison with the reference, not a convinci
    - [x] Motion only while it is seen, and no more pictures of it than a page needs ("How often it draws").
 5. **The rest of the platform, and the change-over**
    - [~] YouTube Music: the site in a web view, heard and steered. Left: a person signing in there, its sound, its keyboard.
-   - [~] Settings, both languages, updates, the Mac bundle. Left: a release script, a real update.
+   - [~] Settings, both languages, updates, the Mac bundle and its release script. Left: a real update, from 0.5.0 on.
    - [~] A Windows job on GitHub. Left: running it, a Mac job; install, upgrade and rollback on throwaway profiles.
    - [ ] Switch the defaults only after the owner has seen results side by side, the differences that remain and a tested
      way back. Remove old modules only in reviewed changes of their own, once nothing imports them. Until then the way back
@@ -313,11 +313,11 @@ CSS and matches none of them: don't write it from memory.
 | Search | `SearchView` | what was found stays, dimmed, until the next answer is in |
 | Mix | `MixView` | Mood and Energy are pickers, not steps called Sadder, Happier, Calmer and More energy |
 | Stats | `StatsView` | the same numbers; the chart is a board of dots, a row of them a round length of time |
-| Lyrics, TV mode | `LyricsView`, `TVMode` | the same; the words have five faces to choose from (`faces.rs`) |
+| Lyrics, TV mode | `LyricsView`, `TVMode` | the same; the words have five faces (`faces.rs`), Rounded unless another is picked in Settings, Appearance |
 | Now Playing | `NowPlayingView`, `DiscCover` | the cover is a disc or a card; the playhead is a glass caret on a line of live bars |
 | YouTube Music | `YouTube/` | the same: the real site, under its own bar on its page and Tint's elsewhere |
 | Settings | `SettingsView` | a sheet over the window. No Downloads page, no "Cover backdrop", nothing for librespot |
-| Visuals, Appearance | `VisualOptions` | Mercury (the default) and Prism are new, and so is the metal of the trim. A background is picked by a mark and its name: no pictures of them that move, and no words about them, which are kept for those the picker is read out to |
+| Visuals, Appearance | `VisualOptions` | Mercury (the default) and Prism are new, and so is the metal of the trim, chrome or gunmetal. The accent comes from the cover from the start. A background is picked by a mark and its name: no pictures of them that move, and no words about them, which are kept for those the picker is read out to |
 | Menus, shortcuts, media keys | `FloeApp`, `NowPlaying` | the same; Windows has no menu bar, keys of its own (`menus.rs`) and its own panel |
 | Updates | `Updates/` | a build that wasn't told where releases are says nothing of them; Windows only offers the page |
 
@@ -357,7 +357,7 @@ to nothing beside the bar.
 | `s.panel()`, `s.bare()`, `s.reading()` | a page; one with nothing but its place; one of words over a live background |
 | `s.floating(on)`, `s.popover()` | the bar; what a button opens, a plain plate |
 | `pill(on, height)`, `fx::quiet` | a small control or a group of them, barely lit |
-| `segmented(…)` | a choice: `fx::glass_blob`, lit and swelling, for the surface switch, with a loupe over the chosen word (`backdrop/lens.rs`); `fx::film_blob` for every other |
+| `segmented(…)` | a choice: `fx::glass_blob`, lit and swelling, for the surface switch, with a loupe over the chosen word (`backdrop/lens.rs`); `fx::film_blob` for every other. `with_coin` and `set_in` show the metal or the face a name stands for |
 | `fx::sheet`, `fx::film`, `fx::haze` | frosted; only darker; a sheet's colours over something already soft |
 | `fx::sheer` | the pane the lyrics are read on, half as frosted: the owner chose it between the old one and one nearly clear |
 | `fx::crystal` | the bar of clear glass round the line being sung: the background sharp, bent at its rim, lit at two corners only (`backdrop/crystal.rs`) |
@@ -369,7 +369,7 @@ to nothing beside the bar.
 | `app.ripple(tx, key)` | one shockwave across the window, from the press that starts music |
 | `.help(name)`, `.help_above()` | what a button is for: the Mac's own little window there, `s.hint()` on Windows; upwards in the bar |
 
-Blob ids are 1 to 255 for the whole window: 1 the surface switch, 2 and 3 Stats, 20 to 25 the settings, 31 to 38 Mix.
+Blob ids are 1 to 255 for the whole window: 1 the surface switch, 2 and 3 Stats, 20 to 26 the settings, 31 to 38 Mix.
 
 **The owner's rules.** A lit or silver edge is for the surface switch and the playhead only ("the silver rims everywhere in
 library doesn't look nice"): small controls faintly, panels, bar and popovers not at all. No metal tubes. What is in the
@@ -492,6 +492,8 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   `recents.json`, `looks.json`, `genres.json`, `updates.json`, `youtube.json`, and `plays.jsonl` with `plays-copied.json`;
   Soloist has a folder of its own in it. A file that can't be read counts as absent. The other Tint's history is copied over
   with `stats::read`, which only reads: opened as a `History`, a live file could be rewritten.
+- **A new default** reaches nobody who has a `settings.json`, which holds every setting, also those nobody touched. For one
+  that should, `Settings::DEFAULTS` goes up by one and `held` moves whoever still stands at the old one, once.
 - **One session** (`session.rs`) answers for one account. Each load has a thread of its own and comes back through `poll`;
   an answer for a page, a search or a song that is gone is dropped. Commands go out one after the other, in order.
 - **Another device plays:** the bar is what Spotify last said, plus what was just asked. It is looked at every 5 s while a
@@ -562,10 +564,16 @@ out. `--script steps.json` presses, types and drags at set times, `--tree tree.j
 has both. The study is Compact and in English unless told otherwise. Prove a cost before you claim it: the same computer,
 size, scene and build, one after the other, with nothing compiling. A debug picture is not a measurement.
 
-`scripts/build-rune-app.sh [--debug] [--sign]` makes `build/rune/Tint Rune.app` for Apple Silicon. It installs, opens and
-publishes nothing, and its header lists its settings. It uses the Rust `core/rust-toolchain.toml` names; a plain `cargo` in
+`scripts/build-rune-app.sh [--debug] [--public] [--sign]` makes `build/rune/Tint Rune.app` for Apple Silicon. It installs,
+opens and publishes nothing, and its header lists its settings. It uses the Rust `core/rust-toolchain.toml` names; a plain `cargo` in
 `rune/` uses yours. `rune/target` grows to many gigabytes: look at `df -h` before you debug an odd build failure.
-`.github/workflows/rune-windows.yml` builds one `Tint.exe`, tests and photographs at GitHub. It has never run.
+`.github/workflows/rune-windows.yml` builds one `Tint.exe`, tests and photographs at GitHub, since 2026-12-22.
+
+**A release for the Mac.** `scripts/release-rune.sh` makes the public build, with no client ID in it, zips it and signs the
+zip; `--publish --notes <file>` puts it on GitHub as the pre-release `v<rune/VERSION>`. Raise `rune/VERSION`, commit, push
+those files to `tint-rune`, run it, then commit and push the `rune/latest.json` it wrote. Installed copies ask that file once
+a day, at the address `RELEASES` names in the build script, so it has to stay where it is. A pre-release, because every copy
+of the Swift app installs what GitHub calls the latest release and would refuse this one for its bundle ID.
 
 **On a real Windows PC.** Since 2026-12-22 each version is built, tested and used on the owner's laptop: Windows 10, an Intel
 UHD beside an NVIDIA MX350, 1920x1080 at 125 %. What a type check couldn't tell, for whoever writes the next test: Windows'
@@ -609,19 +617,19 @@ Both builds have been used by hand on the owner's computers, the Mac's with its 
 - [ ] YouTube Music: Google's question about cookies, signing in, its sound under the visuals, typing in its search.
 - [ ] Activity Monitor and Task Manager over an evening: playing, paused and hidden.
 
-Decided on 2026-12-22: releases will be on GitHub, Highway has no lightning, and the branch is pushed as one commit once the
-owner has found everything in order.
+Decided on 2026-12-22: Highway has no lightning, and releases are on GitHub. The first, 0.5.0, is a pre-release that stands
+beside the Swift app and is installed by hand once.
 
 ## Next, smallest first
 
-1. Before the first push, make one commit of the branch, as the owner wants it: five sample photos that showed a recognisable
-   face are gone from `prototypes/rune/assets`, but not from the history, and what was pushed once stays.
-2. Run the Windows job once. It needs a push, which is the owner's to allow.
+1. What is on GitHub is the branch `tint-rune`: one commit for each push, with the files of `liquid-look` in it. Never push
+   `liquid-look` itself: five sample photos that showed a recognisable face are gone from `prototypes/rune/assets`, but not
+   from its history, and what was pushed once stays.
+2. Read what the Windows job says of its first runs, and give Windows a zip in the release too.
 3. What the owner's first days with it turn up. For each, first a test in `rune/host/src/tests` with the shape Spotify really
    answered, without real names, IDs or tokens, then the fix.
-4. A release script for the bundle, on GitHub. The Mac app installs the `Tint.zip` of whatever `releases/latest` names, so
-   until the change-over one of these has to be a pre-release or in a repository of its own, with that as
-   `TINT_UPDATE_FEED`. Then an update on throwaway copies.
+4. The change-over. A Swift copy refuses an app with another bundle ID, and so does a copy of this one: either this app takes
+   the old ID, or a last Swift version lets the new one through. Its users sign in once more either way.
 5. Keep the library's last answers on disk. The pages would be there at once, also offline and while Spotify refuses, and a
    start would ask for less. `LibraryLoaded` has private fields, so it begins in `tint-web`.
 6. One local workspace for the shared crates in place of revisions from GitHub. `tint-audio` still brings the analysis from

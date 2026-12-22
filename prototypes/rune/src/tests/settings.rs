@@ -5,10 +5,11 @@ use super::{FRAME, close, log, open, rect, settle, tap};
 use rune::{Key, KeyEvent, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, TOOLBAR, Tint};
 use tint_ui::backdrop::Backdrop;
+use tint_ui::faces::Face;
 use tint_ui::model::{Account, Link, Secret, Stage};
 use tint_ui::navigation::Route;
 use tint_ui::preferences::Section;
-use tint_ui::settings::{CoverShape, Curve, Preset, Size, Style};
+use tint_ui::settings::{CoverShape, Curve, Language, Preset, Size, Style};
 use tint_ui::transport::Command;
 
 const COMMAND: Mods = Mods::CMD;
@@ -76,14 +77,15 @@ fn every_section_fits_the_sheet_at_every_size() {
         (Section::Visualizer, &["show-visualizer", "pick-20-1", "pick-21-2", "sensitivity", "pick-22-1", "cover-motion"]),
         (Section::Background, &["pick-beams", "preset-rainy", "reactivity", "strobe"]),
         (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save", "band-9", "curve-smallspeakers"]),
-        (Section::Appearance, &["pick-23-2", "glass", "pick-24-2", "accent-amber"]),
+        (Section::Appearance, &["pick-23-2", "face-modern", "face-wide", "glass", "pick-24-2", "accent-amber"]),
         (Section::Account, &["account-leave", "redirect-copy", "client-dashboard"]),
         (Section::About, &["about-soloist"]),
     ];
-    for size in [MIN_SIZE, SIZE] {
+    use Language::{English, Ukrainian};
+    for (size, language) in [(MIN_SIZE, English), (MIN_SIZE, Ukrainian), (SIZE, English), (SIZE, Ukrainian)] {
         for interface in Size::ALL {
             let mut runtime = open(size, 1.0);
-            runtime.update(|app, _| app.settings.size = *interface);
+            runtime.update(|app, _| (app.settings.size, app.settings.language) = (*interface, language));
             for (section, keys) in ends {
                 runtime.update(|app, tx| app.open_settings(Some(section), tx));
                 settle(&mut runtime);
@@ -93,7 +95,7 @@ fn every_section_fits_the_sheet_at_every_size() {
                 assert!(left >= 0.0 && top >= strip && left + width <= size.0 && top + height <= size.1, "{interface:?} at {size:?}");
                 let within = |runtime: &Runtime<Tint>, key: &str| {
                     let ([x, _, w, _], _) = runtime.presented(key).unwrap_or_else(|| panic!("{section:?} has no {key}"));
-                    assert!(x >= left && x + w <= left + width, "{interface:?} at {size:?}: {key} runs from {x} to {}, past {}", x + w, left + width);
+                    assert!(x >= left && x + w <= left + width, "{language:?}, {interface:?} at {size:?}: {key} runs from {x} to {}, past {}", x + w, left + width);
                 };
                 for key in keys {
                     within(&runtime, key);
@@ -145,6 +147,10 @@ fn a_setting_takes_effect_at_once() {
     runtime.pointer_up(x + w * 0.9, y + h / 2.0);
     runtime.frame(FRAME);
     assert_eq!(runtime.state.settings.glass, held);
+    for &face in Face::ALL {
+        tap(&mut runtime, &format!("face-{}", face.label().to_lowercase()));
+        assert_eq!(runtime.state.settings.face, face);
+    }
     tap(&mut runtime, "pick-23-2");
     assert_eq!(runtime.state.settings.size, Size::Large);
 }

@@ -11,9 +11,10 @@
 //! choice is.
 
 use crate::app::Tint;
+use crate::faces::Face;
 use crate::fx::{self, Metal, On};
-use crate::theme::{INK, Scale, WHITE, accent, choice, hairline, snappy};
-use rune::{Color, Drag, El, Live, Phase, Spring, Tx, el, row};
+use crate::theme::{INK, Scale, WHITE, accent, choice, hairline, ink, snappy};
+use rune::{Color, Drag, El, Live, Phase, Spring, TextStyle, Tx, el, row, text};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -60,12 +61,34 @@ pub struct Segment<T> {
     pub label: String,
     /// In points, already at the interface's scale.
     pub width: f32,
+    /// What it is a choice of, where that can be shown: a coin of the metal stands before the
+    /// name, and a face is what the name is set in.
+    metal: Option<Metal>,
+    face: Option<Face>,
 }
+
+/// The coin before a segment's name, and the room between the two.
+const COIN: (f32, f32) = (14.0, 6.0);
 
 impl<T> Segment<T> {
     pub fn new(value: T, key: impl Into<String>, label: impl Into<String>, width: f32) -> Segment<T> {
-        Segment { value, key: key.into(), label: label.into(), width }
+        Segment { value, key: key.into(), label: label.into(), width, metal: None, face: None }
     }
+
+    /// The same with a coin of `metal` before its name, and wider by that.
+    pub fn with_coin(self, s: Scale, metal: Metal) -> Segment<T> {
+        Segment { width: self.width + s.px(COIN.0) + s.px(COIN.1), metal: Some(metal), ..self }
+    }
+
+    /// The same with its name in `face` (`spelled`).
+    pub fn set_in(self, face: Face) -> Segment<T> {
+        Segment { face: Some(face), ..self }
+    }
+}
+
+/// How the name of a face is written on its segment.
+pub fn spelled(s: Scale, face: Face) -> TextStyle {
+    face.words(s.type_size(13.0))
 }
 
 /// What a `segmented` switch whose glass follows the pointer keeps between view
@@ -114,8 +137,18 @@ pub fn segmented<S: 'static, T: Copy + PartialEq + 'static>(
             chosen = Some((left, segment.width));
         }
         left += segment.width;
-        let name = s.label(segment.label.clone(), 12.5, 600.0, 1.0);
+        let name = match segment.face {
+            Some(face) => text(segment.label.clone()).font(spelled(s, face)).color(ink(1.0)),
+            None => s.label(segment.label.clone(), 12.5, 600.0, 1.0),
+        };
         let name = if active { name } else { name.color(WHITE.alpha(0.78)).group_color(WHITE.alpha(0.96)) };
+        let face = match segment.metal {
+            Some(metal) => {
+                let side = s.px(COIN.0);
+                row().center_y().gap(s.px(COIN.1)).child(fx::plate(fx::metal_own(metal), side, side, side / 2.0)).child(name)
+            }
+            None => name,
+        };
         let (value, pick) = (segment.value, pick.clone());
         tabs = tabs.child(
             el().key(segment.key.clone())
@@ -129,7 +162,7 @@ pub fn segmented<S: 'static, T: Copy + PartialEq + 'static>(
                 .hover_group_pointer()
                 .press_scale(PRESSED)
                 .on_press(move |state: &mut S, tx: &mut Tx| pick(state, value, tx))
-                .child(name),
+                .child(face),
         );
     }
     // One bright edge to a window: the surface switch's, which is the one that follows

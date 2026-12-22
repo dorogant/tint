@@ -2,14 +2,14 @@
 
 use crate::app::{Intent, Tint};
 use crate::backdrop::Backdrop;
-use crate::controls::PRESSED;
+use crate::controls::{Kit, PRESSED, Segment, segmented, spelled};
 use crate::faces::Face;
 use crate::form::{dial, group, line, named, pick, push, switch, words};
 use crate::settings::{Accent, CoverShape, Language, Settings, Shape, Size, Style, Visualizer};
 use crate::theme::WHITE;
 use crate::visuals;
 use crate::words::t;
-use rune::{Color, El, el, row};
+use rune::{Color, El, Tx, el, row};
 
 pub(super) fn visualizer(app: &Tint) -> Vec<El> {
     vec![
@@ -20,14 +20,6 @@ pub(super) fn visualizer(app: &Tint) -> Vec<El> {
             drawing(app),
         ),
         group(app, "Cover", "How Now Playing shows the album cover. The card keeps its visualizer below it.", cover(app)),
-        group(
-            app,
-            "Lyrics",
-            "What the words of a song are set in. The Aa button over them opens the same choice.",
-            [pick(app, 25, "Font", &Face::ALL.iter().map(|face| (*face, face.label())).collect::<Vec<_>>(), app.settings.face, true, |app, face| {
-                app.settings.face = face
-            })],
-        ),
     ]
 }
 
@@ -89,7 +81,7 @@ pub(super) fn background(app: &Tint, width: f32) -> Vec<El> {
     ]
 }
 
-pub(super) fn appearance(app: &Tint) -> Vec<El> {
+pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
     let settings = &app.settings;
     let mut hidden: Vec<El> = app
         .library
@@ -130,6 +122,8 @@ pub(super) fn appearance(app: &Tint) -> Vec<El> {
                 pick(app, 23, "Interface size", &Size::ALL.iter().map(|size| (*size, size.label())).collect::<Vec<_>>(), settings.size, true, |app, size| {
                     app.settings.size = size
                 }),
+                // In the smallest window the switch has no room beside its name, and stands under it.
+                line(app, "Lyrics font", "", faces(app, width - app.scale().px(28.0))).flex_wrap(),
                 dial(app, "glass", "Glass intensity", settings.glass, Settings::GLASS, true, |app, value| app.settings.glass = value),
                 switch(app, "settings-reduce-motion", "Reduce motion", "", settings.reduce_motion, true, |app, on| app.settings.reduce_motion = on),
             ],
@@ -155,6 +149,25 @@ pub(super) fn appearance(app: &Tint) -> Vec<El> {
             hidden,
         ),
     ]
+}
+
+/// What the words of a song can be set in, each name in the face it is the name of. No wider than
+/// `room`: where the names nearly fill that they stand closer together.
+fn faces(app: &Tint, room: f32) -> El {
+    let s = app.scale();
+    let wide = |face: Face| rune::text::measure(t(face.label()), &[], spelled(s, face), None).0;
+    let taken: f32 = Face::ALL.iter().map(|face| wide(*face)).sum();
+    let air = s.px(13.0).min((room - taken) / (2 * Face::ALL.len()) as f32);
+    let choices: Vec<_> = Face::ALL
+        .iter()
+        .map(|&face| {
+            let key = format!("face-{}", face.label().to_lowercase());
+            Segment::new(face, key, t(face.label()), wide(face) + air * 2.0).set_in(face)
+        })
+        .collect();
+    segmented(Kit::of(app), 25, s.px(30.0), &choices, app.settings.face, None, |app: &mut Tint, face, _: &mut Tx| {
+        app.settings.face = face
+    })
 }
 
 /// The four accents as drops of themselves.

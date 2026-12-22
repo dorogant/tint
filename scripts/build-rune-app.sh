@@ -5,8 +5,10 @@
 # data are its own, so the two can stand side by side. Needs only rustup and the Command
 # Line Tools. Nothing it builds is installed, opened or published.
 #
-# Usage: scripts/build-rune-app.sh [--debug] [--sign]
+# Usage: scripts/build-rune-app.sh [--debug] [--public] [--sign]
 #   --debug  a debug build: quicker to make, slower to run
+#   --public the copy handed to others (scripts/release-rune.sh): no Spotify client ID built
+#            in, whatever is set below, and told where its newer versions are
 #   --sign   seal it with this Mac's certificate. The seal is ad-hoc otherwise: it is
 #            another one after every build, and macOS asks again for what it had allowed
 #
@@ -15,15 +17,15 @@
 #   FLOE_SPOTIFY_CLIENT_ID   .spotify-client-id   Web API client ID built into the app;
 #                                                 without one, Tint asks on first launch
 #   FLOE_SIGN_IDENTITY       .signing-identity    certificate for --sign (name or SHA-1)
-#   TINT_VERSION             -                    its version (default: the Swift app's)
+#   TINT_VERSION             -                    its version (default: rune/VERSION)
 #   TINT_UPDATE_FEED         -                    where it finds its newer versions: an https
 #                                                 address that answers as GitHub's
 #                                                 repos/OWNER/NAME/releases/latest does
 #
 # A release there is installed from inside the app when it has the zipped app as Tint.zip
-# (ditto -c -k --keepParent) and its signature as Tint.zip.sig (update-signature.swift). Give
-# an address only to a copy made for others: one built for yourself would be replaced by
-# theirs. Without one the app looks for nothing and says nothing of updates.
+# and its signature as Tint.zip.sig. Only a copy made for others is given an address
+# (--public): one built for yourself would be replaced by theirs. Without one the app looks
+# for nothing and says nothing of updates.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,11 +33,17 @@ OUT="$ROOT/build/rune"
 APP="$OUT/Tint Rune.app"
 export PATH="$HOME/.cargo/bin:$PATH"
 
+# What copies made for others ask (scripts/release-rune.sh says why it isn't GitHub's
+# "latest release"). It is built into every one of them, so the file has to stay there.
+RELEASES=https://raw.githubusercontent.com/dorogant/tint/tint-rune/rune/latest.json
+
 CONFIG=release
+PUBLIC=0
 SIGN=0
 for arg in "$@"; do
     case "$arg" in
         --debug) CONFIG=debug ;;
+        --public) PUBLIC=1 ;;
         --sign) SIGN=1 ;;
         -h|--help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0 ;;
         *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
@@ -62,14 +70,16 @@ command -v cargo >/dev/null \
 # The program goes by this name too: macOS and it must mean the same app.
 BUNDLE_ID="$(sed -n 's/^const ID: &str = "\(.*\)";$/\1/p' "$ROOT/rune/host/src/main.rs")"
 [[ -n "$BUNDLE_ID" ]] || fail "rune/host/src/main.rs no longer names the app in a line that starts with: const ID"
-VERSION="${TINT_VERSION:-$(info CFBundleShortVersionString)}"
-[[ "$VERSION" =~ ^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$ ]] || fail "TINT_VERSION is one to four numbers with dots between them."
+VERSION="${TINT_VERSION:-$(head -n 1 "$ROOT/rune/VERSION")}"
+[[ "$VERSION" =~ ^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$ ]] || fail "the version (rune/VERSION or TINT_VERSION) is one to four numbers with dots between them."
 FEED="${TINT_UPDATE_FEED:-}"
+if [[ $PUBLIC == 1 && -z "$FEED" ]]; then FEED="$RELEASES"; fi
 [[ -z "$FEED" || "$FEED" =~ ^https://[^[:space:]]+$ ]] || fail "TINT_UPDATE_FEED isn't an https address."
 BUILD_NUMBER="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 0)"
 
 # It is public, but it is somebody's: it is checked and handed on, and never printed.
-CLIENT_ID="$(setting FLOE_SPOTIFY_CLIENT_ID .spotify-client-id)"
+CLIENT_ID=""
+if [[ $PUBLIC == 0 ]]; then CLIENT_ID="$(setting FLOE_SPOTIFY_CLIENT_ID .spotify-client-id)"; fi
 [[ -z "$CLIENT_ID" || "$CLIENT_ID" =~ ^[0-9a-f]{32}$ ]] \
     || fail "the Spotify client ID isn't 32 lowercase hex characters (FLOE_SPOTIFY_CLIENT_ID or .spotify-client-id)."
 

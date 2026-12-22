@@ -4,13 +4,11 @@
 "Use the device's volume controls." = "Змініть гучність на самому пристрої.";
 "Looking for lyrics…" = "Шукаю текст…";
 "Lyrics font" = "Шрифт тексту";
-"Font" = "Шрифт";
 "Modern" = "Сучасний";
 "Classic" = "Класичний";
 "Rounded" = "Округлий";
 "Serif" = "Із засічками";
 "Wide" = "Широкий";
-"What the words of a song are set in. The Aa button over them opens the same choice." = "Яким шрифтом показувати текст пісні. Те саме можна вибрати кнопкою Aa над текстом.";
 "Select \"%@\" in Spotify's Devices menu to pair playback." = "Щоб підключити відтворення, виберіть «%@» у меню «Пристрої» в Spotify.";
 "This Soloist build has expired. Update Soloist, then reconnect." = "Термін дії цієї збірки Soloist минув. Оновіть Soloist і підключіться знову.";
 "Couldn't load this page" = "Не вдалося завантажити сторінку";

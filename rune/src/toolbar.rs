@@ -26,8 +26,6 @@ pub struct ToolbarState {
     pub appearance: bool,
     /// The one the playing cover opens is.
     pub cover: bool,
-    /// The one over the lyrics is: what they are set in.
-    pub face: bool,
     /// Where the surface switch's swell is while the pointer plays with it.
     switch: Follow,
 }
@@ -35,12 +33,12 @@ pub struct ToolbarState {
 impl ToolbarState {
     /// Whether any popover is open.
     pub fn is_open(&self) -> bool {
-        self.open.is_some() || self.visuals || self.appearance || self.cover || self.face
+        self.open.is_some() || self.visuals || self.appearance || self.cover
     }
 
     /// Puts away whichever popover is open.
     pub(crate) fn close(&mut self) {
-        (self.open, self.visuals, self.appearance, self.cover, self.face) = (None, false, false, false, false);
+        (self.open, self.visuals, self.appearance, self.cover) = (None, false, false, false);
     }
 }
 
@@ -55,9 +53,6 @@ pub fn overlay(app: &Tint, cx: &Cx<Tint>) -> Option<El> {
     }
     if app.toolbar.cover {
         return Some(crate::playing::cover::options(app));
-    }
-    if app.toolbar.face {
-        return Some(crate::playing::lyrics::options(app));
     }
     app.toolbar.open.map(|section| {
         let (window, room) = (cx.window_size().0, crate::connect::beside(app));

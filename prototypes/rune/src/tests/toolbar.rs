@@ -518,20 +518,21 @@ fn appearance_picks_the_metal_and_flips_its_switches() {
         // It hangs under its tool, inside the window.
         let ([x, y, w, h], tool) = (rect(&runtime, "appearance-panel"), rect(&runtime, "tool-appearance"));
         assert!(y >= tool[1] + tool[3] && x >= 0.0 && x + w <= size.0 && y + h <= size.1);
-        assert!(close(centre(&runtime, "metal-ring"), centre(&runtime, "metal-chrome")));
-        for (key, metal) in [("metal-gold", Metal::Gold), ("metal-gunmetal", Metal::Gunmetal), ("metal-rose", Metal::Rose)] {
+        assert!(close(centre(&runtime, "control-lit-26"), centre(&runtime, "metal-chrome")));
+        for (key, metal) in [("metal-gunmetal", Metal::Gunmetal), ("metal-chrome", Metal::Chrome)] {
             tap(&mut runtime, key);
             assert_eq!(runtime.state.settings.metal, metal);
             settle(&mut runtime);
-            assert!(close(centre(&runtime, "metal-ring"), centre(&runtime, key)), "{key}");
+            assert!(close(centre(&runtime, "control-lit-26"), centre(&runtime, key)), "{key}");
         }
+        // On from the start.
         tap(&mut runtime, "accent-from-cover");
-        assert!(runtime.state.settings.accent_from_cover);
+        assert!(!runtime.state.settings.accent_from_cover);
         tap(&mut runtime, "reduce-motion");
         assert!(runtime.state.settings.reduce_motion);
-        // With motion off the ring is simply on the metal that was picked.
-        tap(&mut runtime, "metal-chrome");
-        assert!(close(centre(&runtime, "metal-ring"), centre(&runtime, "metal-chrome")));
+        // With motion off the light is simply on the metal that was picked.
+        tap(&mut runtime, "metal-gunmetal");
+        assert!(close(centre(&runtime, "control-lit-26"), centre(&runtime, "metal-gunmetal")));
         tap(&mut runtime, "reduce-motion");
         assert!(!runtime.state.settings.reduce_motion);
         // A press anywhere else closes it and presses nothing underneath. The tile's own end is

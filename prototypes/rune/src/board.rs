@@ -64,12 +64,10 @@ fn view(_: &Tint, cx: &mut Cx<Tint>) -> El {
         .gap(20.0)
         .center_y()
         .child(coin(Metal::Chrome))
-        .child(coin(Metal::Gold))
-        .child(coin(Metal::Rose))
         .child(coin(Metal::Gunmetal))
         .child(fx::plate(fx::metal(Metal::Gunmetal), 260.0, 110.0, 26.0))
         .child(fx::plate(fx::metal_rim(Metal::Chrome, 3.0), 180.0, 48.0, 24.0).center().child(label("Tube rim", 13.0, 600.0, 0.9)))
-        .child(fx::plate(fx::metal_rim(Metal::Gold, 5.0), 110.0, 110.0, 18.0))
+        .child(fx::plate(fx::metal_rim(Metal::Gunmetal, 5.0), 110.0, 110.0, 18.0))
         .child(fx::plate(fx::metal_own(Metal::Chrome), 22.0, 22.0, 11.0))
         .child(fx::plate(fx::metal_own(Metal::Chrome), 44.0, 44.0, 22.0));
 

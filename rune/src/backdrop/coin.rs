@@ -156,8 +156,7 @@ mod tests {
     #[test]
     fn a_face_is_rune_s_metal_and_as_smooth_as_one_drawn_large_and_made_small() {
         let Some(card) = Gpu::test_headless() else { return };
-        let metals = [LiquidMetalParams::chrome(), LiquidMetalParams::gold(), LiquidMetalParams::rose(), LiquidMetalParams::gunmetal()];
-        for (which, metal) in metals.into_iter().enumerate() {
+        for (which, metal) in [LiquidMetalParams::chrome(), LiquidMetalParams::gunmetal()].into_iter().enumerate() {
             for (side, bevel) in [(48.0, 6.0), (24.0, 4.8)] {
                 let (metal, phase) = (LiquidMetalParams { scale: 64.0, bevel, ..metal }, 3.0 + 7.0 * which as f32);
                 // Drawn four times as large as on a laptop with Windows, and made small.

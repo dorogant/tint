@@ -465,10 +465,6 @@ impl Tint {
             self.state.toolbar.cover = false;
             changed = true;
         }
-        if self.state.toolbar.face && !self.state.has_words() {
-            self.state.toolbar.face = false;
-            changed = true;
-        }
         changed |= tv::tick(&mut self.state, now, tx);
         changed |= said::tick(&mut self.state, now, tx);
         changed |= crate::welcome::follow(self, now, tx);

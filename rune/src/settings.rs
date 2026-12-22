@@ -1,5 +1,5 @@
 //! What the listener has set, as plain data: the Mac app's `AppSettings` and
-//! `VisualSettings` in one, with its defaults and its ranges.
+//! `VisualSettings` in one, with its ranges and most of its defaults.
 //!
 //! Views change it in place and read it back; whoever hosts the window sees that
 //! it changed and keeps it. A file from another version always opens: a field it
@@ -465,9 +465,16 @@ pub struct Settings {
     pub stats_range: Range,
     /// What the listener last asked a mix to be.
     pub mix: Recipe,
+    /// Which of Tint's defaults this was kept with (`DEFAULTS`), none in a file from before they were
+    /// counted. A file has every setting in it, also those nobody touched.
+    #[serde(default)]
+    pub defaults: u8,
 }
 
 impl Settings {
+    /// Goes up when a default changes that is to reach those who have a file already (`held`).
+    const DEFAULTS: u8 = 1;
+
     /// `AppSettings.glassOpacityRange`.
     pub const GLASS: RangeInclusive<f32> = 0.2..=0.9;
 
@@ -475,8 +482,18 @@ impl Settings {
     /// then shows only round the panes.
     pub const DEFAULT_GLASS: f32 = if cfg!(windows) { 0.4 } else { 0.62 };
 
-    /// Every number inside its range, for settings that came from a file.
+    /// Every number inside its range, for settings that came from a file, and today's defaults in the
+    /// place of older ones.
     pub fn held(mut self) -> Settings {
+        if self.defaults == 0 {
+            // The accent was a fixed blue, and lyrics were in Modern. A listener who has those was given
+            // them: whoever picked an accent has another, and it stays.
+            self.accent_from_cover |= self.accent == Accent::Blue;
+            if self.face == Face::Modern {
+                self.face = Face::default();
+            }
+        }
+        self.defaults = Self::DEFAULTS;
         self.glass = held(self.glass, Self::GLASS, Self::DEFAULT_GLASS);
         self.volume = held(self.volume, 0.0..=1.0, 0.7);
         self.visualizer.sensitivity = held(self.visualizer.sensitivity, Visualizer::SENSITIVITY, 1.2);
@@ -500,7 +517,7 @@ impl Default for Settings {
         Settings {
             language: Language::System,
             size: Size::Standard,
-            accent_from_cover: false,
+            accent_from_cover: true,
             accent: Accent::Blue,
             metal: Metal::Chrome,
             glass: Self::DEFAULT_GLASS,
@@ -519,6 +536,7 @@ impl Default for Settings {
             stats_period: Period::Week,
             stats_range: Range::Weeks,
             mix: Recipe::default(),
+            defaults: Self::DEFAULTS,
         }
     }
 }
@@ -529,7 +547,7 @@ mod tests {
 
     #[test]
     fn settings_come_back_as_they_were_kept() {
-        let mut settings = Settings { language: Language::Ukrainian, size: Size::Large, accent: Accent::Amber, metal: Metal::Gold, plays_here: true, ..Settings::default() };
+        let mut settings = Settings { language: Language::Ukrainian, size: Size::Large, accent: Accent::Amber, metal: Metal::Gunmetal, plays_here: true, ..Settings::default() };
         settings.background.tune(|look| {
             look.kind = Backdrop::Rain;
             look.tuning.speed = 0.5;
@@ -546,12 +564,25 @@ mod tests {
     #[test]
     fn a_file_from_another_version_opens_with_defaults_for_what_it_lacks_or_misnames() {
         let settings: Settings =
-            serde_json::from_str(r#"{"size":"enormous","glass":7,"background":{"now":{"kind":"volcano"}},"stats_period":"decade","unheard_of":1}"#).unwrap();
+            serde_json::from_str(r#"{"size":"enormous","glass":7,"background":{"now":{"kind":"volcano"}},"metal":"gold","stats_period":"decade","unheard_of":1}"#).unwrap();
         let settings = settings.held();
         assert_eq!((settings.size, settings.glass, settings.background.now.kind), (Size::Standard, 0.9, Backdrop::Mercury));
-        assert_eq!(settings.stats_period, Period::Week);
+        // There was gold once, and rose.
+        assert_eq!((settings.metal, settings.stats_period), (Metal::Chrome, Period::Week));
         assert_eq!(settings.visualizer, Visualizer::default());
-        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap(), Settings::default());
+        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().held(), Settings::default());
+    }
+
+    #[test]
+    fn a_file_kept_with_older_defaults_gets_todays_and_keeps_what_was_chosen() {
+        let open = |file: &str| serde_json::from_str::<Settings>(file).unwrap().held();
+        let given = open(r#"{"accent_from_cover":false,"accent":"blue","face":"modern"}"#);
+        assert_eq!((given.accent_from_cover, given.face), (true, Face::Rounded));
+        let chosen = open(r#"{"accent_from_cover":false,"accent":"violet","face":"serif"}"#);
+        assert_eq!((chosen.accent_from_cover, chosen.accent, chosen.face), (false, Accent::Violet, Face::Serif));
+        // It happens once: who goes back to what was the default finds it there the next time.
+        let back = Settings { accent_from_cover: false, face: Face::Modern, ..given };
+        assert_eq!(open(&serde_json::to_string(&back).unwrap()), back);
     }
 
     #[test]

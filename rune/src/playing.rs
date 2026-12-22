@@ -25,11 +25,11 @@ use crate::player::bar::{like, link};
 use crate::player::progress::{STAGE_HEIGHT, progress};
 use crate::player::volume::{LONG, volume};
 use crate::settings::CoverShape;
-use crate::theme::{SECONDARY, Scale, WHITE, accent, ink, label, on_pane, on_words};
+use crate::theme::{SECONDARY, Scale, WHITE, accent, label, on_pane, on_words};
 use crate::transport::Placement;
 use crate::visualizer;
 use crate::words::t;
-use rune::{Color, El, Side, Transition, Tx, col, el, row, spacer, text};
+use rune::{Color, El, Side, Transition, Tx, col, el, row, spacer};
 
 /// The playing cover's three lights (0xRRGGBB): its palette with each colour's
 /// strongest channel raised to full, as the light round the disc shows them.
@@ -93,35 +93,6 @@ fn screen(app: &Tint) -> El {
         .child(s.symbol(&SCREEN, 15.0, 0.85))
 }
 
-/// Opens the choice of what the words are set in, and says it with two letters of that face.
-fn faces(app: &Tint) -> El {
-    let s = app.scale();
-    let side = s.px(CORNER - 6.0);
-    let open = app.toolbar.face;
-    let light = sheen(side / 2.0);
-    let light = if open { light.group_opacity(1.0, 1.0) } else { light };
-    let letters = text("Aa").font(app.settings.face.words(s.type_size(13.0))).color(ink(if open { 1.0 } else { 0.85 }));
-    let button = el()
-        .key("lyrics-face")
-        .size(side, side)
-        .radius(side / 2.0)
-        .center()
-        .role("button")
-        .label(t("Lyrics font"))
-        .expanded(open)
-        .focusable(true)
-        .hover_group_pointer()
-        .press_scale(PRESSED)
-        .on_press(|app: &mut Tint| {
-            let open = !app.toolbar.face;
-            app.toolbar.close();
-            app.toolbar.face = open;
-        })
-        .child(light)
-        .child(letters);
-    if open { button } else { button.help(t("Lyrics font")) }
-}
-
 pub fn lyrics_page(app: &Tint, width: f32, height: f32) -> El {
     let s = app.scale();
     let (corner, live) = (s.px(CORNER), app.settings.background.now.kind.is_live());
@@ -131,7 +102,7 @@ pub fn lyrics_page(app: &Tint, width: f32, height: f32) -> El {
     if app.away() {
         return page;
     }
-    let tools = pill(on_words(live), corner).key("stage-corner").px(s.px(3.0)).gap(s.px(2.0)).child(faces(app)).child(screen(app));
+    let tools = pill(on_words(live), corner).key("stage-corner").px(s.px(3.0)).child(screen(app));
     page.child(tools.pin(None, Some(s.px(EDGE)), Some(s.px(EDGE)), None))
 }
 
@@ -255,9 +226,9 @@ pub fn stage(app: &Tint, width: f32, height: f32, still: bool) -> El {
         .on_press(|app: &mut Tint| app.nav.back())
         .child(sheen(corner / 2.0))
         .child(s.symbol(&DOWN, 16.0, 0.85));
-    // Those on the right share one pill: one glass, not three.
+    // Those on the right share one pill: one glass, not two.
     let right = pill(on_pane(live), corner).key("stage-corner").px(s.px(3.0)).gap(s.px(2.0));
-    let right = right.children(split.then(|| faces(app))).child(screen(app)).child(beside(app));
+    let right = right.child(screen(app)).child(beside(app));
 
     let panel = s.bare().key("stage").size(width, height).child(layout);
     if app.away() {
@@ -459,7 +430,6 @@ mod tests {
                     drop(crate::player::bar::bar(&app, 1200.0, still));
                 }
                 drop(cover::options(&app));
-                drop(lyrics::options(&app));
             }
             for notice in reasons.map(|reason| Notice::Disconnected { reason, signing_in: false }).into_iter().chain([Notice::Error("x".into()), Notice::Message("x".into())]) {
                 app.player.notice = Some(notice);

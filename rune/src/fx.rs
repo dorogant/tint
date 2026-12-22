@@ -66,20 +66,18 @@ const SHEER: u32 = 9;
 pub enum Metal {
     #[default]
     Chrome,
-    Gold,
-    Rose,
     Gunmetal,
 }
 
 impl Metal {
-    pub const ALL: [Metal; 4] = [Metal::Chrome, Metal::Gold, Metal::Rose, Metal::Gunmetal];
+    pub const ALL: [Metal; 2] = [Metal::Chrome, Metal::Gunmetal];
 
     pub fn name(self) -> &'static str {
-        ["Chrome", "Gold", "Rose", "Gunmetal"][self as usize]
+        ["Chrome", "Gunmetal"][self as usize]
     }
 
-    /// The colour a glyph on a face of this metal is drawn in: dark on the
-    /// bright ones, white on gunmetal.
+    /// The colour a glyph on a face of this metal is drawn in: dark on chrome,
+    /// white on gunmetal.
     pub fn ink(self) -> Color {
         if self == Metal::Gunmetal { Color::WHITE.alpha(0.92) } else { Color::srgb(0x0b0d12).alpha(0.86) }
     }
@@ -87,7 +85,7 @@ impl Metal {
     /// The metal's brightest tone (its darkest, where the ink is white): what is
     /// pooled under a glyph, so it reads whatever reflection passes beneath it.
     pub fn ground(self) -> Color {
-        Color::srgb([0xf4f6f9, 0xffe9a6, 0xffdccf, 0x0b0d12][self as usize])
+        Color::srgb([0xf4f6f9, 0x0b0d12][self as usize])
     }
 }
 
@@ -100,7 +98,7 @@ pub fn metal(metal: Metal) -> El {
 
 /// Until the graphics chip is ready a metal is its flat colour.
 fn metal_slot(metal: Metal, border: f32, own: f32) -> El {
-    let flat = Color::srgb([0xb9c0c9, 0xd9b45a, 0xd9a08f, 0x565d68][metal as usize]);
+    let flat = Color::srgb([0xb9c0c9, 0x565d68][metal as usize]);
     let slot = effect(METAL).effect_data([metal as u32 as f32, border, 1.0, own]);
     if border > 0.0 { slot.effect_fallback_border(border, flat) } else { slot.effect_fallback(flat) }
 }
@@ -474,8 +472,6 @@ fn grounded(color: u32, shade: f32) -> u32 {
 fn metal_of(d: [f32; 4], least: f32) -> LiquidMetalParams {
     let metal = match d[0] as u32 {
         0 => LiquidMetalParams::chrome(),
-        1 => LiquidMetalParams::gold(),
-        2 => LiquidMetalParams::rose(),
         _ => LiquidMetalParams::gunmetal(),
     };
     // Small faces want small ripples, or a knob shows one flat reflection.

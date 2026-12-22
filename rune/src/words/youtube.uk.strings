@@ -1,0 +1,7 @@
+// YouTube Music's page, where it says what the Mac app doesn't.
+"Show the %@ library (Ctrl+%lld)" = "Показати медіатеку %1$@ (Ctrl+%2$lld)";
+"Loading…" = "Завантаження…";
+"Check your connection, then try again." = "Перевірте з’єднання й спробуйте ще раз.";
+"Signing out…" = "Вихід…";
+"Tint shows YouTube Music’s own site in the system’s web view, and this computer doesn’t have one. Microsoft’s free WebView2 Runtime adds it." = "Tint показує сайт YouTube Music у системному вебпереглядачі, а на цьому комп’ютері його немає. Його додасть безкоштовний WebView2 Runtime від Microsoft.";
+"Get WebView2" = "Отримати WebView2";

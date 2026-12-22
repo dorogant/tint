@@ -7,27 +7,43 @@
 # Needs only cargo and python3. The crate sources must already be downloaded; if
 # they aren't, run `cargo fetch` in core/ once.
 #
-# Usage: scripts/third-party-licenses.sh
+# Usage: scripts/third-party-licenses.sh [--rune FILE [TARGET]]
+#   --rune FILE  the same for Tint on Rune (rune/), written to FILE, for the Mac or for
+#                the system TARGET names. Its list is made with each build of it
+#                (scripts/build-rune-app.sh, .github/workflows/rune-windows.yml) and
+#                isn't kept here
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/THIRD_PARTY_LICENSES.md"
+APP=core
+TARGET=aarch64-apple-darwin
+OFFLINE=--offline
+if [[ "${1:-}" == --rune ]]; then
+    # Building it may have fetched only what the program itself is made of.
+    APP=rune
+    OFFLINE=
+    OUT="${2:?--rune needs the file to write}"
+    TARGET="${3:-$TARGET}"
+fi
 export PATH="$HOME/.cargo/bin:$PATH"
 
 META="$(mktemp)"
 trap 'rm -f "$META"' EXIT
-cargo metadata --format-version 1 --offline --locked \
-    --filter-platform aarch64-apple-darwin \
-    --manifest-path "$ROOT/core/Cargo.toml" > "$META"
+cargo metadata --format-version 1 ${OFFLINE:+"$OFFLINE"} --locked \
+    --filter-platform "$TARGET" \
+    --manifest-path "$ROOT/$APP/Cargo.toml" > "$META"
 
-python3 -I - "$META" "$OUT" <<'PY'
+python3 -I - "$META" "$OUT" "$APP" "$TARGET" <<'PY'
 import collections, json, os, re, sys
 
-meta_path, out_path = sys.argv[1], sys.argv[2]
-meta = json.load(open(meta_path))
+meta_path, out_path, app, target = sys.argv[1:]
+meta = json.load(open(meta_path, "rb"))
 packages = {p["id"]: p for p in meta["packages"]}
 nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
 root = meta["resolve"]["root"]
+if app == "rune":
+    root = next(p["id"] for p in meta["packages"] if p["name"] == "tint-rune")
 
 # Everything that ends up in, or generates code for, the shipped library.
 crates, stack = set(), [root]
@@ -39,11 +55,12 @@ while stack:
     for dep in nodes[pid]["deps"]:
         if any(k["kind"] != "dev" for k in dep["dep_kinds"]):
             stack.append(dep["pkg"])
-crates.discard(root)
+# Tint's own are under its own licence.
+crates = {pid for pid in crates if pid != root and not packages[pid]["name"].startswith("tint-")}
 
 # Where a crate offers a choice, Tint takes the earliest licence in this list.
 PREFERENCE = ["MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "Zlib",
-              "Unicode-3.0", "MPL-2.0"]
+              "Unicode-3.0", "MPL-2.0", "ISC", "OFL-1.1"]
 
 def parse(expr):
     """SPDX expression -> nested ("OR"|"AND", [...]) tuples and licence ids."""
@@ -87,16 +104,22 @@ def choose(node):
 
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|notice|mpl|mit|apache|bsd|zlib|unicode)", re.I)
 
+# A font's, beside it.
+ASSET_LICENSE = re.compile(r"-LICENSE\.txt$")
+
 def licence_files(pkg):
-    """The crate's licence files, else the ones at its git workspace root."""
+    """The crate's licence files, else the ones at its git workspace root, and its fonts'."""
     directory = os.path.dirname(pkg["manifest_path"])
+    assets = os.path.join(directory, "assets")
+    fonts = sorted(os.path.join(assets, f) for f in os.listdir(assets)
+                   if ASSET_LICENSE.search(f)) if os.path.isdir(assets) else []
     for _ in range(3):
         found = sorted(os.path.join(directory, f) for f in os.listdir(directory)
                        if LICENSE_FILE.match(f) and os.path.isfile(os.path.join(directory, f)))
         if found or not (pkg["source"] or "").startswith("git+"):
-            return found
+            return found + fonts
         directory = os.path.dirname(directory)
-    return []
+    return fonts
 
 SIGNATURES = {
     "MIT": "Permission is hereby granted, free of charge",
@@ -105,6 +128,8 @@ SIGNATURES = {
     "Zlib": "This software is provided 'as-is'",
     "Unicode-3.0": "UNICODE LICENSE V3",
     "MPL-2.0": "Mozilla Public License Version 2.0",
+    "ISC": "Permission to use, copy, modify, and/or distribute this software",
+    "OFL-1.1": "SIL OPEN FONT LICENSE Version 1.1",
 }
 COPYRIGHT = re.compile(r"^\s*(copyright\s+(\(c\)|©|\d{4}|the\b)|©)", re.I)
 PLACEHOLDER = re.compile(r"\[yyyy\]|\{yyyy\}|<year>|\[year\]", re.I)
@@ -130,8 +155,9 @@ for pid in crates:
                 if line not in lines:
                     lines.append(line)
         matches = [lic for lic, sig in SIGNATURES.items() if sig in text]
-        if "Unicode-3.0" in matches:  # its wording includes the MIT grant
-            matches = ["Unicode-3.0"]
+        for lic in ("Unicode-3.0", "OFL-1.1"):  # their wording includes the MIT grant
+            if lic in matches:
+                matches = [lic]
         if len(matches) == 1:
             # Drop the crate's own copyright lines; they are listed per crate.
             body = "\n".join(l for l in text.rstrip().splitlines()
@@ -147,14 +173,20 @@ def mpl_note(pkg):
 
 out = []
 out.append("# Third-party licences\n")
-out.append("Tint's own code is under the MIT licence (see [LICENSE](LICENSE)). The app links a "
-           "Rust library, `floe_core`, built from the crates below. This file lists every crate in "
-           "that library's dependency graph for the macOS build (aarch64-apple-darwin), including "
-           "build-time crates. Crates are grouped by the licence Tint uses them under; where a "
+grouped = ("including build-time crates. Crates are grouped by the licence Tint uses them under; where a "
            "crate offers a choice, the Declared licence column shows all of it.\n")
-out.append("The Swift app has no third-party package dependencies.\n")
-out.append("Generated by `scripts/third-party-licenses.sh` from `core/Cargo.lock`. "
-           "Don't edit by hand; rerun the script after changing dependencies.\n")
+if app == "rune":
+    out.append("Tint's own code is under the MIT licence (see [LICENSE](LICENSE)). The app is built from "
+               "the crates below. This file lists every crate in its dependency graph for the "
+               f"{'Windows' if 'windows' in target else 'macOS'} build ({target}), " + grouped)
+    out.append("Generated by `scripts/third-party-licenses.sh` from `rune/Cargo.lock` with the app itself.\n")
+else:
+    out.append("Tint's own code is under the MIT licence (see [LICENSE](LICENSE)). The app links a "
+               "Rust library, `floe_core`, built from the crates below. This file lists every crate in "
+               "that library's dependency graph for the macOS build (aarch64-apple-darwin), " + grouped)
+    out.append("The Swift app has no third-party package dependencies.\n")
+    out.append("Generated by `scripts/third-party-licenses.sh` from `core/Cargo.lock`. "
+               "Don't edit by hand; rerun the script after changing dependencies.\n")
 
 order = sorted(rows, key=lambda k: (-len(rows[k]), k))
 out.append("## Contents\n")
@@ -206,6 +238,21 @@ for lic in used:
         out.append("Each crate's copyright holders are listed under Copyright notices above.\n")
     out.append("```text")
     out.append(text)
+    out.append("```\n")
+
+# Microsoft's own code, which the crate brings as a library and has no licence for beside it.
+if any(packages[pid]["name"] == "webview2-com-sys" for pid in crates):
+    out.append("### Microsoft Edge WebView2 loader\n")
+    out.append("Linked into the app from the WebView2 SDK, through webview2-com-sys.\n")
+    out.append("```text")
+    out.append(read(os.path.join(os.path.dirname(packages[root]["manifest_path"]), "assets", "webview2-LICENSE.txt")).rstrip())
+    out.append("```\n")
+
+# Fonts are no crates either.
+if app == "rune":
+    out.append("### The faces of titles and lyrics\n")
+    out.append("```text")
+    out.append(read(os.path.join(meta["workspace_root"], "assets", "faces-LICENSE.txt")).rstrip())
     out.append("```\n")
 
 with open(out_path, "w", encoding="utf-8") as f:

@@ -1,0 +1,734 @@
+//! A playlist, an album, an artist or Liked Songs (`CollectionPages` and
+//! `TrackList` on the Mac): a heading over its songs. Only the rows in view are
+//! built, so a playlist of thousands costs what a screenful does.
+//!
+//! The heading is drawn before the songs have loaded, from what the tile or row
+//! that opened the page already knew: the cover that was pressed has somewhere
+//! to fly to at once, and the songs land under it when they come.
+
+use super::order::{Look, Sort};
+use super::song::{At, Carried, credits, dots, keep, slip};
+use super::{Action, Landing, face, failed, flight, flying, ghost, home, known, name, picture, pressed, remark, song, waiting};
+use crate::app::{Intent, State, Tint};
+use crate::backdrop::band::RIB;
+use crate::components::{coin, cover, swapped, waits};
+use crate::form;
+use crate::fx;
+use crate::icons::{ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PIN, PLAY, SHUFFLE, SORT, WAVES};
+use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play};
+use crate::motion::{BOUNCE, KICK, answers};
+use crate::navigation::Route;
+use crate::theme::{BLACK, WHITE, accent, duration, selection};
+use crate::transport::{Command, Playback};
+use crate::words::{self, fill, t};
+use rune::{Align, Color, El, GrowthSpec, Link, LinkPaint, PopupMenu, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
+use std::rc::Rc;
+
+/// A row's height in Compact points, and an album's: its songs have no covers.
+const ROW: f32 = 56.0;
+const ALBUM_ROW: f32 = 48.0;
+
+/// The air between a song and the album beside it, however long its title is.
+const BETWEEN: f32 = 16.0;
+
+/// How many of an artist's popular songs the page opens with.
+const POPULAR: usize = 5;
+
+/// How far from the end of what has loaded the next songs are asked for, in rows.
+const AHEAD: usize = 20;
+
+/// The field that finds a song in the list, in Compact points across.
+const FIND: f32 = 240.0;
+
+/// The side of the cover that heads a page, in Compact points, and the least of it a
+/// low window leaves: about as tall as the words and the buttons beside it.
+const COVER: f32 = 200.0;
+const SMALLEST: f32 = 150.0;
+/// How much of what shows of a page at once its cover may take. In the smallest window,
+/// at the largest size, a whole cover left no room for a single song under it.
+const SHARE: f32 = 0.38;
+/// What stands beside the cover, its maker's words about it aside, and the height of one
+/// line of those. They get the lines that fit, for more would push the songs down.
+const BESIDE: f32 = 163.0;
+const WRITTEN: f32 = 16.0;
+
+/// How far under the cover its light reaches, in Compact points: past the heading,
+/// and gone by the first song.
+const BAND: f32 = 100.0;
+
+/// The strength of the small line under the title, which lies on that light.
+const ABOUT: f32 = 0.72;
+
+/// The page of the thing at `uri`, of which `tall` points show at once.
+pub fn collection(app: &Tint, uri: &str, width: f32, tall: f32) -> El {
+    let s = app.scale();
+    let art = (tall * SHARE).clamp(s.px(SMALLEST), s.px(COVER)).round();
+    let data = app.library.collection(uri);
+    let songs = match data {
+        Loadable::Ready(collection) => songs(app, collection, uri, width),
+        Loadable::Failed(message) if uri == Library::SONGS || known(app, uri).is_some() => {
+            col().child(remark(app, &ALERT, message, Some(again(app)), width).mt(s.px(24.0)))
+        }
+        Loadable::Failed(message) => return failed(app, t("Couldn't load this page"), message, again(app)),
+        Loadable::Idle | Loadable::Loading => waiting(outline(app, width)),
+    };
+    // The heading keeps its place in the tree while the songs load under it, so a
+    // cover on its way there is not swapped for another when they come.
+    let mut page = col().key("library-collection");
+    if let Some(band) = band(app, uri) {
+        page = page.child(band.h(art + s.px(BAND)));
+    }
+    page.child(heading(app, uri, data, width, art).key("collection-heading")).child(songs)
+}
+
+/// The picture of the thing at `uri`: Some(None) for one that has no picture,
+/// None while nobody knows yet.
+pub(crate) fn art<'a>(app: &'a State, uri: &str) -> Option<Option<&'a ArtId>> {
+    let loaded = app.library.collection(uri).ready().map(|collection| collection.art.as_ref());
+    loaded.or_else(|| known(app, uri).map(|card| card.art.as_ref())).or((uri == Library::SONGS).then_some(None))
+}
+
+/// The page's cover once more, behind its heading and as wide as the page: soft,
+/// under ribbed glass, running out into the songs. What has no picture has its
+/// mesh gradient there. None until there is a cover to show.
+fn band(app: &Tint, uri: &str) -> Option<El> {
+    let s = app.scale();
+    let light = match art(app, uri)? {
+        Some(art) => {
+            // Behind frosted glass it needs no more pixels than the tile that opened the page has.
+            app.art.get(art, s.px(96.0))?;
+            fx::band(art)
+        }
+        None => {
+            let (colors, seed) = face(uri);
+            fx::band_of(colors, seed)
+        }
+    };
+    // A rib past the page on either side, so the ends of the glass are never seen.
+    let rib = s.px(RIB);
+    Some(light.key("collection-band").pin(Some(-rib), Some(0.0), Some(-rib), None).a11y_hidden().transition(Transition::opacity()))
+}
+
+/// Asks for the page that is open once more.
+fn again(app: &Tint) -> Intent {
+    Intent::Show { service: app.nav.service(), route: app.nav.current().clone() }
+}
+
+/// What is under the heading once the page has loaded.
+fn songs(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
+    let s = app.scale();
+    let mut page = col().key("collection");
+    // A playlist the service won't show, or a list with nothing in it, has no columns to
+    // head, and asking again changes neither. One that stopped partway can go on, and so
+    // can an artist whose songs didn't come.
+    let empty = collection.entries.is_empty();
+    let closed = empty && collection.kind == CollectionKind::Playlist;
+    let nothing = if collection.kind == CollectionKind::Playlist { "This playlist is empty." } else { "No songs here yet." };
+    let note = match &collection.note {
+        Some(note) if closed => Some(remark(app, &LOCK, note, None, width)),
+        Some(note) => Some(remark(app, &ALERT, note, Some(again(app)), width)),
+        None if empty && collection.shelves.is_empty() => Some(remark(app, &MUSIC, nothing, None, width)),
+        None => None,
+    };
+    if let Some(note) = note {
+        page = page.child(note.key("collection-note").mt(s.px(24.0)));
+    }
+    page = match (empty, collection.kind) {
+        (true, _) => page,
+        (false, CollectionKind::Artist) => page.child(popular(app, collection, uri, width).key("collection-popular")),
+        (false, _) => listed(app, page, collection, uri, width),
+    };
+    for (index, shelf) in collection.shelves.iter().enumerate() {
+        page = page.child(home::shelf(app, shelf, index, width).key(format!("collection-shelf-{index}")).mt(s.section_gap));
+    }
+    page
+}
+
+/// The songs of a playlist, an album or Liked Songs, with what they are looked
+/// through by and a caption over each column.
+fn listed(app: &Tint, page: El, collection: &Collection, uri: &str, width: f32) -> El {
+    let s = app.scale();
+    let album = collection.kind == CollectionKind::Album;
+    let title_width = title_width(app, width, album);
+    let caption = |words: &str| s.label(words, 11.0, 600.0, 0.44);
+    let mut columns = row().size(width, s.px(30.0)).mt(s.px(15.0)).center_y().child(caption("#").ml(s.px(10.0)).w(s.px(if album { 30.0 } else { 82.0 })));
+    columns = columns.child(caption(t("Title")).w(title_width - s.px(if album { 0.0 } else { 52.0 })));
+    if !album {
+        columns = columns.child(caption(t("Album")));
+    }
+    let columns = columns.child(spacer()).child(s.symbol(&CLOCK, 14.0, 0.5).mr(s.px(34.0)));
+    // An album is short, and in an order of its own.
+    let page = if album {
+        page.child(el().key("collection-tools").h(s.px(8.0)))
+    } else {
+        page.child(tools(app, collection, uri, width).key("collection-tools"))
+    };
+    let page = page.child(columns.key("collection-columns")).child(el().key("collection-line").w(width).h(1.0).fill(WHITE.alpha(0.08)));
+    let look = app.browse.look(uri).filter(|look| !look.is_plain());
+    let found = look.and_then(|look| look.rows(collection));
+    if let (Some(look), Some(rows)) = (look, &found)
+        && rows.is_empty()
+    {
+        // While the rest loads nobody can say yet that it isn't there.
+        let words = if collection.more { t("Looking through the rest of the list…").to_owned() } else { fill("No songs match “%@”.", &[look.find.text.trim()]) };
+        return page.child(s.label(words, 13.0, 400.0, 0.62).key("collection-nothing").mt(s.px(22.0)).ml(s.px(10.0)));
+    }
+    page.child(tracks(app, uri, width))
+}
+
+/// What an artist is known for, the first few until the rest are asked for.
+fn popular(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
+    let s = app.scale();
+    let all = app.browse.look(uri).is_some_and(|look| look.all);
+    let count = if all { collection.entries.len() } else { collection.entries.len().min(POPULAR) };
+    let mut header = row().w(width).h(s.px(25.0)).center_y().child(s.label(t("Popular"), 20.0, 700.0, 0.88).role("heading")).child(spacer());
+    if count < collection.entries.len() || collection.more {
+        let waits = all && collection.loading;
+        let list = uri.to_owned();
+        header = header.child(form::push(app, "popular-more", if waits { "Loading…" } else { "Show more" }, !waits, move |app: &mut Tint, tx: &mut Tx| {
+            // What is here already is shown first, if there is more of it; the next press asks for more.
+            let here = app.library.collection(&list).ready().map_or(0, |collection| collection.entries.len());
+            let shown = std::mem::replace(&mut app.browse.look_mut(&list).all, true);
+            if shown || here <= POPULAR {
+                app.send(tx, more(app, &list));
+            }
+        }));
+    }
+    col().mt(s.section_gap).gap(s.header_gap).mount_whole().child(header).child(rows(app, uri, width, count))
+}
+
+/// The songs' outline while they load.
+fn outline(app: &Tint, width: f32) -> El {
+    let s = app.scale();
+    let lines = (0..5).fold(col().mt(s.px(50.0)), |lines, _| lines.child(outlined(app, width)));
+    col().child(ghost(s.px(FIND), s.px(28.0), s.px(14.0)).mt(s.px(24.0))).child(lines)
+}
+
+/// Where a song will be.
+pub(crate) fn outlined(app: &Tint, width: f32) -> El {
+    let s = app.scale();
+    let words = col().gap(s.px(8.0)).child(ghost(s.px(150.0), s.px(10.0), s.px(5.0))).child(ghost(s.px(96.0), s.px(9.0), s.px(4.5)));
+    row().size(width, s.px(ROW)).center_y().gap(s.px(12.0)).pl(s.px(40.0)).child(ghost(s.px(40.0), s.px(40.0), s.px(6.0))).child(words)
+}
+
+/// What the page at `uri` is, before it has loaded as after.
+fn kind_of(uri: &str) -> CollectionKind {
+    match Route::of(uri) {
+        Some((_, Route::Album(_))) => CollectionKind::Album,
+        Some((_, Route::Artist(_))) => CollectionKind::Artist,
+        _ if uri == Library::SONGS => CollectionKind::Songs,
+        _ => CollectionKind::Playlist,
+    }
+}
+
+/// The cover, `art` points a side, the title and the buttons. Until the page has loaded, the
+/// heading shows what the library already knows of `uri`, and a place for what is on its way.
+fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: f32) -> El {
+    let s = app.scale();
+    let loaded = data.ready();
+    let card = known(app, uri);
+    let kind = loaded.map_or_else(|| kind_of(uri), |collection| collection.kind);
+    let title = loaded.map(|collection| collection.title.as_str()).or(card.map(|card| card.title.as_str()));
+    // A playlist of Spotify's own comes without its name.
+    let title = title.map(|title| if title.is_empty() { t("Playlist") } else { title }).or((kind == CollectionKind::Songs).then_some("Liked Songs"));
+    let shown = self::art(app, uri);
+    let picture_of = shown.flatten();
+    let radius = if kind == CollectionKind::Artist { art / 2.0 } else { s.px(12.0) };
+
+    // The big cover, the far end of the flight from whatever was pressed to open
+    // this page. It stands in light of its own colour, which stays where it is.
+    let tint = picture_of.and_then(|art| app.art.palette(art)).filter(|palette| !palette.neutral).map(|palette| Color::srgb(palette.accent));
+    // A page nothing is known of yet, opened by a link, has a quiet well for its cover.
+    let cover = if shown.is_some() { picture(app, picture_of, uri, art, radius) } else { cover(app, None, art, radius) };
+    let mut cover = cover.key("library-cover").shadow(8.0, 24.0, BLACK.alpha(0.42));
+    if let Some(source) = app.browse.origin(uri) {
+        cover = flying(app, cover, flight(source, uri));
+    }
+    let glow = el().absolute(0.0, 0.0).size(art, art).radius(radius).shadow(14.0, 68.0, tint.unwrap_or(BLACK).alpha(0.38));
+    let cover = el().size(art, art).child(glow).child(cover);
+
+    let chip = t(match kind {
+        CollectionKind::Playlist => "Playlist",
+        CollectionKind::Album if loaded.is_some_and(|collection| collection.single) => "Single",
+        CollectionKind::Album => "Album",
+        CollectionKind::Songs => "Library",
+        CollectionKind::Artist => "Artist",
+    });
+    let chip = el().h(s.px(20.0)).px(s.px(10.0)).radius(s.px(10.0)).center().self_start().fill(WHITE.alpha(0.1)).child(
+        text(chip.to_uppercase()).font(TextStyle::new(s.type_size(10.0), 700.0).tracking(0.8)).color(WHITE.alpha(0.72)),
+    );
+    let room = width - art - s.px(24.0);
+    let title = match title {
+        Some(title) => s.headline(name(uri, title), room, 0.87).mt(s.px(9.0)),
+        None => ghost(s.px(280.0), s.px(34.0), s.px(10.0)).mt(s.px(15.0)),
+    };
+    // Its foot is the cover's, unless a long name needs more room than that.
+    let mut words = col().min_h(art).w(room).child(spacer()).child(chip).child(title);
+    // What its maker wrote about it, two lines of it at most.
+    let written = loaded.map(|collection| collection.about.as_str()).filter(|written| !written.is_empty());
+    let lines = ((art - s.px(BESIDE)) / s.px(WRITTEN)).floor().clamp(0.0, 2.0) as usize;
+    if let Some(written) = written.filter(|_| lines > 0) {
+        let written = s.label(written, 12.5, 400.0, 0.62).key("collection-about").mt(s.px(5.0)).w_full().max_lines(lines).help_when_truncated(written);
+        words = words.child(written);
+    }
+    let about = match loaded {
+        Some(collection) => about(app, collection),
+        // Nothing is on its way to a page that failed: only the artists a card names.
+        None if matches!(data, Loadable::Failed(_)) => {
+            s.label(card.and_then(|card| card.subtitle.as_deref()).unwrap_or_default(), 12.5, 500.0, ABOUT).truncate()
+        }
+        None => ghost(s.px(170.0), s.px(10.0), s.px(5.0)).mt(s.px(6.0)),
+    };
+    let mut about = row().key("collection-facts").mt(s.px(5.0)).w_full().center_y().child(about);
+    if let Some(written) = written.filter(|_| lines == 0) {
+        about = about.help(written);
+    }
+    let words = words.child(about).child(buttons(app, uri, kind, loaded));
+    row().gap(s.px(24.0)).child(cover).child(words)
+}
+
+/// Whose it is, and how much of it there is.
+fn about(app: &Tint, collection: &Collection) -> El {
+    let s = app.scale();
+    let line = |words: String| s.label(words, 12.5, 500.0, ABOUT);
+    let count = collection.count();
+    let mut parts: Vec<String> = Vec::new();
+    match collection.kind {
+        CollectionKind::Artist => {
+            // The service writes them in small letters; they stand here as a title does.
+            let genres = collection.genres.iter().take(3).map(|genre| {
+                let mut letters = genre.chars();
+                letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+            });
+            return line(genres.collect::<Vec<_>>().join(" · ")).shrink().truncate();
+        }
+        CollectionKind::Playlist => parts.push(collection.byline.clone()),
+        CollectionKind::Album => parts.extend(collection.year.clone()),
+        CollectionKind::Songs => {}
+    }
+    if count > 0 || collection.note.is_none() {
+        parts.push(words::songs(count as u64));
+    }
+    // The length of a part of it would be wrong, and creep up as the rest loads.
+    if !collection.entries.is_empty() && !collection.more {
+        parts.push(words::length((collection.total_ms() / 1000.0) as i64));
+    }
+    parts.retain(|part| !part.is_empty());
+    let rest = line(parts.join(" · "));
+    if collection.artists.is_empty() {
+        return rest.shrink().truncate();
+    }
+    // The names are links, and give way to the figures.
+    let names = credits(&collection.artists, |names| s.label(names, 12.5, 600.0, 0.9)).shrink().min_w(0.0).truncate();
+    row().w_full().center_y().child(names).child(line(" · ".to_owned())).child(rest)
+}
+
+/// Play, Shuffle and, for a playlist, a place of its own in the sidebar.
+fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collection>) -> El {
+    let s = app.scale();
+    // A playlist, an album or an artist starts by its address, whether or not its
+    // songs are here or Spotify lists them; Liked Songs has none, and is started
+    // from its songs. A page that turned out to hold nothing has nothing to start.
+    let can_start = match loaded {
+        Some(collection) => !collection.entries.is_empty() || (kind == CollectionKind::Playlist && collection.note.is_some()),
+        None => kind != CollectionKind::Songs,
+    };
+    let start = |key: &'static str, name: &'static str, shuffled: bool, body: El| {
+        let body = body.key(key).role("button").label(t(name));
+        if !can_start {
+            return body.disabled(true).opacity(0.4);
+        }
+        let uri = uri.to_owned();
+        pressed(app, body.focusable(true).help(t(name)), 0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            // The wave leaves the button that started the music.
+            app.ripple(tx, key);
+            if shuffled {
+                app.answer(tx, key);
+            }
+            app.send(tx, Intent::Play(Play::Context { uri: uri.clone(), shuffled }));
+        })
+    };
+    // Play is the one thing to press here: a coin of the trim metal.
+    let play = coin(app, &PLAY, s.px(48.0), s.px(22.0));
+    let play = if app.still.get() { play } else { play.hover_scale(1.05) };
+    let round = || el().size(s.px(36.0), s.px(36.0)).center().radius(s.px(18.0)).hover_fill(WHITE.alpha(0.09));
+    let shuffle = round().child(answers(app, "collection-shuffle", KICK, s.symbol(&SHUFFLE, 18.0, 0.78)));
+    let mut buttons = row()
+        .mt(s.px(16.0))
+        .gap(s.px(8.0))
+        .center_y()
+        .child(start("collection-play", "Play", false, play))
+        .child(start("collection-shuffle", "Shuffle", true, shuffle).ml(s.px(4.0)));
+    if let Some(pinned) = super::pinned(app, uri).filter(|_| kind == CollectionKind::Playlist) {
+        let name = t(if pinned { "Unpin" } else { "Pin to Sidebar" });
+        let glyph = icon(&PIN, s.px(18.0)).color(if pinned { accent() } else { WHITE.alpha(0.78) });
+        let glyph = answers(app, "collection-pin", BOUNCE, glyph);
+        let playlist = uri.to_owned();
+        let pin = round().key("collection-pin").role("button").label(name).help(name).focusable(true).checked(pinned).child(glyph);
+        buttons = buttons.child(pressed(app, pin, 0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            app.answer(tx, "collection-pin");
+            app.send(tx, Intent::Library(Action::Pin { playlist: playlist.clone(), pinned: !pinned }));
+        }));
+    }
+    buttons
+}
+
+/// A field to find a song in the list by, and the order it is in.
+fn tools(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
+    let s = app.scale();
+    // Built with nothing typed when there is no look yet; the first letter makes one.
+    let blank = Look::default();
+    let look = app.browse.look(uri).unwrap_or(&blank);
+    let prompt = t(if collection.kind == CollectionKind::Songs { "Find in Liked Songs" } else { "Find in playlist" });
+    let (edited, narrowed) = (uri.to_owned(), uri.to_owned());
+    let find = form::finder(
+        app,
+        "collection-find",
+        prompt,
+        &look.find,
+        s.px(FIND),
+        move |app: &mut Tint| &mut app.browse.look_mut(&edited).find,
+        move |app: &mut Tint, tx: &mut Tx| looked(app, tx, &narrowed),
+        |_: &mut Tint, tx: &mut Tx| tx.blur(),
+    );
+    let sorted = look.sort != Sort::Custom;
+    let ink = if sorted { accent() } else { WHITE.alpha(0.66) };
+    let list = uri.to_owned();
+    let order = row()
+        .key("collection-sort")
+        .h(s.px(28.0))
+        .px(s.px(10.0))
+        .gap(s.px(6.0))
+        .center_y()
+        .radius(s.px(14.0))
+        .role("button")
+        .label(format!("{}: {}", t("Sort by"), t(look.sort.label())))
+        .help(t("Sort by"))
+        .focusable(true)
+        .hover_fill(WHITE.alpha(0.08))
+        .child(icon(&SORT, s.px(16.0)).color(ink))
+        .child(s.label(t(look.sort.label()), 12.0, 600.0, 1.0).color(ink))
+        .child(icon(&DOWN, s.px(11.0)).color(ink));
+    let order = pressed(app, order, 0.97).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        let now = app.browse.look(&list).map_or(Sort::Custom, |look| look.sort);
+        let list = list.clone();
+        let orders = Sort::ALL.map(|sort| (sort.label(), t(sort.label())));
+        tx.popup_menu(PopupMenu::picker(orders, now.label()), "collection-sort", move |app: &mut Tint, picked: Option<&str>, tx: &mut Tx| {
+            let Some(sort) = Sort::ALL.into_iter().find(|sort| picked == Some(sort.label())) else { return };
+            app.browse.look_mut(&list).sort = sort;
+            looked(app, tx, &list);
+        });
+    });
+    let mut line = row().w(width).gap(s.px(12.0)).center_y().mt(s.px(24.0)).child(find);
+    // How far the search has come, where that is not at once.
+    if !look.is_plain() && collection.more {
+        let far = fill("%@ of %@", &[&words::number(collection.entries.len() as i64), &words::number(collection.count() as i64)]);
+        line = line.child(waits(app).key("collection-reading").ml(s.px(6.0))).child(s.digits(far, 12.0, 500.0, 0.6).ml(s.px(4.0)));
+    }
+    // A page is let go once enough others have been opened, and comes back with its first
+    // songs alone. What it is looked through for is still there, and wants the rest.
+    let list = uri.to_owned();
+    line.child(spacer()).child(order).on_mount(move |app: &mut Tint, tx: &mut Tx| {
+        if app.browse.look(&list).is_none_or(Look::is_plain) { tx.live_only() } else { looked(app, tx, &list) }
+    })
+}
+
+/// The listener changed how the list at `uri` is looked through, or came back to one they do.
+fn looked(app: &mut Tint, tx: &mut Tx, uri: &str) {
+    if app.library.collection(uri).ready().is_some_and(|collection| collection.more) {
+        app.send(tx, more(app, uri));
+    }
+}
+
+/// Asks for the next songs of the list at `uri`. To find and to sort, all of it has to be
+/// here, and asking for less would call that off.
+fn more(app: &State, uri: &str) -> Intent {
+    let all = app.browse.look(uri).is_some_and(|look| !look.is_plain());
+    Intent::Library(Action::More { list: uri.to_owned(), all })
+}
+
+/// The room a song's title has, the number before it left out.
+fn title_width(app: &Tint, width: f32, album: bool) -> f32 {
+    let s = app.scale();
+    if album { width - s.px(40.0 + 22.0 + 44.0 + 34.0 + 24.0) } else { width * 0.49 - s.px(40.0) }
+}
+
+/// Which row of a list stands where, when it isn't in its own order.
+type Order = Option<Rc<[usize]>>;
+
+pub(crate) fn tracks(app: &Tint, uri: &str, width: f32) -> El {
+    let entries = app.entries(uri).unwrap_or_default();
+    let collection = app.library.collection(uri).ready();
+    let order: Order = collection.and_then(|collection| app.browse.look(uri)?.rows(collection));
+    let count = order.as_ref().map_or(entries.len(), |order| order.len());
+    let list = listing(app, uri, width, count, order.clone());
+    let Some(collection) = collection else { return list };
+    let place = col().w(width).child(list);
+    // The songs still to come have their places under the last one, so scrolling
+    // down to them doesn't end at an edge.
+    let place = if order.is_none() && collection.more && collection.note.is_none() {
+        let missing = collection.count().saturating_sub(count).clamp(1, 3);
+        (0..missing).fold(place, |place, index| place.child(outlined(app, width).key(format!("row-next-{index}"))))
+    } else {
+        place
+    };
+    if collection.editable && order.is_none() { arranged(app, place, uri, width, count) } else { place }
+}
+
+/// The first `count` songs of a list.
+pub(crate) fn rows(app: &Tint, uri: &str, width: f32, count: usize) -> El {
+    listing(app, uri, width, count, None)
+}
+
+fn listing(app: &Tint, uri: &str, width: f32, count: usize, order: Order) -> El {
+    let scale = app.scale();
+    let (album, artist) = (kind_of(uri) == CollectionKind::Album, kind_of(uri) == CollectionKind::Artist);
+    let (keys, rows, order_of_rows) = (uri.to_owned(), uri.to_owned(), order.clone());
+    let version = app.library.collection(uri).ready().map(|collection| (collection.revision, order.clone()));
+    let at = |order: &Order, index: usize| order.as_ref().map_or(Some(index), |order| order.get(index).copied());
+    // A growth stack: a row that joins or leaves while the page is open opens or
+    // closes its place instead of the list jumping.
+    let list = col().key("tracks").w(width).mt(scale.px(4.0)).growth(GrowthSpec::default()).virtual_rows(
+        count,
+        scale.px(if album { ALBUM_ROW } else { ROW }),
+        move |app: &Tint, index| match app.entries(&keys).and_then(|entries| entries.get(at(&order, index)?)) {
+            Some(entry) => format!("row-{}", entry.id).into(),
+            None => format!("gone-{index}").into(),
+        },
+        move |app: &Tint, index| {
+            let row = track_row(app, &rows, at(&order_of_rows, index).unwrap_or(usize::MAX), index, width);
+            // The rest of what an artist is known for comes up as the shelf below makes room for it.
+            if artist && index >= POPULAR { swapped(app, row) } else { row }
+        },
+    );
+    // Every build of the view asks for the key of every row, thousands of them, to learn what
+    // has moved. The same songs in the same order are known by this without.
+    let list = match version {
+        Some(version) => list.virtual_rows_version(version),
+        None => list,
+    };
+    let list_of = uri.to_owned();
+    // The row at the top of the view keeps its place when others come or go over it. With the
+    // head of the list in view there is none to keep: put in another order, the list would
+    // carry the page off to wherever its first song went.
+    list.scroll_anchor_off_top().on_visible_rows(move |app: &mut Tint, seen| {
+        // The next songs are asked for before the last ones are reached. One that
+        // failed is asked for again by the listener, not by the wheel.
+        let wanted = app.library.collection(&list_of).ready().is_some_and(|collection| {
+            collection.more && !collection.loading && collection.note.is_none() && seen.end + AHEAD >= collection.entries.len()
+        });
+        // An artist's page has a button for it.
+        let wanted = wanted && kind_of(&list_of) != CollectionKind::Artist;
+        if wanted {
+            app.send_at(app.now, more(app, &list_of));
+        }
+        wanted
+    })
+}
+
+/// `place` with its rows free to be put in another order by hand. What is carried
+/// lands in the gap nearest the pointer, where a line shows.
+fn arranged(app: &Tint, place: El, uri: &str, width: f32, count: usize) -> El {
+    let s = app.scale();
+    let height = s.px(ROW);
+    let lead = s.px(4.0);
+    let own = uri.to_owned();
+    let gap_at = move |y: f32| (((y - lead) / height).round().max(0.0) as usize).min(count);
+    let (hovered, dropped) = (uri.to_owned(), uri.to_owned());
+    let place = place
+        .key("tracks-place")
+        .accepts_payload(move |_: &Tint, load| load.downcast_ref::<Carried>().is_some_and(|carried| carried.from.0 == own))
+        .on_payload_hover(move |app: &mut Tint, hover, tx: &mut Tx| {
+            let landing = match hover.point() {
+                Some(point) if hover.over() => {
+                    app.browse.held_at = point.window_y;
+                    Some(Landing::Gap(hovered.clone(), gap_at(point.y)))
+                }
+                _ => None,
+            };
+            if app.browse.landing == landing {
+                tx.live_only();
+            }
+            app.browse.landing = landing;
+        })
+        .on_payload_drop_as(move |app: &mut Tint, carried: &Carried, point, tx: &mut Tx| {
+            let (playlist, id, gap) = (dropped.clone(), carried.from.1, gap_at(point.y));
+            // Let go where it was taken from, it stays: the gaps on either side of it.
+            let at = app.entries(&playlist).and_then(|entries| entries.iter().position(|entry| entry.id == id));
+            if at.is_some_and(|at| gap != at && gap != at + 1) {
+                app.send(tx, Intent::Library(Action::Move { playlist, id, gap }));
+            }
+        });
+    let gap = match &app.browse.landing {
+        Some(Landing::Gap(playlist, gap)) if playlist == uri => *gap,
+        _ => return place,
+    };
+    let ring = s.px(8.0);
+    let line = row()
+        .key("tracks-gap")
+        .absolute(0.0, lead + gap as f32 * height - ring / 2.0)
+        .size(width, ring)
+        .center_y()
+        .child(el().size(ring, ring).radius(ring / 2.0).border(2.0, accent()))
+        .child(el().grow(1.0).h(2.0).fill(accent()));
+    place.child(line)
+}
+
+/// The row of the song that is `at`th in its list and `shown`th on screen.
+fn track_row(app: &Tint, uri: &str, at: usize, shown: usize, width: f32) -> El {
+    let s = app.scale();
+    let album = kind_of(uri) == CollectionKind::Album;
+    let height = s.px(if album { ALBUM_ROW } else { ROW });
+    let Some(entry) = app.entries(uri).and_then(|entries| entries.get(at)) else {
+        return el().h(height);
+    };
+    let (track, id) = (&entry.track, entry.id);
+    let key = format!("row-{id}");
+    // The row of the song on the player, sounding or not; a playlist that holds
+    // the song twice lights both, as the Mac does.
+    let current = app.player.track.as_ref().is_some_and(|playing| playing.uri == track.uri);
+    let playback = app.player.transport.playback;
+    let sounding = current && playback == Playback::Playing;
+    let number = entry.number.filter(|_| album).map_or(shown + 1, |number| number as usize);
+    let title_width = title_width(app, width, album);
+    let cover_key = format!("library-row-cover-{id}");
+    let names = if album {
+        // The cover is the page's own. A wave leaves the row's number instead.
+        song::titled(app, track, title_width, current)
+    } else {
+        home::song(app, track, title_width - s.px(BETWEEN), current, sounding, cover_key.clone(), false)
+    };
+    let from = if album { format!("{key}-number") } else { cover_key };
+    let place = ordinal(app, track.playable, number, current).key(format!("{key}-number"));
+    let mut line = row()
+        .key(key.clone())
+        .size(width, height)
+        .radius(s.px(10.0))
+        .center_y()
+        .hover_group()
+        .role("row")
+        .label(track.name.clone())
+        .child(place)
+        .child(names.key(format!("{key}-song")));
+    if !album {
+        line = line.child(album_of(app, entry).key(format!("{key}-album")).ml(s.px(BETWEEN)));
+    }
+    let kept = format!("{key}-keep");
+    let tail = s.px(34.0);
+    let more = {
+        let (list, near) = (uri.to_owned(), kept.clone());
+        dots(app, format!("{key}-more"), move |app: &mut Tint, tx: &mut Tx, own: &str| options(app, tx, &list, id, &near, At::Element(own)))
+    };
+    line = line
+        .child(spacer().min_w(s.px(12.0)))
+        .child(keep(app, kept.clone(), track, 15.0, false))
+        .child(s.digits(duration(track.duration_ms), 12.0, 500.0, 0.65).w(s.px(48.0)).align(Align::End))
+        .child(row().w(tail).justify_center().child(more));
+    if current {
+        line = line.fill(selection());
+    }
+    let list = uri.to_owned();
+    let line = line.on_secondary_press({
+        let (list, near) = (list.clone(), kept);
+        move |app: &mut Tint, press, tx: &mut Tx| options(app, tx, &list, id, &near, At::Pointer(press))
+    });
+    let line = line.focusable(true);
+    let line = if song::is_listed(track) { carried(line, uri, id) } else { line };
+    if !track.playable {
+        // It can't be played; what can be done with it otherwise still can.
+        return line.opacity(0.4);
+    }
+    let line = line.hover_fill(WHITE.alpha(if current { 0.13 } else { 0.06 }));
+    let revision = (uri == crate::search::Search::SONGS).then_some(app.search.revision);
+    pressed(app, line, 0.994).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        if revision.is_none_or(|revision| app.search.revision == revision) {
+            picked(app, tx, &list, id, &from);
+        }
+    })
+}
+
+/// A row's number, which under the pointer gives way to what a press will do.
+fn ordinal(app: &Tint, playable: bool, number: usize, current: bool) -> El {
+    let s = app.scale();
+    let playback = app.player.transport.playback;
+    let sounding = current && playback == Playback::Playing;
+    let waiting = current && playback == Playback::Loading;
+    let height = s.px(16.0);
+    let rest = if waiting {
+        waits(app).ml(s.px(3.0))
+    } else if sounding {
+        icon(&WAVES, s.px(14.0)).color(accent())
+    } else if current {
+        s.digits(number.to_string(), 12.0, 600.0, 1.0).color(accent())
+    } else {
+        s.digits(number.to_string(), 12.0, 400.0, 0.45)
+    };
+    let gives_way = playable && !waiting;
+    let mut place = el().ml(s.px(10.0)).size(s.px(30.0), height);
+    if gives_way {
+        let press = s.symbol(if sounding { &PAUSE } else { &PLAY }, 13.0, 0.95).absolute(0.0, s.px(1.5));
+        place = place.child(press.group_opacity(0.0, 1.0));
+    }
+    let rest = row().absolute(0.0, 0.0).h(height).center_y().child(rest);
+    place.child(if gives_way { rest.group_opacity(1.0, 0.0) } else { rest })
+}
+
+/// The album a song is on, which leads to it.
+fn album_of(app: &Tint, entry: &Entry) -> El {
+    let s = app.scale();
+    let Some(album) = &entry.track.album else { return el() };
+    let line = s.label(&album.name, 12.5, 400.0, 0.65).shrink().min_w(0.0).truncate();
+    let Some(uri) = &album.uri else { return line };
+    let under = LinkPaint::new().color(WHITE).underline(WHITE.alpha(0.7));
+    line.focusable(false).link(Link::new(0..album.name.len(), uri.clone()).hover(under)).link_menu(false).on_link(|app: &mut Tint, uri: &str, _: &mut Tx| {
+        app.nav.open(uri);
+    })
+}
+
+/// `line` free to be carried off, to a playlist or to another place in its own.
+fn carried(line: El, uri: &str, id: u64) -> El {
+    let (from, named) = (uri.to_owned(), uri.to_owned());
+    let entry = move |app: &Tint, list: &str| app.entries(list)?.iter().find(|entry| entry.id == id).map(|entry| entry.track.clone());
+    line.on_drag_payload(move |app: &Tint| {
+        let track = entry(app, &from)?;
+        Some(rune::DragPayload::new(Carried { song: track.uri, name: track.name, from: (from.clone(), id) }))
+    })
+    .drag_preview(move |app: &Tint| entry(app, &named).map_or_else(el, |track| slip(app.scale(), &track.name)))
+    .on_payload_drag_end(|app: &mut Tint, _, _: &mut Tx| app.browse.landing = None)
+}
+
+/// Opens the menu of the row `id` of a list.
+fn options(app: &mut Tint, tx: &mut Tx, list: &str, id: u64, near: &str, at: At) {
+    let track = app.entries(list).and_then(|entries| entries.iter().find(|entry| entry.id == id)).map(|entry| entry.track.clone());
+    if let Some(track) = track {
+        song::menu(app, tx, &track, Some((list.to_owned(), id)), near, at);
+    }
+}
+
+/// Plays the row `id` of a list, or pauses it when it is the song that plays.
+/// The row is found again by its id: the list may have changed since it was built.
+fn picked(app: &mut Tint, tx: &mut Tx, list: &str, id: u64, from: &str) {
+    let Some(entries) = app.entries(list) else { return };
+    let Some((index, entry)) = entries.iter().enumerate().find(|(_, entry)| entry.id == id) else { return };
+    let track = entry.track.clone();
+    if app.player.track.as_ref().is_some_and(|playing| playing.uri == track.uri) {
+        if app.player.transport.playback != Playback::Loading {
+            app.send(tx, Intent::Transport(Command::TogglePlayPause));
+        }
+        return;
+    }
+    // A list in the listener's own order goes on in that order, and one that was
+    // searched with what was found. The service knows neither.
+    let collection = app.library.collection(list).ready();
+    let play = match collection.and_then(|collection| app.browse.look(list)?.rows(collection)) {
+        Some(rows) => {
+            let playable: Vec<&Entry> = rows.iter().map(|row| &entries[*row]).filter(|entry| entry.track.playable).collect();
+            let at = playable.iter().position(|entry| entry.id == id).unwrap_or_default();
+            Play::Among { songs: playable.into_iter().map(|entry| entry.track.uri.clone()).collect(), at, track }
+        }
+        None => Play::InContext { context: list.to_owned(), track, index: Some(index) },
+    };
+    // A song picked: the wave leaves its cover.
+    app.ripple(tx, from);
+    app.send(tx, Intent::Play(play));
+}

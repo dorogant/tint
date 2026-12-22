@@ -1,0 +1,10 @@
+[package]
+name = "tint-song"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# What the shaders are handed goes to the graphics chip as it lies in memory.
+bytemuck = { version = "1.25", features = ["derive"] }
+realfft = "3.5"

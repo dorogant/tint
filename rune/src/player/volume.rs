@@ -1,0 +1,178 @@
+//! The speaker and its slider (`VolumeControl` on the Mac): a groove and a ball
+//! of liquid metal, as on the bar's playhead. The slider follows the hand
+//! through bound values, so a drag builds no view; a click on the speaker
+//! glides the fill.
+
+use crate::app::{Intent, Tint};
+use crate::icons::{MUTED, VOLUME};
+use crate::motion::replaces;
+use crate::player::progress::{Hand, ball, groove};
+use crate::theme::{Scale, WHITE, accent, glide};
+use crate::transport::{Placement, face, mark};
+use crate::words::t;
+use rune::{Drag, El, Live, Phase, Side, Tx, WheelEvent, el, row};
+
+pub struct Volume {
+    /// The level drawn, 0 to 1, and the knob's place along the slider in points.
+    level: Live<f32>,
+    knob: Live<[f32; 2]>,
+    /// The hand's level while it holds the slider. The engine's own report of
+    /// each step arrives late and would pull the knob back under the pointer.
+    pub(crate) held: Option<f32>,
+    /// What unmuting returns to.
+    audible: f32,
+}
+
+impl Default for Volume {
+    fn default() -> Volume {
+        Volume { level: Live::new(0.0), knob: Live::new([0.0; 2]), held: None, audible: 0.6 }
+    }
+}
+
+fn drag(app: &mut Tint, drag: &mut Drag, tx: &mut Tx) {
+    let level = (drag.x / drag.w.max(1.0)).clamp(0.0, 1.0);
+    let volume = &mut app.bar.volume;
+    match drag.phase {
+        Phase::Up => {
+            volume.held = None;
+            return;
+        }
+        Phase::Down => volume.held = Some(level),
+        Phase::Move => {
+            volume.held = Some(level);
+            tx.live_only();
+        }
+    }
+    // Under the hand the fill jumps; only a click glides.
+    volume.level.snap(level);
+    volume.knob.snap([level * drag.w, 0.0]);
+    app.send(tx, Intent::Volume(level));
+}
+
+/// How much louder an arrow key makes it, or the wheel by a notch.
+const STEP: f32 = 0.05;
+
+/// So many points of a trackpad's scroll are a notch of a wheel.
+const NOTCH: f32 = 20.0;
+
+fn step(app: &mut Tint, steps: i32, tx: &mut Tx) {
+    let level = (app.player.volume + steps as f32 * STEP).clamp(0.0, 1.0);
+    app.send(tx, Intent::Volume(level));
+}
+
+/// The wheel over the speaker or its slider, `width` points long: up is louder.
+fn turn(app: &mut Tint, wheel: WheelEvent, width: f32, tx: &mut Tx) -> bool {
+    let volume = &app.bar.volume;
+    // What a flick goes on by after the fingers have left would only end at one of the ends.
+    if wheel.momentum || volume.held.is_some() {
+        return true;
+    }
+    let notches = wheel.ticks.unwrap_or(wheel.dy / NOTCH);
+    let up = if app.scrolls_along { -notches } else { notches };
+    // From what the slider shows, and not from what the player has said: it says so late, and
+    // the notches of one turn come faster.
+    let before = volume.level.get();
+    let level = (before + up * STEP).clamp(0.0, 1.0);
+    if level != before {
+        volume.level.set(level);
+        volume.knob.set([level * width, 0.0]);
+        // The speaker is another one only where there is no sound.
+        if (level > 0.0) == (before > 0.0) {
+            tx.live_only();
+        }
+        app.send(tx, Intent::Volume(level));
+    }
+    true
+}
+
+fn toggle_mute(app: &mut Tint, tx: &mut Tx) {
+    let level = app.player.volume;
+    if level > 0.0 {
+        app.bar.volume.audible = level;
+        app.send(tx, Intent::Volume(0.0));
+    } else {
+        let audible = app.bar.volume.audible;
+        app.send(tx, Intent::Volume(audible));
+    }
+}
+
+/// The slider's length in Compact points: with room for it, and in a bar without.
+pub const LONG: f32 = 110.0;
+pub const SHORT: f32 = 64.0;
+
+/// The speaker before it, and what is between them.
+const SPEAKER: f32 = 26.0;
+const GAP: f32 = 6.0;
+
+/// `width` is the slider's.
+pub fn volume(app: &Tint, s: Scale, placement: Placement, width: f32, still: bool) -> El {
+    // Hints open upwards in the bar. On Now Playing they open to the outside: over the volume
+    // is Play, and under it the window ends.
+    let (before, after) = match placement {
+        Placement::Mini => (Side::Top, Side::Top),
+        Placement::Stage => (Side::Left, Side::Right),
+    };
+    if !app.player.volume_available {
+        let words = s.label(t("Device volume"), 11.0, 500.0, 0.55).key("device-volume");
+        let words = words.help(t("Use the device's volume controls.")).help_side(after);
+        return match placement {
+            // As wide as the speaker and its slider. A device that Spotify has put to sleep has no volume
+            // either, and the buttons beside it went 63 points aside for these words, and back.
+            Placement::Mini => row().w(s.px(SPEAKER) + s.px(GAP) + width).child(words.shrink().truncate()),
+            Placement::Stage => words,
+        };
+    }
+    let volume = &app.bar.volume;
+    let level = volume.held.unwrap_or(app.player.volume).clamp(0.0, 1.0);
+    // As high as the row lets it be: a line this thin is hard to take hold of.
+    let hit = s.px(24.0);
+    if volume.held.is_none() {
+        volume.level.set(level);
+        volume.knob.set([level * width, 0.0]);
+    }
+    let muted = level <= 0.0;
+    let name = if muted { t("Unmute") } else { t("Mute") };
+    // The same small button as shuffle and repeat, a size down.
+    let glyph = if muted { &MUTED } else { &VOLUME };
+    let speaker = face(replaces(glyph, mark(glyph, s.px(16.0), false, true)), s.px(SPEAKER), false, true)
+        .key("mute")
+        .role("button")
+        .label(name)
+        .help(name)
+        .help_side(before)
+        .focusable(true)
+        .on_press(toggle_mute);
+
+    let held = volume.held.is_some();
+    let ink = if held { accent() } else { WHITE.alpha(0.88) };
+    let fill = |height: f32| {
+        el().size(width, height).radius(height / 2.0).fill(ink).absolute(0.0, (hit - height) / 2.0).origin(0.0, 0.5).live_w_frac(if still {
+            (&volume.level).into()
+        } else {
+            volume.level.smooth(glide())
+        })
+    };
+    let reveal = |part: El| if held { part } else { part.group_opacity(0.0, 1.0) };
+    // The level is a setting, not a moment in a song: its ball stays in sight.
+    let knob = ball(app, 12.0, hit, 9.0, false, Hand { held, enabled: true, still })
+        .live_offset(if still { (&volume.knob).into() } else { volume.knob.smooth(glide()) });
+    let slider = el()
+        .key("volume")
+        .size(width, hit)
+        .role("slider")
+        .label(t("Volume"))
+        .help(t("Volume"))
+        .help_side(after)
+        .a11y_value(format!("{}%", (level * 100.0).round() as i32))
+        .range_value(f64::from(level * 100.0), 0.0, 100.0)
+        .focusable(true)
+        .hover_group_pointer()
+        .on_drag(drag)
+        .on_step(step)
+        .child(groove(width, 4.0, hit))
+        .child(reveal(groove(width, 6.0, hit)))
+        .child(fill(4.0))
+        .child(reveal(fill(6.0)))
+        .child(knob);
+    row().center_y().gap(s.px(GAP)).child(speaker).child(slider).on_wheel(move |app: &mut Tint, wheel, tx: &mut Tx| turn(app, wheel, width, tx))
+}

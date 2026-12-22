@@ -1,0 +1,115 @@
+// What the Rune interface says and the Mac app doesn't. The Mac's own
+// sentences are in Support/Localizations/uk.lproj/Localizable.strings.
+
+// The toolbar, the popovers and search
+"Close" = "Закрити";
+"Open" = "Відкрити";
+"Loading…" = "Завантаження…";
+"Focus search" = "Перейти до пошуку";
+"Clear search" = "Очистити пошук";
+"Nothing found" = "Нічого не знайдено";
+"Try a different search." = "Спробуйте інший запит.";
+"Couldn't search" = "Не вдалося виконати пошук";
+"METAL" = "МЕТАЛ";
+"Metal" = "Метал";
+"Chrome" = "Хром";
+"Gold" = "Золото";
+"Rose" = "Рожеве";
+"Gunmetal" = "Воронений";
+"What is on takes a colour from the playing cover." = "Увімкнене забарвлюється в колір обкладинки пісні, що грає.";
+"Nothing flies, springs or flows." = "Ніщо не літає й не тече.";
+
+// The account
+"Connect Spotify" = "Підключити Spotify";
+"Connect Library" = "Підключити медіатеку";
+"Sign in to load your library, queue and devices. Tint keeps you signed in on this computer until you sign out." = "Увійдіть, щоб завантажити медіатеку, чергу та пристрої. Tint пам'ятає вхід на цьому комп'ютері, доки ви не вийдете.";
+"Finish signing in to Spotify in your browser." = "Завершіть вхід у Spotify в браузері.";
+"Opening your library…" = "Відкриваю медіатеку…";
+"None yet. Make one in Spotify's developer dashboard, allow it the address below and paste its Client ID." = "Ще немає. Створіть його на сайті Spotify для розробників, додайте йому адресу нижче й вставте його Client ID.";
+"Make an app" = "Створити застосунок";
+
+// Devices, and playing on this computer
+"Playing on another device" = "Грає на іншому пристрої";
+"Selecting a song starts this list on your active device." = "Вибрана пісня запустить цей список на активному пристрої.";
+"Restricted" = "Обмежено";
+"Switching" = "Перемикаю";
+"To change this computer's audio output, use the system controls." = "Аудіовихід цього комп'ютера змінюється в налаштуваннях системи.";
+"This computer" = "Цей комп'ютер";
+"Play here" = "Грати тут";
+"Set up" = "Налаштувати";
+"Stop playing on this computer" = "Не грати на цьому комп'ютері";
+"Play on this computer" = "Грати на цьому комп'ютері";
+"Songs play here." = "Пісні грають тут.";
+"Songs play on another of your Spotify devices." = "Пісні грають на іншому вашому пристрої Spotify.";
+"Songs will play here once Spotify is connected." = "Пісні гратимуть тут, щойно ви підключите Spotify.";
+"This window can't play by itself." = "Це вікно не вміє грати саме.";
+"Starting Soloist…" = "Запускаю Soloist…";
+"Needs Spotify Soloist, Spotify's own player for computers." = "Потрібен Spotify Soloist — власний програвач Spotify для комп'ютерів.";
+"Soloist needs an API key of yours." = "Soloist потребує вашого API-ключа.";
+"Open Spotify on your phone or computer and select \"%@\" under Devices to finish pairing." = "Щоб завершити підключення, відкрийте Spotify на телефоні чи комп'ютері й виберіть «%@» серед пристроїв.";
+"This Soloist is past the 90 days Spotify lets one run. Get a newer one." = "Цьому Soloist понад 90 днів, довше Spotify не дозволяє йому працювати. Завантажте новіший.";
+"Enter your Spotify Soloist API key to connect." = "Щоб підключитися, введіть API-ключ Spotify Soloist.";
+"Spotify Soloist isn't installed yet. Download it from developer.spotify.com." = "Spotify Soloist ще не встановлено. Завантажте його з developer.spotify.com.";
+"Tint couldn't find the folder for its data." = "Tint не знайшов папки для своїх даних.";
+"Spotify Soloist didn't open its local WebSocket server." = "Spotify Soloist не відкрив свого локального сервера WebSocket.";
+"Connection" = "З'єднання";
+"Reconnect Soloist" = "Підключити Soloist знову";
+"Tint streams only: it doesn't save audio to disk. Soloist manages lossless quality, normalization, gapless playback and crossfade." = "Tint лише транслює музику й не зберігає її на диск. Якістю без втрат, нормалізацією, відтворенням без пауз і плавними переходами керує Soloist.";
+
+// Soloist and its key
+"Spotify Soloist" = "Spotify Soloist";
+"Not installed" = "Не встановлено";
+"Install with Homebrew" = "Встановити через Homebrew";
+"Update with Homebrew" = "Оновити через Homebrew";
+"Working…" = "Виконую…";
+"Homebrew couldn't install Spotify Soloist." = "Homebrew не зміг встановити Spotify Soloist.";
+"Homebrew was not found. Install Spotify Soloist from developer.spotify.com." = "Homebrew не знайдено. Встановіть Spotify Soloist із developer.spotify.com.";
+"Download from Spotify" = "Завантажити зі Spotify";
+"Choose…" = "Вибрати…";
+"Choose Spotify Soloist" = "Виберіть Spotify Soloist";
+"API key" = "API-ключ";
+"Kept on this computer, for this app alone." = "Зберігається на цьому комп'ютері, лише для цього застосунку.";
+"Yours, from Spotify's developer dashboard." = "Ваш власний, із сайту Spotify для розробників.";
+"Get a key" = "Отримати ключ";
+"Forget the key" = "Забути ключ";
+"Soloist API Key" = "API-ключ Soloist";
+"New Soloist API Key" = "Новий API-ключ Soloist";
+"Save & Connect" = "Зберегти й підключити";
+"Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist builds expire after 90 days; update with Homebrew or download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Кожна збірка Soloist працює 90 днів: коли Tint попросить, оновіть її через Homebrew або завантажте свіжу зі Spotify.";
+"Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist builds expire after 90 days; download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Кожна збірка Soloist працює 90 днів: коли Tint попросить, завантажте свіжу зі Spotify.";
+
+// The live backgrounds
+"Waiting for player audio." = "Очікування звуку програвача.";
+"Reduce Motion is on, so the background keeps still." = "Рух зменшено, тож тло нерухоме.";
+"Gradient" = "Градієнт";
+"Soft colours of the cover" = "М'які кольори обкладинки";
+"Mercury" = "Ртуть";
+"A slow swell of liquid metal" = "Повільні хвилі рідкого металу";
+"Prism" = "Призма";
+"A lamp behind glass slats" = "Лампа за скляними смугами";
+"Ink swirling in water" = "Чорнило, що в'ється у воді";
+"Stage lights in haze" = "Сценічне світло в димці";
+"Drops on a night window" = "Краплі на нічному вікні";
+"Fewer beams" = "Менше променів";
+"More beams" = "Більше променів";
+
+// Settings
+"The computer's own Reduce Motion setting is always respected." = "Системне налаштування зменшення руху завжди враховується.";
+"To hide an artist from Your top artists on Home, right-click it. Spotify's own ranking doesn't change." = "Щоб прибрати виконавця з ваших улюблених на головній, клацніть його правою кнопкою. Рейтинг самого Spotify не зміниться.";
+"A Spotify client with a look of its own. Spotify Premium is required. Not affiliated with Spotify." = "Клієнт Spotify з власним обличчям. Потрібен Spotify Premium. Не пов'язаний зі Spotify.";
+"Thanks to" = "Подяки";
+"Playback engine: Spotify Soloist" = "Рушій відтворення: Spotify Soloist";
+
+// Stats
+"What you listened to in Tint on this computer, for 30 seconds or more." = "Те, що ви слухали в Tint на цьому комп'ютері 30 секунд або довше.";
+
+// Mix
+"Anything already played in Tint on this computer." = "Усе, що вже грало в Tint на цьому комп'ютері.";
+
+// Sentences the Mac's table has too, said better: its library goes by two names
+// there. A line here takes the place of the one in that table.
+"Show the %@ library (⌘%lld)" = "Показати медіатеку %1$@ (⌘%2$lld)";
+"Connect your Spotify library to see how Spotify ranks your listening." = "Підключіть медіатеку Spotify, щоб побачити, як Spotify оцінює ваше прослуховування.";
+"A small, native home for your music." = "Маленький рідний дім для вашої музики.";
+"Songs came back, but none fit these answers. Loosen the mood or allow more songs." = "Пісні знайшлися, але жодна не підходить. Виберіть інший настрій або дозвольте більше пісень.";
+"%lld hr" = "%lld год";

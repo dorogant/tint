@@ -1,0 +1,582 @@
+//! The bar, Now Playing and Lyrics, clicked through over the made-up session.
+
+use super::*;
+use rune::{Cursor, Key, KeyEvent, Mods};
+use tint_ui::backdrop::Backdrop;
+use tint_ui::faces::Face;
+use tint_ui::model::Lyrics;
+use tint_ui::settings::{CoverShape, Shape, Size, Style};
+
+fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
+    runtime.key(KeyEvent { key, mods });
+    runtime.frame(FRAME);
+}
+
+const TV: (Key, Mods) = (Key::Command('h'), Mods { shift: true, ..Mods::CMD });
+
+fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
+    for _ in 0..(seconds / FRAME).round() as usize {
+        runtime.frame(FRAME);
+    }
+}
+
+/// Now Playing, at rest, paused.
+fn stage(size: (f32, f32)) -> Runtime<Tint> {
+    let mut runtime = open(size, 1.0);
+    tap(&mut runtime, "open-player");
+    settle(&mut runtime);
+    runtime
+}
+
+#[test]
+fn the_cover_flies_from_the_bar_to_the_stage() {
+    let mut runtime = open(SIZE, 1.0);
+    let [_, from, small, _] = rect(&runtime, "bar-cover");
+    tap(&mut runtime, "open-player");
+    let mut seen = Vec::new();
+    while seen.len() < 90 {
+        let [_, y, w, _] = rect(&runtime, "disc");
+        seen.push((y, w));
+        runtime.frame(FRAME);
+    }
+    let (first, last) = (seen[0], seen[89]);
+    // It sets out from where it was, at the size it had, and arrives large above it.
+    assert!((first.0 - from).abs() < 40.0 && first.1 < small * 1.5, "it set out from {first:?}, the bar's is at {from}, {small} wide");
+    assert!(last.1 > small * 5.0 && last.0 < from - 300.0, "it arrived at {last:?}");
+    assert!(seen.windows(2).all(|pair| pair[1].1 >= pair[0].1 - 0.5 && pair[1].0 <= pair[0].0 + 0.5), "it turned back on the way: {seen:?}");
+}
+
+#[test]
+fn everything_on_the_stage_has_room_at_every_size() {
+    let shapes = [
+        (CoverShape::Disc, Style::Circular, true),
+        (CoverShape::Disc, Style::Normal, true),
+        (CoverShape::Card, Style::Circular, true),
+        (CoverShape::Disc, Style::Circular, false),
+    ];
+    for size in [MIN_SIZE, (1000.0, 1100.0), SIZE, (2200.0, 1240.0)] {
+        let mut runtime = stage(size);
+        for scale in [Size::Compact, Size::Standard, Size::Large] {
+            for (cover, style, shown) in shapes {
+                for split in [true, false] {
+                    runtime.update(|app, _| {
+                        let settings = &mut app.settings;
+                        (settings.size, settings.cover, settings.split_lyrics) = (scale, cover, split);
+                        (settings.visualizer.style, settings.visualizer.shown) = (style, shown);
+                    });
+                    settle(&mut runtime);
+                    let case = format!("{size:?} {scale:?} {cover:?} {style:?} shown {shown} split {split}");
+                    let [_, top, _, tall] = rect(&runtime, "stage");
+                    let mut foot = top;
+                    // From the top down, nothing covers what is under it.
+                    let words = format!("song-{}", playing(&runtime));
+                    let mut parts = vec!["stage-visual", &words, "progress-stage", "play", "volume"];
+                    if runtime.find("visualizer-strip").is_some() {
+                        parts.push("visualizer-strip");
+                    } else {
+                        assert!(!shown || (style, cover) == (Style::Circular, CoverShape::Disc) || (size == MIN_SIZE && scale != Size::Compact), "no strip: {case}");
+                    }
+                    for part in parts {
+                        let [_, y, _, h] = rect(&runtime, part);
+                        assert!(y >= foot - 1.0, "{part} at {y} starts over {foot}: {case}");
+                        foot = y + h;
+                    }
+                    assert!(foot <= top + tall + 1.0, "{foot} runs out of {}: {case}", top + tall);
+                    let [.., cover, _] = rect(&runtime, "cover");
+                    assert!(cover >= 60.0, "a cover {cover} wide: {case}");
+                }
+            }
+        }
+    }
+}
+
+/// The owner's PC, where the screen has room for a window 824 points tall: the cover stood
+/// there at 250 of them beside controls at full size.
+#[test]
+fn the_cover_leads_the_page_in_a_low_window_as_in_a_tall_one() {
+    for (cover, part) in [(CoverShape::Card, "card"), (CoverShape::Disc, "disc")] {
+        for split in [true, false] {
+            let look = |height: f32| {
+                let mut runtime = stage((1360.0, height));
+                runtime.update(|app, _| (app.settings.cover, app.settings.split_lyrics) = (cover, split));
+                settle(&mut runtime);
+                let [.., page] = rect(&runtime, "stage");
+                let wide = |key: &str| rect(&runtime, key)[2];
+                (wide(part), wide("play"), wide("progress-stage"), page)
+            };
+            let ((low, coin, line, page), (tall, whole, ..)) = (look(824.0), look(1200.0));
+            let case = format!("{cover:?} split {split}: {low} of {page}, a coin {coin}, a line {line}");
+            assert!(low >= page * 0.36, "the cover is small: {case}");
+            assert!(low >= coin * 5.5 && line <= low * 1.6, "the controls outweigh it: {case}");
+            // The same picture as a tall window's, seen from further away.
+            assert!(low / coin >= tall / whole * 0.95, "a tall window has {tall} to {whole}: {case}");
+        }
+    }
+}
+
+#[test]
+fn the_cover_opens_how_it_is_shown() {
+    let mut runtime = stage(SIZE);
+    tap(&mut runtime, "cover");
+    settle(&mut runtime);
+    assert!(runtime.find("cover-panel").is_some());
+    // Disc and card, then the visualizer's shape: the rows Settings has.
+    assert_eq!(runtime.state.settings.cover, CoverShape::Disc);
+    tap(&mut runtime, "pick-22-1");
+    assert_eq!(runtime.state.settings.cover, CoverShape::Card);
+    settle(&mut runtime);
+    assert!(runtime.find("card").is_some() && runtime.find("disc").is_none());
+    tap(&mut runtime, "pick-22-0");
+    let shape = runtime.state.settings.visualizer.shape;
+    let other = if shape == Shape::Wave { ("pick-21-0", Shape::Rays) } else { ("pick-21-2", Shape::Wave) };
+    tap(&mut runtime, other.0);
+    assert_eq!(runtime.state.settings.visualizer.shape, other.1);
+    settle(&mut runtime);
+    press(&mut runtime, Key::Escape, Mods::NONE);
+    settle(&mut runtime);
+    assert!(runtime.find("cover-panel").is_none());
+    assert_eq!(runtime.state.nav.surface(), Surface::NowPlaying, "Escape closes what is open first");
+    // Left open, it goes with its page.
+    tap(&mut runtime, "cover");
+    runtime.update(|app, _| app.nav.show(Surface::Library));
+    run(&mut runtime, 1.0);
+    assert!(runtime.find("cover-panel").is_none());
+}
+
+#[test]
+fn the_controls_go_away_and_the_cover_grows_into_their_room() {
+    let mut runtime = stage(SIZE);
+    let before = rect(&runtime, "disc");
+    press(&mut runtime, TV.0, TV.1);
+    let begun = rect(&runtime, "disc");
+    assert!((begun[2] - before[2]).abs() < 12.0 && (begun[1] - before[1]).abs() < 24.0, "the cover jumped from {before:?} to {begun:?}");
+    run(&mut runtime, 0.8);
+    assert!(rect(&runtime, "disc")[2] > before[2] + 10.0);
+    for gone in ["play", "progress-stage", "leave", "back", "tools", "cover-panel"] {
+        assert!(runtime.find(gone).is_none(), "{gone} is still there");
+    }
+    // The way back shows until the pointer has rested, and then nothing asks for a frame.
+    assert!(runtime.find("show-controls").is_some());
+    run(&mut runtime, 3.0);
+    settle(&mut runtime);
+    assert!(runtime.find("show-controls").is_none());
+    assert_eq!(runtime.wake_deadline(), None);
+    press(&mut runtime, Key::Escape, Mods::NONE);
+    settle(&mut runtime);
+    assert!(runtime.find("play").is_some());
+    assert_eq!(rect(&runtime, "disc"), before);
+    assert_eq!(runtime.state.nav.surface(), Surface::NowPlaying, "the first Escape only brings the controls back");
+    press(&mut runtime, Key::Escape, Mods::NONE);
+    assert_eq!(runtime.state.nav.surface(), Surface::Library);
+}
+
+#[test]
+fn the_pointer_brings_the_controls_back_from_where_they_were() {
+    let (width, height) = SIZE;
+    let mut runtime = stage(SIZE);
+    tap(&mut runtime, "tv-mode");
+    settle(&mut runtime);
+    assert!(runtime.find("play").is_none());
+    run(&mut runtime, 3.0);
+    // Moving shows the button; the foot of the window is where the controls live.
+    runtime.pointer_move(width / 2.0, height * 0.4);
+    run(&mut runtime, 0.1);
+    assert!(runtime.find("show-controls").is_some() && runtime.find("play").is_none());
+    runtime.pointer_move(width / 2.0, height * 0.9);
+    run(&mut runtime, 0.1);
+    assert!(runtime.find("play").is_some());
+    // Put away with the pointer already down there, they stay away until it has been elsewhere.
+    press(&mut runtime, TV.0, TV.1);
+    runtime.pointer_move(width / 2.0 + 5.0, height * 0.92);
+    run(&mut runtime, 0.6);
+    assert!(runtime.find("play").is_none());
+    tap(&mut runtime, "show-controls");
+    run(&mut runtime, 0.6);
+    assert!(runtime.find("play").is_some());
+}
+
+/// An arrow over the words is what a room looks at otherwise, and the line under it lights up.
+#[test]
+fn a_pointer_that_rests_in_tv_mode_is_out_of_sight_until_it_moves_or_the_mode_ends() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "lyrics");
+    settle(&mut runtime);
+    let (x, y) = (SIZE.0 / 2.0, SIZE.1 / 2.0);
+    runtime.pointer_move(x, y);
+    let hidden = |runtime: &Runtime<Tint>| runtime.cursor() == Cursor::Hidden;
+    let rest = |runtime: &mut Runtime<Tint>| {
+        run(runtime, 3.0);
+        assert!(hidden(runtime), "it rested and is still there");
+    };
+    run(&mut runtime, 3.0);
+    assert!(!hidden(&runtime), "it only hides while the controls are away");
+    press(&mut runtime, TV.0, TV.1);
+    run(&mut runtime, 1.0);
+    assert!(!hidden(&runtime));
+    rest(&mut runtime);
+    runtime.pointer_move(x + 4.0, y);
+    runtime.frame(FRAME);
+    assert!(!hidden(&runtime) && runtime.find("show-controls").is_some(), "it came back over the words");
+    rest(&mut runtime);
+    press(&mut runtime, Key::Escape, Mods::NONE);
+    assert!(!hidden(&runtime), "it is needed again with the controls");
+    press(&mut runtime, TV.0, TV.1);
+    rest(&mut runtime);
+    // Left by a key, with the pointer never touched.
+    runtime.update(|app, _| app.nav.show(Surface::Library));
+    runtime.frame(FRAME);
+    assert!(!hidden(&runtime), "the library has no pointer");
+}
+
+#[test]
+fn a_song_that_ends_in_tv_mode_leaves_it_on() {
+    let mut runtime = stage(SIZE);
+    tap(&mut runtime, "play");
+    press(&mut runtime, TV.0, TV.1);
+    let (generation, now) = (runtime.state.player.generation, runtime.state.now);
+    let end = runtime.state.player.duration_ms();
+    runtime.state.send_at(now, Intent::Seek { generation, position_ms: end - 50.0 });
+    run(&mut runtime, 1.0);
+    assert_eq!(playing(&runtime), "spotify:track:1");
+    assert!(runtime.find("play").is_none() && runtime.find("disc").is_some());
+}
+
+#[test]
+fn lyrics_scrolled_by_hand_stay_until_the_song_is_asked_for() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "lyrics");
+    settle(&mut runtime);
+    let rests = rect(&runtime, "line-6");
+    let glass = rect(&runtime, "stage-sung");
+    assert!((glass[1] - rests[1]).abs() < 1.0 && (glass[3] - rests[3]).abs() < 1.0, "the glass {glass:?} lies under the sung line {rests:?}");
+    assert!(runtime.find("follow-lyrics").is_none());
+    runtime.wheel(rests[0] + 200.0, rests[1] + 100.0, -160.0);
+    run(&mut runtime, 1.0);
+    let strayed = rect(&runtime, "line-6")[1];
+    assert!(strayed < rests[1] - 100.0, "scrolled to {strayed}");
+    assert!(runtime.find("follow-lyrics").is_some() && runtime.find("stage-sung").is_none());
+    // The next line begins 5.5 seconds on: the words stay where they were put.
+    tap(&mut runtime, "play");
+    run(&mut runtime, 6.5);
+    assert_eq!(rect(&runtime, "line-6")[1], strayed);
+    tap(&mut runtime, "follow-lyrics");
+    run(&mut runtime, 1.2);
+    let sung = rect(&runtime, "line-7");
+    assert!((sung[1] + sung[3] / 2.0 - rests[1] - rests[3] / 2.0).abs() < 1.0, "the seventh line went to {sung:?}");
+    assert!(runtime.find("follow-lyrics").is_none() && runtime.find("stage-sung").is_some());
+}
+
+#[test]
+fn a_press_on_the_line_being_sung_brings_the_words_back_to_it() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "lyrics");
+    settle(&mut runtime);
+    let rests = rect(&runtime, "line-6");
+    runtime.wheel(rests[0] + 200.0, rests[1] + 100.0, -160.0);
+    run(&mut runtime, 1.0);
+    assert!(rect(&runtime, "line-6")[1] < rests[1] - 100.0);
+    // The song stays on its line, so nothing but the press can bring the list along.
+    tap(&mut runtime, "line-6");
+    settle(&mut runtime);
+    let (line, glass) = (rect(&runtime, "line-6"), rect(&runtime, "stage-sung"));
+    assert!(close(line[1], rests[1]), "the line at {line:?} rests at {rests:?}");
+    let under = close(line[1], glass[1]) && close(line[3], glass[3]);
+    assert!(under, "the glass {glass:?} lies under another line than {line:?}");
+}
+
+/// Seen on Windows: the next line set out from too far right, and the line under the pointer
+/// took a plate of its own along, beside the glass.
+#[test]
+fn a_change_of_line_neither_jumps_aside_nor_takes_a_second_box_along() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "lyrics");
+    settle(&mut runtime);
+    tap(&mut runtime, "play");
+    let [x, y, w, h] = rect(&runtime, "line-6");
+    runtime.pointer_move(x + w / 2.0, y + h / 2.0);
+    let (glass, at) = (rect(&runtime, "stage-sung"), rect(&runtime, "line-6/words")[0]);
+    // The next line begins 5.5 seconds on, and the words glide for about half a second.
+    let (mut before, mut after) = (0, 0);
+    for _ in 0..(6.5 / FRAME) as usize {
+        runtime.frame(FRAME);
+        let sung = rect(&runtime, "line-7/words");
+        assert!(close(sung[0], at), "the next line begins at {}, the others at {at}", sung[0]);
+        assert_eq!(rect(&runtime, "stage-sung"), glass, "the glass stands still");
+        *(if sung[1] > y + h { &mut before } else { &mut after }) += 1;
+    }
+    assert!(before > 300 && after > 30, "the line changed after {before} frames");
+}
+
+/// A line that only passes under a pointer at rest isn't pointed at.
+#[test]
+fn lines_light_up_for_a_pointer_that_moves_and_not_for_one_they_pass_under() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "lyrics");
+    settle(&mut runtime);
+    tap(&mut runtime, "play");
+    let shows = |runtime: &Runtime<Tint>, line: usize| runtime.presented(&format!("line-{line}/at")).unwrap().1;
+    let [x, y, w, h] = rect(&runtime, "line-8");
+    let middle = (x + w / 2.0, y + h / 2.0);
+    runtime.pointer_move(middle.0, middle.1);
+    run(&mut runtime, 1.0);
+    assert!(shows(&runtime, 8) > 0.9, "the line under the pointer says where it is sung");
+    // Line 9 comes to lie where line 8 was.
+    run(&mut runtime, 6.0);
+    let lit: Vec<usize> = (0..14).filter(|line| *line != 7 && shows(&runtime, *line) > 0.0).collect();
+    assert!(lit.is_empty(), "{lit:?} lit up under a pointer at rest");
+    runtime.pointer_move(middle.0 + 1.0, middle.1);
+    run(&mut runtime, 1.0);
+    assert!(shows(&runtime, 9) > 0.9);
+}
+
+#[test]
+fn words_opened_again_are_where_the_song_is() {
+    let mut runtime = stage(SIZE);
+    let away = |runtime: &mut Runtime<Tint>| {
+        let [x, y, ..] = rect(runtime, "line-6");
+        runtime.wheel(x + 200.0, y + 100.0, -200.0);
+        run(runtime, 1.0);
+        assert!(runtime.find("follow-lyrics").is_some());
+    };
+    let follows = |runtime: &mut Runtime<Tint>, case: &str| {
+        settle(runtime);
+        assert!(runtime.find("follow-lyrics").is_none(), "{case}: they still wait to be asked");
+        let (line, glass) = (rect(runtime, "line-6"), rect(runtime, "stage-sung"));
+        assert!(close(line[1], glass[1]), "{case}: the sung line is at {line:?}, its glass at {glass:?}");
+    };
+    away(&mut runtime);
+    turn(&mut runtime, "lyrics");
+    follows(&mut runtime, "from beside the player to their own page");
+    away(&mut runtime);
+    turn(&mut runtime, "library");
+    turn(&mut runtime, "lyrics");
+    follows(&mut runtime, "back from the library");
+    turn(&mut runtime, "now-playing");
+    away(&mut runtime);
+    turn(&mut runtime, "toggle-lyrics");
+    turn(&mut runtime, "toggle-lyrics");
+    follows(&mut runtime, "put away and brought back");
+    // With the controls away it is still the same list, and stays where it was put.
+    away(&mut runtime);
+    let strayed = rect(&runtime, "line-6")[1] - rect(&runtime, "stage-slab")[1];
+    press(&mut runtime, TV.0, TV.1);
+    settle(&mut runtime);
+    assert!(runtime.find("follow-lyrics").is_some());
+    assert!((rect(&runtime, "line-6")[1] - rect(&runtime, "stage-slab")[1] - strayed).abs() < 60.0);
+}
+
+#[test]
+fn down_leaves_the_page_only_with_nothing_open_over_it() {
+    for opens in ["tool-visuals", "tool-appearance", "tool-queue", "tool-devices", "cover", "like"] {
+        let mut runtime = stage(SIZE);
+        // A song that is kept somewhere: its tick opens the sheet of where.
+        runtime.update(|app, tx| app.send(tx, Intent::SetLiked { uri: "spotify:track:0".into(), liked: true }));
+        settle(&mut runtime);
+        tap(&mut runtime, opens);
+        settle(&mut runtime);
+        let panels = ["visuals-panel", "appearance-panel", "connect-panel", "cover-panel", "save-sheet"];
+        let panel = panels.into_iter().find(|panel| runtime.find(panel).is_some());
+        let panel = panel.unwrap_or_else(|| panic!("{opens} opened nothing"));
+        press(&mut runtime, Key::Tab, Mods::NONE);
+        press(&mut runtime, Key::Down, Mods::NONE);
+        settle(&mut runtime);
+        assert_eq!(runtime.state.nav.surface(), Surface::NowPlaying, "{opens}: Down left the page under it");
+        assert!(runtime.find(panel).is_some(), "{opens}: Down closed it");
+        press(&mut runtime, Key::Escape, Mods::NONE);
+        settle(&mut runtime);
+        assert!(runtime.find(panel).is_none() && runtime.state.nav.surface() == Surface::NowPlaying, "{opens}");
+        press(&mut runtime, Key::Down, Mods::NONE);
+        assert_eq!(runtime.state.nav.surface(), Surface::Library, "{opens}: closed, Down leaves");
+    }
+}
+
+/// The service that knows the words is one listener's work and is often busy.
+/// Over the page of words and beside the player: each face can be tried with the choice still open, and
+/// no line gets another height or another place for it.
+#[test]
+fn the_words_are_set_in_the_face_that_is_picked_and_no_line_moves() {
+    for (size, page) in [(MIN_SIZE, "now-playing"), (SIZE, "lyrics"), (SIZE, "now-playing")] {
+        let mut runtime = open(size, 1.0);
+        turn(&mut runtime, page);
+        settle(&mut runtime);
+        let lines = |runtime: &Runtime<Tint>| ["line-5", "line-6", "line-7"].map(|line| rect(runtime, line));
+        let before = lines(&runtime);
+        tap(&mut runtime, "lyrics-face");
+        settle(&mut runtime);
+        let ([x, y, w, h], button) = (rect(&runtime, "face-panel"), rect(&runtime, "lyrics-face"));
+        assert!(y >= button[1] + button[3] && x >= 0.0 && x + w <= size.0 && y + h <= size.1, "{page} at {size:?}: it lies at {:?}", [x, y, w, h]);
+        for &face in Face::ALL {
+            tap(&mut runtime, &format!("face-{}", face.label().to_lowercase()));
+            settle(&mut runtime);
+            assert_eq!(runtime.state.settings.face, face);
+            assert!(runtime.find("face-panel").is_some(), "{face:?}: the choice closed");
+            // Wide letters may take a second line where the others need one.
+            if size == SIZE {
+                assert_eq!(lines(&runtime), before, "{page}: the lines moved for {face:?}");
+            }
+        }
+        press(&mut runtime, Key::Escape, Mods::default());
+        assert!(!runtime.state.toolbar.is_open());
+        assert_eq!(runtime.state.nav.surface(), if page == "lyrics" { Surface::Lyrics } else { Surface::NowPlaying }, "Escape closed more than the choice");
+    }
+    // With no words on the page there is nothing to set.
+    let mut runtime = stage(SIZE);
+    tap(&mut runtime, "toggle-lyrics");
+    settle(&mut runtime);
+    assert!(runtime.find("lyrics-face").is_none());
+}
+
+/// Back and the words' own key take the choice of face away with its page: open and unseen it would
+/// swallow the next press, and be there by itself when the words are back.
+#[test]
+fn the_choice_of_face_closes_with_the_words_it_is_for() {
+    for page in ["lyrics", "now-playing"] {
+        let mut runtime = open(SIZE, 1.0);
+        turn(&mut runtime, page);
+        settle(&mut runtime);
+        tap(&mut runtime, "lyrics-face");
+        settle(&mut runtime);
+        assert!(runtime.find("face-panel").is_some());
+        runtime.update(move |app, _| if page == "lyrics" { app.nav.show(Surface::Library) } else { app.settings.split_lyrics = false });
+        settle(&mut runtime);
+        assert!(!runtime.state.toolbar.is_open() && runtime.find("face-panel").is_none(), "{page}");
+    }
+}
+
+#[test]
+fn words_that_could_not_be_had_are_asked_for_again() {
+    let mut runtime = open(SIZE, 1.0);
+    let busy = || Lyrics::Failed("The lyrics service is busy. Try again later.".into());
+    runtime.update(|app, _| app.player.lyrics = busy());
+    turn(&mut runtime, "lyrics");
+    assert!(runtime.find("line-6").is_none());
+    log(&mut runtime);
+    tap(&mut runtime, "lyrics-again");
+    settle(&mut runtime);
+    assert_eq!(log(&mut runtime), [Intent::FindLyrics]);
+    assert!(runtime.find("lyrics-again").is_none() && runtime.find("line-6").is_some());
+    // With the controls away there is nothing to press.
+    runtime.update(|app, _| app.player.lyrics = busy());
+    settle(&mut runtime);
+    assert!(runtime.find("lyrics-again").is_some());
+    press(&mut runtime, TV.0, TV.1);
+    settle(&mut runtime);
+    assert!(runtime.find("lyrics-again").is_none());
+}
+
+#[test]
+fn a_line_that_wraps_rests_where_the_others_do() {
+    let mut runtime = stage(MIN_SIZE);
+    runtime.update(|app, _| {
+        app.settings.size = Size::Large;
+        // Two lines in one: at Windows' Large, which is smaller than the Mac's, one alone fits.
+        let Lyrics::Synced(lines) = &mut app.player.lyrics else { panic!("the song has no words") };
+        let next = lines[7].text.clone();
+        lines[6].text = format!("{} {next}", lines[6].text);
+    });
+    settle(&mut runtime);
+    let sung = rect(&runtime, "line-6");
+    let short = rect(&runtime, "line-8");
+    assert!(sung[3] > short[3] * 1.3, "nothing wrapped: {sung:?}, {short:?}");
+    let glass = rect(&runtime, "stage-sung");
+    assert!((glass[1] - sung[1]).abs() < 1.0 && (glass[3] - sung[3]).abs() < 1.0, "the glass {glass:?} lies under {sung:?}");
+    let slab = rect(&runtime, "stage-slab");
+    let middle = (sung[1] + sung[3] / 2.0 - slab[1]) / slab[3];
+    assert!((middle - 0.4).abs() < 0.02, "it rests {middle} of the way down");
+    // A line says how tall it is once it has moved by more than half a point, and in a window that
+    // is made one taller it moves by less: the glass was as tall as one line again, and stayed so.
+    for taller in 1..=4 {
+        runtime.set_viewport((MIN_SIZE.0, MIN_SIZE.1 + taller as f32), 1.0);
+        settle(&mut runtime);
+        let (sung, glass) = (rect(&runtime, "line-6"), rect(&runtime, "stage-sung"));
+        let (top, tall) = ((glass[1] - sung[1]).abs(), (glass[3] - sung[3]).abs());
+        assert!(top < 1.0 && tall < 1.0, "{taller} taller, the glass {glass:?} lies under {sung:?}");
+    }
+}
+
+#[test]
+fn the_caret_marks_the_song_and_a_drag_seeks_without_a_view_build() {
+    let mut runtime = counting(SIZE);
+    tap(&mut runtime, "open-player");
+    settle(&mut runtime);
+    let slider = rect(&runtime, "progress-stage");
+    let caret = |runtime: &Runtime<Tint>| centre(runtime, "wave-caret");
+    let half = rect(&runtime, "wave-caret")[2] / 2.0;
+    let at = |share: f32| slider[0] + half + share * (slider[2] - half * 2.0);
+    let share = |runtime: &Runtime<Tint>| (runtime.state.player.position_ms(runtime.state.now) / runtime.state.player.duration_ms()) as f32;
+    assert!((caret(&runtime) - at(share(&runtime))).abs() < 1.0, "the caret at {}, the song at {}", caret(&runtime), at(share(&runtime)));
+    let middle = slider[1] + slider[3] / 2.0;
+    runtime.pointer_down(at(0.5), middle);
+    runtime.frame(FRAME);
+    let held = builds();
+    for step in 1..=20 {
+        runtime.pointer_move(at(0.5 + 0.015 * step as f32), middle);
+        runtime.frame(FRAME);
+    }
+    assert_eq!(builds(), held, "dragging built the view");
+    assert!((caret(&runtime) - at(0.8)).abs() < 1.0);
+    // The bubble says the time the hand is over, above the caret.
+    let bubble = rect(&runtime, "scrub-readout");
+    assert!((bubble[0] + bubble[2] / 2.0 - at(0.8)).abs() < 2.0 && bubble[1] < slider[1]);
+    runtime.pointer_up(at(0.8), middle);
+    runtime.frame(FRAME);
+    assert!((share(&runtime) - 0.8).abs() < 0.005);
+    // Playing, it is carried by the renderer and the view is left alone.
+    tap(&mut runtime, "play");
+    run(&mut runtime, 1.5);
+    let (built, from) = (builds(), caret(&runtime));
+    run(&mut runtime, 0.9);
+    assert!(caret(&runtime) > from);
+    assert!(builds() - built <= 1, "{} builds in a second of a playing song", builds() - built);
+}
+
+#[test]
+fn the_caret_stays_while_a_song_loads_and_cannot_be_moved() {
+    let mut runtime = stage(SIZE);
+    runtime.update(|app, _| app.player.transport.playback = Playback::Loading);
+    settle_waiting(&mut runtime);
+    let caret = rect(&runtime, "wave-caret");
+    runtime.pointer_down(caret[0] + 200.0, caret[1] + caret[3] / 2.0);
+    runtime.pointer_up(caret[0] + 200.0, caret[1] + caret[3] / 2.0);
+    log(&mut runtime);
+    run(&mut runtime, 0.5);
+    assert_eq!(rect(&runtime, "wave-caret"), caret);
+    assert!(log(&mut runtime).is_empty());
+}
+
+/// A while: what waits keeps a clock of its own and never comes to rest.
+fn settle_waiting(runtime: &mut Runtime<Tint>) {
+    run(runtime, 1.0);
+}
+
+#[test]
+fn only_the_press_that_starts_music_sends_a_wave() {
+    let mut runtime = open(SIZE, 1.0);
+    tap(&mut runtime, "play");
+    assert!(runtime.find("ripple").is_some());
+    run(&mut runtime, 1.5);
+    assert!(runtime.find("ripple").is_none(), "it takes its slot away when it has crossed");
+    tap(&mut runtime, "play");
+    assert_eq!(runtime.state.player.transport.playback, Playback::Paused);
+    assert!(runtime.find("ripple").is_none());
+    runtime.update(|app, _| app.settings.reduce_motion = true);
+    tap(&mut runtime, "play");
+    assert!(runtime.find("ripple").is_none());
+}
+
+#[test]
+fn with_motion_off_the_pages_swap() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| app.settings.reduce_motion = true);
+    runtime.frame(FRAME);
+    tap(&mut runtime, "open-player");
+    runtime.frame(FRAME);
+    let at_once = rect(&runtime, "disc");
+    settle(&mut runtime);
+    assert_eq!(rect(&runtime, "disc"), at_once);
+    // Every background stands still behind it.
+    for kind in Backdrop::ALL {
+        runtime.update(|app, _| app.settings.background.now.kind = kind);
+        settle(&mut runtime);
+    }
+}

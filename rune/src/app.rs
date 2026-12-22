@@ -1,0 +1,795 @@
+//! The window's state and the one way out of it.
+//!
+//! `Tint` is the state type of the Rune window on every platform. Views read it;
+//! handlers either change what only the interface owns (the route, a scrub) or
+//! `send` an `Intent` to the backend, the single owner of playback, the library
+//! and everything else that outlives a click. The backend answers by changing
+//! `State`, at once or in a later `poll`. No view decides that a command worked.
+
+use crate::mix::{self, Mix};
+use crate::model::{ArtId, Artwork, Connect, ConnectSection, DeveloperApp, Engine, Library, Link, Lyrics, Palette, Play, Saved, Secret};
+use crate::navigation::{Navigator, Route, Service, Surface};
+use crate::player::{Notice, Player};
+use crate::player::bar::{self, BarState};
+use crate::player::notice::notice;
+use crate::playing::tv;
+use crate::said::{self, Said};
+use crate::settings::Settings;
+pub use crate::pace::Refresh;
+use crate::stats::Stats;
+use crate::theme::{Eyes, Scale};
+use crate::transport::{Command, Playback};
+use rune::{
+    App, AppSpec, Color, ColorScheme, Curve, Cx, Easing, El, Key, KeyEvent, LiveText, Mods, PowerEvent, QuitCleanup, Titlebar, Transition, Tx, WakeKey, Waker, col, el, row,
+};
+use std::any::Any;
+use std::mem::{Discriminant, discriminant};
+use std::ops::{Deref, DerefMut};
+use std::time::Duration;
+
+/// What the listener asked for. The interface sends these and nothing else;
+/// media keys and menus send the same ones as the buttons.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Intent {
+    Transport(Command),
+    /// Move within the song `generation` names. A seek let go as the next song
+    /// starts carries the old number and must be dropped.
+    Seek { generation: u64, position_ms: f64 },
+    /// 0 to 1.
+    Volume(f32),
+    Play(Play),
+    Search(crate::search::Action),
+    SetLiked { uri: String, liked: bool },
+    /// Open the album a song is on, for a song whose album's address isn't known yet.
+    OpenAlbumOf(String),
+    /// The page now showing. Sent whenever the library's page changes, however it
+    /// was reached, so the backend can load what it lacks.
+    Show { service: Service, route: Route },
+    Reconnect,
+    SignIn,
+    DismissNotice,
+    /// Load the open Connect section again. Sent when its button opens it and
+    /// when Refresh is pressed, not when it closes.
+    RefreshConnect(ConnectSection),
+    /// Ask for the playback scopes Queue and Devices need, then load again.
+    GrantConnect,
+    DisconnectAccount,
+    /// Be done with Spotify on this computer: the library's sign-in, the Soloist key and
+    /// Soloist's own sign-in are forgotten, and nothing plays here any more.
+    LogOut,
+    /// Play the upcoming song at `position`. The same URI may sit at two
+    /// positions; the position is which one was pressed.
+    PlayQueued { position: usize },
+    /// Move playback to the device with this id.
+    Transfer { device: String },
+    /// Play on this computer from now on, or stop and go back to steering the
+    /// device that is playing.
+    PlayHere(bool),
+    /// The listener's Soloist key, checked by using it; None forgets the one kept.
+    SoloistKey(Option<Secret>),
+    /// Sign in through another Spotify developer app; None goes back to Tint's own.
+    ClientId(Option<String>),
+    /// Leave an artist out of the listener's top artists on Home, or take them back.
+    HideArtist { uri: String, hidden: bool },
+    /// Load Home, the playlists and the saved albums again, unless they are on
+    /// their way. Sent after one of them failed.
+    LoadLibrary,
+    /// Load Spotify's ranking over the stretch Stats is set to, unless it is
+    /// there or on its way. Sent when the stretch changes, and again after one that failed.
+    LoadRanking,
+    /// Make a mix, change the one there is, or be done with it.
+    Mix(mix::Action),
+    /// Change what is kept in the library and where, or load what that needs.
+    Library(crate::library::Action),
+    /// The computer is about to sleep (true), or has woken.
+    Sleep(bool),
+    /// Look for Soloist on this computer again.
+    FindEngine,
+    /// Have Homebrew install Soloist, or bring the one there is up to date.
+    InstallEngine,
+    /// Open a page in the browser.
+    Open(Link),
+    /// Something asked of YouTube Music's page.
+    YouTube(crate::youtube::Action),
+    /// Look up the genres of a song's artists, for the look that picks itself. The interface
+    /// asks by itself, and the answer goes to `State::looks`.
+    Genres(crate::looks::Question),
+    /// Look for the words of the song that is on once more. Sent after they couldn't be had.
+    FindLyrics,
+    /// Something asked about a newer Tint.
+    Updates(crate::updates::Action),
+}
+
+/// The owner of everything behind the interface. One per window; never called
+/// off the UI thread, and never asked to block: work that waits goes to its own
+/// threads and comes back through `poll`.
+pub trait Backend: Any {
+    /// A command from the listener. `state.now` is the time it was given.
+    fn send(&mut self, state: &mut State, intent: Intent);
+
+    /// The start of a frame: move what arrived from other threads into `state`.
+    /// True when something a view reads changed. Replies for a song, a query or
+    /// an account that is no longer current are dropped here, not shown.
+    fn poll(&mut self, _state: &mut State) -> bool {
+        false
+    }
+
+    /// Once, before the first frame, with what other threads call when they have
+    /// something for `poll`.
+    fn start(&mut self, _state: &mut State, _waker: Waker) {}
+
+    /// When this backend next needs a `poll` with nothing arriving to cause one
+    /// (a load that should give up, a pause that turns into a stop), on the app
+    /// clock `state.now` is read from. Asked after every poll. None asks for nothing.
+    fn wake_at(&self) -> Option<f64> {
+        None
+    }
+
+    /// The program is about to end: save what must be saved, and let go of what
+    /// would outlive it. What comes back is run on another thread while the
+    /// windows are gone and before the process is, for no longer than `LAST`;
+    /// None when there is nothing to wait for.
+    fn quit(&mut self, _state: &mut State) -> Option<Farewell> {
+        None
+    }
+}
+
+/// The end of something slow to end.
+pub type Farewell = Box<dyn FnOnce() + Send>;
+
+/// How long the program stays after its windows for a `Farewell`.
+pub const LAST: Duration = Duration::from_secs(4);
+
+const BACKEND_WAKE: WakeKey = WakeKey::new(0x7469_6e74_0003);
+const RIPPLE_WAKE: WakeKey = WakeKey::new(0x7469_6e74_0004);
+const ANSWER_WAKE: WakeKey = WakeKey::new(0x7469_6e74_000a);
+
+/// What is meant to be seen moving when it changes with nobody pressing anything:
+/// the song, the notice, what is known of the song's words, what the library has,
+/// the songs of a mix, what the queue or the devices are while they are open,
+/// whether something is being said in passing, and whether the song sounds.
+type Showing = (Option<String>, Option<Notice>, Discriminant<Lyrics>, u32, u64, u64, bool, Playback);
+
+/// Everything the views read. A backend may change any of it.
+pub struct State {
+    pub player: Player,
+    pub library: Library,
+    pub search: crate::search::Search,
+    pub art: Artwork,
+    /// Where the songs in sight are kept.
+    pub saved: Saved,
+    /// What the listener has set. Views change it in place; the host keeps it.
+    pub settings: Settings,
+    /// Playback on this computer.
+    pub engine: Engine,
+    /// The Spotify developer app a sign-in goes through.
+    pub developer: DeveloperApp,
+    /// This build's version, for Settings.
+    pub version: String,
+    /// The Settings sheet.
+    pub preferences: crate::preferences::Preferences,
+    /// The listener's own numbers.
+    pub stats: Stats,
+    pub mix: Mix,
+    /// How far the mix has come, as its page reads it.
+    pub(crate) mix_clock: LiveText,
+    pub nav: Navigator,
+    /// The app clock at the latest poll or command, in the seconds `poll` is given.
+    pub now: f64,
+    /// False while the window is minimised, hidden or wholly covered. Nothing
+    /// asks for a wake then.
+    pub visible: bool,
+    /// The window has the keyboard, as Rune last said.
+    focused: bool,
+    /// Tint is the program in front even so: a web page in the window has the keyboard, or
+    /// a panel of the system's. The host asks the system whenever it is polled.
+    pub leads: bool,
+    /// What is scrolled goes along with the fingers and the wheel, as a Mac has it until it is told
+    /// otherwise ("natural scrolling"): up is a scroll down then. The host asks the system.
+    pub scrolls_along: bool,
+    /// What the playhead was bound for when it was last polled: a window in front, and a picture with every refresh.
+    bound: (bool, bool),
+    /// Motion is off, by the app's setting or the system's, as the latest view build found it.
+    /// The compositor has no other way to ask.
+    pub(crate) still: std::cell::Cell<bool>,
+    /// How often the window is drawn while music moves it.
+    pub(crate) pace: crate::pace::Pace,
+    /// A shockwave across the window from the element with this key, begun at this app-clock time.
+    pub(crate) ripple: Option<(String, f64)>,
+    /// The button whose picture answers the press it took.
+    pub(crate) answered: Option<crate::motion::Answered>,
+    /// What the live backgrounds and the visualizer hear. A host that analyses its playback feeds it.
+    pub hearing: crate::backdrop::Hearing,
+    /// The look that picks itself for each song.
+    pub looks: crate::looks::Looks,
+    /// The levels the visualizer is drawn from, which the compositor moves with what is heard.
+    pub(crate) meter: crate::visualizer::Meter,
+    /// The hour of the day where the listener is, 0 to 23, kept by the host: the greeting reads it.
+    pub hour: u8,
+    pub(crate) bar: BarState,
+    pub toolbar: crate::toolbar::ToolbarState,
+    pub connect: Connect,
+    pub youtube: crate::youtube::YouTube,
+    pub browse: crate::library::LibraryState,
+    /// What is being said in passing over the bar. See `State::say`.
+    pub(crate) said: Option<Said>,
+    /// Where a thing with this address at its service is on the web, for a link
+    /// to be copied. The host knows how those are written; the default has none.
+    pub web_address: fn(&str) -> Option<String>,
+    pub(crate) follow: crate::playing::Follow,
+    /// How the cover stands on Now Playing when it is a card.
+    pub(crate) sway: crate::playing::cover::Sway,
+    pub(crate) stands: crate::playing::cover::Stands,
+    pub(crate) tv: crate::playing::tv::Tv,
+    /// The first run.
+    pub welcome: crate::welcome::Welcome,
+    /// Whether a newer Tint is out.
+    pub updates: crate::updates::Updates,
+    shown: Option<(Service, Route)>,
+    /// What the last poll left on screen; None before the first.
+    showing: Option<Showing>,
+}
+
+impl State {
+    pub fn can_connect(&self) -> bool {
+        self.connect.available && self.nav.service() == Service::Spotify && self.player.service == Service::Spotify
+    }
+
+    pub fn can_play_queued(&self, position: usize) -> bool {
+        self.can_connect()
+            && self.toolbar.open == Some(ConnectSection::Queue)
+            && self.connect.permitted
+            && !self.connect.loading
+            && self.connect.error.is_none()
+            && (self.connect.remote || self.player.transport.playback != Playback::Unavailable)
+            && self.connect.queue.get(position).is_some_and(|track| track.playable)
+    }
+
+    /// What a view asks first: whether motion is off for this build, by the app's
+    /// setting or the system's. The answer is kept for the compositor.
+    pub fn motion_off(&self, by_the_system: bool) -> bool {
+        let still = self.settings.reduce_motion || by_the_system;
+        self.still.set(still);
+        still
+    }
+
+    /// Tint is the program in front. Nothing moves with the music while it isn't, though the
+    /// window may be in sight beside another: `WindowPresence` on the Mac.
+    pub fn front(&self) -> bool {
+        self.focused || self.leads
+    }
+
+    /// Somebody is looking, and motion is allowed.
+    pub(crate) fn watched(&self) -> bool {
+        self.visible && self.front() && !self.still.get()
+    }
+
+    /// The music is what this page is for: Now Playing, and TV mode over any page.
+    pub(crate) fn is_show(&self) -> bool {
+        self.nav.surface() == Surface::NowPlaying || self.away()
+    }
+
+    /// The song's words are on the page.
+    pub(crate) fn has_words(&self) -> bool {
+        match self.nav.surface() {
+            Surface::Lyrics => true,
+            Surface::NowPlaying => self.settings.split_lyrics,
+            Surface::Library => false,
+        }
+    }
+
+    /// What the music has moved since it was last shown. Rune draws the window again for it.
+    pub(crate) fn show_moved(&self) {
+        self.meter.show();
+        self.sway.show();
+    }
+
+    /// Such a page is drawn as often as the display refreshes, if the graphics can. Any other
+    /// goes by `Pace`.
+    pub(crate) fn hurries(&self) -> bool {
+        self.is_show() && self.pace.has_every_refresh()
+    }
+
+    /// For a system that draws a window at once when it is asked to, and not with the display's
+    /// next refresh: `display` says how that comes.
+    pub fn watch_display(&self, display: fn() -> Refresh) {
+        self.pace.watch(display);
+    }
+
+    /// Whether anything in sight moves with the music, or takes its look from how it sounds, so
+    /// that hearing it is worth what it costs.
+    pub fn moves_with_music(&self) -> bool {
+        let moves = self.settings.background.now.kind.is_live() || self.settings.visualizer.shown || self.looks.listens();
+        self.watched() && !self.settings.reduce_motion && moves
+    }
+
+    /// The ruler every view measures with.
+    pub fn scale(&self) -> Scale {
+        self.settings.size.scale()
+    }
+
+    /// The colour what is on, chosen or pressed lights up in: the playing
+    /// cover's where the listener asked for that, or the one they picked.
+    fn accent(&self) -> u32 {
+        self.colours().filter(|_| self.settings.accent_from_cover).map_or(self.settings.accent.color(), |palette| palette.accent)
+    }
+
+    /// The cover the player shows: the playing song's as soon as it is decoded, and the last one's
+    /// until then. None for a song that has none.
+    pub(crate) fn cover(&self) -> Option<&ArtId> {
+        let playing = self.player.track.as_ref()?.art.as_ref()?;
+        let held = |art: &&ArtId| self.art.held(art).is_some();
+        Some(playing).filter(held).or(self.stands.cover.as_ref().filter(held)).or(Some(playing))
+    }
+
+    /// What everything lit by the playing cover takes its colours from, in the same way.
+    pub(crate) fn colours(&self) -> Option<&Palette> {
+        let playing = self.player.track.as_ref()?.art.as_ref()?;
+        self.art.palette(playing).or_else(|| self.art.palette(self.stands.colours.as_ref()?))
+    }
+}
+
+impl Default for State {
+    fn default() -> State {
+        State {
+            player: Player::default(),
+            library: Library::default(),
+            search: Default::default(),
+            art: Artwork::default(),
+            saved: Saved::default(),
+            settings: Settings::default(),
+            engine: Engine::default(),
+            developer: DeveloperApp::default(),
+            version: String::new(),
+            preferences: Default::default(),
+            stats: Stats::default(),
+            mix: Mix::default(),
+            mix_clock: LiveText::new("0:00"),
+            nav: Navigator::default(),
+            now: 0.0,
+            visible: true,
+            focused: true,
+            leads: false,
+            scrolls_along: false,
+            bound: (true, true),
+            still: Default::default(),
+            pace: Default::default(),
+            ripple: None,
+            answered: None,
+            hearing: Default::default(),
+            looks: Default::default(),
+            meter: Default::default(),
+            hour: 20,
+            bar: BarState::default(),
+            toolbar: Default::default(),
+            connect: Connect::default(),
+            youtube: Default::default(),
+            browse: Default::default(),
+            said: None,
+            web_address: |_| None,
+            follow: Default::default(),
+            sway: Default::default(),
+            stands: Default::default(),
+            tv: Default::default(),
+            welcome: Default::default(),
+            updates: Default::default(),
+            shown: None,
+            showing: None,
+        }
+    }
+}
+
+pub struct Tint {
+    state: State,
+    backend: Box<dyn Backend>,
+    /// What the backend left to be waited for when the program began to end.
+    farewell: Option<Farewell>,
+}
+
+impl Deref for Tint {
+    type Target = State;
+    fn deref(&self) -> &State {
+        &self.state
+    }
+}
+
+impl DerefMut for Tint {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+}
+
+impl Tint {
+    pub fn new(backend: impl Backend) -> Tint {
+        crate::faces::load();
+        Tint { state: State::default(), backend: Box::new(backend), farewell: None }
+    }
+
+    /// Hands `intent` to the backend, stamped with the event's time. Every
+    /// handler that sends takes the `Tx`: the clock a view last saw can be
+    /// minutes old in a window that was resting.
+    pub fn send(&mut self, tx: &Tx, intent: Intent) {
+        self.send_at(tx.clock(), intent);
+    }
+
+    pub fn send_at(&mut self, now: f64, intent: Intent) {
+        self.state.now = now;
+        self.backend.send(&mut self.state, intent);
+    }
+
+    /// The backend, as the type it was made with: for a host's own hooks and for tests.
+    pub fn backend<B: Backend>(&mut self) -> Option<&mut B> {
+        (self.backend.as_mut() as &mut dyn Any).downcast_mut()
+    }
+
+    /// The progress bar's two times as they read now, which no view build holds:
+    /// they change once a second without one.
+    pub fn progress_times(&self) -> (String, String) {
+        self.state.bar.progress.times()
+    }
+
+    /// The time in the bubble over the progress track, as it reads now.
+    pub fn scrub_readout(&self) -> String {
+        self.state.bar.progress.readout()
+    }
+
+    fn start(&mut self, waker: Waker) {
+        self.state.art.set_waker(waker.clone());
+        self.state.saved.set_waker(waker.clone());
+        self.state.hearing.set_waker(waker.clone());
+        self.backend.start(&mut self.state, waker);
+        if self.state.updates.on {
+            crate::menus::offer_updates();
+        }
+    }
+
+    fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.state.now = now;
+        let mut changed = self.backend.poll(&mut self.state);
+        // The playhead is bound another way while nothing moves, and where every refresh brings a picture.
+        // A window can be moved to another display with Now Playing open, or a laptop plugged in.
+        let every = if self.state.is_show() { self.state.pace.has_every_refresh() } else { self.state.bound.1 };
+        let bound = (self.state.front(), every);
+        if std::mem::replace(&mut self.state.bound, bound) != bound {
+            self.state.bar.progress.epoch += 1;
+            changed = true;
+        }
+        changed |= crate::looks::follow(self, tx);
+        changed |= crate::search::sync_focus(&mut self.state, tx);
+        if self.state.toolbar.open.is_some() && !self.state.can_connect() {
+            self.state.toolbar.open = None;
+            changed = true;
+        }
+        // A panel whose button has gone would be there unseen, and take the next click.
+        if self.state.toolbar.cover && self.state.nav.surface() != Surface::NowPlaying {
+            self.state.toolbar.cover = false;
+            changed = true;
+        }
+        if self.state.toolbar.face && !self.state.has_words() {
+            self.state.toolbar.face = false;
+            changed = true;
+        }
+        changed |= tv::tick(&mut self.state, now, tx);
+        changed |= said::tick(&mut self.state, now, tx);
+        changed |= crate::welcome::follow(self, now, tx);
+        crate::updates::follow(&mut self.state, tx);
+        // A backend with nothing due must not leave an earlier wake armed: a
+        // refused login and an expired Soloist both cancel a retry that a drop
+        // had already asked for.
+        match self.backend.wake_at() {
+            Some(due) => tx.wake_at_key(BACKEND_WAKE, due),
+            None => tx.cancel_wake(BACKEND_WAKE),
+        }
+        // A ripple that has crossed takes its slot away with it.
+        if self.state.ripple.as_ref().is_some_and(|(_, began)| now - began >= crate::fx::RIPPLE_LIFE) {
+            self.state.ripple = None;
+            changed = true;
+        }
+        // Nothing to build again: it has come to rest where it is.
+        if let Some(answered) = self.state.answered.as_mut().filter(|answered| now - answered.at >= crate::motion::ANSWER) {
+            answered.over = true;
+        }
+        let showing = (self.state.nav.service(), self.state.nav.current().clone());
+        if self.state.shown.as_ref() != Some(&showing) {
+            self.state.shown = Some(showing.clone());
+            let (service, route) = showing;
+            self.backend.send(&mut self.state, Intent::Show { service, route });
+            changed = true;
+        }
+        let state = &mut self.state;
+        // Rune lands at once whatever nobody pressed for. A song that ends, words
+        // and lists that arrive, a notice that comes and goes are meant to be seen
+        // moving all the same; what the window opens with is simply there.
+        let (song, words) = (state.player.track.as_ref().map(|track| track.uri.as_str()), discriminant(&state.player.lyrics));
+        let (library, mixed, saying) = (crate::library::standing(state), state.mix.outline(), state.said.is_some());
+        let (listed, playback) = (crate::connect::outline(state), state.player.transport.playback);
+        let rest = (words, library, mixed, listed, saying, playback);
+        let same = state.showing.as_ref().is_some_and(|(before, notice, words, library, mixed, listed, saying, playback)| {
+            before.as_deref() == song && *notice == state.player.notice && (*words, *library, *mixed, *listed, *saying, *playback) == rest
+        });
+        let shown = (song.map(str::to_owned), state.player.notice.clone(), words, library, mixed, listed, saying, playback);
+        if !same && state.showing.replace(shown).is_some() {
+            tx.animated();
+        }
+        changed |= crate::playing::cover::follow(state, now, tx);
+        let asked = state.pace.tick(now, state.visible, tx);
+        if asked {
+            state.show_moved();
+        }
+        state.bar.progress.tick(&state.player, now, state.visible, state.pace.moving().then_some(asked), tx);
+        mix::tick(state);
+        let lyrics = state.visible && state.has_words();
+        changed | state.follow.tick(&state.player, now, lyrics, tx)
+    }
+
+    /// Sends a shockwave across the window from the element keyed `from`: the
+    /// answer to a press that starts something (Play, a song picked). One at a
+    /// time; a new one replaces the last. Nothing happens with motion off.
+    pub fn ripple(&mut self, tx: &mut Tx, from: &str) {
+        if self.state.settings.reduce_motion || self.state.still.get() {
+            return;
+        }
+        let now = tx.clock();
+        self.state.ripple = Some((from.to_owned(), now));
+        tx.wake_at_key(RIPPLE_WAKE, now + crate::fx::RIPPLE_LIFE);
+    }
+
+    /// Has the picture on the button keyed `key` answer the press it just took ([`crate::motion::answers`]).
+    pub(crate) fn answer(&mut self, tx: &mut Tx, key: &str) {
+        let at = tx.clock();
+        self.state.answered = Some(crate::motion::Answered { key: key.to_owned(), at, over: false });
+        tx.wake_at_key(ANSWER_WAKE, at + crate::motion::ANSWER);
+    }
+
+    /// The window went away or came back. Coming back, running tweens are let go:
+    /// the app clock may not have run while nothing was drawn.
+    pub fn set_visible(&mut self, visible: bool, now: f64) {
+        self.state.now = now;
+        self.state.visible = visible;
+        self.state.bar.progress.epoch += 1;
+    }
+}
+
+/// The smallest window the pages are laid out for, and the size a new one opens at.
+pub const MIN_SIZE: (f32, f32) = (940.0, 600.0);
+pub const SIZE: (f32, f32) = (1360.0, 860.0);
+
+/// A named state the window can be photographed in from the command line (`--scene`).
+pub type Scene = (&'static str, fn(&mut Tint));
+
+/// The window, with every hook below wired in. Hosts open this and nothing else:
+/// a window missing `poll` never hears its backend, and one missing
+/// `on_visibility` keeps a stale playhead after it comes back.
+pub fn window(title: &'static str, init: fn() -> Tint, scenes: &'static [Scene]) -> App<Tint> {
+    let app = App::new(AppSpec {
+        min_size: Some(MIN_SIZE),
+        setup: Some(setup),
+        poll: Some(poll),
+        on_key: Some(on_key),
+        scenes,
+        ..AppSpec::new(title, SIZE, init, view)
+    })
+    .on_visibility(on_visibility)
+    .on_key_capture(on_key_capture)
+    .on_focus(on_focus)
+    .on_power(on_power)
+    .on_quit(on_quit)
+    .on_quit_cleanup(LAST, on_quit_cleanup)
+    // The toolbar is the window's title bar, with the window's own buttons on it.
+    .titlebar(Titlebar::new(TOOLBAR))
+    // Dark whatever the system is set to, as the Mac app is: on a light Windows
+    // those buttons would be black on Tint's dark ground.
+    .color_scheme(ColorScheme::Dark)
+    .compositor(crate::fx::Gfx::default());
+    // A display may refresh 120 times a second, and nothing that moves by itself here is fast enough
+    // to show it: a Mac draws with every second refresh then. Windows would draw 14 ms after the
+    // last, whenever that is, and `Pace` counts the refreshes there.
+    let app = if cfg!(windows) { app } else { app.ambient_fps(70.0) };
+    crate::menus::attach(app)
+}
+
+/// `AppSpec::setup`.
+pub fn setup(app: &mut Tint, waker: Waker) {
+    app.start(waker);
+}
+
+/// `AppSpec::poll`.
+pub fn poll(app: &mut Tint, now: f64, tx: &mut Tx) -> bool {
+    app.poll(now, tx)
+}
+
+/// `App::on_focus`.
+pub fn on_focus(app: &mut Tint, focused: bool, _: &mut Tx) {
+    app.state.focused = focused;
+}
+
+/// `App::on_visibility`.
+pub fn on_visibility(app: &mut Tint, visible: bool, tx: &mut Tx) {
+    app.set_visible(visible, tx.clock());
+}
+
+/// `App::on_power`.
+pub fn on_power(app: &mut Tint, event: PowerEvent, tx: &mut Tx) {
+    match event {
+        PowerEvent::WillSleep => app.send(tx, Intent::Sleep(true)),
+        PowerEvent::DidWake { .. } => app.send(tx, Intent::Sleep(false)),
+        _ => {}
+    }
+}
+
+/// `App::on_quit`: once, before the windows go. Also what a log-out allows time for.
+pub fn on_quit(app: &mut Tint, _: &mut Tx) {
+    app.farewell = app.backend.quit(&mut app.state);
+}
+
+/// `App::on_quit_cleanup`: the windows are gone and the process is not. Dropping
+/// `cleanup` is what lets it end.
+pub fn on_quit_cleanup(app: &mut Tint, cleanup: QuitCleanup, _: &mut Tx) {
+    if let Some(farewell) = app.farewell.take() {
+        std::thread::spawn(move || {
+            farewell();
+            cleanup.finish();
+        });
+    }
+}
+
+/// `AppSpec::on_key`: keys nothing with focus took.
+pub fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::preferences::on_key(app, event, tx) || crate::search::on_key(app, event, tx) || crate::youtube::on_key(event, tx) {
+        return true;
+    }
+    if tv::on_key(app, event, tx) {
+        return true;
+    }
+    if crate::menus::on_key(app, event, tx) {
+        return true;
+    }
+    // A control that Tab reached and that does nothing with Space leaves it to the music.
+    is_space(event) && !tx.text_focused() && play_or_pause(app, tx)
+}
+
+/// `App::on_key_capture`: before whatever has the keyboard. Space is the music's wherever one is,
+/// unless one types or walks through the controls with Tab. A panel opened with the mouse hands the
+/// keyboard to its first button and shows nothing of it: with Visuals open Space opened Settings,
+/// and with Queue open it asked for the queue again, where the music was meant.
+pub fn on_key_capture(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let theirs = tx.text_focused() || tx.focus_visible() || crate::youtube::has_the_keyboard(tx);
+    is_space(event) && !theirs && play_or_pause(app, tx)
+}
+
+/// With Command it is the system's, and with Alt it opens the window's own menu on Windows.
+pub(crate) fn is_space(event: &KeyEvent) -> bool {
+    let Mods { cmd, alt, ctrl, logo, .. } = event.mods;
+    matches!(&event.key, Key::Text(text) if text == " ") && !(cmd || alt || ctrl || logo)
+}
+
+/// Held down, Space says it once.
+pub(crate) fn play_or_pause(app: &mut Tint, tx: &mut Tx) -> bool {
+    if !tx.key_repeat() {
+        app.send(tx, Intent::Transport(Command::TogglePlayPause));
+    }
+    true
+}
+
+/// The toolbar's height. The system's own buttons for the window stand on it.
+pub const TOOLBAR: f32 = 52.0;
+
+/// How far the bar stands in from the edges of the panels it floats over.
+pub(crate) const STAND: f32 = 10.0;
+
+/// `AppSpec::view`: the whole window.
+pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
+    let (width, height) = cx.window_size();
+    let s = app.scale();
+    // A click presses a button without giving it the keyboard, as on the Mac.
+    // Otherwise Space after a click on Next would press Next again, not pause.
+    cx.keyboard_focus_only();
+    // On a button that has it, Return is a press, as Space is.
+    cx.press_on_return();
+    let eyes = Eyes::new(cx.system_reduced_transparency(), cx.system_increased_contrast());
+    crate::theme::wear(app.accent(), app.settings.glass, eyes);
+    if crate::words::speak(app.settings.language, cx.system_languages()) {
+        crate::menus::speak();
+    }
+    app.art.set_density(cx.env().scale);
+    let still = app.motion_off(cx.is_reduced_motion());
+    // Tint's own switch stops what Rune moves by itself as well: a list that glides, a page that fades.
+    cx.reduced_motion(still);
+    // The Mac has its own, in a little window that can lie over the site's page too.
+    if !cfg!(target_os = "macos") {
+        cx.help_look(s.hint());
+    }
+    let inside = width - s.margin * 2.0;
+    // What it says is about Spotify's playback, which has no part in the site's page.
+    let banner = notice(app, inside).filter(|_| app.nav.service() == Service::Spotify);
+    let away = app.away();
+    // The window's own buttons go with the controls.
+    cx.set_titlebar(Titlebar::new(s.px(TOOLBAR)).controls(!away));
+    // With the controls away Now Playing has the toolbar's room too. Lyrics keep
+    // their place: words that move while they are read are lost.
+    let top = if away && app.nav.surface() == Surface::NowPlaying { s.margin } else { s.px(TOOLBAR) };
+    // Under the toolbar: the banner if there is one, the surface, and (except on
+    // Now Playing, which has its own controls) the bar.
+    let mut room = height - top - s.margin;
+    let mut body = col().w_full().px(s.margin).gap(s.margin);
+    if let Some(banner) = banner {
+        room -= s.px(48.0) + s.margin;
+        body = body.child(banner.h(s.px(48.0)));
+    }
+    // The bar floats: it stands in from the panels' edges, the library runs on
+    // beneath it and scrolls through its glass.
+    let stand = s.px(STAND);
+    // The site's page has a bar of its own.
+    let sites_bar = crate::youtube::has_the_bar(app);
+    let under = if sites_bar { 0.0 } else { s.px(bar::HEIGHT) + stand + s.margin };
+    let (page, ground) = match app.nav.surface() {
+        Surface::Library => (crate::library::library(app, inside, room, under), None),
+        Surface::NowPlaying => (crate::playing::stage(app, inside, room, still), crate::playing::ground(app, inside, room)),
+        Surface::Lyrics => (crate::playing::lyrics_page(app, inside, room - under), crate::playing::ground(app, inside, room - under)),
+    };
+    // The page that goes is gone before the words of the next are up: faded
+    // through each other they are two pages of text to be read at once.
+    let turns = |part: El| {
+        if still {
+            return part;
+        }
+        let (arrive, leave) = (Curve::tween(0.26, Easing::EASE_OUT), Curve::tween(0.12, Easing::EASE_IN));
+        part.transition(Transition::opacity()).transition_motion(arrive, leave).enter_delay(0.07)
+    };
+    let ground = ground.map(|ground| turns(ground.absolute(0.0, 0.0)));
+    body = body.child(el().key("surface").size(inside, room).children(ground).child(turns(page)));
+    // Drawn before the toolbar, though it comes after it for the keyboard: glass that looks at
+    // the window has it drawn up to there, copied and gone on with, and so the loupe on the
+    // toolbar's switch and the bar over the page need that once and not twice (`fx::over`).
+    body = body.paint_order(-1);
+    // Behind everything, the background the listener chose, in the playing cover's
+    // colours, and dim enough for text to sit on: the glass above has something to
+    // bend. Keyed by kind: a change fades one into the other.
+    let kind = app.settings.background.now.kind;
+    let dusk = if app.nav.surface() == Surface::NowPlaying && !away { crate::theme::dusk() } else { 0.0 };
+    let backdrop = crate::fx::behind(kind, dusk).key(format!("backdrop-{}", kind.name())).absolute(0.0, 0.0).size(width, height).paint_order(-2);
+    let mut window = col()
+        .w_full()
+        .h_full()
+        .fill(Color::srgb(crate::backdrop::GROUND))
+        .child(backdrop)
+        .child(if away { el().h(top) } else { crate::toolbar::toolbar(app, width, cx.chrome_insets()) }.window_drag())
+        .child(body)
+        .child(app.pace.pulse());
+    if app.nav.surface() != Surface::NowPlaying && !away && !sites_bar {
+        let top = height - s.margin - stand - s.px(bar::HEIGHT);
+        // It comes and goes with the pages that have it: two rows of controls lay over each other.
+        window = window.child(turns(bar::bar(app, inside - stand * 2.0, still)).absolute(s.margin + stand, top));
+    }
+    if away {
+        window = tv::watched(window);
+        if let Some(back) = tv::way_back(app) {
+            window = window.child(back);
+        }
+    }
+    if let Some(open) = crate::toolbar::overlay(app, cx) {
+        window = window.child(open);
+    }
+    if let Some(sheet) = crate::library::sheet::sheet(app, width, height) {
+        window = window.child(sheet);
+    }
+    // Over the bar where there is one, and where it would be where there isn't.
+    if let Some(said) = said::line(app, s.px(560.0).min(inside)) {
+        let foot = s.margin + if away { 0.0 } else { under.max(s.px(12.0)) };
+        let place = row().key("said-place").pin(Some(0.0), None, Some(0.0), Some(foot)).h(s.px(said::HEIGHT)).justify_center();
+        window = window.child(place.child(said).inert());
+    }
+    if let Some(section) = app.preferences.open {
+        window = window.child(crate::preferences::sheet(app, section, width, height));
+    }
+    // A ripple crosses the whole window, so its slot goes over everything, and
+    // only while one is under way: the slot copies the frame behind it. The site
+    // would be cut away under it.
+    if app.ripple.is_some() && !still && !crate::youtube::in_view(app) {
+        window = window.child(crate::fx::ripple_slot().key("ripple").absolute(0.0, 0.0).size(width, height));
+    }
+    if cfg!(windows) && app.player.transport.playback == Playback::Playing {
+        window = window.child(crate::pace::lookout());
+    }
+    window
+}

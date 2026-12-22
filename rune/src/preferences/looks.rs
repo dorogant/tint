@@ -1,0 +1,187 @@
+//! Visualizer, Background and Appearance: everything Settings changes that is seen.
+
+use crate::app::{Intent, Tint};
+use crate::backdrop::Backdrop;
+use crate::controls::PRESSED;
+use crate::faces::Face;
+use crate::form::{dial, group, line, named, pick, push, switch, words};
+use crate::settings::{Accent, CoverShape, Language, Settings, Shape, Size, Style, Visualizer};
+use crate::theme::WHITE;
+use crate::visuals;
+use crate::words::t;
+use rune::{Color, El, el, row};
+
+pub(super) fn visualizer(app: &Tint) -> Vec<El> {
+    vec![
+        group(
+            app,
+            "Display",
+            "Visual only. Audio is sampled about 30 times per second while Tint is active. Playback volume is unchanged.",
+            drawing(app),
+        ),
+        group(app, "Cover", "How Now Playing shows the album cover. The card keeps its visualizer below it.", cover(app)),
+        group(
+            app,
+            "Lyrics",
+            "What the words of a song are set in. The Aa button over them opens the same choice.",
+            [pick(app, 25, "Font", &Face::ALL.iter().map(|face| (*face, face.label())).collect::<Vec<_>>(), app.settings.face, true, |app, face| {
+                app.settings.face = face
+            })],
+        ),
+    ]
+}
+
+/// How the visualizer is drawn. The popover on the playing cover shows these rows and `cover`'s too.
+pub(crate) fn drawing(app: &Tint) -> [El; 4] {
+    let look = &app.settings.visualizer;
+    let ring = app.settings.cover == CoverShape::Disc;
+    [
+        switch(app, "show-visualizer", "Show visualizer", "", look.shown, true, |app, on| app.settings.visualizer.shown = on),
+        // The card stands on its reflection, so nothing can ring it.
+        pick(
+            app,
+            20,
+            "Style",
+            &[(Style::Normal, "Normal"), (Style::Circular, "Circular")],
+            if ring { look.style } else { Style::Normal },
+            look.shown && ring,
+            |app, style| app.settings.visualizer.style = style,
+        ),
+        pick(app, 21, "Shape", &Shape::ALL.iter().map(|shape| (*shape, shape.label())).collect::<Vec<_>>(), look.shape, look.shown, |app, shape| {
+            app.settings.visualizer.shape = shape
+        }),
+        dial(app, "sensitivity", "Sensitivity", look.sensitivity, Visualizer::SENSITIVITY, look.shown, |app, value| {
+            app.settings.visualizer.sensitivity = value
+        }),
+    ]
+}
+
+/// How the playing cover is shown.
+pub(crate) fn cover(app: &Tint) -> [El; 2] {
+    let card = app.settings.cover == CoverShape::Card;
+    [
+        pick(app, 22, "Cover", &[(CoverShape::Disc, "Disc"), (CoverShape::Card, "Card")], app.settings.cover, true, |app, cover| {
+            app.settings.cover = cover
+        }),
+        // Only the card moves.
+        switch(app, "cover-motion", "Cover motion", "", app.settings.cover_motion, card, |app, on| app.settings.cover_motion = on),
+    ]
+}
+
+pub(super) fn background(app: &Tint, width: f32) -> Vec<El> {
+    let look = &app.settings.background;
+    let s = app.scale();
+    let kinds = visuals::kinds(app, width - s.px(28.0), Backdrop::ALL.len()).py(s.px(14.0));
+    let motion = [kinds, visuals::presets(app, s).py(s.px(14.0)), visuals::automatic(app, true)];
+    vec![
+        group(
+            app,
+            "Motion",
+            "Each kind splits the music into layers. Beams: kicks punch the outer beams, hi-hats light the middle ones, vocals fill the haze with color, and sweeps turn on the beat. Fluid swirls the cover's colors like ink and breathes with the bass. Bass punch sets how hard kicks move the light. The strobe never flashes more than three times a second.",
+            motion,
+        ),
+        group(
+            app,
+            "Fine-tune",
+            "Motion stops when playback pauses or Tint is in the background. Reduce Motion keeps the effects still. Live backgrounds use extra energy.",
+            visuals::tuning(app, look),
+        ),
+    ]
+}
+
+pub(super) fn appearance(app: &Tint) -> Vec<El> {
+    let settings = &app.settings;
+    let mut hidden: Vec<El> = app
+        .library
+        .hidden
+        .iter()
+        .map(|artist| {
+            let uri = artist.uri.clone();
+            named(
+                app,
+                &artist.name,
+                "",
+                push(app, format!("show-{}", artist.uri), "Show", true, move |app, tx| {
+                    app.send(tx, Intent::HideArtist { uri: uri.clone(), hidden: false })
+                }),
+            )
+        })
+        .collect();
+    if hidden.is_empty() {
+        hidden.push(words(app, "No hidden artists"));
+    }
+    vec![
+        group(
+            app,
+            "Accent",
+            "",
+            [
+                switch(app, "settings-accent-from-cover", "Accent from cover", "", settings.accent_from_cover, true, |app, on| {
+                    app.settings.accent_from_cover = on
+                }),
+                line(app, "Fixed accent", "", accents(app)),
+            ],
+        ),
+        group(
+            app,
+            "Interface",
+            "The computer's own Reduce Motion setting is always respected.",
+            [
+                pick(app, 23, "Interface size", &Size::ALL.iter().map(|size| (*size, size.label())).collect::<Vec<_>>(), settings.size, true, |app, size| {
+                    app.settings.size = size
+                }),
+                dial(app, "glass", "Glass intensity", settings.glass, Settings::GLASS, true, |app, value| app.settings.glass = value),
+                switch(app, "settings-reduce-motion", "Reduce motion", "", settings.reduce_motion, true, |app, on| app.settings.reduce_motion = on),
+            ],
+        ),
+        group(
+            app,
+            "Language",
+            "Song titles, artist names and lyrics stay in their original language.",
+            [pick(
+                app,
+                24,
+                "Language",
+                &Language::ALL.iter().map(|language| (*language, language.label())).collect::<Vec<_>>(),
+                settings.language,
+                true,
+                |app, language| app.settings.language = language,
+            )],
+        ),
+        group(
+            app,
+            "Hidden artists",
+            "To hide an artist from Your top artists on Home, right-click it. Spotify's own ranking doesn't change.",
+            hidden,
+        ),
+    ]
+}
+
+/// The four accents as drops of themselves.
+fn accents(app: &Tint) -> El {
+    let s = app.scale();
+    let follows = app.settings.accent_from_cover;
+    let mut drops = row().gap(s.px(12.0)).role("radiogroup").label(t("Fixed accent"));
+    for accent in Accent::ALL {
+        let (accent, on) = (*accent, app.settings.accent == *accent);
+        let side = s.px(26.0);
+        let ring = el().absolute(-s.px(4.0), -s.px(4.0)).size(side + s.px(8.0), side + s.px(8.0)).radius(side / 2.0 + s.px(4.0));
+        drops = drops.child(
+            el().key(format!("accent-{}", accent.label().to_lowercase()))
+                .size(side, side)
+                .radius(side / 2.0)
+                .fill(Color::srgb(accent.color()))
+                .role("radio")
+                .label(t(accent.label()))
+                .checked(on)
+                .focusable(true)
+                .press_scale(PRESSED)
+                .on_press(move |app: &mut Tint| {
+                    app.settings.accent = accent;
+                    app.settings.accent_from_cover = false;
+                })
+                .child(ring.border(1.5, WHITE.alpha(if on && !follows { 0.85 } else { 0.0 }))),
+        );
+    }
+    if follows { drops.opacity(0.55) } else { drops }
+}

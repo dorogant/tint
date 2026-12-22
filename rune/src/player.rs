@@ -1,0 +1,123 @@
+//! Playback as the interface shows it: a snapshot a backend keeps up to date, and
+//! the controls that read it. The views send `Intent`s and wait for the snapshot
+//! to change; none of them decides that a click worked.
+
+pub mod bar;
+pub mod notice;
+pub mod progress;
+pub mod volume;
+pub mod wave;
+
+use crate::model::{Lyrics, Track};
+use crate::navigation::Service;
+use crate::transport::{Playback, Repeat, Transport};
+
+/// Where the song is, without a timer: a position, when it was read, and whether
+/// it moves. Arithmetic only, so anything may ask every frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clock {
+    /// Where the song was at `at`, in milliseconds.
+    pub position_ms: f64,
+    /// The app clock (the seconds `poll` and `Tx::clock` give) the position was read at.
+    pub at: f64,
+    pub running: bool,
+}
+
+impl Clock {
+    pub const STOPPED: Clock = Clock { position_ms: 0.0, at: 0.0, running: false };
+
+    /// Held inside the song. A song reported with no length (0) has nothing to
+    /// hold it to and runs on, as in the Rust player (`PlayerState::position_ms`).
+    pub fn position_ms(&self, now: f64, duration_ms: f64) -> f64 {
+        let elapsed = if self.running { (now - self.at) * 1000.0 } else { 0.0 };
+        let position = (self.position_ms + elapsed).max(0.0);
+        if duration_ms > 0.0 { position.min(duration_ms) } else { position }
+    }
+}
+
+/// Why playback's connection is down.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Disconnect {
+    /// The engine waits to be picked in Spotify's Devices menu, under this name.
+    Pairing { device: String },
+    /// The saved login was not accepted. `message` is the engine's, or empty.
+    Rejected { message: String },
+    /// This Soloist build is past the 90 days Spotify lets one run. A newer
+    /// download is the way back; trying the same build again will not start.
+    Expired,
+    Lost,
+}
+
+/// A recoverable trouble shown above the player without covering the library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// Playback had connected and no longer is. `signing_in` greys "Sign in again"
+    /// while a sign-in is already under way.
+    Disconnected { reason: Disconnect, signing_in: bool },
+    /// What the engine said about the song it could not play.
+    Error(String),
+    Message(String),
+}
+
+pub struct Player {
+    pub transport: Transport,
+    /// The song to show: the one just picked, until the engine has loaded it.
+    pub track: Option<Track>,
+    /// Goes up every time a song starts, the same song again included. A scrub or
+    /// a reply aimed at an earlier number is for a song that is no longer there.
+    pub generation: u64,
+    pub clock: Clock,
+    /// 0 to 1.
+    pub volume: f32,
+    pub volume_available: bool,
+    /// What a service with a like of its own (YouTube Music's page) says of this
+    /// song, None until it has. Where Spotify's songs are kept is `State::saved`.
+    pub liked: Option<bool>,
+    /// The playlist, album or artist the song plays from, where that is known.
+    pub context: Option<String>,
+    /// Which service the playing song comes from, whichever library is open.
+    pub service: Service,
+    pub notice: Option<Notice>,
+    /// The playing song's words.
+    pub lyrics: Lyrics,
+}
+
+impl Default for Player {
+    fn default() -> Player {
+        Player {
+            transport: Transport { playback: Playback::Unavailable, shuffle: Some(false), repeat: Repeat::Off },
+            track: None,
+            generation: 0,
+            clock: Clock::STOPPED,
+            volume: 0.6,
+            volume_available: true,
+            liked: None,
+            context: None,
+            service: Service::Spotify,
+            notice: None,
+            lyrics: Lyrics::None,
+        }
+    }
+}
+
+impl Player {
+    /// Nobody plays any more. The count of songs goes on, or a reply about the
+    /// last song could be taken for one about the next.
+    pub fn clear(&mut self) {
+        *self = Player { generation: self.generation + 1, ..Player::default() };
+    }
+
+    pub fn duration_ms(&self) -> f64 {
+        let length = self.track.as_ref().map_or(0.0, |track| track.duration_ms);
+        if (0.0..u64::MAX as f64).contains(&length) { length } else { 0.0 }
+    }
+
+    pub fn position_ms(&self, now: f64) -> f64 {
+        self.clock.position_ms(now, self.duration_ms())
+    }
+
+    /// Whether `uri` is the song that is sounding now: what a row lights up for.
+    pub fn is_playing(&self, uri: &str) -> bool {
+        self.transport.playback == Playback::Playing && self.track.as_ref().is_some_and(|track| track.uri == uri)
+    }
+}

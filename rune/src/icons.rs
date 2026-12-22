@@ -1,0 +1,92 @@
+//! The interface's own glyphs, drawn on a 24-point square in the colour of the
+//! text around them, so that the Mac and Windows show the same ones.
+
+use rune::Icon;
+
+macro_rules! glyph {
+    ($name:ident, $path:literal) => {
+        pub static $name: Icon = Icon {
+            name: stringify!($name),
+            view: 24.0,
+            body: concat!(r#"<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d=""#, $path, r#""/>"#),
+        };
+    };
+    ($name:ident, solid, $path:literal) => {
+        pub static $name: Icon = Icon {
+            name: stringify!($name),
+            view: 24.0,
+            body: concat!(r#"<path fill="currentColor" d=""#, $path, r#""/>"#),
+        };
+    };
+}
+
+glyph!(CHECK, "M5 12.5 10 17.5 19 7");
+glyph!(HOME, solid, "M1 11 12 2l11 9-1.6 1.8L12 5 2.6 12.8ZM5 12l7-5.7 7 5.7v9h-5v-6h-4v6H5Z");
+glyph!(STAR, solid, "M12 1 15 9 23 9 16.5 14 19 22 12 17 5 22 7.5 14 1 9 9 9Z");
+glyph!(ALBUMS, solid, "M3 9Q3 7 5 7H19Q21 7 21 9V20Q21 22 19 22H5Q3 22 3 20ZM5 6V4H19V6ZM7 3V1H17V3Z");
+glyph!(MIX, solid, "M13 4Q13 13 22 13Q13 13 13 23Q13 13 4 13Q13 13 13 4ZM5 1Q5 6 10 6Q5 6 5 11Q5 6 0 6Q5 6 5 1Z");
+glyph!(STATS, solid, "M2 12h5v9H2ZM9.5 7h5v14h-5ZM17 3h5v18h-5Z");
+glyph!(MUSIC, "M2 5h11M2 9h9M2 13h6M16 17V5l6-1v3l-6 1M16 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0");
+glyph!(PLAY, solid, "M6 4Q6 2 8 3L21 11Q22 12 21 13L8 21Q6 22 6 20Z");
+glyph!(
+    PAUSE,
+    solid,
+    "M5 4Q5 3 6 3H9Q10 3 10 4V20Q10 21 9 21H6Q5 21 5 20ZM14 4Q14 3 15 3H18Q19 3 19 4V20Q19 21 18 21H15Q14 21 14 20Z"
+);
+glyph!(PREV, solid, "M1 12 12 5v14Zm11 0 11-7v14Z");
+glyph!(NEXT, solid, "M23 12 12 5v14ZM12 12 1 5v14Z");
+glyph!(SHUFFLE, "M2 6h3c6 0 7 12 13 12h4m-3-3 3 3-3 3M2 18h3q2 0 4-3m6-7q1-2 3-2h4m-3-3 3 3-3 3");
+glyph!(REPEAT, "M3 12q0-6 6-6h11l-3-3m3 3-3 3m4 3q0 6-6 6H4l3-3m-3 3 3 3");
+glyph!(REPEAT_ONE, "M3 12q0-6 6-6h11l-3-3m3 3-3 3m4 3q0 6-6 6H4l3-3m-3 3 3 3M10.5 11l2-1.5V15");
+glyph!(VOLUME, "M3 9h4l5-4v14l-5-4H3ZM16 8q3 4 0 8m3-11q6 7 0 14");
+glyph!(MUTED, "M3 9h4l5-4v14l-5-4H3ZM16 9l5 6m0-6-5 6");
+glyph!(UP, "M5 15l7-7 7 7");
+glyph!(CLOCK, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l-4 2");
+glyph!(PIN, "M6 3h12l-3 3v5l4 4H5l4-4V6l-3-3ZM12 15v7");
+glyph!(BACK, "M15 5l-7 7 7 7");
+glyph!(FORWARD, "M9 5l7 7-7 7");
+glyph!(DOWN, "M5 9l7 7 7-7");
+glyph!(SEARCH, "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6");
+glyph!(WAVES, "M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-10v6");
+// A picture with a wave across it: what lies behind the window.
+glyph!(
+    BACKDROP,
+    "M5.5 4h13q3 0 3 3v10q0 3-3 3h-13q-3 0-3-3V7q0-3 3-3ZM2.8 15.6c3-4.2 5.9-4.2 9.2-1.3s6.2 2.8 9.2-1.2M17.4 8.6a1.3 1.3 0 1 1-2.6 0 1.3 1.3 0 1 1 2.6 0"
+);
+glyph!(QUEUE, "M8 5h13M8 12h13M8 19h13M3 5h.3M3 12h.3M3 19h.3");
+glyph!(
+    DEVICE,
+    "M4 3Q4 2 5 2H19Q20 2 20 3V21Q20 22 19 22H5Q4 22 4 21ZM16 15a4 4 0 1 1-8 0 4 4 0 1 1 8 0M13 6.5a1 1 0 1 1-2 0 1 1 0 1 1 2 0"
+);
+glyph!(PALETTE, "M12 3a9 9 0 0 0 0 18c4 0-1-6 4-6h2c7 0 4-12-6-12ZM7 10v.6m5-4v.6m5 1.4v.6");
+glyph!(
+    SETTINGS,
+    "M9 5l1-3h4l1 3 3 1 3 0 1 4-2 2 1 4-3 3-3-1-1 4h-4l-1-4-3 1-3-3 1-4-2-2 1-4h3ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"
+);
+glyph!(ADD, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12h8m-4-4v8");
+glyph!(SAVED, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6");
+glyph!(UPDATE, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7.5v8.5m-4-3.7 4 4 4-4");
+glyph!(CAPTION, "M5 3h14q3 0 3 3v9q0 3-3 3h-8l-5 4v-4q-4 0-4-3V6q0-3 3-3ZM9 8v3l-1 2m7-5v3l-1 2");
+glyph!(SCREEN, "M2 4h20v14H2ZM9 21h6");
+glyph!(PHONE, "M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2ZM11 19h2");
+glyph!(CAR, "M3 11l3-6h12l3 6v7H3ZM3 11h18M6 14.5h2m8 0h2M5 18v2m14-2v2");
+glyph!(SORT, "M7 3v18m-4-14 4-4 4 4m6-4v18m-4-4 4 4 4-4");
+glyph!(SPARKLES, solid, "M10 3Q10 12 19 12Q10 12 10 21Q10 12 1 12Q10 12 10 3ZM19 1Q19 5 23 5Q19 5 19 9Q19 5 15 5Q19 5 19 1Z");
+glyph!(PERSON, "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7");
+glyph!(INFO, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5.5M12 7.5v.1");
+glyph!(ALERT, "M12 3 22 20H2ZM12 10v4.5M12 17.4v.2");
+glyph!(LOCK, "M6 11h12q1 0 1 1v8q0 1-1 1H6q-1 0-1-1v-8q0-1 1-1ZM8 11V7.5a4 4 0 0 1 8 0V11");
+glyph!(CLOSE, "M6 6l12 12M18 6 6 18");
+glyph!(PLUS, "M12 5v14M5 12h14");
+glyph!(MORE, solid, "M7 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0");
+glyph!(COPY, "M9 9h11v12H9ZM5 15H4V3h11v2");
+glyph!(TUNE, "M3 6h9m6 0h3M18 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M3 12h1m6 0h11M10 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M3 18h7m6 0h5M16 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0");
+// One for each live background (`visuals::kinds`).
+glyph!(SWELL, "M2 7q5-5 10 0t10 0M2 12.5q5-5 10 0t10 0M2 18q5-5 10 0t10 0");
+glyph!(SLATS, "M2.5 11l5 10M4.5 3l9 18M10.5 3l9 18M16.5 3l5 10");
+glyph!(SWIRL, "M12 12a2 2 0 0 1 4 0 4.5 4.5 0 0 1-9 0 7 7 0 0 1 14 0 9.5 9.5 0 0 1-9.5 9.5A9.5 9.5 0 0 1 3 17");
+glyph!(LAMPS, "M5 3 2 20M5 3l9 17M19 3l-9 17M19 3l3 17");
+glyph!(DROPS, "M9 3c3.5 4.3 5.5 7 5.5 10a5.5 5.5 0 0 1-11 0c0-3 2-5.7 5.5-10ZM18.5 13c1.6 2.1 2.5 3.5 2.5 5a2.5 2.5 0 0 1-5 0c0-1.5.9-2.9 2.5-5Z");
+glyph!(ROAD, "M9 4 2.5 20M15 4l6.5 16M12 4v1.5M12 10v2.5M12 17v3");
+glyph!(PLATE, "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM4 4q8 9 16 0M4 20q8-9 16 0");
+glyph!(SHADE, solid, "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20ZM12 4v16a8 8 0 0 0 0-16Z");

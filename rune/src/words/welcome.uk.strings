@@ -1,0 +1,23 @@
+// The first run, where it says what the Mac app doesn't.
+"Connect Spotify and your music is here. The second step can wait." = "Підключіть Spotify — і ваша музика вже тут. Другий крок може зачекати.";
+"Your music is here. Play it where you do now, or on this computer too." = "Ваша музика вже тут. Слухайте її там, де й раніше, або ще й на цьому комп'ютері.";
+"Your music is here, and Tint plays it on this computer." = "Ваша музика вже тут, і Tint грає її на цьому комп'ютері.";
+"YouTube Music needs neither step." = "Для YouTube Music ці кроки не потрібні.";
+"Go to YouTube Music" = "Перейти до YouTube Music";
+
+// The library
+"Your library" = "Ваша медіатека";
+"Playlists, saved music and history, and the devices you play on. You sign in on Spotify's own page, so Tint never sees your password." = "Плейлисти, збережена музика, історія та пристрої, на яких ви слухаєте. Ви входите на сторінці самого Spotify, тож Tint не бачить вашого пароля.";
+"Signed in as %@." = "Ви увійшли як %@.";
+"Open your library" = "Відкрити медіатеку";
+"This copy of Tint signs in through a Spotify developer app of yours. Making one is free." = "Ця копія Tint входить через ваш застосунок Spotify для розробників. Створити його можна безкоштовно.";
+"In Spotify's developer dashboard, choose Create app. Any name and description will do." = "На сайті Spotify для розробників виберіть Create app. Назва й опис можуть бути будь-якими.";
+"Open the dashboard" = "Відкрити сайт";
+
+// Playing on this computer
+"Playing on this computer" = "Відтворення на цьому комп'ютері";
+"Optional" = "Необов'язково";
+"Tint steers whatever Spotify already plays on: a phone, a speaker, another computer. To play here it takes Soloist, Spotify's own player, and a key." = "Tint керує тим, на чому вже грає Spotify: телефоном, колонкою чи комп'ютером. Щоб грати тут, потрібні Soloist, програвач від Spotify, і ключ.";
+"Looking for it on this computer…" = "Шукаю його на цьому комп'ютері…";
+"Generate one under Spotify Soloist API Key in Spotify's developer dashboard." = "Створіть його в розділі Spotify Soloist API Key на сайті Spotify для розробників.";
+"Keep the key" = "Зберегти ключ";

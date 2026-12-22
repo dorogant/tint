@@ -1,0 +1,4 @@
+/target/
+/renders/
+# A worktree's own cargo settings (a shared build folder), never the repo's.
+/.cargo/

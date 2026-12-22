@@ -1,0 +1,15 @@
+[package]
+name = "tint-rune-study"
+version = "0.1.0"
+edition = "2024"
+publish = false
+workspace = "../../rune"
+
+[dependencies]
+rune.workspace = true
+tint-ui = { path = "../../rune" }
+tint-artwork.workspace = true
+
+[dev-dependencies]
+# Reads what the process holds, on both systems. Rune is built on it already.
+procwatch = { git = "https://github.com/anomalyco/rune", rev = "ab5a2f676af782a31cf1d5cdfdda019628855315" }

@@ -1,0 +1,30 @@
+// The menu bar, a text field's own menu and the window's buttons, by the names
+// the system gives them. A menu's title is looked up with " menu" after it:
+// "View" alone is what the toolbar's switch is called.
+"View menu" = "Перегляд";
+"Playback menu" = "Відтворення";
+"Edit menu" = "Редагування";
+"Window menu" = "Вікно";
+"Settings…" = "Налаштування…";
+"Spotify Library" = "Медіатека Spotify";
+"YouTube Music Library" = "Медіатека YouTube Music";
+"About Tint" = "Про Tint";
+"Services" = "Служби";
+"Hide Tint" = "Приховати Tint";
+"Hide Others" = "Приховати інші";
+"Show All" = "Показати всі";
+"Quit Tint" = "Завершити Tint";
+"Undo" = "Скасувати";
+"Redo" = "Повторити";
+"Cut" = "Вирізати";
+"Paste" = "Вставити";
+"Select All" = "Вибрати все";
+"Learn Spelling" = "Додати до словника";
+"No Guesses Found" = "Варіантів не знайдено";
+"Start Dictation…" = "Почати диктування…";
+"Emoji & Symbols" = "Емодзі та символи";
+"Minimize" = "Згорнути";
+"Maximize" = "Розгорнути";
+"Restore" = "Відновити";
+"Zoom" = "Змінити масштаб";
+"Bring All to Front" = "Усі на передній план";

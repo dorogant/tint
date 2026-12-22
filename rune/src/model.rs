@@ -1,0 +1,918 @@
+//! What the views show, as plain data. Nothing here knows a service, a network
+//! client or a Rune element: a backend fills these in and the views read them.
+
+use rune::Pixels;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// A picture's identity: what the artwork store is asked for. It is the backend's
+/// to choose and nothing here reads into it; two rows that show one cover must get
+/// the same one, so they share a decode.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ArtId(pub Arc<str>);
+
+impl From<&str> for ArtId {
+    fn from(id: &str) -> ArtId {
+        ArtId(id.into())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtistRef {
+    pub name: String,
+    /// None for a name with no page to open (a local file, a YouTube upload).
+    pub uri: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlbumRef {
+    pub name: String,
+    pub uri: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Track {
+    pub uri: String,
+    pub name: String,
+    pub artists: Vec<ArtistRef>,
+    pub album: Option<AlbumRef>,
+    /// 0 when the service gave no length; nothing may divide by it.
+    pub duration_ms: f64,
+    pub explicit: bool,
+    pub art: Option<ArtId>,
+    /// False for a song the listener's market or account can't play: shown, greyed, not started.
+    pub playable: bool,
+}
+
+impl Track {
+    pub fn artist_line(&self) -> String {
+        let mut line = String::new();
+        for (index, artist) in self.artists.iter().enumerate() {
+            if index > 0 {
+                line.push_str(", ");
+            }
+            line.push_str(&artist.name);
+        }
+        line
+    }
+}
+
+/// Which Connect panel is open. Queue and Devices share one popover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectSection {
+    Queue,
+    Devices,
+}
+
+/// A Spotify Connect device. `id` is what a transfer names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    /// Spotify's word for the kind: computer, smartphone, speaker, and the rest.
+    pub kind: String,
+    pub active: bool,
+    /// A restricted device is shown and cannot be chosen.
+    pub restricted: bool,
+}
+
+/// Queue and Devices, as the last answer described them. The open panel is the
+/// toolbar's, not this: a view must not decide that a fetch worked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Connect {
+    pub available: bool,
+    pub remote: bool,
+    pub revision: u64,
+    /// False until the listener has granted the playback scopes.
+    pub permitted: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// The song the queue reports as on, which can differ from the player bar
+    /// until the two have agreed.
+    pub current: Option<Track>,
+    /// Upcoming songs, Spotify's order, at most 100. The same song can be here
+    /// twice; a row's identity is its position, not its URI.
+    pub queue: Vec<Track>,
+    pub devices: Vec<Device>,
+    /// The device a transfer was asked for, until the list confirms it.
+    pub transferring: Option<String>,
+}
+
+impl Connect {
+    pub fn can_transfer(&self, device: &Device) -> bool {
+        self.permitted && !self.loading && self.error.is_none() && self.transferring.is_none()
+            && !device.id.is_empty() && !device.restricted && !device.active
+    }
+}
+
+/// Something typed that no log may show.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+/// How far playback on this computer has come.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Stage {
+    /// This window can't play by itself; nothing offers to.
+    #[default]
+    Unsupported,
+    /// Not asked to. Another device plays and this window steers it.
+    Off,
+    /// Soloist is being looked for, started or connected.
+    Starting,
+    /// Soloist isn't on this computer.
+    NoEngine,
+    /// Soloist is, and the listener's key for it isn't.
+    NoKey,
+    /// It runs and waits to be picked, under this name, in a Spotify app's Devices menu.
+    Pairing(String),
+    Ready,
+    Failed(String),
+    /// This build of Soloist is past the 90 days Spotify lets one run.
+    Expired,
+}
+
+/// Playback on this computer, by Spotify's Soloist, which Tint runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Engine {
+    pub stage: Stage,
+    /// A key is kept, whether or not it has been tried.
+    pub has_key: bool,
+    /// The Soloist on this computer: its version, or where it is until it has
+    /// said so. None when none was found.
+    pub found: Option<String>,
+    /// It is being looked for, so that none was found says nothing yet.
+    pub looking: bool,
+    /// Homebrew is here to install it and keep it up to date.
+    pub homebrew: bool,
+    /// An install or an update is under way.
+    pub installing: bool,
+    /// Why the last one failed.
+    pub trouble: Option<String>,
+    /// What plays can be sent through the equalizer here.
+    pub equalizer: bool,
+    pub shaping: Shaping,
+    /// Something has played here for a while and Tint has heard none of it, so
+    /// nothing moves with the music. Its owner hasn't let it, most likely.
+    pub unheard: bool,
+}
+
+/// Whether the equalizer shapes the sound, or only means to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shaping {
+    /// It is off, or nothing plays here.
+    #[default]
+    Idle,
+    /// Tint hasn't heard the player yet, so it can't take its sound over:
+    /// nothing plays, or the system's permission is missing.
+    Waiting,
+    On,
+}
+
+/// The Spotify developer app a sign-in goes through.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeveloperApp {
+    /// Its Client ID, which is public. None when there is no app to use yet.
+    pub id: Option<String>,
+    /// This copy of Tint came with an app of its own.
+    pub built_in: bool,
+    /// The address the app must allow Spotify to send the listener back to.
+    pub redirect: String,
+}
+
+/// A page outside Tint. The host knows the addresses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    SoloistDownloads,
+    /// Where a Soloist key and a developer app are made.
+    SpotifyDashboard,
+    AboutSoloist,
+    AboutLyrics,
+}
+
+/// Data a page waits for. A page draws all four: a view that only handles
+/// `Ready` shows an empty page for an error and for a slow network alike.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Loadable<T> {
+    /// Not asked for yet.
+    #[default]
+    Idle,
+    Loading,
+    Ready(T),
+    Failed(String),
+}
+
+impl<T> Loadable<T> {
+    pub fn ready(&self) -> Option<&T> {
+        match self {
+            Loadable::Ready(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// Something to open: a playlist, an album or an artist, as a tile or a shelf card.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub uri: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub art: Option<ArtId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShelfKind {
+    /// Round portraits with the name centred under them.
+    Artists,
+    /// Square covers with a title and a line under it.
+    Covers,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shelf {
+    /// Also the shelf's identity on its page, so it must be unique there.
+    pub title: String,
+    pub kind: ShelfKind,
+    pub cards: Vec<Card>,
+    /// Where "Show all" goes, when the shelf is the start of a longer list.
+    pub more: Option<crate::navigation::Route>,
+}
+
+/// A song from the listening history, and the playlist or album it was played in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recent {
+    pub track: Track,
+    pub context: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Home {
+    /// Places to jump back into, shown as tiles under the greeting.
+    pub shortcuts: Vec<Card>,
+    pub recent: Vec<Recent>,
+    pub shelves: Vec<Shelf>,
+    /// Why the account's own isn't here, in the service's words. The songs are then
+    /// those this computer remembers playing.
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollectionKind {
+    Playlist,
+    Album,
+    Songs,
+    Artist,
+}
+
+/// One row of a playlist or album. A playlist may hold the same song twice, so a
+/// row is known by its place in the list, never by the song's URI alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// This row's own identity inside its collection, the same after the list is
+    /// sorted, filtered or edited. Two rows of one song have different ids.
+    pub id: u64,
+    pub track: Track,
+    /// When it was put in the list, in seconds since 1970, where the service says.
+    pub added: Option<i64>,
+    /// Its number on its album.
+    pub number: Option<u32>,
+}
+
+impl Entry {
+    /// A row nothing more is known of than its song.
+    pub fn new(id: u64, track: Track) -> Entry {
+        Entry { id, track, added: None, number: None }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Collection {
+    pub uri: String,
+    pub kind: CollectionKind,
+    pub title: String,
+    /// The owner of a playlist. An album's artists are `artists`.
+    pub byline: String,
+    /// Who made an album, each a page to open.
+    pub artists: Vec<ArtistRef>,
+    /// What its maker wrote about it.
+    pub about: String,
+    /// The year an album came out.
+    pub year: Option<String>,
+    /// An album that is one song, or a few around it.
+    pub single: bool,
+    /// What an artist plays.
+    pub genres: Vec<String>,
+    pub art: Option<ArtId>,
+    pub entries: Vec<Entry>,
+    /// Another number whenever `entries` are others than they were: what is
+    /// worked out from them is kept by it.
+    pub revision: u64,
+    /// How many songs there are, where the service says so before they have loaded.
+    pub total: Option<usize>,
+    /// Some of its songs haven't loaded yet.
+    pub more: bool,
+    /// The next of them are on their way.
+    pub loading: bool,
+    /// The listener may take songs out, put songs in and move them.
+    pub editable: bool,
+    /// What stands under the songs: an artist's albums.
+    pub shelves: Vec<Shelf>,
+    /// Something the page has to say about its list: that the service won't
+    /// list these songs, or that the rest couldn't be loaded.
+    pub note: Option<String>,
+}
+
+impl Collection {
+    /// A page with nothing on it yet but its name.
+    pub fn new(uri: impl Into<String>, kind: CollectionKind, title: impl Into<String>) -> Collection {
+        Collection {
+            uri: uri.into(),
+            kind,
+            title: title.into(),
+            byline: String::new(),
+            artists: Vec::new(),
+            about: String::new(),
+            year: None,
+            single: false,
+            genres: Vec::new(),
+            art: None,
+            entries: Vec::new(),
+            revision: 0,
+            total: None,
+            more: false,
+            loading: false,
+            editable: false,
+            shelves: Vec::new(),
+            note: None,
+        }
+    }
+
+    pub fn total_ms(&self) -> f64 {
+        self.entries.iter().map(|entry| entry.track.duration_ms).sum()
+    }
+
+    /// How many songs it has, as far as anyone knows.
+    pub fn count(&self) -> usize {
+        self.total.unwrap_or_default().max(self.entries.len())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    pub name: String,
+    pub art: Option<ArtId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Account {
+    SignedOut(Option<String>),
+    /// The sign-in this computer remembers is being picked up.
+    Restoring,
+    Authorizing,
+    Connected,
+}
+
+/// What the library pages read. Collections are kept by URI so going back to a
+/// page shows what was loaded, and a reply for a page left behind still lands.
+#[derive(Default)]
+pub struct Library {
+    pub account: Option<Account>,
+    pub albums: Loadable<Vec<Card>>,
+    pub profile: Option<Profile>,
+    /// The sidebar's playlists.
+    pub playlists: Loadable<Vec<Card>>,
+    pub home: Loadable<Home>,
+    pub collections: HashMap<String, Loadable<Collection>>,
+    /// Artists left out of the top artists on Home.
+    pub hidden: Vec<HiddenArtist>,
+    /// The addresses of the playlists pinned to the sidebar, in its order.
+    pub pinned: Vec<String>,
+    /// The addresses of the playlists whose songs the listener may change.
+    pub editable: Vec<String>,
+    /// What the open "Add to playlist" sheet lists.
+    pub places: Places,
+}
+
+/// Where one song is kept, and where it could be.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Places {
+    /// The song all of this is about.
+    pub song: String,
+    /// Liked Songs, then the playlists the listener may change, the one used last first.
+    pub list: Vec<Place>,
+    /// A playlist for the song is being made.
+    pub making: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    /// `Library::SONGS` for Liked Songs.
+    pub uri: String,
+    pub title: String,
+    pub art: Option<ArtId>,
+    pub count: Option<u32>,
+    /// Whether the song is there. None while its songs are being read.
+    pub holds: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HiddenArtist {
+    pub uri: String,
+    pub name: String,
+}
+
+impl Library {
+    pub const SONGS: &'static str = "spotify:collection:tracks";
+
+    pub fn collection(&self, uri: &str) -> &Loadable<Collection> {
+        const IDLE: &Loadable<Collection> = &Loadable::Idle;
+        self.collections.get(uri).unwrap_or(IDLE)
+    }
+}
+
+/// Where a song is kept, as far as anyone knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    Nowhere,
+    /// In Liked Songs, whatever playlist it is in besides.
+    Liked,
+    /// In a playlist of the listener's, and not in Liked Songs.
+    Playlist,
+}
+
+/// What is known of the songs that are on screen. A view asks with `get`; a miss
+/// is noted, so that the backend can ask the service about a screenful at once
+/// and `set` the answers later. A view never waits.
+#[derive(Default)]
+pub struct Saved {
+    songs: HashMap<String, Kept>,
+    wanted: RefCell<Vec<String>>,
+    /// See `Artwork::waker`.
+    waker: Option<rune::Waker>,
+}
+
+impl Saved {
+    pub fn get(&self, song: &str) -> Option<Kept> {
+        let known = self.songs.get(song).copied();
+        if known.is_none() {
+            let mut wanted = self.wanted.borrow_mut();
+            if let Some(wake) = self.waker.as_ref().filter(|_| wanted.is_empty()) {
+                wake();
+            }
+            if !wanted.iter().any(|asked| asked == song) {
+                wanted.push(song.to_owned());
+            }
+        }
+        known
+    }
+
+    /// The songs views asked about since the last call and got no answer for.
+    pub fn take_wanted(&mut self) -> Vec<String> {
+        std::mem::take(self.wanted.get_mut())
+    }
+
+    /// True when that wasn't known, or was something else.
+    pub fn set(&mut self, song: &str, kept: Kept) -> bool {
+        match self.songs.get_mut(song) {
+            Some(known) => std::mem::replace(known, kept) != kept,
+            None => self.songs.insert(song.to_owned(), kept).is_none(),
+        }
+    }
+
+    /// The answer there was doesn't hold any more, and there is no other: whoever
+    /// shows the song asks again. True when there was one.
+    pub fn forget(&mut self, song: &str) -> bool {
+        self.songs.remove(song).is_some()
+    }
+
+    /// Asks `kept` again about every song there is an answer for, which it is told.
+    /// True when one changed. A song it has no answer for any more is forgotten.
+    pub fn review(&mut self, kept: impl Fn(&str, Kept) -> Option<Kept>) -> bool {
+        let mut changed = false;
+        self.songs.retain(|song, known| {
+            let now = kept(song, *known);
+            changed |= now != Some(*known);
+            *known = now.unwrap_or(*known);
+            now.is_some()
+        });
+        changed
+    }
+
+    /// Forgets everything, for another account.
+    pub fn clear(&mut self) {
+        self.songs.clear();
+        self.wanted.get_mut().clear();
+    }
+
+    pub fn set_waker(&mut self, waker: rune::Waker) {
+        self.waker = Some(waker);
+    }
+}
+
+/// One line of synced lyrics and when it starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub at_ms: f64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Lyrics {
+    /// No song, or not asked for yet.
+    #[default]
+    None,
+    Loading,
+    /// Timed lines in order of `at_ms`.
+    Synced(Vec<Line>),
+    /// Words with no times: shown, not followed.
+    Plain(Vec<String>),
+    Instrumental,
+    /// The service has none for this song.
+    Missing,
+    Failed(String),
+}
+
+impl Lyrics {
+    /// The line being sung at `position_ms`: the last one that has started.
+    pub fn active(&self, position_ms: f64) -> Option<usize> {
+        let Lyrics::Synced(lines) = self else { return None };
+        lines.partition_point(|line| line.at_ms <= position_ms).checked_sub(1)
+    }
+}
+
+/// What a cover's colours come to (`CoverPalette` on the Mac), as 0xRRGGBB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    /// What the window's background is mixed from, in no order.
+    pub colors: [u32; 4],
+    /// The colour that leads, light enough to read on the dark glass.
+    pub accent: u32,
+    /// The cover has no colour of its own: black, white, grey.
+    pub neutral: bool,
+}
+
+/// Decoded covers, by what they show. A view asks with `get`; a miss is noted so
+/// the backend can fetch and decode it off the main thread and `insert` it later.
+/// Nothing is decoded here, and a view never waits.
+#[derive(Default)]
+pub struct Artwork {
+    covers: HashMap<ArtId, Cover>,
+    palettes: HashMap<ArtId, Palette>,
+    wanted: RefCell<Vec<(ArtId, u32)>>,
+    /// The covers views had nothing to draw for since the last `take_wanted`, and the ones the
+    /// latest build before it hadn't: whoever looks at the window sees those come.
+    lacking: RefCell<Vec<ArtId>>,
+    lacked: Vec<ArtId>,
+    density: Cell<f32>,
+    /// Goes up with every `take_wanted` that follows a view build: the age covers
+    /// are compared by.
+    round: Cell<u64>,
+    /// A view asked for a cover since the last `take_wanted`.
+    drawn: Cell<bool>,
+    /// Brings a poll after a view build that missed a cover. Without it a page
+    /// that has just been drawn would wait for the next click to ask for its pictures.
+    waker: Option<rune::Waker>,
+}
+
+struct Cover {
+    pixels: Pixels,
+    /// The side in pixels it was decoded for. A view that draws it larger asks again.
+    side: u32,
+    bytes: usize,
+    /// See `Artwork::light`.
+    light: f32,
+    /// The round a view last drew it in.
+    used: Cell<u64>,
+    /// How it came, until it has been seen to come.
+    came: RefCell<Option<Came>>,
+}
+
+/// A cover that has just come to a place somebody looks at.
+struct Came {
+    /// The smaller copy that stood in for it, or None for the quiet well.
+    over: Option<Pixels>,
+    /// A cover no view draws in this round has come to a page that was left meanwhile.
+    round: u64,
+    /// When it was first drawn, on the app clock.
+    at: Option<f64>,
+}
+
+/// For how long a cover that comes is drawn over what stood in its place, in seconds: the fade, and
+/// a little more for a first picture that comes late.
+pub(crate) const ARRIVES: f64 = 0.3;
+
+/// The brightest eighth of the middle half of a cover, which is what a wide band
+/// of it shows. An average of the whole would call a cover dark that is white
+/// just where the words lie.
+fn light(pixels: &Pixels) -> f32 {
+    /// Parts across and down, and the pixels read along each side of one: plenty
+    /// for a mean, and the same few hundred whatever size the cover is.
+    const PARTS: (usize, usize) = (4, 2);
+    const READ: usize = 8;
+    let brightest = pixels.with_rgba(|width, height, rgba| {
+        let (width, height) = (width as usize, height as usize);
+        let across = PARTS.0 * READ;
+        let down = PARTS.1 * READ;
+        let mut sums = [0.0f32; PARTS.0 * PARTS.1];
+        for (row, column) in (0..down).flat_map(|row| (0..across).map(move |column| (row, column))) {
+            let x = (column * 2 + 1) * width / (across * 2);
+            let y = height / 4 + (row * 2 + 1) * height / (down * 4);
+            let Some(pixel) = rgba.get((y * width + x) * 4..).and_then(|rest| rest.first_chunk::<3>()) else { continue };
+            sums[row / READ * PARTS.0 + column / READ] += crate::fx::luma(pixel.map(f32::from));
+        }
+        sums.into_iter().fold(0.0f32, f32::max) / (READ * READ) as f32
+    });
+    // Pixels that can't be read are taken for white: the band is then as faint as it gets.
+    brightest.unwrap_or(1.0)
+}
+
+impl Artwork {
+    /// The cover for `id`, if it is decoded. `side` is how large it is drawn, in
+    /// points; a miss asks for it at that size on this display, once per frame.
+    /// A cover decoded for a smaller place is drawn meanwhile and asked for again.
+    pub fn get(&self, id: &ArtId, side: f32) -> Option<&Pixels> {
+        let pixels = (side * self.density.get().max(1.0)).ceil() as u32;
+        self.drawn.set(true);
+        let cover = self.covers.get(id);
+        if let Some(cover) = cover {
+            cover.used.set(self.round.get());
+        }
+        if cover.is_none_or(|cover| cover.side < pixels) {
+            self.want(id, pixels);
+        }
+        if cover.is_none() && !self.lacking.borrow().contains(id) {
+            self.lacking.borrow_mut().push(id.clone());
+        }
+        cover.map(|cover| &cover.pixels)
+    }
+
+    /// Asks for a cover `side` points across that nothing waits for in its own place.
+    pub(crate) fn ask(&self, id: &ArtId, side: f32) {
+        let pixels = (side * self.density.get().max(1.0)).ceil() as u32;
+        if self.covers.get(id).is_none_or(|cover| cover.side < pixels) {
+            self.want(id, pixels);
+        }
+    }
+
+    fn want(&self, id: &ArtId, pixels: u32) {
+        let mut wanted = self.wanted.borrow_mut();
+        if let Some(wake) = self.waker.as_ref().filter(|_| wanted.is_empty()) {
+            wake();
+        }
+        match wanted.iter_mut().find(|(known, _)| known == id) {
+            Some((_, largest)) => *largest = (*largest).max(pixels),
+            None => wanted.push((id.clone(), pixels)),
+        }
+    }
+
+    /// What a cover that has just come is drawn over while it fades in: the smaller copy that stood
+    /// in for it, or None for the well. No answer for one that has come in, or was there all along.
+    pub(crate) fn under(&self, id: &ArtId, now: f64) -> Option<Option<Pixels>> {
+        let mut came = self.covers.get(id)?.came.borrow_mut();
+        let news = came.as_mut()?;
+        let seen = *news.at.get_or_insert(if news.round == self.round.get() { now } else { f64::NEG_INFINITY });
+        if now - seen < ARRIVES {
+            return Some(news.over.clone());
+        }
+        *came = None;
+        None
+    }
+
+    /// A cover that is right at any size it is drawn: nothing asks for it again.
+    pub fn insert(&mut self, id: ArtId, pixels: Pixels) {
+        self.insert_sized(id, pixels, u32::MAX);
+    }
+
+    /// A cover decoded for a place `side` pixels across.
+    pub fn insert_sized(&mut self, id: ArtId, pixels: Pixels, side: u32) {
+        let (width, height) = pixels.size();
+        let bytes = width as usize * height as usize * 4;
+        let light = light(&pixels);
+        let round = self.round.get();
+        // Into an empty place in sight, or over a copy that was plainly drawn larger than it is.
+        let over = match self.covers.get(&id) {
+            Some(small) => (small.used.get() + 1 >= round && small.side < side / 4 * 3).then(|| Some(small.pixels.clone())),
+            None => (self.lacked.contains(&id) || self.lacking.get_mut().contains(&id)).then_some(None),
+        };
+        let came = RefCell::new(over.map(|over| Came { over, round, at: None }));
+        self.covers.insert(id, Cover { pixels, side, bytes, light, used: Cell::new(round), came });
+    }
+
+    /// How bright the cover gets, 0 to 1: what white words over a soft copy of it
+    /// have to stand out from. None while it is not decoded.
+    pub fn light(&self, id: &ArtId) -> Option<f32> {
+        self.covers.get(id).map(|cover| cover.light)
+    }
+
+    /// The cover as it was last decoded, however small, and how bright it gets. Asks for nothing.
+    pub(crate) fn held(&self, id: &ArtId) -> Option<(&Pixels, f32)> {
+        self.covers.get(id).map(|cover| (&cover.pixels, cover.light))
+    }
+
+    /// `held` for the cover `band::number` gives this number.
+    pub(crate) fn numbered(&self, number: [f32; 2]) -> Option<(&Pixels, f32)> {
+        let found = self.covers.iter().find(|(id, _)| crate::backdrop::band::number(id) == number);
+        found.map(|(_, cover)| (&cover.pixels, cover.light))
+    }
+
+    /// Lets go of the covers no view has drawn for longest until what is kept
+    /// fits `bytes`. The ones drawn in the latest round stay whatever they weigh:
+    /// they are on screen.
+    pub fn trim(&mut self, bytes: usize) {
+        let mut held: usize = self.covers.values().map(|cover| cover.bytes).sum();
+        if held <= bytes {
+            return;
+        }
+        let latest = self.round.get();
+        let mut resting: Vec<(u64, usize, ArtId)> = self
+            .covers
+            .iter()
+            .filter(|(_, cover)| cover.used.get() + 1 < latest)
+            .map(|(id, cover)| (cover.used.get(), cover.bytes, id.clone()))
+            .collect();
+        resting.sort_unstable_by_key(|(used, ..)| *used);
+        for (_, weight, id) in resting {
+            if held <= bytes {
+                break;
+            }
+            self.covers.remove(&id);
+            held -= weight;
+        }
+    }
+
+    /// The cover's colours. The backend that decodes a cover sets them; until it
+    /// has, the window keeps Tint's own.
+    pub fn palette(&self, id: &ArtId) -> Option<&Palette> {
+        self.palettes.get(id)
+    }
+
+    pub fn set_palette(&mut self, id: ArtId, palette: Palette) {
+        self.palettes.insert(id, palette);
+    }
+
+    pub fn remove(&mut self, id: &ArtId) {
+        self.palettes.remove(id);
+        self.covers.remove(id);
+    }
+
+    /// The covers views missed since the last call, each with the largest side in
+    /// pixels it was wanted at.
+    pub fn take_wanted(&mut self) -> Vec<(ArtId, u32)> {
+        // Polls outnumber view builds; only a build makes the covers it didn't draw older.
+        if self.drawn.replace(false) {
+            self.round.set(self.round.get() + 1);
+            self.lacked = std::mem::take(self.lacking.get_mut());
+        }
+        std::mem::take(self.wanted.get_mut())
+    }
+
+    /// How many view builds have asked for covers. A backend counts by it how
+    /// long ago a cover it is still fetching was last wanted.
+    pub fn builds(&self) -> u64 {
+        self.round.get()
+    }
+
+    /// Lets go of every cover and colour, for another account. The display's
+    /// density and the waker are the window's and stay.
+    pub fn clear(&mut self) {
+        self.covers.clear();
+        self.palettes.clear();
+        self.wanted.get_mut().clear();
+        self.lacking.get_mut().clear();
+        self.lacked.clear();
+    }
+
+    /// Pixels per point of the display the window is on, noted at every view build.
+    pub fn set_density(&self, density: f32) {
+        self.density.set(density);
+    }
+
+    /// What a miss calls, so that a poll follows the view build it happened in.
+    pub fn set_waker(&mut self, waker: rune::Waker) {
+        self.waker = Some(waker);
+    }
+}
+
+/// What to start, as a view asks for it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Play {
+    /// A song inside the playlist, album or artist it was picked from, which goes
+    /// on after it. `index` is the row in the list as the service keeps it, so the
+    /// second copy of a song starts there; None starts at the song wherever it is.
+    InContext { context: String, track: Track, index: Option<usize> },
+    /// A song by itself, with nothing queued after it by Tint.
+    Track(Track),
+    /// The song at `at` of `songs`, then the ones after it: a list the listener
+    /// has put in another order or searched, which the service doesn't know.
+    Among { songs: Vec<String>, at: usize, track: Track },
+    /// A whole playlist or album from its first song, or shuffled.
+    Context { uri: String, shuffled: bool },
+}
+
+impl Play {
+    /// The song it starts with, where one was picked.
+    pub fn song(&self) -> Option<&Track> {
+        match self {
+            Play::InContext { track, .. } | Play::Track(track) | Play::Among { track, .. } => Some(track),
+            Play::Context { .. } => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 40 by 40 cover that is white where `lit` says so and black elsewhere.
+    fn cover(lit: impl Fn(usize, usize) -> bool) -> f32 {
+        let rgba = (0..40 * 40).flat_map(|at| [if lit(at % 40, at / 40) { 255 } else { 0 }; 3].into_iter().chain([255])).collect();
+        light(&Pixels::from_rgba(40, 40, rgba))
+    }
+
+    #[test]
+    fn a_cover_is_as_bright_as_its_brightest_part_behind_the_words() {
+        assert_eq!((cover(|_, _| false), cover(|_, _| true)), (0.0, 1.0));
+        // One corner of the middle half is an eighth of what is looked at, and all that counts.
+        assert_eq!(cover(|x, y| x < 10 && (10..20).contains(&y)), 1.0);
+        // What the band leaves out doesn't.
+        assert_eq!(cover(|_, y| !(10..30).contains(&y)), 0.0);
+        // Half of every part is half as bright.
+        assert!((cover(|x, _| x % 2 == 0) - 0.5).abs() < 0.13);
+    }
+
+    /// Rows that scroll by are asked about together, once each.
+    #[test]
+    fn a_song_nobody_has_asked_about_is_noted_until_there_is_an_answer() {
+        let mut saved = Saved::default();
+        assert_eq!([saved.get("a"), saved.get("b"), saved.get("a")], [None; 3]);
+        assert_eq!(saved.take_wanted(), ["a", "b"]);
+        assert!(saved.set("a", Kept::Liked) && !saved.set("a", Kept::Liked));
+        assert_eq!((saved.get("a"), saved.get("b")), (Some(Kept::Liked), None));
+        assert_eq!(saved.take_wanted(), ["b"]);
+        // The library changed: what it no longer has an answer for is asked about again.
+        saved.set("b", Kept::Nowhere);
+        assert!(!saved.review(|_, known| Some(known)));
+        assert!(saved.review(|song, _| (song == "a").then_some(Kept::Playlist)));
+        assert_eq!((saved.get("a"), saved.get("b")), (Some(Kept::Playlist), None));
+    }
+
+    /// A cover comes as a host brings it: asked for after the view build that missed it, and put in
+    /// at a later poll.
+    #[test]
+    fn a_cover_is_seen_to_come_where_it_was_missed_and_nowhere_else() {
+        let (mut art, picture) = (Artwork::default(), |side: u32| Pixels::from_rgba(side, side, vec![90; (side * side * 4) as usize]));
+        let of = |name: &str| ArtId::from(name);
+        // Two builds want it: the second is what the window shows when it comes.
+        for _ in 0..2 {
+            assert!(art.get(&of("row"), 40.0).is_none());
+            assert_eq!(art.take_wanted(), [(of("row"), 40)]);
+        }
+        art.insert_sized(of("row"), picture(40), 40);
+        assert!(art.get(&of("row"), 40.0).is_some());
+        assert!(matches!(art.under(&of("row"), 5.0), Some(None)), "over the well that was there");
+        // It goes on coming in while the window is built for something else, and then it is in.
+        art.take_wanted();
+        assert!(art.get(&of("row"), 40.0).is_some() && art.under(&of("row"), 5.1).is_some());
+        assert!(art.under(&of("row"), 5.1 + ARRIVES).is_none() && art.under(&of("row"), 5.1).is_none());
+
+        // Drawn six times as large, it stands in for a sharper one.
+        assert!(art.get(&of("row"), 240.0).is_some());
+        assert_eq!(art.take_wanted(), [(of("row"), 240)]);
+        art.insert_sized(of("row"), picture(240), 240);
+        let under = art.get(&of("row"), 240.0).and_then(|_| art.under(&of("row"), 6.0)).flatten();
+        assert_eq!(under.expect("the smaller copy").size(), (40, 40));
+
+        // Nobody missed this one, nobody looks at the page that missed the next, and the playing
+        // song's has the last one's in its place.
+        art.insert(of("known"), picture(8));
+        assert!(art.get(&of("left"), 40.0).is_none());
+        art.take_wanted();
+        assert!(art.get(&of("known"), 40.0).is_some());
+        art.take_wanted();
+        art.insert_sized(of("left"), picture(40), 40);
+        art.ask(&of("next"), 40.0);
+        assert_eq!(art.take_wanted(), [(of("next"), 40)]);
+        art.insert_sized(of("next"), picture(40), 40);
+        for name in ["known", "left", "next"] {
+            assert!(art.get(&of(name), 40.0).is_some() && art.under(&of(name), 7.0).is_none(), "{name}");
+        }
+        // One that came to a page that was left is simply there when the page is opened again.
+        assert!(art.get(&of("gone"), 40.0).is_none());
+        art.take_wanted();
+        art.insert_sized(of("gone"), picture(40), 40);
+        assert!(art.get(&of("known"), 40.0).is_some());
+        art.take_wanted();
+        assert!(art.get(&of("gone"), 40.0).is_some() && art.under(&of("gone"), 8.0).is_none());
+    }
+
+    #[test]
+    fn a_cover_smaller_than_what_is_read_of_it_is_read_all_the_same() {
+        assert_eq!(light(&Pixels::from_rgba(1, 1, vec![255; 4])), 1.0);
+    }
+}

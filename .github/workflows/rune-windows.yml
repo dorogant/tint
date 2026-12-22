@@ -1,0 +1,244 @@
+# Builds Tint on Rune (rune/) for Windows on a machine of GitHub's. The one Windows PC at hand
+# is a slow laptop, so this is the quicker compiler and a second screen: read what a run leaves
+# behind to see what a change did. It has never been run (December 2026), as nothing of the port
+# has been pushed. Two jobs, side by side, so that neither waits for the other or hides it:
+#
+#   Tint.exe          the program, all in one file, with its licences. Downloaded, it is a zip
+#   Tests and pages   the tests, and a picture of every page of the study (prototypes/rune)
+#
+# Nothing here signs in anywhere, and no Spotify client ID is built in: Tint asks for one. Nor
+# is it told where its releases are (TINT_UPDATE_FEED, as in scripts/build-rune-app.sh), so
+# it says nothing of updates. Once told, it offers a newer version's page.
+name: Rune for Windows
+
+on:
+  push:
+    paths:
+      - 'rune/**'
+      - 'prototypes/rune/**'
+      - 'Support/Info.plist'
+      - 'Support/Localizations/**'
+      - 'core/rust-toolchain.toml'
+      - 'scripts/third-party-licenses.sh'
+      - '.github/workflows/rune-windows.yml'
+  workflow_dispatch:
+
+# Only the last push to a branch is worth the wait.
+concurrency:
+  group: rune-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TARGET: x86_64-pc-windows-msvc
+  # Every build here starts from the kept one and is thrown away: what cargo would note down
+  # for the next one is only more to keep.
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  app:
+    name: Tint.exe
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      # The files as they are on the Mac. Git gives them Windows' line endings otherwise, and
+      # some of them are read by the program, and some by bash.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # The pinned Rust, and the Swift app's version until this one has releases of its own.
+      - name: Rust and the version
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' core/rust-toolchain.toml)"
+          version="$(sed -n '/<key>CFBundleShortVersionString</{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' Support/Info.plist)"
+          echo "Rust $channel, Tint $version"
+          [[ -n "$channel" && "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+          echo "TINT_VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: actions/cache/restore@v4
+        id: kept
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            rune/target
+          key: rune-windows-app-${{ hashFiles('rune/Cargo.lock', 'rune/Cargo.toml', 'core/rust-toolchain.toml') }}
+
+      # Microsoft's C library goes in too. A PC has its own only once something has brought it.
+      - name: Build
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --locked --release --manifest-path rune/Cargo.toml --target "$TARGET" -p tint-rune --bin tint-rune
+          mkdir -p build/rune-windows build/pictures
+          cp "rune/target/$TARGET/release/tint-rune.exe" build/rune-windows/Tint.exe
+          cp LICENSE build/rune-windows/
+
+      # Before anything can fail, so that the next run builds only what has changed.
+      - uses: actions/cache/save@v4
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            rune/target
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+
+      # A program without this list is worth looking at all the same. It isn't to be handed on.
+      - name: List what it is made of
+        run: |
+          scripts/third-party-licenses.sh --rune build/rune-windows/THIRD_PARTY_LICENSES.md "$TARGET" \
+            || echo "::warning::Tint.exe goes without its list of licences. Don't hand it on."
+
+      # What could be wrong with it and never show on this machine, which has everything.
+      - name: Look it over
+        shell: pwsh
+        run: |
+          $exe = Get-Item build/rune-windows/Tint.exe
+          $about = $exe.VersionInfo
+          "{0} {1}, {2:N0} MB" -f $about.ProductName, $about.ProductVersion, ($exe.Length / 1MB)
+          if ($about.ProductName -ne 'Tint' -or $about.ProductVersion -ne $env:TINT_VERSION) { throw 'It does not say what it is.' }
+
+          # 2 is a program with a window. 3 opens a console beside it.
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          $header = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt16($bytes, $header + 0x5c) -ne 2) { throw 'It opens a console.' }
+
+          # Every library it asks for has to be a part of Windows.
+          $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -property installationPath
+          $dumpbin = Get-ChildItem "$studio\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $asks = & $dumpbin.FullName /nologo /dependents $exe.FullName | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+          if (!$asks) { throw 'No library was named.' }
+          "It asks for: $($asks -join ', ')"
+          $foreign = $asks | Where-Object {
+            $_ -match '^(vcruntime|msvcp|concrt|api-ms-win-crt)' -or
+              ($_ -notmatch '^(api|ext)-ms-win-' -and !(Test-Path "$env:SystemRoot\System32\$_"))
+          }
+          if ($foreign) { throw "Not every PC has: $($foreign -join ', ')" }
+
+      # This machine is a virtual one with no graphics card, so a failure here is a hint and
+      # not a verdict.
+      - name: Open its window
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          # The screen starts smaller than the window.
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { "The screen stays as it was: $_" }
+          $app = Start-Process build/rune-windows/Tint.exe -PassThru
+          Start-Sleep -Seconds 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Left, $area.Top, 0, 0, $picture.Size)
+          $picture.Save("$PWD\build\pictures\window.png")
+          if ($app.HasExited) { throw "It closed by itself, with code $($app.ExitCode)." }
+          $app.Refresh()
+          $says = "Its window is called '{0}'. {1:N0} MB of its own, {2:N1} s of processor time in 12 s"
+          $says -f $app.MainWindowTitle, ($app.PrivateMemorySize64 / 1MB), $app.TotalProcessorTime.TotalSeconds
+          Stop-Process -Id $app.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: Tint-Rune-Windows-x64
+          path: build/rune-windows/
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: Tint-Rune-Windows-pictures
+          path: build/pictures/
+          retention-days: 14
+
+  tests:
+    name: Tests and pages
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' core/rust-toolchain.toml)"
+          [[ -n "$channel" ]]
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+
+      - uses: actions/cache/restore@v4
+        id: kept
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            rune/target
+          key: rune-windows-tests-${{ hashFiles('rune/Cargo.lock', 'rune/Cargo.toml', 'core/rust-toolchain.toml') }}
+
+      - name: Build
+        run: |
+          cargo test --locked --manifest-path rune/Cargo.toml --workspace --all-features --no-run
+          cargo build --locked --manifest-path rune/Cargo.toml --workspace --all-features
+
+      - uses: actions/cache/save@v4
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            rune/target
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+
+      # No account, no network and no sound card: the answers they are given are made up.
+      - name: Tests
+        run: cargo test --locked --manifest-path rune/Cargo.toml --workspace --all-features --no-fail-fast
+
+      # Windows has other fonts than the Mac, so a line that fits there may not fit here. Every
+      # page in English, and the busiest in Ukrainian, whose words are longer, in the smallest
+      # window. They are to be looked at: that a page can't be drawn on a machine with no
+      # graphics card is a hint, too.
+      - name: Photograph the pages
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          study="$PWD/rune/target/debug/tint-rune-study.exe"
+          mkdir -p build/pages
+          # The scenes named on its input, four at a time: this machine has four processors.
+          photograph() { xargs -P 4 -I {} "$study" --scene {} --snap "build/pages/$1{}.png" --at 1 "${@:2}"; }
+          failed=0
+          # The program itself, as it is on a PC it has never run on. Drawn without a window, it
+          # reads and keeps nothing (`photographed` in rune/host/src/main.rs). Only a debug build
+          # can: a release has no such switch, and would open its window.
+          rune/target/debug/tint-rune.exe --snap build/pages/first-page.png --size 1360x860 --scale 1 --at 2 || failed=1
+          "$study" --list-scenes | photograph "" --size 1360x860 --scale 1 || failed=1
+          printf '%s\n' home playlist now-playing stats queue devices visuals mix welcome welcome-own-app welcome-connected \
+              settings settings-playback settings-appearance settings-account settings-about update-by-hand \
+            | TINT_LANGUAGE=uk photograph uk- --size 940x600 --scale 1.5 || failed=1
+          exit $failed
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: Tint-Rune-Windows-pages
+          path: build/pages/
+          retention-days: 14

@@ -1,0 +1,67 @@
+[package]
+name = "tint-rune"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune.workspace = true
+tint-ui = { path = "..", features = ["spotify"] }
+tint-web.workspace = true
+tint-artwork.workspace = true
+tint-player.workspace = true
+tint-history.workspace = true
+# Chooses the songs of a mix.
+tint-mix.workspace = true
+# What the live backgrounds hear, and on its way there: a ring between two threads, the sound brought to
+# one rate, and the tap on the player on Windows.
+tint-song = { path = "../song" }
+tint-audio = { git = "https://github.com/dorogant/tint", rev = "a05b77710b0389ad0ec22b04f6d881c14740e421" }
+# Runs Spotify's own headless player, which is the listener's to install.
+tint-soloist = { git = "https://github.com/dorogant/tint", rev = "a05b77710b0389ad0ec22b04f6d881c14740e421" }
+# Update signatures are written in it.
+base64 = "0.23"
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+url = "2"
+webbrowser = "1"
+
+# Writes the icon, name and version into Tint.exe, from the same revision as Rune itself.
+[build-dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "ab5a2f676af782a31cf1d5cdfdda019628855315", default-features = false, features = ["win-resources"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The system's own web view, which shows YouTube Music's site. And the tap on the player and
+# the equalizer's output, which are Core Audio's; Objective-C describes the tap, and is how
+# Control Center is told of the song. And what has a downloaded Tint prove it is one, before it
+# takes this one's place.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSImageRep", "NSResponder", "NSView"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSKeyValueObserving", "NSObject", "NSPathUtilities", "NSProcessInfo", "NSString", "NSURL", "NSURLError", "NSURLRequest", "NSURLResponse", "NSUUID", "NSUserDefaults", "NSValue"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "ab5a2f676af782a31cf1d5cdfdda019628855315", default-features = false, features = ["ed25519"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_Performance", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+webview2-com = "0.38"
+# The version `webview2-com` speaks, whose types are in every call of its. And the media controls:
+# the panel beside the volume, and the keyboard's media keys. And which programs play, for Spotify's own.
+windows = { version = "0.61", features = ["Foundation", "Media", "Storage_Streams", "Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# Runs on the main thread, where a web view has to be.
+[[test]]
+name = "youtube"
+harness = false
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSRunLoop"] }
+# Signs what a made-up release holds.
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "ab5a2f676af782a31cf1d5cdfdda019628855315", default-features = false, features = ["ed25519-sign"] }

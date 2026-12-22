@@ -1,0 +1,644 @@
+//! The study: Tint's shared Rune interface over a made-up session.
+
+mod board;
+mod catalog;
+mod fixture;
+#[cfg(test)]
+mod tests;
+
+use rune::Pixels;
+use tint_ui::app::{self, Tint};
+use tint_ui::backdrop::Backdrop;
+use tint_ui::faces::Face;
+use tint_ui::fx::Metal;
+use tint_ui::mix::{self, Ending, Energy, Mood, Problem};
+use tint_ui::model::{Account, Collection, CollectionKind, ConnectSection, Home, Library, Loadable, Lyrics, Stage};
+use tint_ui::navigation::{Route, Surface};
+use tint_ui::preferences::Section;
+use tint_ui::player::{Disconnect, Notice};
+use tint_ui::settings::{CoverShape, Language, Preset, Shape, Size, Style};
+use tint_ui::stats::Period;
+use tint_ui::transport::{Command, Playback, Repeat};
+use tint_ui::updates::{Activity, Offer, Updates};
+
+const SCENES: &[app::Scene] = &[
+    ("home", |_| {}),
+    ("large", |app| app.settings.size = Size::Large),
+    ("playlist", |app| app.nav.select(Route::Playlist("0".into()))),
+    ("stats", |app| app.nav.select(Route::Stats)),
+    ("stats-today", |app| counted(app, Period::Today)),
+    ("stats-month", |app| counted(app, Period::Month)),
+    ("stats-all", |app| counted(app, Period::All)),
+    ("now-playing", |app| app.nav.show(Surface::NowPlaying)),
+    ("lyrics", |app| app.nav.show(Surface::Lyrics)),
+    // The visualizer in each of its shapes, round the cover and as a strip under it.
+    ("rays", |app| drawn(app, Style::Circular, Shape::Rays)),
+    ("bars", |app| drawn(app, Style::Circular, Shape::Bars)),
+    ("wave", |app| drawn(app, Style::Circular, Shape::Wave)),
+    ("strip-rays", |app| drawn(app, Style::Normal, Shape::Rays)),
+    ("strip-bars", |app| drawn(app, Style::Normal, Shape::Bars)),
+    ("strip-wave", |app| drawn(app, Style::Normal, Shape::Wave)),
+    // The cover as a card, what a click on it opens, and the player on its own.
+    ("card", |app| {
+        app.settings.cover = CoverShape::Card;
+        drawn(app, Style::Circular, Shape::Bars);
+    }),
+    // The card with the page to itself, over liquid metal, the visualizer along its foot.
+    ("card-alone", |app| {
+        app.settings.cover = CoverShape::Card;
+        app.settings.split_lyrics = false;
+        app.settings.visualizer.shape = Shape::Bars;
+        behind(app, Backdrop::Mercury);
+    }),
+    ("cover-options", |app| {
+        drawn(app, Style::Circular, Shape::Rays);
+        app.toolbar.cover = true;
+    }),
+    // What the words can be set in, over the page of them and beside the player.
+    ("lyrics-font", |app| {
+        app.nav.show(Surface::Lyrics);
+        app.toolbar.face = true;
+    }),
+    ("lyrics-font-beside", |app| {
+        app.nav.show(Surface::NowPlaying);
+        app.toolbar.face = true;
+    }),
+    ("alone", |app| {
+        app.settings.split_lyrics = false;
+        drawn(app, Style::Circular, Shape::Wave);
+    }),
+    // Lyrics that aren't there yet, that have no timing, that nobody has, and that couldn't be had.
+    ("lyrics-loading", |app| without_timing(app, Lyrics::Loading)),
+    ("lyrics-plain", |app| {
+        let lines = |lyrics: &Lyrics| match lyrics {
+            Lyrics::Synced(lines) => lines.iter().map(|line| line.text.clone()).collect(),
+            _ => Vec::new(),
+        };
+        let lines = lines(&app.player.lyrics);
+        without_timing(app, Lyrics::Plain(lines));
+    }),
+    ("lyrics-missing", |app| without_timing(app, Lyrics::Missing)),
+    ("lyrics-failed", |app| without_timing(app, Lyrics::Failed("The lyrics service is busy. Try again later.".into()))),
+    ("notice-lost", |app| troubled(app, Disconnect::Lost)),
+    ("notice-pairing", |app| troubled(app, Disconnect::Pairing { device: "Tint on Mac".into() })),
+    ("notice-expired", |app| troubled(app, Disconnect::Expired)),
+    // The playback controls in every state they have: over Home in the bar, and on Now Playing.
+    ("controls-loading", |app| app.player.transport.playback = Playback::Loading),
+    ("controls-off", |app| app.player.transport.playback = Playback::Unavailable),
+    ("controls-modes", |app| {
+        app.player.transport.shuffle = Some(true);
+        app.player.transport.repeat = Repeat::Track;
+        play(app);
+    }),
+    ("stage-loading", |app| {
+        app.nav.show(Surface::NowPlaying);
+        app.player.transport.playback = Playback::Loading;
+    }),
+    ("stage-modes", |app| {
+        app.nav.show(Surface::NowPlaying);
+        app.player.transport.shuffle = Some(true);
+        app.player.transport.repeat = Repeat::Context;
+    }),
+    ("stage-gold", |app| trimmed(app, Metal::Gold)),
+    ("stage-gunmetal", |app| trimmed(app, Metal::Gunmetal)),
+    // The same pages with a song going: the materials flow only then.
+    ("home-playing", play),
+    ("home-fluid", |app| home(app, Backdrop::Fluid)),
+    ("home-beams", |app| home(app, Backdrop::Beams)),
+    ("home-rain", |app| home(app, Backdrop::Rain)),
+    ("home-highway", |app| home(app, Backdrop::Highway)),
+    ("home-chladni", |app| home(app, Backdrop::Chladni)),
+    ("home-prism", |app| home(app, Backdrop::Prism)),
+    ("playlist-playing", |app| {
+        app.nav.select(Route::Playlist("0".into()));
+        play(app);
+    }),
+    ("lyrics-playing", |app| {
+        app.nav.show(Surface::Lyrics);
+        play(app);
+    }),
+    ("lyrics-prism", |app| read(app, Backdrop::Prism)),
+    ("lyrics-fluid", |app| read(app, Backdrop::Fluid)),
+    ("lyrics-beams", |app| read(app, Backdrop::Beams)),
+    ("lyrics-rain", |app| read(app, Backdrop::Rain)),
+    ("lyrics-highway", |app| read(app, Backdrop::Highway)),
+    ("lyrics-chladni", |app| read(app, Backdrop::Chladni)),
+    ("lyrics-gradient", |app| read(app, Backdrop::Gradient)),
+    ("album", |app| app.nav.select(Route::Album("0".into()))),
+    ("songs", |app| app.nav.select(Route::Songs)),
+    ("albums", |app| app.nav.select(Route::Albums)),
+    ("artist", |app| app.nav.select(Route::Artist("0".into()))),
+    // A playlist with no picture of its own.
+    ("playlist-bare", |app| app.nav.select(Route::Playlist("9".into()))),
+    // One the listener made, which can be changed, with two playlists pinned.
+    ("playlist-own", |app| {
+        app.library.pinned = vec!["spotify:playlist:3".into(), "spotify:playlist:6".into()];
+        app.nav.select(Route::Playlist("3".into()));
+    }),
+    // A long one of which a part has loaded.
+    ("playlist-long", |app| waiting(app, Loadable::Ready(Collection { total: Some(1204), more: true, loading: true, ..fixture::playlist(1) }))),
+    ("said", |app| {
+        app.nav.select(Route::Playlist("1".into()));
+        app.say(tint_ui::words::fill("Added to %@", &["On Repeat"]), false);
+    }),
+    ("said-trouble", |app| {
+        app.nav.select(Route::Playlist("1".into()));
+        app.say("Spotify didn't allow this change to the playlist.", true);
+    }),
+    // The library on its way, a page on its way under what its tile knew, and ones that never came.
+    ("library-loading", |app| {
+        app.library.home = Loadable::Loading;
+        app.library.playlists = Loadable::Loading;
+    }),
+    ("library-failed", |app| {
+        app.library.home = Loadable::Failed("Couldn't reach Spotify. Check the connection and try again.".into());
+        app.library.playlists = Loadable::Failed("Couldn't reach Spotify. Check the connection and try again.".into());
+    }),
+    // Spotify refuses for hours: Home has what this computer remembers playing.
+    ("home-refused", |app| refused(app)),
+    ("home-asking", |app| {
+        refused(app);
+        app.library.playlists = Loadable::Loading;
+    }),
+    // The account's name came and its playlists didn't.
+    ("playlists-failed", |app| app.library.playlists = Loadable::Failed("Spotify returned HTTP 500. Try again.".into())),
+    // Search before anything is typed, while the first answer is on its way, with one, with the last one
+    // still up while the next is on its way, with nothing found, and when it couldn't be asked.
+    ("search-idle", |app| app.nav.show_search()),
+    ("search-loading", |app| sought(app, "in", Loadable::Loading)),
+    ("search", |app| sought(app, "in", Loadable::Ready(fixture::search::find("in", 5)))),
+    ("search-again", |app| {
+        sought(app, "in o", Loadable::Ready(fixture::search::find("in", 5)));
+        app.search.begin();
+    }),
+    ("search-nothing", |app| sought(app, "xylophone", Loadable::Ready(fixture::search::find("xylophone", 5)))),
+    ("search-failed", |app| sought(app, "in", Loadable::Failed("Couldn't reach Spotify. Check the connection and try again.".into()))),
+    ("albums-loading", |app| {
+        app.library.albums = Loadable::Loading;
+        app.nav.select(Route::Albums);
+    }),
+    ("albums-failed", |app| {
+        app.library.albums = Loadable::Failed("Your albums couldn't be loaded.".into());
+        app.nav.select(Route::Albums);
+    }),
+    ("albums-empty", |app| {
+        app.library.albums = Loadable::Ready(Vec::new());
+        app.nav.select(Route::Albums);
+    }),
+    ("playlist-loading", |app| waiting(app, Loadable::Loading)),
+    ("playlist-failed", |app| waiting(app, Loadable::Failed("Couldn't reach Spotify. Check the connection and try again.".into()))),
+    // One Spotify lists to nobody but its owner, one that stopped partway, and one with nothing in it.
+    ("playlist-closed", |app| {
+        let words = "Spotify only lets developer apps list the songs of playlists you own or collaborate on. Play still works.";
+        waiting(app, Loadable::Ready(Collection { entries: Vec::new(), note: Some(words.into()), ..fixture::playlist(1) }));
+    }),
+    ("playlist-partial", |app| {
+        let words = "The rest couldn't be loaded. Couldn't reach Spotify. Check the connection and try again.";
+        waiting(app, Loadable::Ready(Collection { note: Some(words.into()), ..fixture::playlist(1) }));
+    }),
+    ("playlist-empty", |app| waiting(app, Loadable::Ready(Collection { entries: Vec::new(), ..fixture::playlist(1) }))),
+    // One Spotify won't even name, and an artist whose songs didn't come.
+    ("playlist-nameless", |app| {
+        let words = "Spotify only lets developer apps list the songs of playlists you own or collaborate on. Play still works.";
+        let nameless = Collection::new("spotify:playlist:unlisted", CollectionKind::Playlist, "");
+        app.library.collections.insert(nameless.uri.clone(), Loadable::Ready(Collection { note: Some(words.into()), ..nameless }));
+        app.nav.select(Route::Playlist("unlisted".into()));
+    }),
+    ("artist-partial", |app| {
+        let words = "The rest couldn't be loaded. Spotify returned HTTP 500. Try again.";
+        app.library.collections.insert("spotify:artist:0".into(), Loadable::Ready(Collection { entries: Vec::new(), note: Some(words.into()), ..fixture::artist(0) }));
+        app.nav.select(Route::Artist("0".into()));
+    }),
+    // A page nothing is known of, opened by its address.
+    ("page-failed", |app| {
+        app.library.collections.insert("spotify:album:unheard".into(), Loadable::Failed("Couldn't reach Spotify. Check the connection and try again.".into()));
+        app.nav.select(Route::Album("unheard".into()));
+    }),
+    ("gold", |app| app.settings.metal = Metal::Gold),
+    // What the toolbar opens.
+    ("appearance", |app| {
+        app.settings.metal = Metal::Gold;
+        app.settings.accent_from_cover = true;
+        app.toolbar.appearance = true;
+    }),
+    ("visuals", |app| app.toolbar.visuals = true),
+    // Something plays, and the Mac doesn't let Tint hear it.
+    ("visuals-unheard", |app| {
+        app.engine.unheard = true;
+        app.toolbar.visuals = true;
+    }),
+    // The look that picks itself: by the genre of the song's artist, and one the listener chose for the song.
+    ("auto-preset", |app| {
+        picked(app);
+        app.toolbar.visuals = true;
+    }),
+    ("auto-preset-chosen", |app| {
+        chosen(app);
+        app.toolbar.visuals = true;
+    }),
+    ("queue", |app| app.toolbar.open = Some(ConnectSection::Queue)),
+    ("devices", |app| app.toolbar.open = Some(ConnectSection::Devices)),
+    // Beside the player, where they lie on the words.
+    ("queue-beside", |app| {
+        app.nav.show(Surface::NowPlaying);
+        asked(app, ConnectSection::Queue);
+    }),
+    ("queue-alone", |app| {
+        app.settings.split_lyrics = false;
+        app.nav.show(Surface::NowPlaying);
+        asked(app, ConnectSection::Queue);
+    }),
+    ("devices-beside", |app| {
+        app.nav.show(Surface::NowPlaying);
+        asked(app, ConnectSection::Devices);
+    }),
+    // With what there is to show, asked for the first time, asked for again over what it
+    // shows, and while the music moves to a phone.
+    ("queue-shown", |app| asked(app, ConnectSection::Queue)),
+    ("queue-loading", |app| {
+        asked(app, ConnectSection::Queue);
+        (app.connect.queue, app.connect.current, app.connect.loading) = (Vec::new(), None, true);
+    }),
+    ("queue-waits", |app| {
+        asked(app, ConnectSection::Queue);
+        app.connect.loading = true;
+    }),
+    ("devices-shown", |app| asked(app, ConnectSection::Devices)),
+    ("devices-moving", |app| {
+        asked(app, ConnectSection::Devices);
+        (app.connect.loading, app.connect.transferring) = (true, Some("phone".into()));
+    }),
+    ("devices-pairing", |app| {
+        app.settings.plays_here = true;
+        app.engine.stage = Stage::Pairing("Tint on Made-up Mac".into());
+        app.toolbar.open = Some(ConnectSection::Devices);
+    }),
+    // Settings, a section at a time.
+    ("settings", |app| settings(app, Section::Visualizer)),
+    ("settings-background", |app| settings(app, Section::Background)),
+    ("settings-auto-preset", |app| {
+        chosen(app);
+        settings(app, Section::Background);
+    }),
+    // What Chladni's plate has of its own among the knobs.
+    ("settings-plate", |app| {
+        app.settings.background.now.kind = Backdrop::Chladni;
+        settings(app, Section::Background);
+    }),
+    ("settings-playback", |app| {
+        app.engine.found = Some("Soloist 1.4.2 (made up)".into());
+        settings(app, Section::Playback);
+    }),
+    ("settings-appearance", |app| settings(app, Section::Appearance)),
+    ("settings-account", |app| settings(app, Section::Account)),
+    ("settings-about", |app| settings(app, Section::About)),
+    ("gunmetal", |app| app.settings.metal = Metal::Gunmetal),
+    // Each background behind a playing song.
+    ("mercury", |app| behind(app, Backdrop::Mercury)),
+    ("fluid", |app| behind(app, Backdrop::Fluid)),
+    ("beams", |app| behind(app, Backdrop::Beams)),
+    ("rain", |app| behind(app, Backdrop::Rain)),
+    ("highway", |app| behind(app, Backdrop::Highway)),
+    ("chladni", |app| behind(app, Backdrop::Chladni)),
+    ("chladni-physical", |app| {
+        app.settings.background.physical = true;
+        behind(app, Backdrop::Chladni);
+    }),
+    ("prism", |app| behind(app, Backdrop::Prism)),
+    ("gradient", |app| behind(app, Backdrop::Gradient)),
+    // Under a cover as pale as they come, which is where white words are hardest to read.
+    ("pale", |app| pale(app, Backdrop::Gradient)),
+    ("pale-mercury", |app| pale(app, Backdrop::Mercury)),
+    ("pale-prism", |app| pale(app, Backdrop::Prism)),
+    // The brightest lamps there are, behind the toolbar's words.
+    ("pale-beams", |app| {
+        app.settings.background.choose(Preset::Intense);
+        pale(app, Backdrop::Beams);
+    }),
+    ("pale-home", |app| {
+        pale(app, Backdrop::Gradient);
+        app.nav.show(Surface::Library);
+    }),
+    ("pale-lyrics", |app| {
+        pale(app, Backdrop::Gradient);
+        app.nav.show(Surface::Lyrics);
+    }),
+    // With nothing analysing the song, as while it plays on another device: the backgrounds keep a time of their own.
+    ("unheard", |app| unheard(app, Backdrop::Mercury)),
+    ("fluid-unheard", |app| unheard(app, Backdrop::Fluid)),
+    ("beams-unheard", |app| unheard(app, Backdrop::Beams)),
+    ("rain-unheard", |app| unheard(app, Backdrop::Rain)),
+    ("highway-unheard", |app| unheard(app, Backdrop::Highway)),
+    ("prism-unheard", |app| unheard(app, Backdrop::Prism)),
+    ("chladni-unheard", |app| unheard(app, Backdrop::Chladni)),
+    ("chladni-physical-unheard", |app| {
+        app.settings.background.physical = true;
+        unheard(app, Backdrop::Chladni);
+    }),
+    // Opened with nothing playing yet: what the background stands still in until something does.
+    ("fluid-resting", |app| resting(app, Backdrop::Fluid)),
+    ("beams-resting", |app| resting(app, Backdrop::Beams)),
+    ("rain-resting", |app| resting(app, Backdrop::Rain)),
+    ("highway-resting", |app| resting(app, Backdrop::Highway)),
+    ("chladni-resting", |app| resting(app, Backdrop::Chladni)),
+    ("prism-resting", |app| resting(app, Backdrop::Prism)),
+    // And with Reduce Motion on: one still picture behind a playing song.
+    ("still", |app| {
+        app.settings.reduce_motion = true;
+        behind(app, Backdrop::Mercury);
+    }),
+    // A mix: what it is asked, while its songs are gathered, playing, and when it didn't come to one.
+    ("mix", |app| app.nav.select(Route::Mix)),
+    ("mix-choosing", |app| {
+        (app.settings.mix.mood, app.settings.mix.energy) = (Mood::Mellow, Energy::Calm);
+        app.mix.stage = mix::Stage::Choosing;
+        app.nav.select(Route::Mix);
+    }),
+    ("mix-starting", |app| {
+        app.settings.mix.mood = Mood::Happy;
+        mixed(app);
+        app.mix = mix::Mix { stage: mix::Stage::Starting, recipe: app.settings.mix, upcoming: app.mix.upcoming.clone(), ..Default::default() };
+    }),
+    ("mix-running", |app| {
+        app.settings.mix.mood = Mood::Bright;
+        mixed(app);
+        app.mix.played_ms = 1_126_000.0;
+    }),
+    ("mix-short", |app| {
+        app.settings.mix.mood = Mood::Sad;
+        mixed(app);
+        app.mix.upcoming.truncate(1);
+        (app.mix.searching, app.mix.unchecked, app.mix.origin) = (true, true, Some(mix::Origin::RecentlyPlayed));
+        app.mix.problem = Some(Problem::Busy);
+    }),
+    ("mix-failed", |app| {
+        (app.mix.ending, app.mix.problem) = (Some(Ending::Replaced), Some(Problem::NothingFits));
+        app.settings.mix.mood = Mood::Sad;
+        app.nav.select(Route::Mix);
+    }),
+    // The first run: before anything, with no developer app built in, while the browser has
+    // the listener, and after it sent them back with nothing.
+    ("welcome", |app| first_run(app, Account::SignedOut(None))),
+    ("welcome-own-app", |app| {
+        first_run(app, Account::SignedOut(None));
+        (app.developer.id, app.developer.built_in) = (None, false);
+    }),
+    ("welcome-signing-in", |app| first_run(app, Account::Authorizing)),
+    ("welcome-refused", |app| first_run(app, Account::SignedOut(Some("Spotify sign-in timed out. Try again.".into())))),
+    // Its second step before the first: no Soloist, one on its way, one that wants a key, and all of it there.
+    ("welcome-soloist", |app| {
+        first_run(app, Account::SignedOut(None));
+        app.welcome.ahead = true;
+    }),
+    ("welcome-installing", |app| {
+        first_run(app, Account::SignedOut(None));
+        app.welcome.ahead = true;
+        app.engine.installing = true;
+    }),
+    ("welcome-key", |app| {
+        first_run(app, Account::SignedOut(None));
+        has_soloist(app);
+        app.welcome.ahead = true;
+    }),
+    ("welcome-set", |app| {
+        first_run(app, Account::SignedOut(None));
+        has_soloist(app);
+        (app.engine.has_key, app.settings.plays_here) = (true, true);
+    }),
+    // There is an account, and the second step is next, waits to be picked, was refused, or is done.
+    ("welcome-connected", |app| connected(app, Stage::Off)),
+    ("welcome-pairing", |app| connected(app, Stage::Pairing("Tint on Made-up Mac".into()))),
+    ("welcome-trouble", |app| connected(app, Stage::Failed("Spotify Soloist didn't open its local WebSocket server.".into()))),
+    ("welcome-plays", |app| connected(app, Stage::Ready)),
+    // A newer Tint: its line in the sidebar, and what Settings says of it, on its way too.
+    ("update", |app| fixture::release(&mut app.updates)),
+    ("update-offer", |app| released(app, |_| {})),
+    ("update-none", |app| released(app, |updates| updates.offer = None)),
+    // Asked for and nothing here yet, more than half of it here, and here from a server that won't say of how much.
+    ("update-asked", |app| released(app, |updates| updates.activity = Activity::Downloading)),
+    ("update-loading", |app| loading(app, Some(6_059_807))),
+    ("update-loading-unsaid", |app| loading(app, None)),
+    ("update-installing", |app| released(app, |updates| updates.activity = Activity::Installing)),
+    ("update-trouble", |app| {
+        // The longest thing there is to say.
+        released(app, |updates| {
+            let refused = "macOS stopped Tint from replacing itself. Allow Tint in System Settings → Privacy & Security → App Management, then try again.";
+            updates.problem = Some(refused.into());
+        });
+    }),
+    // On Windows, and wherever else a copy can't replace itself.
+    ("update-by-hand", |app| {
+        released(app, |updates| {
+            updates.installs = false;
+            updates.offer = Some(Offer { version: "0.5.0".into(), installs: false });
+        });
+    }),
+];
+
+/// Nobody signed in, nothing of a library, nothing on, and no Soloist on the computer.
+/// Connecting brings the made-up library back.
+fn first_run(app: &mut Tint, account: Account) {
+    let library = std::mem::replace(&mut app.library, Library { account: Some(account), ..Library::default() });
+    let connect = std::mem::take(&mut app.connect);
+    app.player.clear();
+    if let Some(fixture) = app.backend::<fixture::Fixture>() {
+        (fixture.bare, fixture.away) = (true, Some((library, connect)));
+    }
+}
+
+/// Settings, where it speaks of releases.
+fn released(app: &mut Tint, change: fn(&mut Updates)) {
+    fixture::release(&mut app.updates);
+    change(&mut app.updates);
+    settings(app, Section::About);
+}
+
+/// The same with a made-up download on its way.
+fn loading(app: &mut Tint, of: Option<u64>) {
+    released(app, |updates| updates.activity = Activity::Downloading);
+    app.updates.progress.set(3_900_000, of);
+}
+
+fn has_soloist(app: &mut Tint) {
+    if let Some(fixture) = app.backend::<fixture::Fixture>() {
+        fixture.bare = false;
+    }
+    app.engine.found = Some("Soloist 1.4.2 (made up)".into());
+}
+
+/// The first run once there is an account, with the player as far as `stage`.
+fn connected(app: &mut Tint, stage: Stage) {
+    app.library.account = Some(Account::Connected);
+    if stage != Stage::Off {
+        has_soloist(app);
+        (app.engine.has_key, app.settings.plays_here) = (true, true);
+    }
+    app.engine.stage = stage;
+    app.player.clear();
+    tint_ui::welcome::stay(app);
+}
+
+fn mixed(app: &mut Tint) {
+    app.nav.select(Route::Mix);
+    app.send_at(0.0, app::Intent::Mix(mix::Action::Create));
+}
+
+fn counted(app: &mut Tint, period: Period) {
+    app.settings.stats_period = period;
+    app.nav.select(Route::Stats);
+}
+
+fn settings(app: &mut Tint, section: Section) {
+    app.preferences.open = Some(section);
+}
+
+/// The page for `text`, with what came of it.
+fn sought(app: &mut Tint, text: &str, results: Loadable<tint_ui::search::Results>) {
+    app.search.field = rune::TextEdit::new(text);
+    app.search.settle(results);
+    app.nav.show_search();
+}
+
+/// A playlist whose songs are not here.
+fn waiting(app: &mut Tint, songs: Loadable<Collection>) {
+    app.library.collections.insert("spotify:playlist:1".into(), songs);
+    app.nav.select(Route::Playlist("1".into()));
+}
+
+/// Now Playing over the quiet gradient, so the visualizer is what moves.
+fn drawn(app: &mut Tint, style: Style, shape: Shape) {
+    app.settings.visualizer.style = style;
+    app.settings.visualizer.shape = shape;
+    behind(app, Backdrop::Gradient);
+}
+
+fn without_timing(app: &mut Tint, lyrics: Lyrics) {
+    app.player.lyrics = lyrics;
+    app.nav.show(Surface::Lyrics);
+}
+
+fn refused(app: &mut Tint) {
+    let words = "Spotify's request limit was reached. Try again at 01:30.";
+    let recent = app.library.home.ready().map(|home| home.recent.clone()).unwrap_or_default();
+    app.library.home = Loadable::Ready(Home { recent, note: Some(words.into()), ..Home::default() });
+    app.library.playlists = Loadable::Failed(words.into());
+    app.library.profile = None;
+}
+
+fn troubled(app: &mut Tint, reason: Disconnect) {
+    app.player.notice = Some(Notice::Disconnected { reason, signing_in: false });
+}
+
+fn trimmed(app: &mut Tint, metal: Metal) {
+    app.settings.metal = metal;
+    app.nav.show(Surface::NowPlaying);
+    play(app);
+}
+
+fn resting(app: &mut Tint, backdrop: Backdrop) {
+    app.settings.background.now.kind = backdrop;
+    app.nav.show(Surface::NowPlaying);
+}
+
+fn behind(app: &mut Tint, backdrop: Backdrop) {
+    resting(app, backdrop);
+    play(app);
+}
+
+/// The page of words over it: a pane that blurs it, and one of clear glass on that.
+fn read(app: &mut Tint, backdrop: Backdrop) {
+    behind(app, backdrop);
+    app.nav.show(Surface::Lyrics);
+}
+
+/// Home over it, whose panes blur most of what it does.
+fn home(app: &mut Tint, backdrop: Backdrop) {
+    app.settings.background.now.kind = backdrop;
+    play(app);
+}
+
+/// Now Playing with a cover that is all but white.
+fn pale(app: &mut Tint, backdrop: Backdrop) {
+    const SIDE: u32 = 256;
+    let rgba: Vec<u8> = (0..SIDE * SIDE).flat_map(|at| [244 + (at / SIDE * 10 / SIDE) as u8; 3].into_iter().chain([255])).collect();
+    if let Some(art) = app.player.track.as_ref().and_then(|track| track.art.clone()) {
+        app.art.set_palette(art.clone(), catalog::palette(&rgba, SIDE as usize));
+        app.art.insert(art, Pixels::from_rgba(SIDE, SIDE, rgba));
+    }
+    behind(app, backdrop);
+}
+
+/// The same while nobody here hears the song.
+fn unheard(app: &mut Tint, backdrop: Backdrop) {
+    if let Some(fixture) = app.backend::<fixture::Fixture>() {
+        fixture.unheard = true;
+    }
+    behind(app, backdrop);
+}
+
+/// The automatic look on, over a song by the second of the `catalog::ARTISTS`.
+fn picked(app: &mut Tint) {
+    if let Some(track) = &mut app.player.track {
+        track.artists[0].uri = Some("spotify:artist:1".into());
+    }
+    app.settings.background.automatic = true;
+    play(app);
+}
+
+/// The same with a look the listener once put in place of the one that was picked for it.
+fn chosen(app: &mut Tint) {
+    picked(app);
+    app.look_by_hand(|background| background.choose(Preset::Chill));
+    app.settings.background.automatic = true;
+}
+
+/// The popover of one of the two, with what Spotify said of it.
+fn asked(app: &mut Tint, section: ConnectSection) {
+    app.toolbar.open = Some(section);
+    app.send_at(0.0, app::Intent::RefreshConnect(section));
+}
+
+fn play(app: &mut Tint) {
+    app.send_at(0.0, app::Intent::Transport(Command::TogglePlayPause));
+}
+
+/// Compact and in English, so that pictures compare; `TINT_SIZE=large` and
+/// `TINT_LANGUAGE=uk` show the same scenes another way, `TINT_FACE=serif` the words. A real window
+/// opens on the scene `TINT_SCENE` names.
+fn dressed() -> Tint {
+    let mut app = fixture::app();
+    let asked = |name| std::env::var(name).unwrap_or_default();
+    match asked("TINT_SIZE").as_str() {
+        "standard" => app.settings.size = Size::Standard,
+        "large" => app.settings.size = Size::Large,
+        _ => {}
+    }
+    if asked("TINT_LANGUAGE") == "uk" {
+        app.settings.language = Language::Ukrainian;
+    }
+    // Rune's own `--scene` is for pictures; a window that is really open is put into one here.
+    if let Some((_, scene)) = SCENES.iter().find(|(name, _)| *name == asked("TINT_SCENE")) {
+        scene(&mut app);
+    }
+    // By its name in English, small letters and all.
+    if let Some(face) = Face::ALL.iter().find(|face| face.label().eq_ignore_ascii_case(&asked("TINT_FACE"))) {
+        app.settings.face = *face;
+    }
+    app
+}
+
+fn window() -> rune::App<Tint> {
+    app::window("Tint · Rune study", dressed, SCENES)
+}
+
+fn main() {
+    // The materials board is a second window on the same made-up session.
+    if std::env::var_os("TINT_BOARD").is_some() {
+        return board::window().run();
+    }
+    // A live background on its own, with the made-up song playing.
+    if std::env::var_os("TINT_BACKDROP").is_some() {
+        return board::backdrop().run();
+    }
+    window().run();
+}

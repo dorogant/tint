@@ -1,0 +1,411 @@
+//! Queue and Devices (`ConnectViews` on the Mac): two buttons beside the volume and the one
+//! panel they open. Rows are plain fills: glass is the panel, not each song.
+
+use crate::app::{Intent, State, Tint};
+use crate::components::{cover, swapped, waits};
+use crate::form::{chief, push, trouble};
+use crate::icons::{CAPTION, CAR, DEVICE, PHONE, QUEUE, SCREEN};
+use crate::library::identities;
+use crate::library::song::answering;
+use crate::model::{ConnectSection, Device, Stage, Track};
+use crate::motion::{BOUNCE, answers};
+use crate::navigation::{Service, Surface};
+use crate::preferences::{Section, standing};
+use crate::theme::{SECONDARY, Scale, WHITE, accent, duration, selection, well};
+use crate::transport::{Command, Playback, face, mark};
+use crate::words::{relay, t};
+use crate::youtube::Action;
+use rune::{Align, El, Icon, ScrollSpec, Side, Tx, col, el, row, spacer};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::mem::discriminant;
+
+/// One of the buttons that stand with the volume, in the bar and on Now Playing alike: the song's
+/// words, what comes after it and where it plays. They were in the toolbar, among the tools for
+/// how the window looks and as far from the song as the window allows.
+pub(crate) const TOOL: f32 = 26.0;
+
+fn tool(app: &Tint, s: Scale, side: f32, key: &'static str, name: &'static str, glyph: &'static Icon, lit: bool) -> El {
+    face(answers(app, key, BOUNCE, mark(glyph, s.px(side * 0.62), lit, true)), s.px(side), lit, true)
+        .key(key)
+        .role("button")
+        .label(t(name))
+        .focusable(true)
+        // While one of their panels is open a press goes from one to the next, or closes it.
+        .modal_exempt(app.toolbar.is_open())
+}
+
+/// To the words, and back to the library from them. Now Playing has the words beside the player.
+pub(crate) fn lyrics_tool(app: &Tint, s: Scale) -> El {
+    let shown = app.nav.surface() == Surface::Lyrics;
+    tool(app, s, TOOL, "bar-lyrics", if shown { "Hide lyrics" } else { "Show lyrics" }, &CAPTION, shown)
+        .checked(shown)
+        .help(t(if shown { "Hide lyrics" } else { "Show lyrics" }))
+        .help_above()
+        .on_press(|app: &mut Tint| {
+            app.toolbar.close();
+            let next = if app.nav.surface() == Surface::Lyrics { Surface::Library } else { Surface::Lyrics };
+            app.nav.show(next);
+        })
+}
+
+/// What comes next, `side` across. For a song of YouTube Music's the site has a page for that.
+pub(crate) fn queue_tool(app: &Tint, s: Scale, side: f32, hint: Side) -> Option<El> {
+    if app.player.service == Service::YouTubeMusic {
+        let site = tool(app, s, side, "bar-queue", "Show queue", &QUEUE, false).help(t("Show queue")).help_side(hint);
+        return Some(site.on_press(|app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::YouTube(Action::Queue))));
+    }
+    app.can_connect().then(|| opens(app, s, side, ConnectSection::Queue, hint))
+}
+
+/// Where it plays, lit while that is another device.
+pub(crate) fn devices_tool(app: &Tint, s: Scale, side: f32, hint: Side) -> Option<El> {
+    app.can_connect().then(|| opens(app, s, side, ConnectSection::Devices, hint))
+}
+
+fn opens(app: &Tint, s: Scale, side: f32, section: ConnectSection, hint: Side) -> El {
+    let (key, name, glyph) = match section {
+        ConnectSection::Queue => ("tool-queue", "Queue", &QUEUE),
+        ConnectSection::Devices => ("tool-devices", "Devices", &DEVICE),
+    };
+    let open = app.toolbar.open == Some(section);
+    let away = section == ConnectSection::Devices && app.connect.remote;
+    let button = tool(app, s, side, key, name, glyph, open || away).expanded(open).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        if toggle(app, tx, section) {
+            app.answer(tx, key);
+        }
+    });
+    // Open, the panel's title says what it is, and a hint would lie across its corner.
+    if open { button } else { button.help(t(if away { "Playing on another device" } else { name })).help_side(hint) }
+}
+
+/// Opens the panel of `section`, or closes it. True when it opened.
+fn toggle(app: &mut Tint, tx: &mut Tx, section: ConnectSection) -> bool {
+    let opens = app.toolbar.open != Some(section) && app.can_connect();
+    app.toolbar.close();
+    if opens {
+        app.toolbar.open = Some(section);
+        app.send(tx, Intent::RefreshConnect(section));
+    }
+    opens
+}
+
+/// What comes next, asked for by the menu or its keys, wherever one is.
+pub(crate) fn show_queue(app: &mut Tint, tx: &mut Tx) {
+    if app.player.service == Service::YouTubeMusic {
+        app.toolbar.close();
+        return app.send(tx, Intent::YouTube(Action::Queue));
+    }
+    if app.away() {
+        // The button it opens from is away with the rest of the controls.
+        app.put_away(false, tx);
+    }
+    toggle(app, tx, ConnectSection::Queue);
+}
+
+/// Goes on working while the panel of what comes next is open: a song is skipped, and the list moves up.
+pub(crate) fn beside_the_panel(app: &Tint, controls: El) -> El {
+    controls.modal_exempt(app.toolbar.open.is_some())
+}
+
+/// Whether there is nothing to list yet.
+fn is_empty(app: &State, section: ConnectSection) -> bool {
+    match section {
+        ConnectSection::Queue => app.connect.current.is_none() && app.connect.queue.is_empty(),
+        ConnectSection::Devices => app.connect.devices.is_empty(),
+    }
+}
+
+/// A number that changes with what the open panel lists or says in place of a list, 0 while
+/// none is open. Spotify's answer is nobody's press, and it is meant to be seen coming. The
+/// same list, asked for again, is the same number.
+pub(crate) fn outline(app: &State) -> u64 {
+    let Some(section) = app.toolbar.open else { return 0 };
+    let connect = &app.connect;
+    let mut hasher = DefaultHasher::new();
+    (connect.loading && is_empty(app, section), &connect.error, connect.permitted).hash(&mut hasher);
+    match section {
+        ConnectSection::Queue => {
+            for track in connect.current.iter().chain(&connect.queue) {
+                track.uri.hash(&mut hasher);
+            }
+        }
+        ConnectSection::Devices => {
+            discriminant(&app.engine.stage).hash(&mut hasher);
+            for device in &connect.devices {
+                (&device.id, device.active).hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+/// How wide the panel is, and its gap to the button it stands beside, in Compact points.
+const WIDE: f32 = 390.0;
+const GAP: f32 = 12.0;
+
+/// How much room the panel takes to the right of its button, with the air to the window's edge.
+pub(crate) fn beside(app: &Tint) -> f32 {
+    app.scale().px(WIDE + GAP) + 8.0
+}
+
+/// The open panel. Drawn only while one is open. `fits` says there is the room it takes to the
+/// right of its button.
+pub fn panel(app: &Tint, section: ConnectSection, fits: bool) -> El {
+    let s = app.scale();
+    let title = match section {
+        ConnectSection::Queue => t("Queue"),
+        ConnectSection::Devices => t("Devices"),
+    };
+    // What was there stays while it is asked for again: emptied each time, the panel
+    // would jump with every song.
+    let content = if app.connect.loading && is_empty(app, section) {
+        s.label(t("Loading…"), 13.0, 400.0, SECONDARY).key("connect-loading")
+    } else if let Some(error) = &app.connect.error {
+        col().gap(s.px(12.0))
+            .child(trouble(app, "connect-error", &relay(error)))
+            .child(row().child(command(app, "connect-reconnect", "Reconnect Queue and Devices", true, Intent::GrantConnect)))
+            .shrink().min_h(0.0).scroll(ScrollSpec::default())
+    } else if app.connect.permitted {
+        match section {
+            ConnectSection::Queue => queue(app),
+            ConnectSection::Devices => devices(app),
+        }
+    } else {
+        col().gap(s.px(12.0))
+            .child(s.label(
+                t("Connect Queue and Devices to read your upcoming songs and switch Spotify Connect devices."),
+                13.0,
+                400.0,
+                SECONDARY,
+            ).wrap())
+            .child(row().child(chief(app, "connect-grant", "Connect Queue and Devices", true, |app, tx| app.send(tx, Intent::GrantConnect))))
+    };
+    let panel = s.popover()
+        .key("connect-panel")
+        .role("dialog")
+        .label(title)
+        .w(s.px(WIDE))
+        .px(s.px(20.0))
+        .py(s.px(20.0));
+    let inside = col().w_full().shrink().min_h(0.0).gap(s.px(12.0)).mount_whole().child(header(app, title));
+    // Whatever Spotify's list says, or while it says nothing yet.
+    let here = if section == ConnectSection::Devices { this_computer(app) } else { None };
+    let inside = if let Some(here) = here { inside.child(swapped(app, here)) } else { inside };
+    // Over the bar, and on Now Playing to the side: there it lies on the words, and what it would
+    // cover over the button is the song and its controls. Without the words the player stands in
+    // the middle, and where its side is too narrow the panel keeps to the window's edge.
+    let (side, align, gap) = match app.nav.surface() {
+        Surface::NowPlaying if fits => (Side::Right, Align::End, GAP),
+        Surface::NowPlaying => (Side::Top, Align::Start, GAP),
+        // The button stands in the middle of the bar, and the panel clear of it.
+        _ => (Side::Top, Align::End, (crate::player::bar::HEIGHT - TOOL) / 2.0 + 8.0),
+    };
+    panel
+        .child(inside.child(swapped(app, content)))
+        // By the second of the two buttons for both: from one to the other what is in it
+        // changes, and the panel itself jumped by a button's width.
+        .anchored_fit("tool-devices", side, align, s.px(gap))
+        .anchored_flip_align(false)
+        .modal(true, |app: &mut Tint| app.toolbar.open = None)
+}
+
+/// Playing on this computer, until it does: from then on it is one of the
+/// devices Spotify lists.
+fn this_computer(app: &Tint) -> Option<El> {
+    let s = app.scale();
+    let wait = matches!(app.engine.stage, Stage::Starting | Stage::Pairing(_));
+    let button = match app.engine.stage {
+        Stage::Unsupported | Stage::Ready => return None,
+        Stage::Off => push(app, "play-here", "Play here", true, |app, tx| app.send(tx, Intent::PlayHere(true))),
+        Stage::Starting | Stage::Pairing(_) => push(app, "play-here", "Cancel", true, |app, tx| app.send(tx, Intent::PlayHere(false))),
+        Stage::NoEngine | Stage::NoKey | Stage::Expired => {
+            push(app, "play-here", "Set up", true, |app, tx| app.open_settings(Some(Section::Playback), tx))
+        }
+        Stage::Failed(_) => push(app, "play-here", "Try again", true, |app, tx| app.send(tx, Intent::Reconnect)),
+    };
+    let words = col()
+        .gap(s.px(2.0))
+        .shrink()
+        .min_w(0.0)
+        .child(s.label(t("This computer"), 13.0, 600.0, 1.0))
+        .child(s.label(standing(&app.engine), 11.5, 400.0, SECONDARY).wrap());
+    let place = row()
+        .key("this-computer")
+        .w_full()
+        .px(s.px(8.0))
+        .py(s.px(8.0))
+        .radius(s.px(10.0))
+        .center_y()
+        .gap(s.px(12.0))
+        .fill(if wait { accent().alpha(0.1) } else { WHITE.alpha(0.05) })
+        .child(badge(app, "computer", wait))
+        .child(words)
+        .child(spacer())
+        .child(button);
+    Some(place)
+}
+
+fn header(app: &Tint, title: &str) -> El {
+    let s = app.scale();
+    let idle = !app.connect.loading && app.connect.transferring.is_none();
+    let refresh = push(app, "connect-refresh", "Refresh", idle, |app, tx| {
+        if let Some(section) = app.toolbar.open {
+            app.send(tx, Intent::RefreshConnect(section));
+        }
+    });
+    let name = swapped(app, s.label(title, 18.0, 700.0, 1.0).key(format!("connect-{title}")));
+    let line = row().center_y().gap(s.px(16.0)).child(name).child(spacer());
+    let line = if app.connect.loading { line.child(waits(app).key("connect-waits")) } else { line };
+    line.child(refresh)
+}
+
+fn queue(app: &Tint) -> El {
+    let s = app.scale();
+    // Another song's is another list, or a press begun on a row would end on the one after it.
+    let mut column = col().key(format!("queue-for-{}", app.player.generation)).gap(s.px(8.0)).shrink().min_h(0.0);
+    if let Some(track) = &app.connect.current {
+        column = column.child(caption(app, t("Now playing"))).child(song(app, track, "queue-current", None));
+    }
+    column = column.child(caption(app, t("Up next")));
+    if app.connect.queue.is_empty() {
+        column = column.child(s.label(t("No queued songs."), 13.0, 400.0, SECONDARY).key("queue-empty"));
+    } else {
+        let mut rows = col().key("queue").gap(s.px(2.0));
+        let shown = &app.connect.queue[..app.connect.queue.len().min(100)];
+        let kept = identities("queued", shown.iter().map(|track| track.uri.as_str()));
+        for ((position, track), kept) in shown.iter().enumerate().zip(kept) {
+            // So is a row whose song somebody else's change has moved.
+            rows = rows.child(col().key(kept).child(song(app, track, format!("queue-{position}"), Some(position))));
+        }
+        column = column.child(rows.max_h(s.px(340.0)).shrink().min_h(0.0).scroll(ScrollSpec::default()));
+    }
+    let hint = if app.connect.remote {
+        t("Selecting a song starts this list on your active device.")
+    } else {
+        t("Only songs are shown.")
+    };
+    column.child(s.label(hint, 11.0, 400.0, SECONDARY).wrap())
+}
+
+fn devices(app: &Tint) -> El {
+    let s = app.scale();
+    let mut column = col().key("devices").gap(s.px(8.0)).shrink().min_h(0.0).scroll(ScrollSpec::default());
+    if app.connect.devices.is_empty() {
+        column = column.child(s.label(t("No devices found."), 13.0, 400.0, SECONDARY).key("devices-empty"));
+    }
+    for device in &app.connect.devices {
+        column = column.child(device_row(app, device));
+    }
+    if app.connect.remote {
+        return column;
+    }
+    let can_play = app.player.transport.playback != Playback::Unavailable && app.connect.transferring.is_none();
+    let mut own = row().gap(s.px(8.0));
+    // Where it plays already there is nothing to ask for.
+    if app.player.transport.playback != Playback::Playing {
+        own = own.child(command(app, "connect-play", "Play on Tint", can_play, Intent::Transport(Command::Resume)));
+    }
+    if app.engine.stage == Stage::Ready {
+        own = own.child(command(app, "stop-here", "Stop playing on this computer", true, Intent::PlayHere(false)));
+    }
+    column.child(own).child(s.label(t("To change this computer's audio output, use the system controls."), 11.0, 400.0, SECONDARY).wrap())
+}
+
+fn badge(app: &Tint, kind: &str, active: bool) -> El {
+    let s = app.scale();
+    let glyph = match kind.to_ascii_lowercase().as_str() {
+        "computer" | "tv" => &SCREEN,
+        "smartphone" | "tablet" => &PHONE,
+        "automobile" => &CAR,
+        _ => &DEVICE,
+    };
+    el().size(s.px(32.0), s.px(32.0)).radius(s.px(16.0)).center()
+        .fill(if active { accent().alpha(0.2) } else { well() })
+        .child(s.symbol(glyph, 16.0, 1.0).color(if active { accent() } else { WHITE.alpha(0.8) }))
+}
+
+fn device_row(app: &Tint, device: &Device) -> El {
+    let s = app.scale();
+    let id = &device.id;
+    let pending = app.connect.transferring.as_ref() == Some(id);
+    let active = device.active;
+    let restricted = device.restricted;
+    let mut row = row()
+        .key(format!("device-{id}"))
+        .h(s.px(44.0))
+        .px(s.px(8.0))
+        .radius(s.px(10.0))
+        .center_y()
+        .gap(s.px(12.0))
+        .role("button")
+        .label(device.name.clone())
+        .child(badge(app, &device.kind, active))
+        .child(s.label(&device.name, 13.0, if active { 600.0 } else { 500.0 }, 1.0).shrink().truncate())
+        .child(spacer());
+    if active {
+        row = row.fill(accent().alpha(0.12)).border(1.0, accent().alpha(0.28));
+    }
+    if pending {
+        row = row.child(s.label(t("Switching"), 11.0, 500.0, 1.0));
+    } else if active {
+        row = row.child(s.label(t("Active device"), 11.0, 500.0, 1.0).color(accent()));
+    } else if restricted {
+        row = row.child(s.label(t("Restricted"), 11.0, 500.0, 1.0)).opacity(0.62).help(t("This device does not accept remote control."));
+    }
+    if !app.connect.can_transfer(device) {
+        row.disabled(true)
+    } else {
+        let id = id.clone();
+        let row = row.focusable(true).help(t("Switch playback to this device")).hover_fill(WHITE.alpha(0.06));
+        row.on_press(move |app: &mut Tint, tx: &mut Tx| {
+            let Some(device) = app.connect.devices.iter().find(|device| device.id == id) else { return };
+            if app.can_connect() && app.connect.can_transfer(device) {
+                app.send(tx, Intent::Transfer { device: id.clone() });
+            }
+        })
+    }
+}
+
+fn song(app: &Tint, track: &Track, key: impl Into<String>, position: Option<usize>) -> El {
+    let s = app.scale();
+    let current = position.is_none();
+    let key = key.into();
+    let line = answering(row(), track, key.clone())
+        .key(key)
+        .h(s.px(46.0))
+        .px(s.px(8.0))
+        .radius(s.px(8.0))
+        .center_y()
+        .gap(s.px(10.0))
+        .role(if current { "row" } else { "button" })
+        .label(track.name.clone())
+        .child(cover(app, track.art.as_ref(), s.px(36.0), s.px(5.0)))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(s.label(&track.name, 12.0, 600.0, if current { 1.0 } else { 0.95 }).shrink().truncate())
+                .child(s.label(track.artist_line(), 11.0, 400.0, SECONDARY).shrink().truncate()),
+        )
+        .child(s.digits(duration(track.duration_ms), 11.0, 400.0, SECONDARY));
+    let Some(position) = position else { return line.fill(selection()) };
+    if !app.can_play_queued(position) {
+        // While the list is asked for again its rows only take no press.
+        let line = if app.connect.loading && track.playable { line } else { line.opacity(0.5) };
+        return line.disabled(true);
+    }
+    let generation = app.player.generation;
+    line.focusable(true).hover_fill(WHITE.alpha(0.06)).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        if app.player.generation == generation && app.can_play_queued(position) {
+            app.send(tx, Intent::PlayQueued { position });
+        }
+    })
+}
+
+fn caption(app: &Tint, text: &str) -> El {
+    app.scale().label(text, 10.5, 600.0, SECONDARY)
+}
+
+fn command(app: &Tint, key: &'static str, name: &str, enabled: bool, intent: Intent) -> El {
+    push(app, key, name, enabled, move |app, tx| app.send(tx, intent.clone()))
+}

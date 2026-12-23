@@ -1,0 +1,156 @@
+# Has an older Tint.exe move to a new release by itself, on a machine of GitHub's that has never
+# had Tint, before anybody is offered that release. The tests (rune/host/src/tests/updates) end
+# where Windows begins to have a say: whether the file of a program that runs can step aside,
+# which certificates it trusts, and what opens afterwards.
+#
+# Push the commit that writes rune/latest.json to the branch rune-next, not to tint-rune yet. The
+# older copy is the released program with two things changed inside it: the version it says it is,
+# and the branch it asks, whose name is as long as the other's. Once this has passed, push the very
+# same commit to tint-rune, which is where the copies in use look, and delete rune-next.
+name: Rune updates itself
+
+on:
+  push:
+    branches: [rune-next]
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: An older Tint.exe becomes the new one
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: rune/latest.json
+          sparse-checkout-cone-mode: false
+
+      # As a listener does it: download the zip, extract it to a folder, open what is in it.
+      - name: Get the release, and make an older copy of it
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $latest = Get-Content rune\latest.json -Raw | ConvertFrom-Json
+          $version = $latest.tag_name.TrimStart('v')
+          $archive = $latest.assets | Where-Object { $_.name -eq 'Tint-Windows.zip' }
+          if (!$archive) { throw "$($latest.tag_name) has nothing for Windows." }
+          Invoke-WebRequest $archive.browser_download_url -OutFile Tint-Windows.zip -UseBasicParsing
+          # Not in the temp folder, where Tint takes itself for one opened inside its zip. With a
+          # space and two Cyrillic letters, as a folder of a listener's may have.
+          $folder = "$env:USERPROFILE\My Tint $([char]0x456)$([char]0x457)"
+          Expand-Archive Tint-Windows.zip $folder
+          $exe = "$folder\Tint.exe"
+          $released = (Get-FileHash $exe).Hash
+
+          # One character for each byte, so that whatever isn't changed stays as it was.
+          $bytes = [Text.Encoding]::GetEncoding(28591)
+          $program = $bytes.GetString([IO.File]::ReadAllBytes($exe))
+          $asks = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/{0}/rune/latest.json"
+          $changes = @(
+            @($version, ($version -replace '\d', '0')),
+            @(($asks -f 'tint-rune'), ($asks -f $env:GITHUB_REF_NAME))
+          )
+          foreach ($change in $changes) {
+            $from, $to = $change
+            if ($from.Length -ne $to.Length -or !$program.Contains($from)) { throw "'$from' can't become '$to' in it." }
+            $program = $program.Replace($from, $to)
+          }
+          [IO.File]::WriteAllBytes($exe, $bytes.GetBytes($program))
+
+          "Tint $version, $released. The older copy says it is $($changes[0][1]) and asks $($changes[1][1])"
+          "TINT_NEW=$version", "TINT_RELEASED=$released" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      # Its buttons are pressed as a screen reader presses them.
+      - name: Have it update itself
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+          # The screen starts smaller than the window.
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { "The screen stays as it was: $_" }
+          New-Item -ItemType Directory pictures | Out-Null
+          $exe = (Get-Item "$env:USERPROFILE\My Tint *\Tint.exe").FullName
+          $folder = Split-Path $exe
+
+          function Save-Screen($name) {
+            $area = [Windows.Forms.SystemInformation]::VirtualScreen
+            $picture = New-Object Drawing.Bitmap $area.Width, $area.Height
+            [Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Left, $area.Top, 0, 0, $picture.Size)
+            $picture.Save("$PWD\pictures\$name.png")
+          }
+          # What has this name in the program's window, once it is there: anything, or what can be pressed.
+          function Find-Named($program, $name, $seconds, [switch]$pressable) {
+            $element = [Windows.Automation.AutomationElement]
+            $what = New-Object Windows.Automation.PropertyCondition($element::NameProperty, $name)
+            if ($pressable) {
+              $can = New-Object Windows.Automation.PropertyCondition($element::IsInvokePatternAvailableProperty, $true)
+              $what = New-Object Windows.Automation.AndCondition($what, $can)
+            }
+            for ($i = 0; $i -lt $seconds; $i++) {
+              $program.Refresh()
+              if ($program.HasExited) { throw "Tint ended before there was '$name', with code $($program.ExitCode)." }
+              if ($program.MainWindowHandle -ne 0) {
+                # A window that is only just opening may not answer yet.
+                try { $found = $element::FromHandle($program.MainWindowHandle).FindFirst('Descendants', $what) } catch { "$_" | Out-Host }
+                if ($found) { return $found }
+              }
+              Start-Sleep -Seconds 1
+            }
+          }
+          function Push-Button($program, $name, $seconds) {
+            $button = Find-Named $program $name $seconds -pressable
+            if (!$button) { throw "There was no '$name' to press for $seconds s." }
+            # It comes with a motion, and the picture is for looking at where it comes to rest.
+            Start-Sleep -Seconds 2
+            Save-Screen $name
+            $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            "Pressed '$name'"
+          }
+
+          try {
+            $older = Start-Process $exe -PassThru
+            # Kept, or Windows forgets how it ended.
+            $null = $older.Handle
+            Push-Button $older "Update to $env:TINT_NEW" 90
+            Push-Button $older 'Install and Reopen' 30
+            if (!$older.WaitForExit(180000)) { throw 'It is still open after three minutes.' }
+            "The older copy ended with code $($older.ExitCode)"
+
+            for ($i = 0; $i -lt 30 -and !$newer; $i++) {
+              Start-Sleep -Seconds 1
+              $newer = Get-Process Tint -ErrorAction Ignore | Where-Object { $_.Path -eq $exe }
+            }
+            if (!$newer) { throw 'No copy opened after it.' }
+            if (@($newer).Count -gt 1) { throw 'More than one copy opened after it.' }
+            $null = $newer.Handle
+            $hash = (Get-FileHash $exe).Hash
+            if ($hash -ne $env:TINT_RELEASED) { throw "What stands there now isn't the released program: $hash" }
+            "Tint opened again by itself, from the same place, and is the released $($newer.MainModule.FileVersionInfo.ProductVersion)"
+
+            # It has a window that answers, and no longer offers itself.
+            if (!(Find-Named $newer 'Settings' 60)) { throw 'The new copy shows no window.' }
+            Start-Sleep -Seconds 5
+            Save-Screen 'Reopened'
+            if (Find-Named $newer "Update to $env:TINT_NEW" 1) { throw 'The new copy still offers the version it is.' }
+
+            # The file of the older copy goes, now that it doesn't run any more, and so does the download.
+            for ($i = 0; $i -lt 60 -and (Test-Path "$folder\Tint.exe.*"); $i++) { Start-Sleep -Seconds 1 }
+            $left = @(Get-ChildItem "$folder\Tint.exe.*") + @(Get-ChildItem "$env:TEMP\tint-update-*")
+            if ($left) { throw "Left behind: $($left.FullName -join ', ')" }
+            "Nothing of the older one is left after $i s: $((Get-ChildItem $folder).Name -join ', ')"
+          } catch {
+            Save-Screen 'Failed'
+            Get-ChildItem $folder | Out-String
+            throw
+          } finally {
+            Get-Process Tint -ErrorAction Ignore | Stop-Process -Force
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: Tint-Rune-Windows-update
+          path: pictures/
+          retention-days: 14

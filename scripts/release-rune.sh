@@ -8,11 +8,11 @@
 #
 # Usage: scripts/release-rune.sh [--publish --notes <file>]
 #   --publish  also put all of it on GitHub, as the pre-release v<rune/VERSION>, and write
-#              rune/latest.json, which the copies in use read: commit and push that file to the
-#              branch tint-rune afterwards, and they offer the new version. Needs gh, nothing
-#              uncommitted, these very files pushed there, and a version no release has. It waits
-#              for GitHub's Tint.exe, about ten minutes after the push. Without --publish it
-#              makes the Mac's files alone
+#              rune/latest.json, which the copies in use read on the branch tint-rune: they offer
+#              the new version once that file is pushed there, and at the end this says what to
+#              try before. Needs gh, nothing uncommitted, these very files pushed there, and a
+#              version no release has. It waits for GitHub's Tint.exe, a quarter of an hour after
+#              the push. Without --publish it makes the Mac's files alone
 #   --notes    the release's text (Markdown), for its page
 #
 # Both systems' files are named at once or not at all: a copy that finds a release without its
@@ -61,8 +61,12 @@ if [[ $PUBLISH == 1 ]]; then
     [[ "$(git rev-parse 'HEAD^{tree}')" == "$(git rev-parse 'FETCH_HEAD^{tree}')" ]] || fail "these files aren't what $BRANCH has on GitHub."
     COMMIT="$(git rev-parse FETCH_HEAD)"
     if gh release view "v$VERSION" >/dev/null 2>&1; then fail "release v$VERSION exists already. Raise rune/VERSION."; fi
-    RUN="$(gh run list --workflow rune-windows.yml --branch "$BRANCH" --commit "$COMMIT" --json databaseId --jq '.[0].databaseId // empty')"
-    [[ -n "$RUN" ]] || fail "GitHub isn't building Tint.exe from $COMMIT (gh workflow run rune-windows.yml --ref $BRANCH)."
+    # The last build there. A push after it that changes nothing Tint.exe is made of starts none.
+    read -r RUN BUILT <<< "$(gh run list --workflow rune-windows.yml --branch "$BRANCH" --limit 1 --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"')"
+    MADE_OF=(rune ':!rune/latest.json' Support/Localizations core/rust-toolchain.toml LICENSE
+        scripts/build-rune-app.sh scripts/third-party-licenses.sh .github/workflows/rune-windows.yml)
+    [[ -n "$RUN" ]] && git diff --quiet "$BUILT" "$COMMIT" -- "${MADE_OF[@]}" \
+        || fail "GitHub hasn't built Tint.exe from these files (gh workflow run rune-windows.yml --ref $BRANCH)."
 fi
 
 scripts/build-rune-app.sh --public
@@ -100,7 +104,10 @@ gh run download "$RUN" --name Tint-Rune-Windows-x64 --dir "$WINDOWS"
 python3 -I - "$WINDOWS/Tint.exe" "$VERSION" "$(sed -n 's/^RELEASES=//p' scripts/build-rune-app.sh)" <<'EOF' || fail "GitHub's Tint.exe can't be released."
 import struct, sys
 program = open(sys.argv[1], "rb").read()
-minor, major, _, patch = struct.unpack_from("<4H", program, program.index(bytes.fromhex("bd04effe00000100")) + 8)
+# Among its resources: the updater in it has the mark before these numbers in its own code, too.
+length, start = struct.unpack_from("<2I", program, program.index(b".rsrc\0\0\0") + 16)
+resources = program[start:start + length]
+minor, major, _, patch = struct.unpack_from("<4H", resources, resources.index(bytes.fromhex("bd04effe00000100")) + 8)
 if f"{major}.{minor}.{patch}" != sys.argv[2]: sys.exit(f"it is {major}.{minor}.{patch}")
 if not sys.argv[3] or sys.argv[3].encode() not in program: sys.exit("it doesn't know where its releases are")
 EOF
@@ -114,8 +121,10 @@ gh release view "v$VERSION" --json tagName,url,assets \
     --jq '{tag_name: .tagName, html_url: .url, assets: [.assets[] | {name, browser_download_url: .url}]}' \
     | python3 -m json.tool --indent 2 > rune/latest.json
 cat <<EOF
-Nobody is offered it yet. Have the app take it from there first, on both systems:
+Nobody is offered it yet. Have older copies take it from there first, the Mac's and Windows':
   TINT_TEST_FEED=https://api.github.com/repos/$(gh repo view --json nameWithOwner --jq .nameWithOwner)/releases/tags/v$VERSION \\
     cargo test --locked --manifest-path rune/Cargo.toml -p tint-rune the_release_that_is_out -- --ignored
-Then commit and push rune/latest.json to $BRANCH: the copies in use offer $VERSION from then on.
+Then commit rune/latest.json, and push that commit to the branch rune-next: on a machine of GitHub's an
+older Tint.exe has to update itself to it (.github/workflows/rune-update.yml). Once it has, push the same
+commit to $BRANCH and delete rune-next: the copies in use offer $VERSION from then on.
 EOF

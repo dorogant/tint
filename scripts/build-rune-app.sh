@@ -8,7 +8,7 @@
 # Usage: scripts/build-rune-app.sh [--debug] [--public] [--sign]
 #   --debug  a debug build: quicker to make, slower to run
 #   --public the copy handed to others (scripts/release-rune.sh): no Spotify client ID built
-#            in, whatever is set below, and told where its newer versions are
+#            in, whatever is set below
 #   --sign   seal it with this Mac's certificate. The seal is ad-hoc otherwise: it is
 #            another one after every build, and macOS asks again for what it had allowed
 #
@@ -20,12 +20,13 @@
 #   TINT_VERSION             -                    its version (default: rune/VERSION)
 #   TINT_UPDATE_FEED         -                    where it finds its newer versions: an https
 #                                                 address that answers as GitHub's
-#                                                 repos/OWNER/NAME/releases/latest does
+#                                                 repos/OWNER/NAME/releases/latest does, or
+#                                                 "none" (default: Tint's own releases)
 #
 # A release there is installed from inside the app when it has the zipped app as Tint.zip
-# and its signature as Tint.zip.sig. Only a copy made for others is given an address
-# (--public): one built for yourself would be replaced by theirs. Without one the app looks
-# for nothing and says nothing of updates.
+# and its signature as Tint.zip.sig. That is the public copy, whoever built the one it takes the
+# place of: it has no client ID in it and takes over the one of the sign-in that is kept here.
+# With "none", and in a debug build, the app looks for nothing and says nothing of updates.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -73,7 +74,8 @@ BUNDLE_ID="$(sed -n 's/^const ID: &str = "\(.*\)";$/\1/p' "$ROOT/rune/host/src/m
 VERSION="${TINT_VERSION:-$(head -n 1 "$ROOT/rune/VERSION")}"
 [[ "$VERSION" =~ ^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$ ]] || fail "the version (rune/VERSION or TINT_VERSION) is one to four numbers with dots between them."
 FEED="${TINT_UPDATE_FEED:-}"
-if [[ $PUBLIC == 1 && -z "$FEED" ]]; then FEED="$RELEASES"; fi
+if [[ -z "$FEED" && $CONFIG == release ]]; then FEED="$RELEASES"; fi
+if [[ "$FEED" == none ]]; then FEED=""; fi
 [[ -z "$FEED" || "$FEED" =~ ^https://[^[:space:]]+$ ]] || fail "TINT_UPDATE_FEED isn't an https address."
 BUILD_NUMBER="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 0)"
 

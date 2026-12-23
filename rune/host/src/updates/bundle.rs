@@ -15,11 +15,16 @@ use std::process::{Command, Stdio};
 use std::{env, fs, io};
 use tint_ui::app::Farewell;
 
+/// The two names Tint goes by on a Mac: the one the Swift app always had, whose copies move to
+/// this app only when it has that, and the one this app had alone up to 0.5.5. It is one and the
+/// same program, so either takes the other's place.
+pub const NAMES: [&str; 2] = ["com.antonchurchyn.floe", crate::ID];
+
 /// The copy to replace.
 #[derive(Clone)]
 pub struct Bundle {
     pub app: PathBuf,
-    /// Its bundle ID, which the new one has as well.
+    /// Its bundle ID, which the new one has as well, or the other of Tint's.
     pub id: String,
     pub running: Version,
     pub key: String,
@@ -72,7 +77,8 @@ impl Bundle {
             let written = bundle.infoDictionary()?.objectForKey(key)?.downcast::<NSString>().ok()?;
             Version::parse(&written.to_string())
         };
-        let same = bundle.bundleIdentifier().is_some_and(|id| id.to_string() == self.id);
+        let ours = |id: &str| NAMES.contains(&id);
+        let same = bundle.bundleIdentifier().map(|id| id.to_string()).is_some_and(|id| id == self.id || (ours(&id) && ours(&self.id)));
         let starts = bundle.executablePath().is_some_and(|path| NSFileManager::defaultManager().isExecutableFileAtPath(&path));
         let new = version(ns_string!("CFBundleShortVersionString")).filter(|_| same && starts).ok_or(Problem::Damaged)?;
         if new <= self.running {

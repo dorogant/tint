@@ -812,16 +812,18 @@ opens and publishes nothing, and its header lists its settings. It uses the Rust
 
 **A release, for both systems.** Raise `rune/VERSION`, commit, push those files to `tint-rune`, and run
 `scripts/release-rune.sh --publish --notes <file>`. It makes the Mac's public build, with no client ID in it, waits for the
-`Tint.exe` GitHub builds from the same files, a quarter of an hour after the push, zips and signs both, and puts them on GitHub
-as the pre-release `v<rune/VERSION>`. Nobody is offered it yet, so have the app's own code take it from there and put it in
-throwaway copies' places, the Mac's and Windows': `the_release_that_is_out`, the two tests that ask anybody outside this
-computer; the script says how. Then commit the `rune/latest.json` it wrote and push that commit to the branch `rune-next`:
-`.github/workflows/rune-update.yml` opens an older `Tint.exe` on a Windows machine of GitHub's, which has to find the release,
-install it from its own button and open again as the new one. Look at its pictures. Then push the same commit to `tint-rune` and
-delete `rune-next`. The copies in use ask that file once a day, at the address `RELEASES` names in the build script, so it has
-to stay where it is. A pre-release, because every copy of the Swift app installs what GitHub calls the latest release and would
-refuse this one for its bundle ID. Windows copies up to 0.5.2 were never told where the releases are: theirs is replaced by
-hand once.
+`Tint.exe` GitHub builds from the same files, a quarter of an hour after the push, zips and signs them, and puts them on GitHub
+as the pre-release `v<rune/VERSION>`. Nobody is offered it yet. The Mac's is there twice, the same program by two bundle IDs:
+`Tint.zip` by the Swift app's, whose copies take nothing else, and `Tint-Rune.zip` by the one this app had alone up to 0.5.5.
+From 0.5.6 on a copy takes either (`bundle::NAMES`). Then commit the `rune/latest.json` it wrote and push that commit to the
+branch `rune-next`: `.github/workflows/rune-update.yml` has an older `Tint.exe` install it from its own button on a Windows
+machine of GitHub's, and a Swift Tint 0.4.13 become it on a Mac there. Look at the pictures. Run the two tests that ask
+anybody outside this computer, `the_release_that_is_out`, and `scripts/try-swift-update.sh`; the script says how. Then push the
+same commit to `tint-rune` and delete `rune-next`. The copies in use ask that file once a day, at the address `RELEASES` names
+in the build script, so it has to stay where it is. Last, `gh release edit v<version> --prerelease=false --latest` offers it to the
+Swift app's copies and makes it what the README downloads. Every release build knows that address, the owner's own too: the
+public copy that takes its place has no client ID and takes over the one of the sign-in (`Vault::client_id`). Windows copies up to
+0.5.2 were never told where the releases are: theirs is replaced by hand once.
 
 **On a real Windows PC.** Since 2026-12-22 each version is built, tested and used on the owner's laptop: Windows 10, an Intel
 UHD beside an NVIDIA MX350, 1920x1080 at 125 %. What a type check couldn't tell, for whoever writes the next test: Windows'

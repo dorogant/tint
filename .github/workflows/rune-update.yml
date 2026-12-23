@@ -174,3 +174,31 @@ jobs:
           name: Tint-Rune-Windows-update
           path: pictures/
           retention-days: 14
+
+  # The Swift app's copies have an updater of their own, which wants a bundle with its name. Its window
+  # isn't pressed here: that updater is run as it is, and then what stands there is opened.
+  mac:
+    name: A Swift Tint becomes the new one
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Have it update itself, and open what it became
+        run: |
+          TAG="$(plutil -extract tag_name raw rune/latest.json)"
+          scripts/try-swift-update.sh "$TAG" "$HOME/Applications"
+          mkdir pictures
+          open "$HOME/Applications/Tint.app"
+          sleep 25
+          screencapture -x pictures/Opened.png || true
+          pgrep -x Tint || { echo "It didn't stay open."; ls ~/Library/Logs/DiagnosticReports; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: Tint-Rune-Mac-update
+          path: pictures/
+          retention-days: 14

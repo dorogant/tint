@@ -59,8 +59,14 @@ pub const VERSION: &str = match option_env!("TINT_VERSION") {
 
 /// The window's state, over what this computer keeps in `vault`.
 pub fn window(vault: Vault, computer: Arc<dyn Computer>) -> Tint {
-    let settings = vault.load::<Settings>(SETTINGS).unwrap_or_default().held();
-    let mut app = Tint::new(Live::new(vault.clone(), computer, settings.clone()));
+    let kept = vault.load::<Settings>(SETTINGS).unwrap_or_default().held();
+    let mut settings = kept.clone();
+    // A copy with no developer app built in, as every release is, goes on with the one the sign-in is
+    // of. It is written down with the settings, for signing out forgets the sign-in.
+    if client_id(settings.client_id.as_deref()).is_none() {
+        settings.client_id = vault.client_id().as_deref().and_then(ClientId::parse).map(|id| id.as_str().to_owned());
+    }
+    let mut app = Tint::new(Live::new(vault.clone(), computer, kept));
     app.scrolls_along = crate::front::scrolls_along();
     app.library.account = Some(Account::SignedOut(None));
     app.developer = developer(settings.client_id.as_deref());
@@ -1001,6 +1007,26 @@ mod tests {
         placed(&mut app, at, &mut tx);
         app.backend::<Live>().unwrap().quit(&mut state);
         assert_eq!(kept().map(|place| place.position), Some((5, 6)));
+    }
+
+    /// The owner's own build has an ID built in, and the release that takes its place has none.
+    #[test]
+    fn a_copy_with_no_developer_app_goes_on_with_the_sign_in_s_even_after_signing_out() {
+        let folder = Folder::new("release");
+        let vault = folder.vault();
+        let id = "0123456789abcdef0123456789abcdef";
+        vault.save(&Grant { client_id: id.into(), refresh_token: "made-up".into(), scope: None });
+        // Where the tests themselves are built with one, that is it.
+        let known = client_id(None).map_or(id.to_owned(), |built_in| built_in.as_str().to_owned());
+        let mut app = window(vault.clone(), Arc::new(Bare));
+        assert_eq!(app.developer.id.as_ref(), Some(&known));
+        assert!(GrantStore::load(&vault).is_some(), "the sign-in is still there to go on with");
+        // Never started: it would ask the real Spotify.
+        let mut state = State::default();
+        state.settings = app.settings.clone();
+        app.backend::<Live>().unwrap().quit(&mut state);
+        GrantStore::clear(&vault);
+        assert_eq!(window(vault, Arc::new(Bare)).developer.id, Some(known));
     }
 
     #[test]

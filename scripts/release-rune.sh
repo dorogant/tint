@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Makes the release of Tint on Rune: what others download, and what the copies they have
 # move to by themselves. In build/rune/release:
-#   Tint.zip          the Mac's app (scripts/build-rune-app.sh --public)
+#   Tint.zip          the Mac's app (scripts/build-rune-app.sh --public), by the name the Swift app
+#                     had: its copies take this one's place for an update, and it is what a Mac downloads
+#   Tint-Rune.zip     the same by the name it had alone up to 0.5.5, whose copies take no other
 #   Tint-Windows.zip  Tint.exe with its licences and a quick start, as GitHub built them from
 #                     these files (.github/workflows/rune-windows.yml): no Mac can
 #   *.zip.sig         the signature of each, made with the update key, which never leaves this Mac
@@ -9,8 +11,8 @@
 # Usage: scripts/release-rune.sh [--publish --notes <file>]
 #   --publish  also put all of it on GitHub, as the pre-release v<rune/VERSION>, and write
 #              rune/latest.json, which the copies in use read on the branch tint-rune: they offer
-#              the new version once that file is pushed there, and at the end this says what to
-#              try before. Needs gh, nothing uncommitted, these very files pushed there, and a
+#              the new version once that file is pushed there, and the Swift app's once GitHub
+#              calls it the latest release. At the end this says what to try before. Needs gh, nothing uncommitted, these very files pushed there, and a
 #              version no release has. It waits for GitHub's Tint.exe, a quarter of an hour after
 #              the push. Without --publish it makes the Mac's files alone
 #   --notes    the release's text (Markdown), for its page
@@ -18,10 +20,10 @@
 # Both systems' files are named at once or not at all: a copy that finds a release without its
 # own can only send the listener to the page.
 #
-# A pre-release, and a file of its own that says which is the newest, for one reason: every
-# copy of the Swift app installs whatever GitHub calls the latest release, and this app isn't
-# the same to it (it has a bundle ID of its own), so it would refuse it as damaged. GitHub
-# never calls a pre-release the latest.
+# A pre-release until it has been tried, for GitHub never calls one of those the latest, which is
+# what every copy of the Swift app installs. The copies of this app have a file of their own that
+# says which is the newest, where Tint.zip means Tint-Rune.zip for as long as some are from
+# before 0.5.6.
 #
 # The key is the file FLOE_UPDATE_KEY names, else ~/.config/tint/update-key: the Swift app's.
 set -euo pipefail
@@ -52,6 +54,7 @@ BUILT_IN="$(sed -n 's/^pub const KEY: &str = "\(.*\)";$/\1/p' rune/host/src/upda
     || fail "the key at $KEY isn't the one built into Tint (rune/host/src/updates.rs)."
 
 VERSION="$(head -n 1 rune/VERSION)"
+RELEASES_AT="$(sed -n 's/^RELEASES=//p' scripts/build-rune-app.sh)"
 if [[ $PUBLISH == 1 ]]; then
     command -v gh >/dev/null || fail "gh not found (https://cli.github.com)."
     [[ -f "$NOTES" ]] || fail "no release notes at '$NOTES' (--notes <file>)."
@@ -80,7 +83,16 @@ sign() {
     sign_tool verify "$BUILT_IN" "$OUT/$1" "$(cat "$OUT/$1.sig")"
     printf 'Release %s: %s (%s) and its signature\n' "$VERSION" "$OUT/$1" "$(du -h "$OUT/$1" | cut -f1)"
 }
-ditto -c -k --keepParent "$APP" "$OUT/Tint.zip"
+ditto -c -k --keepParent "$APP" "$OUT/Tint-Rune.zip"
+sign Tint-Rune.zip
+# The same program, by the Swift app's name, which that says itself.
+SWIFT="$OUT/Mac/Tint.app"
+mkdir "$OUT/Mac"
+ditto "$APP" "$SWIFT"
+plutil -replace CFBundleIdentifier -string "$(plutil -extract CFBundleIdentifier raw Support/Info.plist)" "$SWIFT/Contents/Info.plist"
+codesign --force --sign - --timestamp=none "$SWIFT"
+codesign --verify --strict "$SWIFT"
+ditto -c -k --keepParent "$SWIFT" "$OUT/Tint.zip"
 sign Tint.zip
 if [[ $PUBLISH == 0 ]]; then
     echo "Not published. scripts/release-rune.sh --publish --notes <file> puts it on GitHub, with Windows' own."
@@ -101,7 +113,7 @@ WINDOWS="$OUT/Windows"
 gh run download "$RUN" --name Tint-Rune-Windows-x64 --dir "$WINDOWS"
 # What the copies in use would refuse is found out here, and so is one that would never look for
 # the version after it: its number, where Windows keeps it, and the address of the releases.
-python3 -I - "$WINDOWS/Tint.exe" "$VERSION" "$(sed -n 's/^RELEASES=//p' scripts/build-rune-app.sh)" <<'EOF' || fail "GitHub's Tint.exe can't be released."
+python3 -I - "$WINDOWS/Tint.exe" "$VERSION" "$RELEASES_AT" <<'EOF' || fail "GitHub's Tint.exe can't be released."
 import struct, sys
 program = open(sys.argv[1], "rb").read()
 # Among its resources: the updater in it has the mark before these numbers in its own code, too.
@@ -115,16 +127,24 @@ EOF
 sign Tint-Windows.zip
 
 # With files named, gh publishes a release only once they are uploaded.
-gh release create "v$VERSION" "$OUT/Tint.zip" "$OUT/Tint.zip.sig" "$OUT/Tint-Windows.zip" "$OUT/Tint-Windows.zip.sig" \
+gh release create "v$VERSION" "$OUT/Tint.zip" "$OUT/Tint.zip.sig" "$OUT/Tint-Rune.zip" "$OUT/Tint-Rune.zip.sig" "$OUT/Tint-Windows.zip" "$OUT/Tint-Windows.zip.sig" \
     --prerelease --target "$COMMIT" --title "Tint $VERSION" --notes-file "$NOTES"
 gh release view "v$VERSION" --json tagName,url,assets \
     --jq '{tag_name: .tagName, html_url: .url, assets: [.assets[] | {name, browser_download_url: .url}]}' \
-    | python3 -m json.tool --indent 2 > rune/latest.json
+    | python3 -I -c '
+import json, sys
+release = json.load(sys.stdin)
+theirs = {"Tint-Rune.zip": "Tint.zip", "Tint-Rune.zip.sig": "Tint.zip.sig"}
+release["assets"] = [{**asset, "name": theirs.get(asset["name"], asset["name"])} for asset in release["assets"] if asset["name"] not in theirs.values()]
+print(json.dumps(release, indent=2, sort_keys=True))' > rune/latest.json
 cat <<EOF
-Nobody is offered it yet. Have older copies take it from there first, the Mac's and Windows':
-  TINT_TEST_FEED=https://api.github.com/repos/$(gh repo view --json nameWithOwner --jq .nameWithOwner)/releases/tags/v$VERSION \\
+Nobody is offered it yet. Commit rune/latest.json, and push that commit to the branch rune-next: on machines
+of GitHub's an older Tint.exe and a Swift Tint have to become it (.github/workflows/rune-update.yml). Then
+have older copies take it from there on this Mac:
+  scripts/try-swift-update.sh v$VERSION
+  TINT_TEST_FEED=${RELEASES_AT/$BRANCH/rune-next} \\
     cargo test --locked --manifest-path rune/Cargo.toml -p tint-rune the_release_that_is_out -- --ignored
-Then commit rune/latest.json, and push that commit to the branch rune-next: on a machine of GitHub's an
-older Tint.exe has to update itself to it (.github/workflows/rune-update.yml). Once it has, push the same
-commit to $BRANCH and delete rune-next: the copies in use offer $VERSION from then on.
+Once all have, push the same commit to $BRANCH and delete rune-next: the copies in use offer $VERSION from
+then on. The Swift app's do once it is the latest release:
+  gh release edit v$VERSION --prerelease=false --latest
 EOF

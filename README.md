@@ -22,15 +22,16 @@ colours, synced lyrics on glass, and no embedded browser for Spotify.
 
 You need Spotify Premium, and a Mac with Apple Silicon and macOS 26, or a PC with Windows 10 or 11 (64-bit).
 
-1. Download `Tint.zip` (Mac) or `Tint-Windows.zip` from the newest version on the
-   [releases page](https://github.com/dorogant/tint/releases) and unzip it. It is an early version, marked **Pre-release**.
-2. **Mac:** move **Tint Rune** to Applications and open it. The build isn't notarized, so macOS stops it once:
+1. Download Tint for [Mac](https://github.com/dorogant/tint/releases/latest/download/Tint.zip) or
+   [Windows](https://github.com/dorogant/tint/releases/latest/download/Tint-Windows.zip) and unzip it.
+2. **Mac:** move **Tint** to Applications and open it. The build isn't notarized, so macOS stops it once:
    choose **Done**, then **System Settings → Privacy & Security → Open Anyway**.
    **Windows:** open `Tint.exe` from a folder where it can stay. If Windows warns you, choose **More info → Run anyway**.
 3. Follow Tint's first page. It helps you make a free Spotify Client ID, and set up
    [Spotify Soloist](https://developer.spotify.com/documentation/soloist) to play on this computer.
 
-After that Tint tells you about new versions and installs them from **Settings → About**.
+After that Tint tells you about new versions and installs them from **Settings → About**. So does the first
+Tint (0.4), which becomes this one: your listening history and your Client ID come along, and you sign in once.
 
 ## Build it yourself
 

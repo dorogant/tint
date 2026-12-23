@@ -4,16 +4,16 @@
 //! One folder with one writer. The Mac's Swift app and the Windows app have
 //! stores of their own beside it, and their sign-in is never touched: Spotify
 //! changes a refresh token now and then, and two programs holding the same one
-//! would sign each other out. Of theirs two things are read and neither is ever
-//! written: the Soloist key, which never changes, while there is none here, and
-//! the listening history (`history`).
+//! would sign each other out. Of theirs three things are read and none is ever
+//! written: the Soloist key, which never changes, while there is none here, the
+//! listening history (`history`), and which developer app its sign-in is of.
 //!
 //! On the Mac the files are their owner's alone (0600 in a 0700 folder) and stay
 //! out of backups, as `CredentialStore.swift` keeps them and for its reason: the
 //! Keychain asked for the login password after every rebuild. On Windows the two
 //! secrets are sealed with the signed-in user's own key (DPAPI).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -55,6 +55,7 @@ struct Store {
 /// What the other Tint on this computer keeps that this one reads.
 struct Theirs {
     soloist_key: PathBuf,
+    sign_in: PathBuf,
     plays: PathBuf,
 }
 
@@ -62,9 +63,10 @@ impl Theirs {
     /// Where it is in that Tint's own folder.
     fn under(base: &Path) -> Theirs {
         if cfg!(windows) {
-            Theirs { soloist_key: base.join(SOLOIST_KEY), plays: base.join("plays.jsonl") }
+            Theirs { soloist_key: base.join(SOLOIST_KEY), sign_in: base.join(GRANT), plays: base.join("plays.jsonl") }
         } else {
-            Theirs { soloist_key: base.join("Credentials").join(SOLOIST_KEY), plays: base.join("History/plays.jsonl") }
+            let kept = base.join("Credentials");
+            Theirs { soloist_key: kept.join(SOLOIST_KEY), sign_in: kept.join("web-api"), plays: base.join("History/plays.jsonl") }
         }
     }
 }
@@ -220,6 +222,22 @@ impl Vault {
         let store = self.0.as_ref()?;
         let own = store.secret(SOLOIST_KEY);
         own.or_else(|| elsewhere(&store.theirs.as_ref()?.soloist_key)).filter(|key| !key.trim().is_empty() && !key.contains('\0'))
+    }
+
+    /// The developer app the sign-in kept here is of, or else the other Tint's. It is public, and all that is
+    /// taken of either: a copy with none built in, as every release is, needn't ask a listener for what this
+    /// computer knows.
+    pub fn client_id(&self) -> Option<String> {
+        #[derive(Deserialize)]
+        struct SignIn {
+            #[serde(alias = "clientID")]
+            client_id: String,
+        }
+        let theirs = || {
+            let sign_in = elsewhere(&self.0.as_ref()?.theirs.as_ref()?.sign_in)?;
+            serde_json::from_str::<SignIn>(&sign_in).ok().map(|sign_in| sign_in.client_id)
+        };
+        GrantStore::load(self).map(|grant| grant.client_id).or_else(theirs)
     }
 
     /// True when it was kept.
@@ -594,6 +612,25 @@ mod tests {
         vault.set_soloist_key(None);
         assert_eq!(vault.soloist_key(), None);
         assert!(theirs.exists(), "it is the other app's to delete");
+    }
+
+    #[test]
+    fn the_developer_app_is_known_from_the_sign_in_here_or_else_from_the_other_tint_s() {
+        let folder = Folder::new("developer");
+        let theirs = Theirs::under(&folder.0).sign_in;
+        fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        let vault = Vault::beside(folder.0.join("Rune"), &folder.0);
+        assert_eq!(vault.client_id(), None);
+        // As the Swift app writes it, and as an old one of it did.
+        let (old, new) = (r#"{"refreshToken":"made-up"}"#, r#"{"accessToken":"made-up","clientID":"fedcba9876543210fedcba9876543210"}"#);
+        for (kept, known) in [(old, None), (new, Some("fedcba9876543210fedcba9876543210"))] {
+            let _ = fs::remove_file(&theirs);
+            seal::create(&theirs, &seal::seal(kept.as_bytes()).unwrap()).unwrap();
+            assert_eq!(vault.client_id().as_deref(), known);
+        }
+        assert!(GrantStore::load(&vault).is_none(), "its sign-in stays its own");
+        GrantStore::save(&vault, &grant("made-up"));
+        assert_eq!(vault.client_id().as_deref(), Some("0123456789abcdef0123456789abcdef"));
     }
 
     #[test]

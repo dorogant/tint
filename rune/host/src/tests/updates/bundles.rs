@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::updates::KEY;
-use crate::updates::bundle::{Bundle, clear_after};
+use crate::updates::bundle::{Bundle, NAMES, clear_after};
 use crate::updates::feed::Web;
 use rune_update::trust::{public_key_from_secret, sign_message};
 use std::os::unix::fs::PermissionsExt;
@@ -202,6 +202,26 @@ fn a_newer_tint_takes_the_old_one_s_place_and_the_old_one_is_kept_until_it_ends(
     assert!(NEW.stands_at(&bench.installed.app));
 }
 
+/// The Swift app's copies are given one with its bundle ID, and those of this app one with its own.
+#[test]
+fn either_of_tint_s_two_names_takes_the_other_s_place_and_no_third_does() {
+    let [swift, rune] = NAMES;
+    let list = include_str!("../../../../../Support/Info.plist");
+    assert!(list.contains(&format!("<string>{swift}</string>")), "it isn't what the Swift app goes by");
+    for (running, released, fits) in [(swift, rune, true), (rune, swift, true), (swift, swift, true), (rune, OLD.id, false), (OLD.id, swift, false)] {
+        let bench = Bench::new("names");
+        let copy = Bundle { id: running.into(), ..bench.installed.clone() };
+        let made = Made { id: released, ..NEW };
+        let (archive, signature) = bench.release(&made, as_it_is);
+        if fits {
+            fs::remove_dir_all(copy.replace(&archive, &signature).expect("Tint's own")).unwrap();
+            assert!(made.stands_at(&copy.app));
+        } else {
+            bench.refuses(&copy, (&archive, &signature), Problem::Damaged);
+        }
+    }
+}
+
 /// The whole of it, from GitHub's answer to the new copy in place.
 #[test]
 fn an_offer_that_is_taken_ends_with_the_new_copy_in_place() {
@@ -270,6 +290,8 @@ fn the_release_that_is_out_takes_an_older_copy_s_place() {
 
     let list = fs::read_to_string(copy.app.join("Contents/Info.plist")).unwrap();
     assert!(list.contains(&format!("<string>{}</string>", release.version)), "it isn't {}", release.version);
+    // Copies up to 0.5.5 take no other.
+    assert!(list.contains(&format!("<string>{}</string>", crate::ID)), "it has another name");
     assert!(older.stands_at(&staging.join("Unpacked/Tint Rune.app")));
     fs::remove_dir_all(staging).unwrap();
 }

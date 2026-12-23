@@ -16,7 +16,7 @@ use crate::place::Place;
 use crate::relief::Reliefs;
 use crate::session::{Session, Setup, forget_searches};
 use crate::shelf;
-use crate::sound::{Ears, Sound, Source, Wants};
+use crate::sound::{Ears, Hush, Sound, Source, Wants};
 use crate::updates::Updates;
 use crate::vault::{Vault, Wanted};
 use crate::youtube::YouTube;
@@ -109,6 +109,8 @@ pub struct Live {
     find_company: Box<dyn Fn(&Waker) -> Company>,
     /// What hears the player here, on a computer where it can.
     sound: Option<Sound>,
+    /// Where the site's page has to be quiet by itself for the equalizer.
+    hush: Option<Arc<Hush>>,
     /// What the look that picks itself has to be told.
     looks: Looks,
     /// What was found out about how loud the parts of songs are.
@@ -304,6 +306,7 @@ impl Live {
             company: None,
             find_company: Box::new(company),
             sound: None,
+            hush: None,
             media: None,
             recorder: Recorder::default(),
             counts_at: None,
@@ -481,6 +484,9 @@ impl Live {
     /// Tells the sound's thread what is wanted of it.
     fn listen(&mut self, state: &mut State) -> bool {
         let source = self.source();
+        if let Some(hush) = &self.hush {
+            self.youtube.hush(hush.share(self.youtube.process()));
+        }
         let Some(sound) = &mut self.sound else { return false };
         let (jumps, spot) = sound.follow(&state.player, state.now);
         let moved = sound.moved();
@@ -540,6 +546,7 @@ impl Backend for Live {
         self.youtube.start(wake.clone());
         if let Some(desk) = self.errands.computer.desk() {
             state.engine.equalizer = desk.takes_over();
+            self.hush = desk.hush().inspect(|hush| hush.wakes(wake.clone()));
             let (hearing, vault) = (state.hearing.clone(), self.vault.clone());
             self.sound = Some(Sound::new(desk, Ears {
                 hear: Box::new(move |frame| hearing.hear(frame)),

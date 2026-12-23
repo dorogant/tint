@@ -7,7 +7,7 @@
 //! for any of it: a slot that Rune moves on a spring or a `Tween` carries its material along.
 
 use super::{
-    BACKDROP, BAND, CLEAR, CRYSTAL, DEPTH, EDGED, FLIP, FROSTED, GLASS, GLIMPSE, GLOSS, GLOW, Glow, MESH, METAL,
+    BACKDROP, BAND, BARS, CLEAR, CRYSTAL, DEPTH, EDGED, FLIP, FROSTED, GLASS, GLIMPSE, GLOSS, GLOW, Glow, MESH, METAL,
     MISTED, OWN_PALETTE, PLAYHEAD, PULSE, RIBS, RIPPLE, RIPPLE_LIFE, SHED, SHEER, Scene, VEIL, both, channels, flow_of, hex, layer,
     metal_of, packed, plate,
 };
@@ -20,6 +20,7 @@ use crate::backdrop::flip::{self, Flips};
 use crate::backdrop::frost::{self, Frost};
 use crate::backdrop::gloss::{Gloss, Glosses};
 use crate::backdrop::gpu::{self, Blit, Canvas, Part, Place};
+use crate::backdrop::bars::{Bars, Sounds};
 use crate::backdrop::halo::{self, Halo, Halos};
 use crate::backdrop::making::Making;
 use crate::backdrop::mesh::{Flow, Mesh, Meshes};
@@ -493,6 +494,8 @@ enum Piece {
     Line(usize),
     /// The light round the playing disc.
     Halo(usize),
+    /// The bars beside what plays.
+    Bars(usize),
     /// The light of a cover in its tile on Home.
     Ribs(usize),
     /// The playing disc as it turns over.
@@ -552,6 +555,7 @@ struct Plan {
     tiles: Vec<Tile>,
     lines: Vec<Line>,
     halos: Vec<Halo>,
+    sounds: Vec<Bars>,
     /// Where the disc is that turns over, and what it is cut to.
     coin: Option<([f32; 4], [f32; 4])>,
     layers: Layers,
@@ -649,6 +653,10 @@ impl Plan {
                 self.at.push((index, Piece::Halo(self.halos.len())));
                 self.halos.push(halo);
                 self.moving |= moment.alive;
+            }
+            BARS => {
+                self.at.push((index, Piece::Bars(self.sounds.len())));
+                self.sounds.push(Bars { rect, ink: channels(hex(data[0])).map(|channel| channel / 255.0) });
             }
             FLIP if moment.coin.is_some() => {
                 self.at.push((index, Piece::Flip));
@@ -748,7 +756,7 @@ impl Plan {
             Piece::Layer(layer) => self.glass[layer].filter(|(looks, _)| *looks == FROSTED).map(|(_, rect)| rect),
             Piece::Pane(number) => (self.through[number] == FROSTED && !self.panes[number].film).then(|| self.panes[number].rect),
             Piece::Depth(_) | Piece::Band(_) | Piece::Ground | Piece::Mesh(_) => None,
-            Piece::Coin(_) | Piece::Crystal(_) | Piece::Gloss(_) | Piece::Line(_) | Piece::Halo(_) | Piece::Ribs(_) | Piece::Flip | Piece::Shed => None,
+            Piece::Coin(_) | Piece::Crystal(_) | Piece::Gloss(_) | Piece::Line(_) | Piece::Halo(_) | Piece::Bars(_) | Piece::Ribs(_) | Piece::Flip | Piece::Shed => None,
         }
     }
 
@@ -778,6 +786,7 @@ struct Cache {
     tiles: Tiles,
     playheads: Playheads,
     halos: Halos,
+    sounds: Sounds,
     flips: Flips,
     drops: Drops,
     /// The shaders of what the window didn't open with (`First`), on their way.
@@ -808,6 +817,7 @@ struct First {
     lines: bool,
     bands: bool,
     halos: bool,
+    sounds: bool,
     tiles: bool,
     coin: bool,
     glosses: bool,
@@ -818,13 +828,14 @@ struct First {
 }
 
 impl First {
-    const ALL: First = First { lines: true, bands: true, halos: true, tiles: true, coin: true, glosses: true, crystals: true, drops: true, fills: true };
+    const ALL: First = First { lines: true, bands: true, halos: true, sounds: true, tiles: true, coin: true, glosses: true, crystals: true, drops: true, fills: true };
 
     fn of(plan: &Plan) -> First {
         First {
             lines: !plan.lines.is_empty(),
             bands: !plan.bands.is_empty(),
             halos: !plan.halos.is_empty(),
+            sounds: !plan.sounds.is_empty(),
             tiles: !plan.tiles.is_empty(),
             coin: plan.coin.is_some(),
             glosses: !plan.glosses.is_empty(),
@@ -836,7 +847,7 @@ impl First {
 
     /// Whether anything isn't drawn before its shader is there. What is filled waits for its own.
     fn has_some(self) -> bool {
-        self.lines || self.bands || self.halos || self.tiles || self.coin || self.glosses || self.crystals || self.drops
+        self.lines || self.bands || self.halos || self.sounds || self.tiles || self.coin || self.glosses || self.crystals || self.drops
     }
 }
 
@@ -857,6 +868,7 @@ impl Cache {
         let (mut crystals, mut glosses, mut meshes) = (Crystals::new(device, encoder), Glosses::new(device, encoder), Meshes::new(device, encoder));
         let (mut playheads, mut halos, mut whole) = (Playheads::new(card), Halos::new(device, encoder), Blit::new(device));
         let (mut tiles, mut flips, mut drops) = (Tiles::new(device), Flips::new(device), Drops::new(device, encoder));
+        let mut sounds = Sounds::new(device, encoder);
         let mut later: Vec<gpu::Later> = Vec::new();
         let (frost, clear) = thread::scope(|threads| {
             let (frost, clear) = (threads.spawn(|| Frost::new(device, cache)), threads.spawn(|| Clear::new(device, cache)));
@@ -875,8 +887,9 @@ impl Cache {
             if first.lines {
                 threads.spawn(|| playheads.ready(line));
             }
-            let parts: [(bool, &mut (dyn Part + Send)); 6] = [
+            let parts: [(bool, &mut (dyn Part + Send)); 7] = [
                 (first.halos, &mut halos),
+                (first.sounds, &mut sounds),
                 (first.tiles, &mut tiles),
                 (first.glosses, &mut glosses),
                 (first.crystals, &mut crystals),
@@ -908,13 +921,13 @@ impl Cache {
         };
         let late = if nothing { None } else { Making::start(card.clone(), 0, make) };
         let (on, compiled) = ((device.clone(), card.queue.clone()), fx.compiled_pipeline_count());
-        Cache { fit: card.fit, on, fx, frost, clear, panes, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, flips, drops, late, whole, glimpse, compiled }
+        Cache { fit: card.fit, on, fx, frost, clear, panes, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, sounds, flips, drops, late, whole, glimpse, compiled }
     }
 
     /// Makes the pictures that what is in the plan looks through, and tells the graphics card of
     /// each piece. True while any of that moves by itself.
     fn prepare(&mut self, f: &mut Frame<'_, Tint>, plan: &mut Plan, stage: &Stage, moment: &Moment, tile: Option<band::Lamp>, dusk: [f32; 4]) -> bool {
-        let Cache { fit: gpu::Fit { formats, linear, .. }, fx, frost, clear, panes, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, flips, drops, glimpse, .. } = self;
+        let Cache { fit: gpu::Fit { formats, linear, .. }, fx, frost, clear, panes, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, sounds, flips, drops, glimpse, .. } = self;
         let (device, queue, pipelines, linear) = (f.device, f.queue, f.pipeline_cache(), *linear);
         let Moment { visible, still, alive, ref scene, .. } = *moment;
         let (step, mut moving) = (moment.step as f32, false);
@@ -996,6 +1009,7 @@ impl Cache {
         drops.prepare(&mut work, window, linear, &state.sheds.drops(), place);
         flips.prepare(&mut work, window, linear, coin, scene.palette[2], &state.art);
         halos.prepare(&mut work, window, linear, &plan.halos, scene.rim().map(|color| color.0), scene.phase * halo::ROUNDS);
+        sounds.prepare(&mut work, window, linear, &plan.sounds, state.meter.bars());
         crystals.prepare(&mut work, window, linear, &plan.crystals, seen.as_ref());
         for (number, pane) in plan.panes.iter().enumerate().filter(|(_, pane)| !pane.film) {
             let behind = match plan.through[number] {
@@ -1025,7 +1039,7 @@ impl Cache {
     /// Draws the window, `step` seconds after the last time, and at each slot in it what the
     /// plan has for it. True while some of its glass still changes by itself.
     fn draw(&mut self, f: &mut Frame<'_, Tint>, plan: &Plan, stage: &Stage, step: f32, still: bool) -> bool {
-        let Cache { fit: gpu::Fit { linear, .. }, fx, frost, panes, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, flips, drops, .. } = self;
+        let Cache { fit: gpu::Fit { linear, .. }, fx, frost, panes, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, sounds, flips, drops, .. } = self;
         let (device, queue, linear) = (f.device, f.queue, *linear);
         let window = frost::Window { size: plan.layers.window, scale: plan.scale };
         let clear = f.rt.clear_color();
@@ -1089,6 +1103,7 @@ impl Cache {
                     Piece::Gloss(number) => glosses.draw(pass, site.format, site.origin, number),
                     Piece::Line(number) => playheads.draw(pass, site.format, site.origin, number),
                     Piece::Halo(number) => halos.draw(pass, site.format, site.origin, number),
+                    Piece::Bars(number) => sounds.draw(pass, site.format, site.origin, number),
                     Piece::Ribs(number) => tiles.draw(pass, site.format, site.origin, number),
                     Piece::Flip => flips.draw(pass, site.format, site.origin),
                     Piece::Shed => drops.draw(pass, site.format, site.origin),

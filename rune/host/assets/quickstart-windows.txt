@@ -43,7 +43,6 @@ Good to know
   (the gear at the top, or Ctrl+comma).
 - Once a day Tint looks for a newer version. When there is one, a line in the
   sidebar says so, and "Install and Reopen" in Settings, About brings it.
-- The equalizer is only in the Mac version.
 
 If something goes wrong
 -----------------------

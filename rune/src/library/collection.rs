@@ -15,12 +15,13 @@ use crate::backdrop::band::RIB;
 use crate::components::{coin, cover, swapped, waits};
 use crate::form;
 use crate::fx;
-use crate::icons::{ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PIN, PLAY, SHUFFLE, SORT, WAVES};
+use crate::icons::{ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PIN, PLAY, SHUFFLE, SORT};
 use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play, ReleaseKind};
 use crate::motion::{BOUNCE, KICK, answers};
 use crate::navigation::Route;
-use crate::theme::{BLACK, WHITE, accent, duration, selection};
+use crate::theme::{BLACK, WHITE, accent, accent_hex, duration, selection};
 use crate::transport::{Command, Playback};
+use crate::visualizer::sounding as sounding_bars;
 use crate::words::{self, fill, t};
 use rune::{Align, Color, El, GrowthSpec, PopupMenu, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
 use std::rc::Rc;
@@ -361,11 +362,11 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
     };
     // Play is the one thing to press here: a coin of the trim metal. While this is what plays it is the player's own
     // button, as on Spotify: it pauses, and goes on from there.
-    let here = app.player.context.as_deref() == Some(uri) && app.player.transport.playback != Playback::Unavailable;
-    let plays = here && app.player.transport.playback == Playback::Playing;
+    let here = app.player.plays_from(uri);
+    let plays = here == Some(true);
     let play = coin(app, if plays { &PAUSE } else { &PLAY }, s.px(48.0), s.px(22.0));
     let play = if app.still.get() { play } else { play.hover_scale(1.05) };
-    let play = if here {
+    let play = if here.is_some() {
         let name = t(if plays { "Pause" } else { "Play" });
         let body = play.key("collection-play").role("button").label(name).help(name).focusable(true);
         pressed(app, body, 0.93).on_press(|app: &mut Tint, tx: &mut Tx| {
@@ -699,7 +700,7 @@ fn ordinal(app: &Tint, playable: bool, number: usize, current: bool) -> El {
     let rest = if waiting {
         waits(app).ml(s.px(3.0))
     } else if sounding {
-        icon(&WAVES, s.px(14.0)).color(accent()).role("img").label(t("Playing"))
+        el().role("img").label(t("Playing")).child(sounding_bars(s.px(14.0), accent_hex()))
     } else if current {
         s.digits(number.to_string(), 12.0, 600.0, 1.0).color(accent())
     } else {
@@ -751,15 +752,12 @@ fn options(app: &mut Tint, tx: &mut Tx, list: &str, id: u64, near: &str, at: At)
 /// Plays the row `id` of a list, or pauses it when it is the song that plays.
 /// The row is found again by its id: the list may have changed since it was built.
 fn picked(app: &mut Tint, tx: &mut Tx, list: &str, id: u64, from: &str) {
-    let Some(entries) = app.entries(list) else { return };
-    let Some((index, entry)) = entries.iter().enumerate().find(|(_, entry)| entry.id == id) else { return };
-    let track = entry.track.clone();
-    if app.player.track.as_ref().is_some_and(|playing| playing.uri == track.uri) {
-        if app.player.transport.playback != Playback::Loading {
-            app.send(tx, Intent::Transport(Command::TogglePlayPause));
-        }
+    let found = app.entries(list).and_then(|entries| entries.iter().enumerate().find(|(_, entry)| entry.id == id));
+    let Some((index, track)) = found.map(|(index, entry)| (index, entry.track.clone())) else { return };
+    if home::toggles(app, tx, &track.uri) {
         return;
     }
+    let Some(entries) = app.entries(list) else { return };
     // A list in the listener's own order goes on in that order, and one that was
     // searched with what was found. The service knows neither.
     let collection = app.library.collection(list).ready();

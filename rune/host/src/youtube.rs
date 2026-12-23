@@ -207,6 +207,8 @@ struct Site {
     slider: Option<f64>,
     /// What this loading of the page was last told of Tint's look (`look`).
     look: Option<f64>,
+    /// The share of its volume this loading of the page was told to play at (`hush`).
+    share: f64,
     /// Tint's window shows through what the page leaves bare.
     clear: bool,
 }
@@ -339,7 +341,7 @@ impl YouTube {
         let line = Line::new(wake.clone());
         let page = (self.make)(Place { slot, folder, line: line.clone() });
         state.youtube.stage = if page.is_some() { Stage::Loading } else { Stage::Failed };
-        self.site = page.map(|page| Site { page, line, document: None, past: VecDeque::new(), quiet: false, slider: None, look: None, clear: false });
+        self.site = page.map(|page| Site { page, line, document: None, past: VecDeque::new(), quiet: false, slider: None, look: None, share: 1.0, clear: false });
         // The page may have to be looked after from here on, and the time of the
         // next poll was settled before this was asked for.
         wake();
@@ -405,7 +407,7 @@ impl YouTube {
             Event::Arrived(host) => {
                 site.forget_document();
                 self.song = None;
-                site.look = None;
+                (site.look, site.share) = (None, 1.0);
                 // A sign-in is Google's own page, and black on nothing can't be read.
                 site.see_through(!state.settings.youtube_original && host == address::PLAYER);
                 (shown.strange, shown.place, shown.advert) = (false, None, false);
@@ -586,6 +588,14 @@ impl YouTube {
             self.told = Some(volume);
             self.press("volume", amplitude(volume));
         }
+    }
+
+    /// Has the page play at this share of the volume it shows: next to nothing while the equalizer
+    /// plays its sound instead, on Windows.
+    pub fn hush(&mut self, share: f64) {
+        let Some(site) = self.site.as_mut().filter(|site| site.share != share) else { return };
+        site.share = share;
+        site.page.control("hush", share, 0);
     }
 
     // MARK: The listener

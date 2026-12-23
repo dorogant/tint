@@ -119,8 +119,29 @@
         const entry = document.querySelectorAll('#guide ytmusic-guide-entry-renderer')[at];
         (entry?.querySelector('tp-yt-paper-item, a') || entry)?.click();
     };
+    // Windows can't take a page's sound away for the equalizer, so the page plays at a thousandth of its volume
+    // and Tint makes that loud again. The site goes on reading and setting the volume it means. Until the
+    // equalizer is first used nothing of this is in the page.
+    const native = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume'), meant = new WeakMap();
+    let share = 0;
+    const level = media => meant.get(media) ?? native.get.call(media);
+    const tune = (media, volume) => { native.set.call(media, volume * share); meant.set(media, volume); };
+    const hush = to => {
+        if (!share) {
+            if (to === 1) return;
+            Object.defineProperty(HTMLMediaElement.prototype, 'volume', {...native,
+                get() { return level(this); },
+                // What the browser would refuse it is given to refuse.
+                set(volume) { if (volume >= 0 && volume <= 1) tune(this, +volume); else native.set.call(this, volume); }});
+            // One that isn't in the page yet, and whose volume nobody has set.
+            document.addEventListener('play', event => { if (event.target instanceof HTMLMediaElement) tune(event.target, level(event.target)); }, true);
+        }
+        share = to;
+        for (const media of document.querySelectorAll('video, audio')) tune(media, level(media));
+    };
     const control = (action, value, of) => {
         if (action === 'look') { if (value < 0) undress(); else dress(value); return; }
+        if (action === 'hush') { hush(value); return; }
         if (action === 'go') { go(value); return; }
         if (action === 'yield') { yielded = true; active = null; player()?.pause(); return; }
         if (action === 'search') {

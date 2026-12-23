@@ -399,6 +399,9 @@ fn repeat(app: &mut Tint, tx: &mut Tx, past: &Past, source: &str) {
         // It goes on with the rest of its album. It keeps its place in the list, or the second
         // press of a double click would fall on another song.
         Past::Song(track) => {
+            if home::toggles(app, tx, &track.uri) {
+                return;
+            }
             let album = track.album.as_ref().and_then(|album| album.uri.clone());
             let play = album.map_or_else(|| Play::Track(track.clone()), |context| Play::InContext { context, track: track.clone(), index: None });
             app.ripple(tx, &format!("{source}-cover"));

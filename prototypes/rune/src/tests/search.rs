@@ -180,7 +180,9 @@ fn a_song_from_before_plays_and_stays_in_its_place_under_a_second_press() {
     let sent = log(&mut runtime);
     // The rest of its album comes after it.
     let start = Intent::Play(Play::InContext { context: "spotify:album:4".into(), track: song, index: None });
-    assert_eq!(sent.iter().filter(|intent| **intent == start).count(), 2);
+    // The second press is for the song that plays by then, and pauses it.
+    assert_eq!(sent.iter().filter(|intent| **intent == start).count(), 1);
+    assert_eq!(sent.last(), Some(&Intent::Transport(Command::TogglePlayPause)));
     assert_eq!(before(&runtime), listed);
 }
 

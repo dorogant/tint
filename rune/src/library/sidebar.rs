@@ -6,12 +6,13 @@ use super::song::Carried;
 use super::{Action, Landing, answers, flight, flying, ghost, identities, leads, picture, pressed, retry, settle};
 use crate::app::{Intent, Tint};
 use crate::components::cover;
-use crate::icons::{ALBUMS, EXPLORE, HOME, MORE, MUSIC, PIN, PLAY, STAR, STATS, WAVES};
+use crate::icons::{ALBUMS, EXPLORE, HOME, MORE, MUSIC, PAUSE, PIN, PLAY, STAR, STATS};
 use crate::model::{Account, Card, Library, Loadable};
 use crate::navigation::{Route, Service};
-use crate::theme::{TERTIARY, TROUBLE, WHITE, accent, snappy};
-use crate::transport::Playback;
-use crate::words::{relay, t};
+use crate::theme::{TERTIARY, TROUBLE, WHITE, accent, accent_hex, snappy};
+use crate::transport::Command;
+use crate::visualizer;
+use crate::words::{fill, relay, t};
 use crate::youtube::{self, Place};
 use rune::{Color, El, Icon, PopupItem, PopupMenu, ScrollPos, ScrollSpec, Transition, Tx, col, el, icon, row};
 use std::ops::Range;
@@ -266,11 +267,12 @@ fn playlist(app: &Tint, card: &Card, source: String, width: f32, radius: f32, op
     } else {
         flying(app, thumb.key(format!("library-side-cover-{source}")), flight(&source, &card.uri))
     };
-    // What the song on the player comes from is lit, as its row is on the page.
+    // What the song on the player comes from is lit, as its row is on the page. At its end stand
+    // bars that move with the music, and under the pointer the button that pauses it or goes on.
     let playing = app.player.context.as_deref() == Some(card.uri.as_str());
-    let sounding = playing && app.player.transport.playback == Playback::Playing;
-    let (side, gap, pad, waves, end) = (s.px(THUMB), s.px(8.0), s.px(4.0), s.px(13.0), s.px(6.0));
-    let room = width - pad * 2.0 - side - gap - if sounding { gap + waves + end } else { 0.0 };
+    let plays = app.player.plays_from(&card.uri);
+    let (side, gap, pad, button) = (s.px(THUMB), s.px(8.0), s.px(4.0), s.px(26.0));
+    let room = width - pad * 2.0 - side - gap - if plays.is_some() { button } else { 0.0 };
     let title = s.line(&card.title, 12.5, if open { 600.0 } else { 400.0 }, if open { 1.0 } else { 0.7 }, room.max(0.0));
     let title = title.grow(1.0).shrink().min_w(0.0);
     let mut item = row()
@@ -284,16 +286,16 @@ fn playlist(app: &Tint, card: &Card, source: String, width: f32, radius: f32, op
         .label(card.title.clone())
         .focusable(true)
         .checked(open)
-        .hover_fill(WHITE.alpha(0.07))
+        .group_fill(WHITE.alpha(0.07))
         // Swapped whole when the list is reordered: what moves is the place it is kept in.
         .transition(Transition::none())
         .mount_whole()
         .child(thumb)
         .child(if playing { title.color(accent()) } else { title });
-    if sounding {
-        item = item.child(icon(&WAVES, waves).color(accent()).mr(end));
+    if plays.is_some() {
+        item = item.child(el().w(button - gap));
     }
-    let uri = card.uri.clone();
+    let (uri, held) = (card.uri.clone(), format!("{source}-play"));
     let item = item
         .on_press({
             let uri = uri.clone();
@@ -307,7 +309,22 @@ fn playlist(app: &Tint, card: &Card, source: String, width: f32, radius: f32, op
             move |app: &mut Tint, press, tx: &mut Tx| answers(app, tx, &uri, press)
         });
     let item = if app.library.editable.contains(&card.uri) { receiving(app, item, uri, width, radius) } else { item };
-    pressed(app, leads(item, &card.uri), 0.98)
+    // In a group whether or not it plays, so that the row stays the same one when it begins to.
+    let item = el().size(width, s.px(PLAYLIST)).hover_group().child(pressed(app, leads(item, &card.uri), 0.98));
+    let Some(plays) = plays else { return item };
+    let place = || el().absolute(width - pad - button, (s.px(PLAYLIST) - button) / 2.0).size(button, button).center();
+    let (glyph, says) = if plays { (&PAUSE, "Pause %@") } else { (&PLAY, "Play %@") };
+    let press = place()
+        .key(held.clone())
+        .radius(button / 2.0)
+        .hover_fill(WHITE.alpha(0.12))
+        .role("button")
+        .label(fill(says, &[&card.title]))
+        .group_opacity(0.0, 1.0)
+        .on_press(|app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Transport(Command::TogglePlayPause)))
+        .child(s.symbol(glyph, 13.0, 0.95));
+    let bars = plays.then(|| place().key(format!("{held}-bars")).inert().group_opacity(1.0, 0.0).child(visualizer::sounding(s.px(14.0), accent_hex())));
+    item.children(bars).child(pressed(app, press, 0.92))
 }
 
 /// `item` taking the songs that are dropped on it.

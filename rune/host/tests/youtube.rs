@@ -379,6 +379,26 @@ mod mac {
         assert_eq!((said["state"].as_str(), said["seconds"].as_f64(), said["turn"].as_u64(), said["title"].as_str()), (Some("paused"), Some(30.5), Some(1), Some("Test song")));
         println!("ok: over Windows' messages the script says and does the same");
 
+        // Turned down for the equalizer: what each player really plays at, and what the site is told.
+        bench.evaluate("const real = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume').get, one = document.createElement('video');
+            one.volume = 0.5; document.body.append(one);
+            const word = (...data) => chrome.webview.dispatchEvent(new MessageEvent('message', {data}));
+            const levels = (...all) => all.map(media => [real.call(media), media.volume].map(level => Number(level.toFixed(6))).join('/')).join(); ''", &page);
+        let mut levels = |after: &str| bench.evaluate(&format!("{after}; levels(one)"), &page);
+        assert_eq!(levels("word('hush', 1, 0)"), "0.5/0.5");
+        assert_eq!(levels("word('hush', 0.001, 0)"), "0.0005/0.5");
+        assert_eq!(levels("one.volume = 0.8"), "0.0008/0.8", "the site moves its slider");
+        assert_eq!(levels("word('hush', 0.001, 0)"), "0.0008/0.8", "told twice");
+        assert_eq!(levels("try { one.volume = 2 } catch (error) { document.title = error.name }"), "0.0008/0.8");
+        assert_eq!(levels("word('hush', 1, 0)"), "0.8/0.8");
+        assert_eq!(levels("word('hush', 0.001, 0)"), "0.0008/0.8");
+        // One that comes later is turned down as it starts, whoever has set its volume or hasn't.
+        let later = "const two = document.createElement('video'), three = document.createElement('video'); three.volume = 0.25;
+            for (const media of [two, three]) { document.body.append(media); media.dispatchEvent(new Event('play')); } levels(two, three)";
+        assert_eq!(bench.evaluate(later, &page), "0.001/1,0.00025/0.25");
+        assert_eq!(bench.evaluate("[document.title, Object.keys(HTMLMediaElement.prototype).includes('volume')].join()", &page), "IndexSizeError,true");
+        println!("ok: turned down for the equalizer, the page plays at a thousandth and the site finds the volume it set");
+
         let view = bench.view.clone();
         bench.send(Intent::YouTube(Action::SignOut));
         assert_eq!((bench.state.youtube.stage, bench.youtube.sounds()), (Stage::Clearing, false));

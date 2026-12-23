@@ -514,6 +514,47 @@ fn up_opens_now_playing_from_the_library_and_down_goes_back_to_the_same_page() {
     assert_eq!(at(&runtime), (Surface::Library, Route::Search));
 }
 
+/// One way up and the same way down: the library, Now Playing, TV mode.
+#[test]
+fn up_goes_on_from_now_playing_to_tv_mode_and_down_comes_back_a_step_at_a_time() {
+    let mut runtime = open(SIZE, 1.0);
+    let at = |runtime: &Runtime<Tint>| (runtime.state.nav.surface(), runtime.state.away());
+    for _ in 0..2 {
+        press(&mut runtime, Key::Up, Mods::NONE);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+        // One long press goes one step.
+        hold(&mut runtime, Key::Up, PhysicalKeyCode::ArrowUp);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+        settle(&mut runtime);
+        assert!(runtime.find("play").is_some());
+        press(&mut runtime, Key::Up, Mods::NONE);
+        settle(&mut runtime);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, true));
+        assert!(runtime.find("play").is_none());
+        // There is nothing further up.
+        press(&mut runtime, Key::Up, Mods::NONE);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, true));
+        press(&mut runtime, Key::Down, Mods::NONE);
+        hold(&mut runtime, Key::Down, PhysicalKeyCode::ArrowDown);
+        settle(&mut runtime);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+        assert!(runtime.find("play").is_some());
+        press(&mut runtime, Key::Down, Mods::NONE);
+        assert_eq!(at(&runtime), (Surface::Library, false));
+        settle(&mut runtime);
+    }
+    // With Command it is the volume's, on this page too, and what is open over it keeps the arrows.
+    press(&mut runtime, Key::Up, Mods::NONE);
+    settle(&mut runtime);
+    press(&mut runtime, Key::Up, Mods::CMD);
+    assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+    tap(&mut runtime, "tool-visuals");
+    settle(&mut runtime);
+    press(&mut runtime, Key::Up, Mods::NONE);
+    assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+    assert!(runtime.find("visuals-panel").is_some());
+}
+
 #[test]
 fn up_leaves_what_is_open_over_the_library_alone() {
     let opens = ["tool-visuals", "tool-appearance", "tool-queue", "tool-devices", "tool-settings", "like"];

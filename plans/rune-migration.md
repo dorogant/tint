@@ -354,11 +354,10 @@ CSS and matches none of them: don't write it from memory.
 | YouTube Music | `YouTube/` | the same: the real site, under its own bar on its page and Tint's elsewhere. While the bar is the site's, the line above the site has a button for Now Playing |
 | Settings | `SettingsView` | a sheet over the window. No Downloads page, no "Cover backdrop", nothing for librespot. The equalizer has a page of its own and is another one ("The equalizer", below) |
 | Visuals, Appearance | `VisualOptions` | Mercury (the default) and Prism are new, and so is the metal of the trim, chrome or gunmetal. The accent comes from the cover from the start. A background is picked by a mark and its name: no pictures of them that move, and no words about them, which are kept for those the picker is read out to |
-| Menus, shortcuts, media keys | `FloeApp`, `NowPlaying` | the same, and Up opens Now Playing from the library, as Down leaves it; Windows has no menu bar, keys of its own (`menus.rs`) and its own panel |
+| Menus, shortcuts, media keys | `FloeApp`, `NowPlaying` | the same, and Up goes from the library to Now Playing and on to TV mode, as Down comes back, a step at a press; Windows has no menu bar, keys of its own (`menus.rs`) and its own panel |
 | Updates | `Updates/` | a build that wasn't told where releases are says nothing of them. On Windows Tint.exe puts the next one in its own place, since 0.5.3 |
 
-Also left out on purpose: the equalizer on Windows, where nothing can keep the player quiet while Tint plays its sound
-instead; "Retry audio effects", since a tap that failed is made anew by itself; "Live background is unavailable".
+Also left out on purpose: "Retry audio effects", since a tap that failed is made anew by itself; "Live background is unavailable".
 
 **Known, and left for now.** Each was looked at and costs more to mend than it hurts:
 
@@ -752,6 +751,14 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   to 0.5.1, and the Swift app has, are read once from an older `settings.json` (`Tone::from_octaves`): a ready-made curve
   becomes the one of its name, one made by hand is fitted to the twelve. In the thread that plays it takes 0.12 % of an M3's
   core with six bands, and with twelve and an effect 0.4 % at most. Nobody has heard any of it: the tests measure it.
+- **On Windows** nothing silences a program that is still recorded. So the player is turned down to a thousandth (-60 dB),
+  and what process loopback hears of it is made as loud again (`sound/gate.rs`, `sound/windows/equalizer.rs`). Measured on the
+  PC on 2026-12-23 with a tone: the recording holds a thousandth of it with nothing else above -148 dB, and played again 0.9995
+  of it, never dry in 32 s; a change of the volume is heard 40 to 52 ms after it was made. Soloist is turned down by the
+  channels of its session, which the mixer doesn't show. Windows notes them as a program ends, by its file, so a Soloist that
+  a crashed Tint left behind would be nearly silent from then on: `Desk::mend` looks as each song starts. All web views share
+  one file, so there `page.js` turns the site's player down itself (`hush`), which ends with the page. The gate lets nothing
+  through that is louder than a player turned down can be, or a new stream at its full volume would come out a thousandfold.
 - **YouTube Music** (`youtube.rs`) is the real site in WebKit or WebView2, made when it is first opened. `page.js` reports
   the player and presses the site's buttons, `address.rs` lists the pages that may open. The service started last is heard.
   With Settings > Appearance > "Use YouTube's original look" off (it is on, and then the page is left alone), the site wears

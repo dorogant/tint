@@ -409,6 +409,24 @@ fn there_is_one_volume_whoever_plays() {
     assert_eq!((amplitude(0.0), amplitude(1.0), level(1.0), level(0.0)), (0.0, 1.0, 1.0, 0.0));
 }
 
+/// On Windows the page itself makes way for the equalizer. A page loaded anew hasn't heard of it.
+#[test]
+fn a_page_is_turned_down_for_the_equalizer_once_and_again_after_it_was_loaded_anew() {
+    let mut bench = Bench::playing("hush");
+    bench.youtube.hush(1.0);
+    assert!(bench.told().is_empty(), "nobody uses the equalizer, and the page is left alone");
+    bench.youtube.hush(0.001);
+    bench.youtube.hush(0.001);
+    assert_eq!(bench.told(), ["hush 0.001 0"]);
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    bench.poll();
+    bench.told();
+    bench.youtube.hush(0.001);
+    assert_eq!(bench.told(), ["hush 0.001 0"]);
+    bench.youtube.hush(1.0);
+    assert_eq!(bench.told(), ["hush 1.000 0"]);
+}
+
 #[test]
 fn told_to_be_quiet_a_page_stays_so_until_the_listener_presses_something_in_it() {
     let mut bench = Bench::playing("quiet");

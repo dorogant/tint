@@ -153,6 +153,9 @@ const ANSWER_WAKE: WakeKey = WakeKey::new(0x7469_6e74_000a);
 /// whether something is being said in passing, and whether the song sounds.
 type Showing = (Option<String>, Option<Notice>, Discriminant<Lyrics>, u32, u64, bool, Playback);
 
+/// `State::cover_full_screen`.
+type Curtain = fn(bool) -> bool;
+
 /// Everything the views read. A backend may change any of it.
 pub struct State {
     pub player: Player,
@@ -184,10 +187,13 @@ pub struct State {
     /// Tint is the program in front even so: a web page in the window has the keyboard, or
     /// a panel of the system's. The host asks the system whenever it is polled.
     pub leads: bool,
-    /// The key for full screen was pressed where only the host hears it: in a web page. The next poll sees to it.
+    /// The window is to go to full screen, or back, with the next poll. The key was pressed where only the host
+    /// hears it, in a web page, or while the last change was still to be seen.
     pub full_screen_asked: bool,
+    /// Until then every change is made at once: the window is on its way to full screen or back.
+    lands_until: f64,
     /// Draws what is seen while the window goes to full screen and back, where the system shows nothing good.
-    curtain: std::cell::Cell<Option<fn(bool)>>,
+    curtain: std::cell::Cell<Option<Curtain>>,
     /// What is scrolled goes along with the fingers and the wheel, as a Mac has it until it is told
     /// otherwise ("natural scrolling"): up is a scroll down then. The host asks the system.
     pub scrolls_along: bool,
@@ -323,16 +329,24 @@ impl State {
         self.pace.watch(display);
     }
 
-    /// `curtain` is called just before the window goes to full screen or comes back, with whether motion is off.
-    pub fn cover_full_screen(&self, curtain: fn(bool)) {
+    /// `curtain` is called just before the window goes to full screen or comes back, with whether motion is off. It
+    /// answers whether the window may: not while the last change is still to be seen.
+    pub fn cover_full_screen(&self, curtain: Curtain) {
         self.curtain.set(Some(curtain));
     }
 
     /// To full screen, or back.
-    fn full_screen(&self, tx: &mut Tx) {
-        if let Some(curtain) = self.curtain.get() {
-            curtain(self.still.get());
+    fn full_screen(&mut self, tx: &mut Tx) {
+        if self.curtain.get().is_some_and(|curtain| !curtain(self.still.get())) {
+            // Another press meanwhile takes this one back.
+            self.full_screen_asked ^= true;
+            let now = tx.clock();
+            return tx.wake_at_key(FULL_SCREEN, now + 0.03);
         }
+        // At once: the new size comes in the same picture as the key, and with it the page glided there for a third of
+        // a second. Its glass, which wants a background as large as the window, came only at the end of that.
+        tx.instant();
+        self.lands_until = tx.clock() + 0.6;
         tx.toggle_full_screen();
     }
 
@@ -399,6 +413,7 @@ impl Default for State {
             visible: true,
             focused: true,
             full_screen_asked: false,
+            lands_until: 0.0,
             curtain: std::cell::Cell::new(None),
             leads: false,
             scrolls_along: false,
@@ -706,6 +721,10 @@ pub fn poll(app: &mut Tint, now: f64, tx: &mut Tx) -> bool {
     if std::mem::take(&mut app.state.full_screen_asked) {
         app.full_screen(tx);
     }
+    // The new size comes some pictures after the key, and in one with whatever happens then: the key let go is enough.
+    if now < app.state.lands_until {
+        tx.instant();
+    }
     changed
 }
 
@@ -789,6 +808,9 @@ pub fn on_key_capture(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     let theirs = tx.text_focused() || tx.focus_visible() || crate::youtube::has_the_keyboard(tx);
     is_space(event) && !theirs && play_or_pause(app, tx)
 }
+
+/// Looks whether the window may change by now.
+const FULL_SCREEN: WakeKey = WakeKey::new(0x7469_6e74_0011);
 
 /// Windows' key for it, wherever the keyboard is. A Mac has its own, in the menu View.
 fn is_full_screen_key(event: &KeyEvent) -> bool {

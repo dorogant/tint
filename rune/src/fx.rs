@@ -47,6 +47,7 @@ const PLAYHEAD: u32 = 12;
 const RIBS: u32 = 16;
 const FLIP: u32 = 17;
 const SHED: u32 = 18;
+const BARS: u32 = 19;
 
 /// What a piece of `GLASS` looks through, in the mark's second byte.
 ///
@@ -382,6 +383,11 @@ pub(crate) fn flip() -> El {
 /// travelling `reach` points: something is waiting or listening.
 pub fn radar(color: u32, reach: f32, period: f32) -> El {
     effect(PULSE).effect_data([0.0, (color & 0xff_ffff) as f32, period, reach]).effect_bleed(reach + 8.0)
+}
+
+/// The six bars beside what plays, as tall as the visualizer's `Meter` has them.
+pub(crate) fn bars(color: u32) -> El {
+    effect(BARS).effect_data([(color & 0xff_ffff) as f32, 0.0, 0.0, 0.0])
 }
 
 /// The window-wide slot a ripple is drawn in. The root view adds it while one is

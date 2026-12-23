@@ -14,6 +14,7 @@
 //! to the stage.
 
 pub(crate) mod band;
+pub(crate) mod bars;
 mod behind;
 mod chladni;
 pub(crate) mod clear;

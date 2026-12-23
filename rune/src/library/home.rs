@@ -6,13 +6,14 @@ use crate::app::{Intent, Tint};
 use crate::backdrop::band::{Of, number};
 use crate::components::cover;
 use crate::fx;
-use crate::icons::{ALBUMS, ALERT, BACK, FORWARD, PLAY};
+use crate::icons::{ALBUMS, ALERT, BACK, FORWARD, PAUSE, PLAY};
 use crate::library::song::{answering, titles};
 use crate::library::{answers, asking, face, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, pressed, remark, settle, standin, waiting};
 use crate::model::{ArtId, Card, Home, Loadable, Play, Recent, Shelf, ShelfKind, Track};
 use crate::navigation::Arrival;
-use crate::theme::{BLACK, Scale, WHITE, accent, accent_hover, bouncy};
-use crate::transport::Playback;
+use crate::theme::{BLACK, Scale, WHITE, accent, accent_hex, accent_hover, bouncy};
+use crate::transport::{Command, Playback};
+use crate::visualizer::sounding;
 use crate::words::{self, fill, t};
 use rune::{Color, El, GrowthSpec, Icon, Transition, Tx, col, el, icon, row, spacer};
 use std::ops::Range;
@@ -118,14 +119,26 @@ pub(crate) fn grid(app: &Tint, columns: usize, size: (f32, f32), gap: (f32, f32)
 }
 
 /// Play, coming up under the pointer on a tile or a cover: it starts the thing
-/// without opening it.
-fn start(app: &Tint, key: String, card: &Card, side: f32) -> El {
-    play(app, key, card, side).shadow(4.0, 16.0, BLACK.alpha(0.35)).group_opacity(0.0, 1.0)
+/// without opening it. Of what plays now it is Pause, and with the pointer elsewhere
+/// bars that move with the music stand in its place, on a plate of their own `over` a cover.
+fn start(app: &Tint, key: String, card: &Card, side: f32, over: bool) -> El {
+    let bars = format!("{key}-bars");
+    let button = play(app, key, card, side).shadow(4.0, 16.0, BLACK.alpha(0.35)).group_opacity(0.0, 1.0);
+    let place = el().size(side, side);
+    if app.player.plays_from(&card.uri) != Some(true) {
+        return place.child(button);
+    }
+    let bars = el().key(bars).absolute(0.0, 0.0).size(side, side).radius(side / 2.0).center().child(sounding((side * 0.5).round(), accent_hex()));
+    let bars = if over { bars.fill(BLACK.alpha(0.62)) } else { bars };
+    place.child(bars.group_opacity(1.0, 0.0)).child(button)
 }
 
-/// Starts what `card` stands for.
+/// Starts what `card` stands for. While that is what the player has, it pauses it and goes on
+/// with it, as on Spotify.
 pub(crate) fn play(app: &Tint, key: String, card: &Card, side: f32) -> El {
     let uri = card.uri.clone();
+    let here = app.player.plays_from(&uri);
+    let (glyph, says) = if here == Some(true) { (&PAUSE, "Pause %@") } else { (&PLAY, "Play %@") };
     let face = el()
         .key(key)
         .size(side, side)
@@ -134,11 +147,42 @@ pub(crate) fn play(app: &Tint, key: String, card: &Card, side: f32) -> El {
         .fill(accent())
         .hover_fill(accent_hover())
         .role("button")
-        .label(fill("Play %@", &[name(&card.uri, &card.title)]))
+        .label(fill(says, &[name(&card.uri, &card.title)]))
         .focusable(true)
-        .child(icon(&PLAY, (side * 0.46).round()).color(BLACK))
-        .on_press(move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Play(Play::Context { uri: uri.clone(), shuffled: false })));
+        .child(icon(glyph, (side * 0.46).round()).color(BLACK))
+        .on_press(move |app: &mut Tint, tx: &mut Tx| {
+            // Asked now: what plays may have changed since the button was drawn.
+            let next = match app.player.plays_from(&uri) {
+                Some(_) => Intent::Transport(Command::TogglePlayPause),
+                None => Intent::Play(Play::Context { uri: uri.clone(), shuffled: false }),
+            };
+            app.send(tx, next);
+        });
     pressed(app, face, 0.94)
+}
+
+/// A press on the song the player has pauses it, or goes on with it. False for any other song.
+pub(crate) fn toggles(app: &mut Tint, tx: &mut Tx, song: &str) -> bool {
+    let here = app.player.track.as_ref().is_some_and(|playing| playing.uri == song);
+    if here && app.player.transport.playback != Playback::Loading {
+        app.send(tx, Intent::Transport(Command::TogglePlayPause));
+    }
+    here
+}
+
+/// What a press does to a song, over its cover while the pointer is on it. On the one that
+/// `sounds` it is Pause, and the bars that move with the music are there the rest of the time.
+pub(crate) fn hint(app: &Tint, side: f32, radius: f32, sounds: bool) -> El {
+    let s = app.scale();
+    let veil = || el().absolute(0.0, 0.0).size(side, side).radius(radius).center().fill(BLACK.alpha(0.45));
+    if !sounds {
+        return veil().key("hint").group_opacity(0.0, 1.0).child(s.symbol(&PLAY, 16.0, 1.0));
+    }
+    let place = || el().absolute(0.0, 0.0).size(side, side).center();
+    veil()
+        .key("hint-plays")
+        .child(place().group_opacity(1.0, 0.0).child(sounding(s.px(18.0), 0xff_ffff)))
+        .child(place().group_opacity(0.0, 1.0).child(s.symbol(&PAUSE, 16.0, 1.0)))
 }
 
 /// Lines of tiles, each a cover flush to its leading edge and a title.
@@ -190,7 +234,7 @@ fn tiles(app: &Tint, cards: &[Card], columns: usize, cell: f32) -> El {
             .child(el().size(height, height).center().child(art))
             // Room for the Play button, so the title never runs under it.
             .child(s.line(name(&card.uri, &card.title), 13.0, 600.0, 1.0, cell - height - apart - clear).shrink().mr(clear));
-        let play = start(app, format!("tile-play-{index}"), card, s.px(32.0)).absolute(cell - s.px(44.0), s.px(12.0)).mount_whole();
+        let play = start(app, format!("tile-play-{index}"), card, s.px(32.0), false).absolute(cell - s.px(44.0), s.px(12.0)).mount_whole();
         (kept, el().size(cell, height).hover_group().child(pressed(app, leads(tile, &card.uri), 0.98)).child(play))
     });
     let tiles = grid(app, columns, (cell, height), (s.px(12.0), s.px(12.0)), 0.0, tiles.collect());
@@ -204,8 +248,8 @@ pub(crate) const SONG: f32 = 40.0;
 /// title column of a track row. `lit` is the song on the player, whose cover
 /// stands in light of its own colour while it `sounds`. `key` names the cover,
 /// which a ripple starts from when the song is picked. A `cell` stands by itself:
-/// it shows Play over the cover while the pointer is on it, and its artists are
-/// words, since a press anywhere on it plays the song.
+/// it shows Play or Pause over the cover while the pointer is on it, and its artists
+/// are words, since a press anywhere on it plays the song.
 pub(crate) fn song(app: &Tint, track: &Track, width: f32, lit: bool, sounds: bool, key: String, cell: bool) -> El {
     let s = app.scale();
     let art = s.px(SONG);
@@ -217,8 +261,7 @@ pub(crate) fn song(app: &Tint, track: &Track, width: f32, lit: bool, sounds: boo
     }
     let mut frame = el().key(key).size(art, art).child(picture);
     if cell {
-        let play = el().key("hint").absolute(0.0, 0.0).size(art, art).radius(radius).center().fill(BLACK.alpha(0.45));
-        frame = frame.child(play.group_opacity(0.0, 1.0).child(s.symbol(&PLAY, 16.0, 1.0)));
+        frame = frame.child(hint(app, art, radius, sounds));
     }
     // The cover lifts a touch toward the pointer, as the cards do.
     let frame = if app.still.get() { frame } else { frame.group_scale(1.03) };
@@ -265,6 +308,9 @@ fn recent(app: &Tint, home: &Home, columns: usize, cell: f32) -> El {
             .transition(Transition::none())
             .mount_whole()
             .on_press(move |app: &mut Tint, tx: &mut Tx| {
+                if toggles(app, tx, &picked.track.uri) {
+                    return;
+                }
                 // The wave leaves the cover of the song that was picked.
                 app.ripple(tx, &from);
                 resume(app, tx, &picked);
@@ -338,7 +384,7 @@ pub(crate) fn saying(app: &Tint, card: &Card, words: Option<String>, kind: Shelf
         .hover_group()
         .child(plate)
         .child(pressed(app, leads(body, &card.uri), 0.97))
-        .child(start(app, play, card, button).absolute(corner, corner))
+        .child(start(app, play, card, button, true).absolute(corner, corner))
 }
 
 /// "Show all" at the end of a shelf's heading: the way from the start of a list to the whole of it.

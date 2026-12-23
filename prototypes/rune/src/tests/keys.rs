@@ -416,6 +416,23 @@ fn the_keyboard_goes_with_the_page_that_opens_and_back_to_what_opened_it() {
     }
 }
 
+/// The window has its new size before the next picture, and the curtain over it is drawn for a page that is whole.
+#[test]
+fn the_page_has_its_new_size_at_once_in_full_screen() {
+    let (window, full) = ((1374.4, 807.2), (1536.0, 864.0));
+    for (from, to) in [(window, full), (full, window)] {
+        let mut runtime = open(from, 1.25);
+        runtime.set_key_platform(KeyPlatform::Windows);
+        settle(&mut runtime);
+        runtime.key(KeyEvent { key: Key::Function(11), mods: Mods::NONE });
+        runtime.set_viewport(to, 1.25);
+        runtime.frame(FRAME);
+        let first = ["bar", "tools"].map(|key| rect(&runtime, key));
+        settle(&mut runtime);
+        assert_eq!(first, ["bar", "tools"].map(|key| rect(&runtime, key)), "{from:?} to {to:?}");
+    }
+}
+
 /// Windows' key. Its taskbar stays over a window that is only maximised. A Mac's F11 shows the desktop.
 #[test]
 fn f11_fills_the_screen_and_brings_the_window_back_wherever_the_keyboard_is() {
@@ -424,7 +441,7 @@ fn f11_fills_the_screen_and_brings_the_window_back_wherever_the_keyboard_is() {
     runtime.set_key_platform(KeyPlatform::Windows);
     // What hides the change has to be up each time the window is asked to.
     static DRAWN: AtomicUsize = AtomicUsize::new(0);
-    runtime.state.cover_full_screen(|_| _ = DRAWN.fetch_add(1, Relaxed));
+    runtime.state.cover_full_screen(|_| DRAWN.fetch_add(1, Relaxed) < 100);
     let asked = |runtime: &mut Runtime<Tint>| {
         let (asks, drawn) = (runtime.core_mut().take_full_screen_request().is_some(), DRAWN.swap(0, Relaxed));
         assert_eq!(drawn, usize::from(asks));
@@ -452,7 +469,76 @@ fn f11_fills_the_screen_and_brings_the_window_back_wherever_the_keyboard_is() {
         tint_ui::app::poll(app, now, tx);
     });
     assert!(asked(&mut runtime), "the site");
+    // Pressed while the last change is still to be seen, it waits for the end of that. Pressed twice, it was for nothing.
+    for (presses, goes) in [(1, true), (2, false), (3, true)] {
+        DRAWN.store(100, Relaxed);
+        for _ in 0..presses {
+            press(&mut runtime, f11.clone(), Mods::NONE);
+        }
+        assert!(runtime.core_mut().take_full_screen_request().is_none(), "{presses}: it didn't wait");
+        DRAWN.store(0, Relaxed);
+        let now = runtime.state.now;
+        runtime.update(|app, tx| {
+            tint_ui::app::poll(app, now, tx);
+        });
+        assert_eq!(asked(&mut runtime), goes, "{presses} presses");
+    }
     runtime.set_key_platform(KeyPlatform::Mac);
     press(&mut runtime, f11, Mods::NONE);
     assert!(!asked(&mut runtime), "a Mac's");
+}
+
+/// Windows makes the window's new size known some pictures after the key, and whatever else is in that picture had
+/// the page glide there for a third of a second: a tap lets the key go just then.
+#[test]
+fn the_page_takes_its_size_in_full_screen_at_once_whatever_comes_with_it() {
+    let sizes = [(1374.4, 807.2), (1536.0, 864.0)];
+    let key = |runtime: &mut Runtime<Tint>, pressed: bool, repeat: bool| {
+        let (key, mods) = (PhysicalKeyCode::F11, Mods::NONE);
+        let input = PhysicalInput::Key { key, mods, pressed, repeat, text: None, consumed_mods: mods };
+        runtime.physical_key_input(input, KeyEvent { key: Key::Function(11), mods: Mods::NONE }, None);
+    };
+    let ends = |runtime: &Runtime<Tint>| {
+        let [x, y, w, h] = rect(runtime, "bar");
+        [x + w, y + h]
+    };
+    for (from, to) in [(sizes[0], sizes[1]), (sizes[1], sizes[0])] {
+        let mut there = open(to, 1.25);
+        there.set_key_platform(KeyPlatform::Windows);
+        settle(&mut there);
+        // What else happens, how many pictures after the key, whether the app's state changes as well, and before the size or after.
+        let rest = [(false, true), (true, true), (true, false)];
+        let cases = (0..5).flat_map(|event| [0, 1, 3].map(|pictures| (event, pictures)));
+        for (event, pictures, (changes, before)) in cases.flat_map(|(event, pictures)| rest.map(|rest| (event, pictures, rest))) {
+            let mut runtime = open(from, 1.25);
+            runtime.set_key_platform(KeyPlatform::Windows);
+            settle(&mut runtime);
+            key(&mut runtime, true, false);
+            // The key's own picture, and those until the size is known.
+            (0..=pictures).for_each(|_| _ = runtime.frame(FRAME));
+            if !before {
+                runtime.set_viewport(to, 1.25);
+            }
+            match event {
+                1 => key(&mut runtime, false, false),
+                2 => key(&mut runtime, true, true),
+                3 => runtime.pointer_move(500.0, 300.0),
+                4 => {
+                    runtime.pointer_down(700.0, 400.0);
+                    runtime.pointer_up(700.0, 400.0);
+                }
+                _ => {}
+            }
+            if changes {
+                runtime.update(|app, tx| tint_ui::app::on_focus(app, false, tx));
+            }
+            if before {
+                runtime.set_viewport(to, 1.25);
+            }
+            runtime.frame(FRAME);
+            let (is, wanted) = (ends(&runtime), ends(&there));
+            let same = super::close(is[0], wanted[0]) && super::close(is[1], wanted[1]);
+            assert!(same, "event {event}, {pictures} later, {changes}, {before}: {is:?}, not {wanted:?}");
+        }
+    }
 }

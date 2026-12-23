@@ -42,6 +42,9 @@ struct Room {
     /// The name of the output in use, and how often it was asked for.
     output: Mutex<Option<&'static str>>,
     looks: AtomicU64,
+    /// An earlier Tint may have left the player turned down here, and how often that was put right.
+    leaves: AtomicBool,
+    mends: AtomicU64,
 }
 
 #[derive(Clone, Default)]
@@ -84,6 +87,12 @@ impl Desk for Made {
         self.0.open.store(true, Ordering::Relaxed);
         self.0.log.lock().unwrap().push("play".into());
         Some(Box::new(Playing(self.0.clone())))
+    }
+
+    fn mend(&self, _: u32) -> bool {
+        assert!(!self.0.muted.load(Ordering::Relaxed), "the player is to be quiet now");
+        self.0.mends.fetch_add(1, Ordering::Relaxed);
+        self.0.leaves.load(Ordering::Relaxed)
     }
 
     fn place(&self) -> u64 {
@@ -312,6 +321,34 @@ fn the_equalizer_takes_a_player_over_only_once_it_was_heard() {
     // Switched off, the player has its voice back at once and is still listened to.
     assert_eq!(bench.want(&wants(true, true, true)), ["take 7", "play"]);
     assert_eq!(bench.want(&wants(true, true, false)), ["quiet", "end", "listen 7"]);
+}
+
+/// Where a crash can leave the player turned down, it is put right as it plays: a few times, as its
+/// output may come late, with each song, and whether or not anything else is wanted of the sound.
+#[test]
+fn a_player_an_earlier_tint_left_turned_down_is_put_right_as_it_plays() {
+    let mends = |bench: &Bench| bench.room.mends.swap(0, Ordering::Relaxed);
+    let mut bench = Bench::new(true);
+    bench.room.leaves.store(true, Ordering::Relaxed);
+    assert_eq!((bench.want(&wants(false, false, false)), mends(&bench)), (vec![], 0));
+    bench.want(&wants(true, false, false));
+    assert_eq!(mends(&bench), 1, "at once");
+    assert!(bench.pass(60.0).is_empty());
+    assert_eq!((mends(&bench), bench.due), (2, None), "and then nothing runs any more");
+    bench.want(&Wants { song: 2, ..wants(true, false, false) });
+    bench.want(&wants(false, false, false));
+    bench.pass(60.0);
+    assert_eq!((mends(&bench), bench.due), (1, None), "a pause ends it");
+    bench.want(&wants(true, false, false));
+    assert_eq!(mends(&bench), 1);
+    // The equalizer has it now, and turns it up again itself.
+    bench.want(&wants(true, false, true));
+    bench.pass(60.0);
+    assert_eq!(mends(&bench), 0);
+    // Where a tap's quiet ends with the tap there is nothing to put right.
+    let mut bench = Bench::new(true);
+    bench.want(&wants(true, false, false));
+    assert_eq!((mends(&bench), bench.due), (1, None));
 }
 
 /// Every band at nothing changes nothing. The player keeps its voice, with no second output, no

@@ -10,6 +10,7 @@
 
 use std::mem::size_of;
 use std::ptr::{from_mut, from_ref, null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -27,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::w;
 
 /// How long the picture takes to fade.
-const FADE: f64 = 0.18;
+const FADE: f64 = 0.16;
 
 /// The window waits this long for the picture to lie over it, and goes on without it then.
 const DRAWN: Duration = Duration::from_millis(150);
@@ -40,20 +41,42 @@ const LONGEST: Duration = Duration::from_millis(1100);
 /// window may stand at the screen's edge for good.
 const TASKBAR: Duration = Duration::from_millis(400);
 
+/// A curtain hangs.
+static HANGS: AtomicBool = AtomicBool::new(false);
+
+/// Held by the thread of the one that does. Let go of however that ends.
+struct Hangs;
+
+impl Drop for Hangs {
+    fn drop(&mut self) {
+        HANGS.store(false, Ordering::Release);
+    }
+}
+
 /// Draws it over the screen the window is on. To be called just before the window is told to change:
-/// it returns when the picture is up. When `still`, the picture goes without a fade.
-pub fn draw(still: bool) {
-    let Some(window) = crate::media::window_handle() else { return };
+/// it returns when the picture is up. When `still`, the picture goes without a fade. False while the last
+/// one hangs, and the window has to wait: a second one took its picture of the first, half faded, and
+/// both pages stood one over the other.
+pub fn draw(still: bool) -> bool {
+    let Some(window) = crate::media::window_handle() else { return true };
     // SAFETY: asks about a window by its handle, which may be no window's any more.
     if unsafe { IsWindowVisible(window as HWND) == 0 || IsIconic(window as HWND) != 0 } {
-        return;
+        return true;
     }
+    if HANGS.swap(true, Ordering::Acquire) {
+        return false;
+    }
+    let hangs = Hangs;
     let (up, drawn) = sync_channel(1);
-    let begun = thread::Builder::new().name("curtain".into()).spawn(move || hang(window as HWND, still, &up));
+    let begun = thread::Builder::new().name("curtain".into()).spawn(move || {
+        let _hangs = hangs;
+        hang(window as HWND, still, &up);
+    });
     if begun.is_ok() {
         // An error is a curtain that couldn't be made: the window changes without.
         let _ = drawn.recv_timeout(DRAWN);
     }
+    true
 }
 
 /// Where a window is, or nowhere.
@@ -191,8 +214,8 @@ fn hang(window: HWND, still: bool, up: &SyncSender<()>) {
         if gone >= 1.0 {
             break;
         }
-        // Slow at both ends: it neither jumps off nor lingers.
-        curtain.fade(1.0 - gone * gone * (3.0 - 2.0 * gone));
+        // Quick at first, for the press has gone unanswered for as long as the window took to change.
+        curtain.fade((1.0 - gone).powi(2));
         turn();
     }
 }

@@ -724,7 +724,7 @@ fn the_glass_round_the_sung_line_stays_as_it_is_when_the_controls_go_and_come() 
         // Between the last word and the round end of the glass.
         let light = |screen: &Screen, pixels: &[u8]| {
             let ([x, y, w, h], _) = screen.runtime.presented("stage-sung").expect("the glass");
-            mean(&lumas(&within(screen, pixels, [x + w - 30.0, y + h / 2.0 - 6.0, 16.0, 12.0])))
+            (mean(&lumas(&within(screen, pixels, [x + w - 30.0, y + h / 2.0 - 6.0, 16.0, 12.0]))), y)
         };
         let first = screen.compose(0.0, true);
         let mut last = light(&screen, &first);
@@ -737,7 +737,10 @@ fn the_glass_round_the_sung_line_stays_as_it_is_when_the_controls_go_and_come() 
             for frame in 1..=40 {
                 let pixels = screen.draw(FRAME);
                 let now = light(&screen, &pixels);
-                assert!((now - last).abs() < 0.02, "{kind:?}, {page}: from {last} to {now} at frame {frame}, away: {away}");
+                // The line goes to the new middle of the page, over another part of the background: as it
+                // travels its glass gets that part's light, a little with every point.
+                let allowed = 0.02 + 0.005 * (now.1 - last.1).abs();
+                assert!((now.0 - last.0).abs() < allowed, "{kind:?}, {page}: from {last:?} to {now:?} at frame {frame}, away: {away}");
                 last = now;
             }
         }

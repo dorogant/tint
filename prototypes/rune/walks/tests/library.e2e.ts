@@ -32,6 +32,18 @@ describe('the library', () => {
     await expect(screen.getByRole('row', 'After the Rain')).toContainText('Explicit');
   });
 
+  test('a playlist is paused where it was started, on Home and in the sidebar', async ({ screen }) => {
+    await screen.getByTestId('tile-play-3').tap();
+    await expect(screen.getByTestId('play')).toHaveAccessibleName('Pause');
+    await expect(screen.getByTestId('tile-play-3')).toHaveAccessibleName('Pause On Repeat');
+    await screen.getByTestId('tile-play-3').tap();
+    await expect(screen.getByTestId('play')).toHaveAccessibleName('Play');
+    await screen.getByTestId('playlist-3-play').tap();
+    await expect(screen.getByTestId('play')).toHaveAccessibleName('Pause');
+    // It was only paused: the page is Home still.
+    await expect(screen.getByRole('heading', 'Good evening, Alex')).toBeVisible();
+  });
+
   test('a playlist is searched through', async ({ screen }) => {
     await screen.getByRole('switch', 'On Repeat').tap();
     await screen.getByRole('textbox', 'Find in playlist').fill('rain');

@@ -691,6 +691,57 @@ fn a_press_asks_for_its_page_before_it_opens_it() {
     }
 }
 
+/// Wherever what plays can be started from it can be paused, and goes on from there. Until the pointer
+/// comes, bars stand there that say it plays.
+#[test]
+fn what_plays_is_paused_where_it_was_started_and_shows_bars_there() {
+    let mut runtime = open(SIZE, 1.0);
+    let over = |runtime: &mut Runtime<Tint>, key: &str| {
+        let [x, y, w, h] = rect(runtime, key);
+        runtime.pointer_move(x + w / 2.0, y + h / 2.0);
+        run(runtime, 0.5);
+    };
+    let pressed = |runtime: &mut Runtime<Tint>, key: &str| {
+        log(runtime);
+        tap(runtime, key);
+        run(runtime, 0.5);
+        log(runtime)
+    };
+    let toggle = [Intent::Transport(Command::TogglePlayPause)];
+    for (place, play) in [("shelf-0-card-1", "shelf-0-play-1"), ("tile-1", "tile-play-1")] {
+        let bars = format!("{play}-bars");
+        // The wheel over the page: down to the shelf, and back up to the tiles.
+        runtime.wheel(800.0, 420.0, if play.starts_with("shelf") { -400.0 } else { 1_000.0 });
+        run(&mut runtime, 0.6);
+        over(&mut runtime, "home-link");
+        assert!(runtime.find(&bars).is_none(), "{play} has bars before it plays");
+        over(&mut runtime, place);
+        let started = pressed(&mut runtime, play);
+        assert!(matches!(&started[..], [Intent::Play(Play::Context { .. })]), "{play} sent {started:?}");
+        // The pointer is still there: Pause, and no bars.
+        assert!(seen(&runtime, play) > 0.99 && seen(&runtime, &bars) < 0.01, "{play} under the pointer");
+        over(&mut runtime, "home-link");
+        assert!(seen(&runtime, play) < 0.01 && seen(&runtime, &bars) > 0.99, "{play} with the pointer elsewhere");
+        assert_eq!(pressed(&mut runtime, play), toggle);
+        assert_eq!(runtime.state.player.transport.playback, Playback::Paused);
+        assert!(runtime.find(&bars).is_none(), "{play} has bars while it is paused");
+        assert_eq!(pressed(&mut runtime, play), toggle);
+        assert_eq!(runtime.state.player.transport.playback, Playback::Playing);
+    }
+    // Its row in the sidebar, where the others have no such button.
+    assert!(runtime.find("playlist-2-play").is_none());
+    over(&mut runtime, "home-link");
+    assert!(seen(&runtime, "playlist-1-play-bars") > 0.99 && seen(&runtime, "playlist-1-play") < 0.01);
+    over(&mut runtime, "playlist-1");
+    assert!(seen(&runtime, "playlist-1-play-bars") < 0.01 && seen(&runtime, "playlist-1-play") > 0.99);
+    assert_eq!(pressed(&mut runtime, "playlist-1-play"), toggle);
+    assert_eq!((runtime.state.player.transport.playback, runtime.state.nav.current()), (Playback::Paused, &Route::Home));
+    // And a song played lately.
+    assert!(matches!(&pressed(&mut runtime, "recent-2")[..], [Intent::Play(Play::InContext { .. })]));
+    assert_eq!(pressed(&mut runtime, "recent-2"), toggle);
+    assert_eq!(pressed(&mut runtime, "recent-2"), toggle);
+}
+
 /// As on Spotify: on the page of what plays the large button pauses it and goes on, and on another's it starts that.
 #[test]
 fn the_large_button_of_a_page_that_plays_pauses_it_and_goes_on() {

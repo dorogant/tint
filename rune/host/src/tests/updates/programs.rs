@@ -337,8 +337,11 @@ fn the_release_that_is_out_takes_an_older_program_s_place() {
     let feed = Feed::new(&released(), Web::new(&copy.running));
     let release = feed.latest().expect("an answer").expect("a release with a version");
     let files = release.files.expect("this system's zip and that zip's signature");
-    // Beside those for this system.
-    let theirs = |file: Address| https(&file.as_str().replace("/Tint.zip", "/Tint-Windows.zip"));
+    // Beside those for this system, whose own name there needn't be the one they are asked for by.
+    let theirs = |file: Address| {
+        let (folder, name) = file.as_str().rsplit_once('/').unwrap();
+        https(&format!("{folder}/Tint-Windows.zip{}", if name.ends_with(".sig") { ".sig" } else { "" }))
+    };
     let archive = bench.folder.0.join("release.zip");
     let signature = feed.signature(&theirs(files.signature)).expect("a signature");
     feed.download(&theirs(files.archive), &archive, &mut |_, _| true).expect("the zip");

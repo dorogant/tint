@@ -136,6 +136,9 @@
         lower(to);
         if (question) send({hushed: question, turned: performance.now() - up < 500});
     };
+    // The players that were started, as long as anything else holds them: one needn't stand in the page.
+    const started = new Set();
+    const sounding = () => [...started].flatMap(held => held.deref() ?? (started.delete(held), []));
     const lower = to => {
         if (!share) {
             if (to === 1) return;
@@ -144,16 +147,20 @@
                 // What the browser would refuse it is given to refuse.
                 set(volume) { if (volume >= 0 && volume <= 1) tune(this, +volume); else native.set.call(this, volume); }});
             // One whose volume nobody has set. The page's events don't tell of one that was never put into it, and
-            // heard at its own volume it would come out a thousandfold: so it is turned down before it starts.
+            // heard at its own volume it would come out a thousandfold: so it is turned down before it starts, and
+            // remembered to be turned up again. Not known is one that sounded already when this began.
             const play = HTMLMediaElement.prototype.play;
             HTMLMediaElement.prototype.play = function(...rest) {
-                if (this instanceof HTMLMediaElement) tune(this, level(this));
+                if (this instanceof HTMLMediaElement) {
+                    if (!sounding().includes(this)) started.add(new WeakRef(this));
+                    tune(this, level(this));
+                }
                 return play.apply(this, rest);
             };
             document.addEventListener('play', event => { if (event.target instanceof HTMLMediaElement) tune(event.target, level(event.target)); }, true);
         }
         share = to;
-        for (const media of document.querySelectorAll('video, audio')) tune(media, level(media));
+        for (const media of new Set([...document.querySelectorAll('video, audio'), ...sounding()])) tune(media, level(media));
     };
     const control = (action, value, of) => {
         if (action === 'look') { if (value < 0) undress(); else dress(value); return; }

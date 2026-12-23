@@ -407,6 +407,8 @@ mod mac {
         // And one that never stands in the page, of which its events don't tell.
         let hidden = "const four = new Audio(), five = new Audio(); five.volume = 0.5; for (const media of [four, five]) media.play().catch(() => {}); levels(four, five)";
         assert_eq!(bench.evaluate(hidden, &page), "0.001/1,0.0005/0.5");
+        assert_eq!(bench.evaluate("word('hush', 1, 0); levels(one, four, five)", &page), "0.8/0.8,1/1,0.5/0.5", "switched off, all of them are heard again");
+        assert_eq!(bench.evaluate("word('hush', 0.001, 0); four.play().catch(() => {}); levels(one, four, five)", &page), "0.0008/0.8,0.001/1,0.0005/0.5");
         println!("ok: turned down for the equalizer, the page plays at a thousandth and the site finds the volume it set");
 
         let view = bench.view.clone();

@@ -1,11 +1,11 @@
 # Builds Tint the way a fresh clone does (scripts/build-app.sh, ad-hoc signed, no
 # Spotify client ID built in) and runs the offline tests: no Spotify account,
 # network login or audio device.
+#
+# That is the Swift app, which isn't released any more: only by hand, from the Actions page.
 name: Build
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 jobs:

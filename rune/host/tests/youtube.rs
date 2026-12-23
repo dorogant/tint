@@ -404,6 +404,9 @@ mod mac {
             for (const media of [two, three]) { document.body.append(media); media.dispatchEvent(new Event('play')); } levels(two, three)";
         assert_eq!(bench.evaluate(later, &page), "0.001/1,0.00025/0.25");
         assert_eq!(bench.evaluate("[document.title, Object.keys(HTMLMediaElement.prototype).includes('volume')].join()", &page), "IndexSizeError,true");
+        // And one that never stands in the page, of which its events don't tell.
+        let hidden = "const four = new Audio(), five = new Audio(); five.volume = 0.5; for (const media of [four, five]) media.play().catch(() => {}); levels(four, five)";
+        assert_eq!(bench.evaluate(hidden, &page), "0.001/1,0.0005/0.5");
         println!("ok: turned down for the equalizer, the page plays at a thousandth and the site finds the volume it set");
 
         let view = bench.view.clone();

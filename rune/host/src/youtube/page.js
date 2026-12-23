@@ -143,7 +143,13 @@
                 get() { return level(this); },
                 // What the browser would refuse it is given to refuse.
                 set(volume) { if (volume >= 0 && volume <= 1) tune(this, +volume); else native.set.call(this, volume); }});
-            // One that isn't in the page yet, and whose volume nobody has set.
+            // One whose volume nobody has set. The page's events don't tell of one that was never put into it, and
+            // heard at its own volume it would come out a thousandfold: so it is turned down before it starts.
+            const play = HTMLMediaElement.prototype.play;
+            HTMLMediaElement.prototype.play = function(...rest) {
+                if (this instanceof HTMLMediaElement) tune(this, level(this));
+                return play.apply(this, rest);
+            };
             document.addEventListener('play', event => { if (event.target instanceof HTMLMediaElement) tune(event.target, level(event.target)); }, true);
         }
         share = to;

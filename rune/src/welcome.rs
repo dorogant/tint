@@ -675,7 +675,14 @@ fn soloist(app: &Tint, need: &Need) -> El {
     if let Some(why) = &engine.trouble {
         under = under.child(trouble(app, "welcome-install-trouble", &relay(why)));
     }
-    let about = if engine.found.is_some() { standing(engine) } else { t("Not installed").to_owned() };
+    let about = if engine.found.is_some() {
+        standing(engine)
+    } else if cfg!(windows) {
+        // There is no installer for it.
+        t("Not found. Download it from Spotify, extract the ZIP in Downloads and press Check Again.").to_owned()
+    } else {
+        t("Not installed").to_owned()
+    };
     part(app, "welcome-soloist", false, "Spotify Soloist", about, Some(under))
 }
 

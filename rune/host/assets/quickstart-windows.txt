@@ -23,8 +23,10 @@ Tint's first page takes you through it:
    there (it's free), and paste its Client ID into Tint. Then sign in on
    Spotify's own page. Never paste a client secret.
 2. Playing on this computer. Press "Set up". Tint needs Soloist, Spotify's own
-   small player, and a Soloist API key. The page has a button for each. Press
-   "Play here", then open Spotify on your phone or computer and pick Tint once
+   small player, and a Soloist API key. The page has a button for each. Soloist
+   comes as a ZIP: extract it in Downloads, or beside Tint.exe, and press "Check
+   Again". If Windows asks whether soloist.exe may use the network, allow it, or
+   no Spotify can see this computer. Press "Play here", then open Spotify on your phone or computer and pick Tint once
    under Devices. The page says which name to look for.
 
 You had a Tint for Windows from before 0.5? Sign in once more with the same

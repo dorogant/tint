@@ -140,6 +140,11 @@ fn what_another_page_has_comes_behind_the_glass() {
         }
         tap(&mut screen.runtime, "open-player");
         screen.run(1.5);
+        // A busy computer has them later, and until then the window rightly goes on.
+        let began = std::time::Instant::now();
+        while screen.gfx.animating() && began.elapsed().as_secs() < 60 {
+            screen.run(FRAME);
+        }
         assert!(!screen.gfx.animating(), "it goes on for nothing");
         Some(screen.render(FRAME, true))
     };

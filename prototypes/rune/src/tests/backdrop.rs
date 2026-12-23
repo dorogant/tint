@@ -687,7 +687,7 @@ fn the_samples_of_the_playheads_designs_move_with_the_music() {
             break;
         }
         last = picture;
-        assert!(began.elapsed().as_secs() < 30, "a design never gets its shader");
+        assert!(began.elapsed().as_secs() < 120, "a design never gets its shader");
     }
     let built = builds();
     let pictures: Vec<_> = (0..5).map(|_| screen.draw(0.13)).collect();

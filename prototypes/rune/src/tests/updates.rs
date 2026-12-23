@@ -4,7 +4,7 @@
 use super::{FRAME, builds, counting, log, open, rect, settle, tap};
 use crate::SCENES;
 use crate::fixture::{self, Fixture};
-use rune::{Runtime, Shell};
+use rune::{ForegroundRequest, Runtime, Shell};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, State, Tint};
 use tint_ui::preferences::Section;
 use tint_ui::settings::{Language, Size};
@@ -195,12 +195,16 @@ fn tint_ends_and_comes_back_once_the_new_copy_is_in_place() {
     for activity in [Activity::Checking, Activity::Downloading, Activity::Installing] {
         arrives(&mut runtime, move |state| state.updates.activity = activity);
         assert_eq!(runtime.shell_request, None, "{activity:?}");
+        assert_eq!(runtime.take_foreground_requests(), [], "{activity:?}");
     }
     arrives(&mut runtime, |state| state.updates.activity = Activity::Reopening);
     assert_eq!(runtime.shell_request.take(), Some(Shell::Relaunch));
+    // Or Windows would open it behind the window that lies under this one.
+    assert_eq!(runtime.take_foreground_requests(), [ForegroundRequest::AllowProcess(None)]);
     // Once: whatever is still drawn on the way out asks for nothing more.
     arrives(&mut runtime, |_| {});
     assert_eq!(runtime.shell_request, None);
+    assert_eq!(runtime.take_foreground_requests(), []);
 }
 
 #[test]

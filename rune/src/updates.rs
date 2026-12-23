@@ -144,6 +144,10 @@ pub(crate) fn follow(app: &mut State, tx: &mut Tx) {
     }
     if updates.activity == Activity::Reopening && !updates.leaving {
         updates.leaving = true;
+        // This window is gone before the new copy's comes, and by then another program is in front. Windows
+        // has a program that just opened stay behind that one, unless the one before it let it through.
+        // Whose number it will have isn't known yet. If Tint isn't in front itself, this does nothing.
+        rune::allow_foreground(None);
         tx.relaunch();
     }
 }

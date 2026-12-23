@@ -63,11 +63,18 @@ jobs:
           "Tint $version, $released. The older copy says it is $($changes[0][1]) and asks $($changes[1][1])"
           "TINT_NEW=$version", "TINT_RELEASED=$released" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
-      # Its buttons are pressed as a screen reader presses them.
+      # Its buttons are found as a screen reader finds them, and pressed with the mouse: who had the
+      # last click is what Windows goes by when a program that has just opened wants to be in front.
       - name: Have it update itself
         shell: powershell
         run: |
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+          Add-Type -Namespace Win -Name User -MemberDefinition @'
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint what, uint x, uint y, uint data, UIntPtr extra);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+          '@
           # The screen starts smaller than the window.
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { "The screen stays as it was: $_" }
           New-Item -ItemType Directory pictures | Out-Null
@@ -102,11 +109,22 @@ jobs:
           function Push-Button($program, $name, $seconds) {
             $button = Find-Named $program $name $seconds -pressable
             if (!$button) { throw "There was no '$name' to press for $seconds s." }
-            # It comes with a motion, and the picture is for looking at where it comes to rest.
-            Start-Sleep -Seconds 2
+            # Nothing here has a graphics card, and the first picture of all that is on a page takes its time.
+            Start-Sleep -Seconds 10
             Save-Screen $name
-            $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-            "Pressed '$name'"
+            $place = $button.Current.BoundingRectangle
+            [Win.User]::SetCursorPos($place.X + $place.Width / 2, $place.Y + $place.Height / 2) | Out-Null
+            Start-Sleep -Milliseconds 300
+            [Win.User]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 80
+            [Win.User]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+            "Pressed '$name' at $($place.X), $($place.Y)"
+          }
+          # Whose window the listener's keys go to.
+          function Get-Front {
+            [uint32]$process = 0
+            [Win.User]::GetWindowThreadProcessId([Win.User]::GetForegroundWindow(), [ref]$process) | Out-Null
+            Get-Process -Id $process
           }
 
           try {
@@ -131,8 +149,10 @@ jobs:
 
             # It has a window that answers, and no longer offers itself.
             if (!(Find-Named $newer 'Settings' 60)) { throw 'The new copy shows no window.' }
-            Start-Sleep -Seconds 5
+            Start-Sleep -Seconds 10
             Save-Screen 'Reopened'
+            $front = Get-Front
+            if ($front.Id -ne $newer.Id) { throw "It came back behind another window, one of $($front.Name)." }
             if (Find-Named $newer "Update to $env:TINT_NEW" 1) { throw 'The new copy still offers the version it is.' }
 
             # The file of the older copy goes, now that it doesn't run any more, and so does the download.

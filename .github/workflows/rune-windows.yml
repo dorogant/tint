@@ -1,7 +1,8 @@
 # Builds Tint on Rune (rune/) for Windows on a machine of GitHub's. The one Windows PC at hand
 # is a slow laptop, so this is the quicker compiler and a second screen: read what a run leaves
-# behind to see what a change did. Three jobs, side by side, so that none waits for another
-# or hides it:
+# behind to see what a change did. A push builds the program and no more. The tests take one to two
+# hours here, without a graphics card, and most runs were called off by the next push before they had
+# ended, so they run when asked for (gh workflow run rune-windows.yml --ref tint-rune):
 #
 #   Tint.exe                        the program, all in one file, with its licences and a quick start. A release
 #                                   hands on this very one (scripts/release-rune.sh)
@@ -15,6 +16,9 @@ name: Rune for Windows
 
 on:
   push:
+    # Where a release is made of. `main` and the tags get the same files after it, and each of them
+    # had it all built and tested once more.
+    branches: [tint-rune]
     paths:
       - 'rune/**'
       # Written after a release, for the copies that look for one: no program has it in it.
@@ -26,9 +30,9 @@ on:
       - '.github/workflows/rune-windows.yml'
   workflow_dispatch:
 
-# Only the last push to a branch is worth the wait.
+# Only the last push to a branch is worth the wait. Tests that were asked for go on beside it.
 concurrency:
-  group: rune-windows-${{ github.ref }}
+  group: rune-windows-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:
@@ -78,6 +82,8 @@ jobs:
             ~/.cargo/git
             rune/target
           key: rune-windows-app-${{ hashFiles('rune/Cargo.lock', 'rune/Cargo.toml', 'core/rust-toolchain.toml') }}
+          # Of other versions of what it is built on, the last kept one still has most of it.
+          restore-keys: rune-windows-app-
 
       # Microsoft's C library goes in too. A PC has its own only once something has brought it.
       - name: Build
@@ -178,6 +184,7 @@ jobs:
   # On 2026-12-22 the whole took 85 minutes on one of these machines, and wasn't done on another after 115.
   tests:
     name: ${{ matrix.what }}
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 150
     strategy:
@@ -213,6 +220,8 @@ jobs:
             ~/.cargo/git
             rune/target
           key: rune-windows-tests-${{ hashFiles('rune/Cargo.lock', 'rune/Cargo.toml', 'core/rust-toolchain.toml') }}
+          # Of other versions of what it is built on, the last kept one still has most of it.
+          restore-keys: rune-windows-tests-
 
       - name: Build
         run: |

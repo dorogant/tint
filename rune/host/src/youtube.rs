@@ -60,6 +60,9 @@ const AHEAD: f64 = 1.0;
 /// within one of Tint's own level is that level read back, and not a new choice.
 const SLIDER_STEP: f64 = 0.026;
 
+/// `Event::Key` for F11, which has no letter.
+const FULL_SCREEN: char = '\u{11}';
+
 /// Between looks at a page that is waiting for its place in the window.
 const TEND_EVERY: f64 = 0.05;
 
@@ -432,6 +435,7 @@ impl YouTube {
                 state.nav.show(Surface::Library);
                 state.nav.show_service(if key == '1' { Service::Spotify } else { Service::YouTubeMusic });
             }
+            Event::Key(FULL_SCREEN) => state.full_screen_asked = true,
             Event::Key(key @ ('3' | '4')) => state.nav.show(if key == '3' { Surface::NowPlaying } else { Surface::Lyrics }),
             Event::Key(key) => {
                 match key {

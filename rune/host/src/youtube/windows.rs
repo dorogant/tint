@@ -7,7 +7,7 @@
 //! for them: the window goes on drawing meanwhile.
 
 use super::address::{self, Destination};
-use super::{Event, Line, Page, Place, SCRIPT};
+use super::{Event, FULL_SCREEN, Line, Page, Place, SCRIPT};
 use rune::NativeView;
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::{Cell, RefCell};
@@ -27,7 +27,7 @@ use webview2_com::{
 use windows::Win32::Foundation::{E_POINTER, ERROR_FILE_NOT_FOUND, ERROR_PRODUCT_UNINSTALLED, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_1, VK_2, VK_3, VK_4, VK_BROWSER_BACK, VK_CONTROL, VK_F, VK_LEFT, VK_MENU, VK_OEM_4, VK_SHIFT, VK_U,
+    GetKeyState, VIRTUAL_KEY, VK_1, VK_2, VK_3, VK_4, VK_BROWSER_BACK, VK_CONTROL, VK_F, VK_F11, VK_LEFT, VK_MENU, VK_OEM_4, VK_SHIFT, VK_U,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClientRect, WM_MOVE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE};
@@ -396,6 +396,13 @@ impl Inner {
             let ours = match pressed {
                 VK_BROWSER_BACK if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN => '[',
                 VK_LEFT if kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN && alone(VK_MENU) => '[',
+                // None of the three is held. Windows repeats a key that is, and the window would come and go.
+                VK_F11 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && alone(VK_F11) => {
+                    if ask(|to| key.PhysicalKeyStatus(to))?.WasKeyDown.as_bool() {
+                        return key.SetHandled(true);
+                    }
+                    FULL_SCREEN
+                }
                 _ if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || !alone(VK_CONTROL) => return Ok(()),
                 VK_1 => '1',
                 VK_2 => '2',

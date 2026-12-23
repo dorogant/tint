@@ -36,6 +36,7 @@ Good to know
 ------------
 - Space plays and pauses. Ctrl+F searches. Ctrl+Left and Ctrl+Right go to the
   song before and the next one. Ctrl+Up and Ctrl+Down change the volume.
+  F11 fills the whole screen, taskbar too, and F11 again brings the window back.
 - While Tint is minimised or a game covers it, it draws nothing and the music
   plays on.
 - The backgrounds, the visualizer and the size of everything are in Settings

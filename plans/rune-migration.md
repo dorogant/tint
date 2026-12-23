@@ -349,7 +349,7 @@ CSS and matches none of them: don't write it from memory.
 | Editing, Queue and Devices | `AddToPlaylistSheet`, `PlaylistEditing`, `ConnectViews` | the same |
 | Search | `SearchView` | what was found stays, dimmed, until the next answer is in |
 | Stats | `StatsView` | the same numbers; the chart is a board of dots, a row of them a round length of time |
-| Lyrics, TV mode | `LyricsView`, `TVMode` | the same; the words have five faces (`faces.rs`), Rounded unless another is picked in Settings, Appearance. The line being sung rests in the middle of its panel, and in TV mode the cover stays as large as it was: the owner's word on 2026-12-23 |
+| Lyrics, TV mode | `LyricsView`, `TVMode` | the same; the words have five faces (`faces.rs`), Rounded unless another is picked in Settings, Appearance. The line being sung rests in the middle of its panel, and of the window in TV mode, where the cover stays as large as it was: the owner's word on 2026-12-23 |
 | Now Playing | `NowPlayingView`, `DiscCover` | laid out for a desk, where the Mac's is a column: the cover, a disc or a card, has the upper part of the page (beside the words if they are shown), and along the foot of the window goes the playhead, in one of six designs ("The playhead", below), over one row with the song, the transport, and Queue, Devices and the volume. All of it grows with the window (`playing::Plan`). A visualizer that is a strip is the playhead's line |
 | YouTube Music | `YouTube/` | the same: the real site, under its own bar on its page and Tint's elsewhere. While the bar is the site's, the line above the site has a button for Now Playing |
 | Settings | `SettingsView` | a sheet over the window. No Downloads page, no "Cover backdrop", nothing for librespot. The equalizer has a page of its own and is another one ("The equalizer", below) |
@@ -808,7 +808,9 @@ debug picture is not a measurement.
 `scripts/build-rune-app.sh [--debug] [--public] [--sign]` makes `build/rune/Tint Rune.app` for Apple Silicon. It installs,
 opens and publishes nothing, and its header lists its settings. It uses the Rust `core/rust-toolchain.toml` names; a plain `cargo` in
 `rune/` uses yours. `rune/target` grows to many gigabytes: look at `df -h` before you debug an odd build failure.
-`.github/workflows/rune-windows.yml` builds one `Tint.exe`, tests and photographs at GitHub, since 2026-12-22.
+`.github/workflows/rune-windows.yml` builds one `Tint.exe` at GitHub from each push to `tint-rune`. Its tests and
+pictures take one to two hours without a graphics card and run only when asked for, since the evening of 2026-12-23:
+`gh workflow run rune-windows.yml --ref tint-rune`. The owner's PC runs the same tests.
 
 **A release, for both systems.** Raise `rune/VERSION`, commit, push those files to `tint-rune`, and run
 `scripts/release-rune.sh --publish --notes <file>`. It makes the Mac's public build, with no client ID in it, waits for the

@@ -21,7 +21,7 @@ use crate::stats::Stats;
 use crate::theme::{Eyes, Scale};
 use crate::transport::{Command, Playback};
 use rune::{
-    App, AppSpec, Color, ColorScheme, Cx, El, Key, KeyEvent, Mods, PowerEvent, QuitCleanup, Titlebar, Tx, WakeKey, Waker, col, el, row,
+    App, AppSpec, Color, ColorScheme, Cx, El, Key, KeyEvent, KeyPlatform, Mods, PowerEvent, QuitCleanup, Titlebar, Tx, WakeKey, Waker, col, el, row,
 };
 use std::any::Any;
 use std::mem::{Discriminant, discriminant};
@@ -184,6 +184,8 @@ pub struct State {
     /// Tint is the program in front even so: a web page in the window has the keyboard, or
     /// a panel of the system's. The host asks the system whenever it is polled.
     pub leads: bool,
+    /// The key for full screen was pressed where only the host hears it: in a web page. The next poll sees to it.
+    pub full_screen_asked: bool,
     /// What is scrolled goes along with the fingers and the wheel, as a Mac has it until it is told
     /// otherwise ("natural scrolling"): up is a scroll down then. The host asks the system.
     pub scrolls_along: bool,
@@ -381,6 +383,7 @@ impl Default for State {
             now: 0.0,
             visible: true,
             focused: true,
+            full_screen_asked: false,
             leads: false,
             scrolls_along: false,
             still: Default::default(),
@@ -683,7 +686,11 @@ pub fn setup(app: &mut Tint, waker: Waker) {
 
 /// `AppSpec::poll`.
 pub fn poll(app: &mut Tint, now: f64, tx: &mut Tx) -> bool {
-    app.poll(now, tx)
+    let changed = app.poll(now, tx);
+    if std::mem::take(&mut app.state.full_screen_asked) {
+        tx.toggle_full_screen();
+    }
+    changed
 }
 
 /// `App::on_focus`.
@@ -756,8 +763,20 @@ pub fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
 /// keyboard to its first button and shows nothing of it: with Visuals open Space opened Settings,
 /// and with Queue open it asked for the queue again, where the music was meant.
 pub fn on_key_capture(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if is_full_screen_key(event) && tx.key_platform() != KeyPlatform::Mac {
+        // Held down it asks once. A window that fills the screen has no buttons, and this is its way back too.
+        if !tx.key_repeat() {
+            tx.toggle_full_screen();
+        }
+        return true;
+    }
     let theirs = tx.text_focused() || tx.focus_visible() || crate::youtube::has_the_keyboard(tx);
     is_space(event) && !theirs && play_or_pause(app, tx)
+}
+
+/// Windows' key for it, wherever the keyboard is. A Mac has its own, in the menu View.
+fn is_full_screen_key(event: &KeyEvent) -> bool {
+    event.key == Key::Function(11) && event.mods == Mods::NONE
 }
 
 /// With Command it is the system's, and with Alt it opens the window's own menu on Windows.

@@ -414,22 +414,21 @@ fn words_opened_again_are_where_the_song_is() {
     follows(&mut runtime, "put away and brought back");
     // With the controls away it is still the same list, and stays where it was put.
     away(&mut runtime);
-    // The column is taller then and has no panel round it, and so a sung line rests elsewhere.
-    let from_rest = |runtime: &Runtime<Tint>, rests: f32| {
+    // The column is taller then, and its middle elsewhere.
+    let from_rest = |runtime: &Runtime<Tint>| {
         let ([_, line, ..], [_, top, _, tall]) = (rect(runtime, "line-6"), rect(runtime, "stage-slab"));
-        line - top - tall * rests
+        line - top - tall / 2.0
     };
-    let strayed = from_rest(&runtime, 0.5);
+    let strayed = from_rest(&runtime);
     press(&mut runtime, TV.0, TV.1);
     settle(&mut runtime);
     assert!(runtime.find("follow-lyrics").is_some());
-    assert!((from_rest(&runtime, 0.4) - strayed).abs() < 2.0);
+    assert!((from_rest(&runtime) - strayed).abs() < 2.0);
 }
 
-/// Above the middle of its panel the glass looked put there by mistake. With the controls away there is no
-/// panel, and more to read ahead than behind.
+/// Above the middle the glass looked put there by mistake, in its panel and, with the controls away, in the window.
 #[test]
-fn the_sung_line_rests_in_the_middle_of_its_panel() {
+fn the_sung_line_rests_in_the_middle_of_its_panel_and_of_the_window() {
     for size in [MIN_SIZE, SIZE, (1728.0, 1080.0)] {
         for (page, panel) in [("open-player", "stage-slab"), ("bar-lyrics", "lyrics-page")] {
             let mut runtime = open(size, 1.0);
@@ -449,8 +448,9 @@ fn the_sung_line_rests_in_the_middle_of_its_panel() {
             if page == "bar-lyrics" {
                 assert_eq!(rect(&runtime, "stage-sung"), glass, "{size:?}");
             } else {
-                let (down, ..) = rests(&runtime);
-                assert!((down - 0.4).abs() < 0.005, "{size:?}: beside the cover alone it rests {down} of the way down");
+                let [_, y, _, h] = rect(&runtime, "stage-sung");
+                let down = (y + h / 2.0) / size.1;
+                assert!((down - 0.5).abs() < 0.005, "{size:?}: beside the cover alone it rests {down} of the way down");
             }
         }
     }

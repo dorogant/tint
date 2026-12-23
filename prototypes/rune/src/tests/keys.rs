@@ -414,3 +414,37 @@ fn the_keyboard_goes_with_the_page_that_opens_and_back_to_what_opened_it() {
         assert_eq!(at(&mut runtime), nowhere);
     }
 }
+
+/// Windows' key. Its taskbar stays over a window that is only maximised. A Mac's F11 shows the desktop.
+#[test]
+fn f11_fills_the_screen_and_brings_the_window_back_wherever_the_keyboard_is() {
+    let f11 = Key::Function(11);
+    let mut runtime = open(SIZE, 1.0);
+    runtime.set_key_platform(KeyPlatform::Windows);
+    let asked = |runtime: &mut Runtime<Tint>| runtime.core_mut().take_full_screen_request().is_some();
+    press(&mut runtime, f11.clone(), Mods::NONE);
+    assert!(asked(&mut runtime), "the library");
+    hold(&mut runtime, f11.clone(), PhysicalKeyCode::F11, Mods::NONE);
+    assert!(!asked(&mut runtime), "held down it would come and go");
+    turn(&mut runtime, "open-player");
+    press(&mut runtime, f11.clone(), Mods::NONE);
+    assert!(asked(&mut runtime), "Now Playing");
+    press(&mut runtime, Key::Command('f'), Mods::CMD);
+    settle(&mut runtime);
+    press(&mut runtime, f11.clone(), Mods::NONE);
+    assert!(asked(&mut runtime), "the search field");
+    press(&mut runtime, Key::Command(','), Mods::CMD);
+    settle(&mut runtime);
+    press(&mut runtime, f11.clone(), Mods::NONE);
+    assert!(asked(&mut runtime), "Settings");
+    // Pressed in YouTube Music's page, which has the keyboard to itself on Windows.
+    runtime.state.full_screen_asked = true;
+    let now = runtime.state.now;
+    runtime.update(|app, tx| {
+        tint_ui::app::poll(app, now, tx);
+    });
+    assert!(asked(&mut runtime), "the site");
+    runtime.set_key_platform(KeyPlatform::Mac);
+    press(&mut runtime, f11, Mods::NONE);
+    assert!(!asked(&mut runtime), "a Mac's");
+}

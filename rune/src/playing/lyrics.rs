@@ -10,7 +10,6 @@ use crate::form;
 use crate::fx::{self, On};
 use crate::icons::{CAPTION, MUSIC, PLAY};
 use crate::model::{Line, Lyrics};
-use crate::navigation::Surface;
 use crate::player::Player;
 use crate::playing::tint;
 use crate::theme::{BLACK, TERTIARY, WHITE, accent_hex, duration, ink, on_words, snappy};
@@ -110,14 +109,6 @@ fn being_sung(app: &Tint) -> Option<usize> {
     app.player.lyrics.active(app.player.position_ms(app.now))
 }
 
-/// How far down the column the sung line rests. In the middle of a panel, whose edges show where
-/// that is: above it the glass looked put there by mistake. Beside the cover with the controls away
-/// there are no edges, and it rests a little higher, so that there is more to read ahead than behind.
-/// The page of words keeps its place when they go.
-fn rest(app: &Tint) -> f32 {
-    if app.away() && app.nav.surface() == Surface::NowPlaying { 0.4 } else { 0.5 }
-}
-
 /// The words of the playing song in a column `width` by `height`.
 pub(super) fn words(app: &Tint, width: f32, height: f32) -> El {
     let s = app.scale();
@@ -198,15 +189,13 @@ fn timed(app: &Tint, lines: &[Line], size: f32, width: f32, height: f32) -> El {
     let inset = s.px(12.0);
     let wide = width - inset * 2.0;
 
-    // The list is taller than the column by as much as makes the resting height
-    // its middle: Rune brings a line to the middle of what it scrolls in.
-    let resting = rest(app);
-    let above = height * (1.0 - 2.0 * resting);
-    let half = height * (1.0 - resting);
+    // The sung line rests in the middle, where Rune brings a line to, whatever is round the words. Anywhere
+    // higher the glass looked put there by mistake, in a panel and beside the cover alone.
+    let half = height / 2.0;
     let mut list = col()
         .key(LIST)
-        .absolute(0.0, -above)
-        .size(width, half * 2.0)
+        .absolute(0.0, 0.0)
+        .size(width, height)
         .scroll(ScrollSpec::default())
         .on_scroll_offset_state(|app: &mut Tint, at: ScrollPos, tx: &mut Tx| {
             let by_hand = matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum);
@@ -249,7 +238,7 @@ fn timed(app: &Tint, lines: &[Line], size: f32, width: f32, height: f32) -> El {
             }
             tx.live_only();
         });
-    let rest = [inset, wide, height * resting];
+    let rest = [inset, wide, half];
     if follow.rest.replace(rest) != rest {
         // One line's height until the sung line says how tall it is. What it said last holds until it
         // says it again, which it only does once it has moved by more than half a point.

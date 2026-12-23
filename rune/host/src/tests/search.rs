@@ -396,6 +396,8 @@ fn what_is_picked_from_the_results_is_what_was_searched_for() {
     runtime.frame(0.3);
     runtime.frame(0.3);
     let song = runtime.state.search.history.past().iter().find_map(|past| if let Past::Song(track) = past { Some(track.clone()) } else { None }).expect("the song");
+    // The one in the player would be paused or gone on with. By now that is a song of the playlist's.
+    runtime.state.player.track = None;
     tap(&mut runtime, &format!("search-past:{}", song.uri));
     let host = runtime.state.backend::<Host>().unwrap();
     until(&host.woken, "the third start", || host.to("PUT", "/v1/me/player/play").len() == 3);

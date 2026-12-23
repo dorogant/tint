@@ -25,11 +25,11 @@ use tint_audio::Feed;
 use tint_audio::analyzer::SAMPLE_RATE;
 use tint_audio::resample::Resampler;
 use wasapi::{AudioCaptureClient, AudioClient, AudioRenderClient, Direction, Handle, SampleType, StreamMode, WasapiError, WaveFormat};
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::Media::Audio::{IAudioSessionControl2, IAudioSessionManager2, IChannelAudioVolume};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
-use windows::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
+use windows::Win32::System::Threading::{AvSetMmThreadCharacteristicsW, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::core::{Interface, Result, w};
 
 /// How long Windows is given to open a stream.
@@ -39,7 +39,8 @@ const TURN_MS: u32 = 100;
 /// How often the player's volume is looked at while nothing says that it is up.
 const LOOK: Duration = Duration::from_secs(1);
 /// Until a player that was turned down is heard to be, in seconds. In the mixer that took 52 ms at the
-/// most, over and over on a PC. The page is told by the window's thread, which may be busy.
+/// most, over and over on a PC. The page says when it has done it, and after that its sound goes
+/// through the browser's own output first.
 const MIXER: f64 = 0.08;
 const PAGE: f64 = 0.3;
 
@@ -94,15 +95,32 @@ fn family(process: u32) -> Result<Vec<u32>> {
         }
         let _ = CloseHandle(all);
     }
-    Ok(descendants(process, &parents))
+    Ok(descendants(process, &parents, began))
 }
 
-fn descendants(process: u32, parents: &[(u32, u32)]) -> Vec<u32> {
+/// When `process` was started, in the system's own count.
+fn began(process: u32) -> Option<u64> {
+    let (mut began, mut rest) = (FILETIME::default(), [FILETIME::default(); 3]);
+    let [ended, kernel, user] = &mut rest;
+    // SAFETY: the times are written to where they are kept, and the handle is closed once.
+    unsafe {
+        let there = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
+        let told = GetProcessTimes(there, &mut began, ended, kernel, user);
+        let _ = CloseHandle(there);
+        told.ok()?;
+    }
+    Some(u64::from(began.dwHighDateTime) << 32 | u64::from(began.dwLowDateTime))
+}
+
+/// A process goes on naming the one that started it after that has ended, and its number is given out
+/// again. So nobody is the child of one that `began` later: it would be some other program.
+fn descendants(process: u32, parents: &[(u32, u32)], began: impl Fn(u32) -> Option<u64>) -> Vec<u32> {
     let mut found = vec![process];
     let mut next = 0;
     while let Some(&parent) = found.get(next) {
         for &(child, _) in parents.iter().filter(|(_, by)| *by == parent) {
-            if !found.contains(&child) {
+            let theirs = || matches!((began(parent), began(child)), (Some(parent), Some(child)) if parent <= child);
+            if !found.contains(&child) && theirs() {
                 found.push(child);
             }
         }
@@ -159,11 +177,25 @@ impl Quiet {
         }
     }
 
-    /// Wakes the thread that sees to it.
-    fn bell(&self) -> Option<Thread> {
+    /// Wakes whoever answers for the guard.
+    fn bell(&self) -> Option<Bell> {
         match self {
-            Quiet::Mixer(mixer) => mixer.thread.as_ref().map(|thread| thread.thread().clone()),
-            Quiet::Page(_) => None,
+            Quiet::Mixer(mixer) => mixer.thread.as_ref().map(|thread| Bell::Mixer(thread.thread().clone())),
+            Quiet::Page(page) => Some(Bell::Page(page.clone())),
+        }
+    }
+}
+
+enum Bell {
+    Mixer(Thread),
+    Page(Arc<Hush>),
+}
+
+impl Bell {
+    fn ring(&self) {
+        match self {
+            Bell::Mixer(thread) => thread.unpark(),
+            Bell::Page(page) => page.ring(),
         }
     }
 }
@@ -267,8 +299,7 @@ struct Shared {
     ended: AtomicBool,
     heard: AtomicU64,
     guard: Arc<Guard>,
-    /// Wakes the thread that answers for the guard. Where there is none, nothing turns the player up again.
-    bell: OnceLock<Thread>,
+    bell: OnceLock<Bell>,
 }
 
 /// The player's sound, taken from it. Dropping it has the player heard again.
@@ -287,9 +318,11 @@ impl Taken {
     /// has nothing to convert on either way.
     pub fn new(process: u32, page: Option<Arc<Hush>>, rate: u32, feed: Arc<Feed>, ring: Arc<Ring>) -> Option<Taken> {
         let resampler = if rate == SAMPLE_RATE { None } else { Some(Resampler::new(rate)?) };
-        let shared = Arc::new(Shared::default());
+        let guard = page.as_ref().map(|page| page.guard.clone()).unwrap_or_default();
+        let shared = Arc::new(Shared { guard, ..Shared::default() });
         let theirs = shared.clone();
-        let settling = if page.is_some() { PAGE } else { MIXER };
+        let waits = page.is_some();
+        let settling = if waits { PAGE } else { MIXER };
         let (say, said) = mpsc::sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("equalizer-in".into())
@@ -299,7 +332,7 @@ impl Taken {
                 let _ = say.send(stream.is_ok());
                 if let Ok(stream) = stream {
                     hurry();
-                    let mut ear = Ear { gate: Gate::new(f64::from(rate), settling), feed, ring, resampler, shared: theirs.clone() };
+                    let mut ear = Ear { gate: Gate::new(f64::from(rate), settling, waits), feed, ring, resampler, shared: theirs.clone() };
                     let _ = stream.run(&mut ear);
                 }
                 theirs.ended.store(true, Ordering::Release);
@@ -361,12 +394,10 @@ impl Ear {
         if !self.shared.live.load(Ordering::Acquire) {
             return;
         }
-        let guard = &self.shared.guard;
-        if self.gate.pass(sound, guard) {
-            match self.shared.bell.get() {
-                Some(bell) => bell.unpark(),
-                None => guard.answer(guard.question(), false),
-            }
+        if self.gate.pass(sound, &self.shared.guard)
+            && let Some(bell) = self.shared.bell.get()
+        {
+            bell.ring();
         }
         if sound.iter().any(|sample| sample.abs() > 1e-5) {
             self.shared.heard.fetch_add(1, Ordering::Relaxed);
@@ -483,9 +514,6 @@ impl Playing {
         client.initialize_client(&format(rate), Direction::Render, mode(), None)?;
         let event = client.set_get_eventhandle()?;
         let output = client.get_audiorenderclient()?;
-        // While somebody is on a call Windows turns everything else down, by 18 dB on a PC. It has done so to the
-        // player already, and with this turned down as well the music was all but gone.
-        let _ = client.get_audiosessioncontrol().and_then(|session| session.set_ducking_preference(true));
         let frames = client.get_buffer_size()? as usize;
         client.start_stream()?;
         Ok(Playing { client, output, event, sound: vec![0.0; frames * 2], bytes: vec![0; frames * 8] })
@@ -538,12 +566,23 @@ mod tests {
 
     #[test]
     fn a_browsers_own_processes_are_its_family_and_nobody_elses_are() {
-        let parents = [(10, 1), (20, 10), (21, 10), (30, 20), (40, 1), (41, 40), (0, 0)];
-        let mut family = descendants(10, &parents);
+        let parents = [(10, 1), (20, 10), (21, 10), (30, 20), (40, 1), (41, 40), (0, 0), (5, 10), (6, 5), (7, 10)];
+        // 5 was there before 10 was: whoever started it has ended, and had the number then. 7 can't be asked.
+        let began = |process| (process != 7).then_some(u64::from(process));
+        let mut family = descendants(10, &parents, began);
         family.sort();
         assert_eq!(family, [10, 20, 21, 30]);
         // The system's own first process is its own parent.
-        assert_eq!(descendants(0, &parents), [0]);
-        assert_eq!(descendants(99, &parents), [99], "one that has ended");
+        assert_eq!(descendants(0, &parents, began), [0]);
+        assert_eq!(descendants(99, &parents, began), [99], "one that has ended");
+    }
+
+    #[test]
+    fn a_process_is_known_to_be_younger_than_the_one_that_started_it() {
+        let mut child = std::process::Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let family = family(std::process::id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(family.unwrap().contains(&child.id()));
     }
 }

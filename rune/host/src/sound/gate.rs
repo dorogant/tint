@@ -5,7 +5,9 @@
 //!
 //! It takes 40 to 52 ms until a change of the volume is in the recording, and the player may be up
 //! again at any time: it opens a new stream, or another program sets its volume. A thousandfold of
-//! that would be a blast. So nothing passes here that is louder than a player turned down can be;
+//! that would be a blast, and at a low volume of the player's own much of its music is as quiet as one
+//! turned down: no sound says that it is. So it is waited for from the moment the player was turned
+//! down, and nothing passes here that is louder than a player turned down can be;
 //! and as a quiet beginning doesn't tell, whoever keeps the player quiet is asked after every pause.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -39,7 +41,7 @@ impl Guard {
         self.answered.store(question << 1 | u32::from(turned), Ordering::Release);
     }
 
-    fn ask(&self) -> u32 {
+    pub fn ask(&self) -> u32 {
         self.asked.fetch_add(1, Ordering::AcqRel) + 1
     }
 
@@ -51,6 +53,8 @@ impl Guard {
 
 #[derive(Clone, Copy)]
 enum Way {
+    /// Waits for what was asked before the first sound came.
+    Begins,
     Open,
     /// Waits for the answer to this question.
     Asked(u32),
@@ -60,8 +64,9 @@ enum Way {
 
 pub struct Gate {
     way: Way,
-    /// The last sound there was, was too loud. What is quiet after it has come down.
-    loud: bool,
+    /// Frames until a player that was just turned down is heard to be. A quiet moment before
+    /// that may as well be the music's own.
+    settles: usize,
     /// Frames of silence so far.
     silent: usize,
     /// Frames since it opened, up to all it takes.
@@ -73,11 +78,13 @@ pub struct Gate {
 }
 
 impl Gate {
-    /// For a player that is being turned down now, which takes up to `settling` seconds to be heard.
-    pub fn new(rate: f64, settling: f64) -> Gate {
+    /// For a player that takes up to `settling` seconds to be heard turned down. It is by now, or
+    /// else the guard was asked already and the gate `waits` for its answer.
+    pub fn new(rate: f64, settling: f64, waits: bool) -> Gate {
         let frames = |seconds: f64| ((seconds * rate) as usize).max(1);
         let settling = frames(settling);
-        Gate { way: Way::Down(settling), loud: false, silent: 0, open: 0, settling, down: frames(DOWN), opening: frames(OPENING), pause: frames(PAUSE) }
+        let way = if waits { Way::Begins } else { Way::Down(settling) };
+        Gate { way, settles: settling, silent: 0, open: 0, settling, down: frames(DOWN), opening: frames(OPENING), pause: frames(PAUSE) }
     }
 
     /// Nothing was delivered for a while.
@@ -88,29 +95,44 @@ impl Gate {
     /// Makes a delivery of interleaved stereo as loud as it left the player, or silent. True when
     /// `guard` has a new question to answer.
     pub fn pass(&mut self, sound: &mut [f32], guard: &Guard) -> bool {
-        // Not a number is no sound either.
-        if !sound.iter().all(|sample| sample.abs() <= CEILING * QUIET) {
-            sound.fill(0.0);
-            (self.loud, self.silent) = (true, 0);
-            return self.ask(guard);
-        }
         let frames = sound.len() / 2;
-        if sound.iter().all(|sample| *sample == 0.0) {
-            self.silent = (self.silent + frames).min(self.pause);
-        } else if std::mem::take(&mut self.silent) >= self.pause && matches!(self.way, Way::Open) {
-            sound.fill(0.0);
-            self.loud = false;
-            return self.ask(guard);
+        let asks = self.judge(sound, frames, guard);
+        self.settles = self.settles.saturating_sub(frames);
+        asks
+    }
+
+    fn judge(&mut self, sound: &mut [f32], frames: usize, guard: &Guard) -> bool {
+        if let Way::Begins = self.way {
+            self.way = Way::Asked(guard.question());
         }
         if let Way::Asked(question) = self.way
             && let Some(turned) = guard.answer_to(question)
         {
-            self.way = Way::Down(if turned && !self.loud { self.settling } else { self.down });
-            self.loud = false;
+            if turned {
+                self.settles = self.settling;
+            }
+            self.way = Way::Down(self.settles.max(self.down));
+        }
+        // Not a number is no sound either.
+        if !sound.iter().all(|sample| sample.abs() <= CEILING * QUIET) {
+            sound.fill(0.0);
+            self.silent = 0;
+            // One that was turned down a moment ago is heard as it was before.
+            if matches!(self.way, Way::Down(_)) && self.settles > frames {
+                self.way = Way::Down((self.settles - frames).max(self.down));
+                return false;
+            }
+            return self.ask(guard);
+        }
+        if sound.iter().all(|sample| *sample == 0.0) {
+            self.silent = (self.silent + frames).min(self.pause);
+        } else if std::mem::take(&mut self.silent) >= self.pause && matches!(self.way, Way::Open | Way::Down(_)) {
+            sound.fill(0.0);
+            return self.ask(guard);
         }
         for frame in sound.as_chunks_mut::<2>().0 {
             let level = match self.way {
-                Way::Asked(_) => 0.0,
+                Way::Begins | Way::Asked(_) => 0.0,
                 Way::Down(left) => {
                     self.way = if left > 1 { Way::Down(left - 1) } else { Way::Open };
                     0.0
@@ -128,7 +150,7 @@ impl Gate {
     /// Shuts it until a question is answered. One is enough at a time.
     fn ask(&mut self, guard: &Guard) -> bool {
         self.open = 0;
-        if matches!(self.way, Way::Asked(question) if guard.answer_to(question).is_none()) {
+        if matches!(self.way, Way::Asked(_)) {
             return false;
         }
         self.way = Way::Asked(guard.ask());
@@ -154,7 +176,7 @@ mod tests {
 
     impl Bench {
         fn new() -> Bench {
-            Bench { gate: Gate::new(RATE, SETTLING), guard: Guard::default(), at: 0 }
+            Bench { gate: Gate::new(RATE, SETTLING, false), guard: Guard::default(), at: 0 }
         }
 
         fn opened() -> Bench {
@@ -210,7 +232,11 @@ mod tests {
     #[test]
     fn it_opens_soon_after_the_player_came_down_and_without_a_click() {
         let mut bench = Bench::new();
-        // Up still, as it is for 50 ms after it was turned down. One question at a time.
+        // Up still, as it is for 50 ms after it was turned down, and nobody has to be asked about that.
+        (0..5).for_each(|_| assert_eq!(bench.play(0.8), (0.0, false)));
+        (0..3).for_each(|_| assert_eq!(bench.play(QUIET), (0.0, false)));
+        assert!(bench.play(QUIET).0 > 0.9);
+        // Later it is asked about, one question at a time.
         assert_eq!(bench.play(0.8), (0.0, true));
         assert_eq!(bench.play(0.8), (0.0, false));
         bench.answer(false);
@@ -264,8 +290,68 @@ mod tests {
         bench.guard.answer(before, false);
         (0..10).for_each(|_| assert_eq!(bench.play(QUIET), (0.0, false)));
         bench.answer(true);
-        // It was heard to come down, so there is nothing more to wait for.
-        assert_eq!(bench.play(QUIET).0, 0.0);
+        assert_eq!((0..20).take_while(|_| bench.play(QUIET).0 == 0.0).count(), 8);
+    }
+
+    /// Loud and then quiet is what music does, and not only a player that comes down.
+    #[test]
+    fn a_player_still_up_doesnt_pass_for_one_turned_down_by_a_quiet_moment() {
+        let mut bench = Bench::new();
+        for level in [0.8, 0.8, QUIET, QUIET, QUIET, 0.8, QUIET, QUIET] {
+            assert_eq!(bench.play(level), (0.0, false), "as it begins");
+        }
+        assert_eq!(bench.play(0.8), (0.0, true));
+        bench.answer(true);
+        for level in [0.8, QUIET, QUIET, QUIET, 0.8, QUIET, QUIET, QUIET] {
+            assert_eq!(bench.play(level), (0.0, false), "found to be up and turned down");
+        }
         assert!(bench.play(QUIET).0 > 0.9);
+    }
+
+    /// The lower a player's own volume, the more of its music is as quiet as one turned down.
+    #[test]
+    fn a_takeover_is_never_heard_louder_than_the_player() {
+        // Music as deliveries: any mixture of loud and quiet ones, the same at every run.
+        let mut seed = 1u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f32 / 65_536.0
+        };
+        let mut opened = 0;
+        for volume in [1.0, 0.7, 0.5, 0.3, 0.15, 0.05f32].map(|slider| slider.powi(3)) {
+            for (waits, late) in [(false, 0), (true, 0), (true, 15), (true, 60)].repeat(12) {
+                let mut bench = Bench { gate: Gate::new(RATE, SETTLING, waits), guard: Guard::default(), at: 0 };
+                bench.guard.ask();
+                // It is turned down after `late` deliveries, and heard to be 52 ms after that.
+                for turn in 0..late + 30 {
+                    let music = volume * 10f32.powf(-3.0 * next());
+                    let level = if turn < late + 6 { music } else { music * QUIET };
+                    let (heard, asks) = bench.play(level);
+                    assert!(heard <= volume * 1.001, "{heard} at {volume}, {turn} of {late}");
+                    opened += u32::from(turn == late + 29 && heard > 0.0);
+                    if turn == late || asks {
+                        bench.answer(turn == late);
+                    }
+                }
+            }
+        }
+        assert_eq!(opened, 288, "and it is heard in the end");
+    }
+
+    /// The page is told by the window's thread and has to find the time itself.
+    #[test]
+    fn a_page_is_waited_for_however_long_it_takes_to_come_down() {
+        let mut bench = Bench { gate: Gate::new(RATE, SETTLING, true), guard: Guard::default(), at: 0 };
+        // An answer to somebody before it.
+        bench.guard.ask();
+        bench.answer(false);
+        bench.guard.ask();
+        for level in [QUIET, 0.8, QUIET, 0.0].repeat(50) {
+            assert_eq!(bench.play(level), (0.0, false));
+        }
+        (0..30).for_each(|_| assert_eq!(bench.play(0.0), (0.0, false)));
+        assert_eq!(bench.play(QUIET), (0.0, false));
+        bench.answer(true);
+        assert_eq!((0..20).take_while(|_| bench.play(QUIET).0 == 0.0).count(), 8);
     }
 }

@@ -114,6 +114,15 @@ impl Line {
     }
 }
 
+/// What the page is to be told of its volume while the equalizer plays its sound instead, on Windows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Order {
+    /// The share of its volume it is to play at.
+    pub share: f64,
+    /// It says when that is so, under this number. 0 when nobody waits for it.
+    pub question: u32,
+}
+
 /// The site in a web view of this system's. Dropping it ends the page and its sound.
 pub trait Page {
     /// Asks the script for something. It does nothing unless the site's own page
@@ -207,8 +216,10 @@ struct Site {
     slider: Option<f64>,
     /// What this loading of the page was last told of Tint's look (`look`).
     look: Option<f64>,
-    /// The share of its volume this loading of the page was told to play at (`hush`).
-    share: f64,
+    /// What this loading of the page was last told of its volume (`hush`).
+    order: Option<Order>,
+    /// The equalizer has had this page. One that Back brings out again may still be turned down.
+    shaped: bool,
     /// Tint's window shows through what the page leaves bare.
     clear: bool,
 }
@@ -282,6 +293,7 @@ pub struct YouTube {
     song: Option<Song>,
     /// Tint's volume as the page was last told it.
     told: Option<f32>,
+    hushed: Option<(u32, bool)>,
     tend_at: Option<f64>,
 }
 
@@ -292,7 +304,7 @@ impl YouTube {
 
     pub fn with(vault: Vault, make: Make, browse: Box<dyn Fn(&str)>) -> YouTube {
         let opened = vault.load::<Kept>(KEPT).unwrap_or_default().opened;
-        YouTube { vault, wake: None, make, browse, opened, site: None, clearing: None, song: None, told: None, tend_at: None }
+        YouTube { vault, wake: None, make, browse, opened, site: None, clearing: None, song: None, told: None, hushed: None, tend_at: None }
     }
 
     pub fn start(&mut self, wake: Waker) {
@@ -341,7 +353,7 @@ impl YouTube {
         let line = Line::new(wake.clone());
         let page = (self.make)(Place { slot, folder, line: line.clone() });
         state.youtube.stage = if page.is_some() { Stage::Loading } else { Stage::Failed };
-        self.site = page.map(|page| Site { page, line, document: None, past: VecDeque::new(), quiet: false, slider: None, look: None, share: 1.0, clear: false });
+        self.site = page.map(|page| Site { page, line, document: None, past: VecDeque::new(), quiet: false, slider: None, look: None, order: None, shaped: false, clear: false });
         // The page may have to be looked after from here on, and the time of the
         // next poll was settled before this was asked for.
         wake();
@@ -407,7 +419,7 @@ impl YouTube {
             Event::Arrived(host) => {
                 site.forget_document();
                 self.song = None;
-                (site.look, site.share) = (None, 1.0);
+                (site.look, site.order) = (None, None);
                 // A sign-in is Google's own page, and black on nothing can't be read.
                 site.see_through(!state.settings.youtube_original && host == address::PLAYER);
                 (shown.strange, shown.place, shown.advert) = (false, None, false);
@@ -485,7 +497,13 @@ impl YouTube {
             }
             Some(Said::Begun) => {
                 // Told before there was a script to hear it, it hasn't heard it.
-                site.look = None;
+                (site.look, site.order) = (None, None);
+                return false;
+            }
+            Some(Said::Hushed { document, question, turned }) => {
+                if !site.past.contains(&document) {
+                    self.hushed = Some((question, turned));
+                }
                 return false;
             }
             Some(Said::Look { document, on }) => {
@@ -590,12 +608,21 @@ impl YouTube {
         }
     }
 
-    /// Has the page play at this share of the volume it shows: next to nothing while the equalizer
+    /// Has the page play at a share of the volume it shows: next to nothing while the equalizer
     /// plays its sound instead, on Windows.
-    pub fn hush(&mut self, share: f64) {
-        let Some(site) = self.site.as_mut().filter(|site| site.share != share) else { return };
-        site.share = share;
-        site.page.control("hush", share, 0);
+    pub fn hush(&mut self, order: Order) {
+        let Some(site) = self.site.as_mut().filter(|site| site.order != Some(order)) else { return };
+        site.order = Some(order);
+        // Until the equalizer is first used the page is left alone.
+        site.shaped |= order.share != 1.0;
+        if site.shaped {
+            site.page.control("hush", order.share, order.question.into());
+        }
+    }
+
+    /// The last question the page has answered since this was called, and whether it had to be turned down.
+    pub fn hushed(&mut self) -> Option<(u32, bool)> {
+        self.hushed.take()
     }
 
     // MARK: The listener

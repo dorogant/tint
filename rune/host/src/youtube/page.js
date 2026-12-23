@@ -123,10 +123,20 @@
     // and Tint makes that loud again. The site goes on reading and setting the volume it means. Until the
     // equalizer is first used nothing of this is in the page.
     const native = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume'), meant = new WeakMap();
-    let share = 0;
+    let share = 0, up = -Infinity;
     const level = media => meant.get(media) ?? native.get.call(media);
-    const tune = (media, volume) => { native.set.call(media, volume * share); meant.set(media, volume); };
-    const hush = to => {
+    const tune = (media, volume) => {
+        if (native.get.call(media) > share * 1.01) up = performance.now();
+        native.set.call(media, volume * share);
+        meant.set(media, volume);
+    };
+    // Tint makes nothing loud before it is told that this is done, and waits for the change to be heard where
+    // there was one. It is told of one a little earlier as well: that may not be heard yet.
+    const hush = (to, question) => {
+        lower(to);
+        if (question) send({hushed: question, turned: performance.now() - up < 500});
+    };
+    const lower = to => {
         if (!share) {
             if (to === 1) return;
             Object.defineProperty(HTMLMediaElement.prototype, 'volume', {...native,
@@ -141,7 +151,7 @@
     };
     const control = (action, value, of) => {
         if (action === 'look') { if (value < 0) undress(); else dress(value); return; }
-        if (action === 'hush') { hush(value); return; }
+        if (action === 'hush') { hush(value, of); return; }
         if (action === 'go') { go(value); return; }
         if (action === 'yield') { yielded = true; active = null; player()?.pause(); return; }
         if (action === 'search') {

@@ -485,7 +485,10 @@ impl Live {
     fn listen(&mut self, state: &mut State) -> bool {
         let source = self.source();
         if let Some(hush) = &self.hush {
-            self.youtube.hush(hush.share(self.youtube.process()));
+            if let Some((question, turned)) = self.youtube.hushed() {
+                hush.answer(question, turned);
+            }
+            self.youtube.hush(hush.order(self.youtube.process()));
         }
         let Some(sound) = &mut self.sound else { return false };
         let (jumps, spot) = sound.follow(&state.player, state.now);

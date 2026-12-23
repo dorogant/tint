@@ -759,6 +759,12 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   a crashed Tint left behind would be nearly silent from then on: `Desk::mend` looks as each song starts. All web views share
   one file, so there `page.js` turns the site's player down itself (`hush`), which ends with the page. The gate lets nothing
   through that is louder than a player turned down can be, or a new stream at its full volume would come out a thousandfold.
+  That alone isn't enough: at half its volume much of a player's music is under that. So it opens only 80 ms after Soloist was
+  turned down, or 0.3 s after the page has said that it has done it (`hushed`, by the number of the gate's question), however
+  long that takes. A first gate that also opened as soon as the sound went quiet would have been up to 57 dB too loud in 3 to
+  6 of 100 takeovers, and with a slow page in most. While somebody is on a call Windows turns all else down
+  by 18 dB, the player and then Tint's own sound: with the equalizer on, the music is 18 dB quieter still than without.
+  `SetDuckingPreference` answers Ok and changes nothing about it (Windows 10 22H2).
 - **YouTube Music** (`youtube.rs`) is the real site in WebKit or WebView2, made when it is first opened. `page.js` reports
   the player and presses the site's buttons, `address.rs` lists the pages that may open. The service started last is heard.
   With Settings > Appearance > "Use YouTube's original look" off (it is on, and then the page is left alone), the site wears

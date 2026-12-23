@@ -413,17 +413,41 @@ fn there_is_one_volume_whoever_plays() {
 #[test]
 fn a_page_is_turned_down_for_the_equalizer_once_and_again_after_it_was_loaded_anew() {
     let mut bench = Bench::playing("hush");
-    bench.youtube.hush(1.0);
+    let (up, down) = (Order { share: 1.0, question: 0 }, |question| Order { share: 0.001, question });
+    bench.youtube.hush(up);
     assert!(bench.told().is_empty(), "nobody uses the equalizer, and the page is left alone");
-    bench.youtube.hush(0.001);
-    bench.youtube.hush(0.001);
-    assert_eq!(bench.told(), ["hush 0.001 0"]);
+    bench.youtube.hush(down(3));
+    bench.youtube.hush(down(3));
+    assert_eq!(bench.told(), ["hush 0.001 3"]);
+    bench.poll();
+    assert_eq!(bench.youtube.hushed(), None, "told, and not done yet");
+    bench.says(Event::Said(json!({ "document": "a1", "hushed": 3, "turned": true }).to_string()));
+    bench.poll();
+    assert_eq!((bench.youtube.hushed(), bench.youtube.hushed()), (Some((3, true)), None));
+    // Asked again, it is told again.
+    bench.youtube.hush(down(4));
+    assert_eq!(bench.told(), ["hush 0.001 4"]);
     bench.says(Event::Arrived("music.youtube.com".into()));
     bench.poll();
     bench.told();
-    bench.youtube.hush(0.001);
-    assert_eq!(bench.told(), ["hush 0.001 0"]);
-    bench.youtube.hush(1.0);
+    bench.says(Event::Said(json!({ "document": "a1", "hushed": 4 }).to_string()));
+    bench.poll();
+    assert_eq!(bench.youtube.hushed(), None, "from the page before");
+    bench.youtube.hush(down(4));
+    assert_eq!(bench.told(), ["hush 0.001 4"]);
+    // Its script came only after that.
+    bench.says(Event::Said(json!({ "document": "b2", "begun": true }).to_string()));
+    bench.poll();
+    bench.told();
+    bench.youtube.hush(down(4));
+    assert_eq!(bench.told(), ["hush 0.001 4"]);
+    bench.youtube.hush(up);
+    assert_eq!(bench.told(), ["hush 1.000 0"]);
+    // Back may bring out a page that was turned down.
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    bench.poll();
+    bench.told();
+    bench.youtube.hush(up);
     assert_eq!(bench.told(), ["hush 1.000 0"]);
 }
 

@@ -27,6 +27,7 @@ mod ring;
 #[cfg(windows)]
 mod windows;
 
+use crate::youtube::Order;
 use filter::{Curve, Filter};
 use pump::Pump;
 use ring::Reader;
@@ -190,6 +191,8 @@ pub struct Hush {
     process: AtomicU32,
     wanted: AtomicBool,
     wake: OnceLock<Waker>,
+    /// What the gate asks, and the page alone can answer.
+    guard: Arc<gate::Guard>,
 }
 
 impl Hush {
@@ -199,9 +202,14 @@ impl Hush {
     }
 
     /// Is told who plays for the page, and says at what share of its volume that is to be.
-    pub fn share(&self, process: Option<u32>) -> f64 {
+    pub fn order(&self, process: Option<u32>) -> Order {
         self.process.store(process.unwrap_or(0), Ordering::Relaxed);
-        if self.wanted.load(Ordering::Relaxed) { f64::from(gate::QUIET) } else { 1.0 }
+        if self.wanted.load(Ordering::Acquire) { Order { share: gate::QUIET.into(), question: self.guard.question() } } else { Order { share: 1.0, question: 0 } }
+    }
+
+    /// The page is turned down, and `turned` when it wasn't until a moment ago.
+    pub fn answer(&self, question: u32, turned: bool) {
+        self.guard.answer(question, turned);
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -211,7 +219,15 @@ impl Hush {
 
     #[cfg_attr(not(windows), allow(dead_code))]
     fn want(&self, on: bool) {
-        self.wanted.store(on, Ordering::Relaxed);
+        if on {
+            self.guard.ask();
+        }
+        self.wanted.store(on, Ordering::Release);
+        self.ring();
+    }
+
+    /// Has the window's thread see to it that the page is told.
+    fn ring(&self) {
         if let Some(wake) = self.wake.get() {
             wake();
         }

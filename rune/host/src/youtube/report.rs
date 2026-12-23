@@ -38,6 +38,9 @@ pub enum Said {
     /// Tint's look is on the page, which shows this one of the site's places. None: the site isn't as the
     /// look knows it, and stands as it is.
     Look { document: String, on: Option<Option<Place>> },
+    /// All that plays in the page is turned down, as the question with this number wanted to know. It had
+    /// to be a moment ago when `turned`.
+    Hushed { document: String, question: u32, turned: bool },
     Report(Report),
 }
 
@@ -70,6 +73,8 @@ struct Fields {
     ready: bool,
     begun: bool,
     look: Option<bool>,
+    hushed: Option<u32>,
+    turned: bool,
     place: i64,
     state: Option<Sounding>,
     id: String,
@@ -95,6 +100,8 @@ impl Default for Fields {
             ready: false,
             begun: false,
             look: None,
+            hushed: None,
+            turned: false,
             place: -1,
             state: None,
             id: String::new(),
@@ -136,6 +143,9 @@ pub fn read(text: &str) -> Option<Said> {
     if let Some(on) = fields.look {
         let place = usize::try_from(fields.place).ok().and_then(|at| Place::ALL.get(at).copied());
         return Some(Said::Look { document, on: on.then_some(place) });
+    }
+    if let Some(question) = fields.hushed {
+        return Some(Said::Hushed { document, question, turned: fields.turned });
     }
     let in_a_song = 0.0..=LONGEST_SONG;
     if !in_a_song.contains(&fields.seconds) || !in_a_song.contains(&fields.length) {

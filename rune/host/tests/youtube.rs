@@ -392,6 +392,13 @@ mod mac {
         assert_eq!(levels("try { one.volume = 2 } catch (error) { document.title = error.name }"), "0.0008/0.8");
         assert_eq!(levels("word('hush', 1, 0)"), "0.8/0.8");
         assert_eq!(levels("word('hush', 0.001, 0)"), "0.0008/0.8");
+        // It says when that is done, and whether it had to be: a moment ago counts, as it may not be heard yet.
+        let mut said = |after: &str| bench.evaluate(&format!("{after}; (({{hushed, turned}}) => [hushed, turned].join())(JSON.parse(sent.at(-1)))"), &page);
+        assert_eq!(said("sent.push('{}'); word('hush', 0.001, 0)"), ",", "nobody asked");
+        assert_eq!(said("word('hush', 0.001, 7)"), "7,true");
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(said("one.volume = 0.6; one.volume = 0.8; word('hush', 0.001, 8)"), "8,false", "the site's slider isn't it");
+        assert_eq!(said("real.call(one); document.body.append(document.createElement('audio')); word('hush', 0.001, 9)"), "9,true");
         // One that comes later is turned down as it starts, whoever has set its volume or hasn't.
         let later = "const two = document.createElement('video'), three = document.createElement('video'); three.volume = 0.25;
             for (const media of [two, three]) { document.body.append(media); media.dispatchEvent(new Event('play')); } levels(two, three)";

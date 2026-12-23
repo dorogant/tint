@@ -9,6 +9,8 @@ mod catalog;
 mod computer;
 mod connect;
 #[cfg(windows)]
+mod curtain;
+#[cfg(windows)]
 mod display;
 mod engine;
 mod front;
@@ -57,7 +59,10 @@ fn vault() -> Vault {
 fn window() -> tint_ui::app::Tint {
     let app = account::window(vault(), if photographed() { Arc::new(Bare) } else { Arc::new(This) });
     #[cfg(windows)]
-    app.watch_display(display::refresh);
+    {
+        app.watch_display(display::refresh);
+        app.cover_full_screen(curtain::draw);
+    }
     app
 }
 

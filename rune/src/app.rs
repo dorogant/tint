@@ -186,6 +186,8 @@ pub struct State {
     pub leads: bool,
     /// The key for full screen was pressed where only the host hears it: in a web page. The next poll sees to it.
     pub full_screen_asked: bool,
+    /// Draws what is seen while the window goes to full screen and back, where the system shows nothing good.
+    curtain: std::cell::Cell<Option<fn(bool)>>,
     /// What is scrolled goes along with the fingers and the wheel, as a Mac has it until it is told
     /// otherwise ("natural scrolling"): up is a scroll down then. The host asks the system.
     pub scrolls_along: bool,
@@ -321,6 +323,19 @@ impl State {
         self.pace.watch(display);
     }
 
+    /// `curtain` is called just before the window goes to full screen or comes back, with whether motion is off.
+    pub fn cover_full_screen(&self, curtain: fn(bool)) {
+        self.curtain.set(Some(curtain));
+    }
+
+    /// To full screen, or back.
+    fn full_screen(&self, tx: &mut Tx) {
+        if let Some(curtain) = self.curtain.get() {
+            curtain(self.still.get());
+        }
+        tx.toggle_full_screen();
+    }
+
     /// Whether anything in sight moves with the music, or takes its look from how it sounds, so
     /// that hearing it is worth what it costs.
     pub fn moves_with_music(&self) -> bool {
@@ -384,6 +399,7 @@ impl Default for State {
             visible: true,
             focused: true,
             full_screen_asked: false,
+            curtain: std::cell::Cell::new(None),
             leads: false,
             scrolls_along: false,
             still: Default::default(),
@@ -688,7 +704,7 @@ pub fn setup(app: &mut Tint, waker: Waker) {
 pub fn poll(app: &mut Tint, now: f64, tx: &mut Tx) -> bool {
     let changed = app.poll(now, tx);
     if std::mem::take(&mut app.state.full_screen_asked) {
-        tx.toggle_full_screen();
+        app.full_screen(tx);
     }
     changed
 }
@@ -766,7 +782,7 @@ pub fn on_key_capture(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     if is_full_screen_key(event) && tx.key_platform() != KeyPlatform::Mac {
         // Held down it asks once. A window that fills the screen has no buttons, and this is its way back too.
         if !tx.key_repeat() {
-            tx.toggle_full_screen();
+            app.full_screen(tx);
         }
         return true;
     }

@@ -3,6 +3,7 @@
 use super::library::many_playlists;
 use super::{FRAME, log, open, rect, settle, tap, turn};
 use rune::{Key, KeyEvent, KeyPlatform, Mods, NativeView, PhysicalInput, PhysicalKeyCode, Runtime};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use tint_ui::app::{Intent, SIZE, Tint};
 use tint_ui::model::{Account, ConnectSection};
 use tint_ui::navigation::{Route, Service, Surface};
@@ -421,7 +422,14 @@ fn f11_fills_the_screen_and_brings_the_window_back_wherever_the_keyboard_is() {
     let f11 = Key::Function(11);
     let mut runtime = open(SIZE, 1.0);
     runtime.set_key_platform(KeyPlatform::Windows);
-    let asked = |runtime: &mut Runtime<Tint>| runtime.core_mut().take_full_screen_request().is_some();
+    // What hides the change has to be up each time the window is asked to.
+    static DRAWN: AtomicUsize = AtomicUsize::new(0);
+    runtime.state.cover_full_screen(|_| _ = DRAWN.fetch_add(1, Relaxed));
+    let asked = |runtime: &mut Runtime<Tint>| {
+        let (asks, drawn) = (runtime.core_mut().take_full_screen_request().is_some(), DRAWN.swap(0, Relaxed));
+        assert_eq!(drawn, usize::from(asks));
+        asks
+    };
     press(&mut runtime, f11.clone(), Mods::NONE);
     assert!(asked(&mut runtime), "the library");
     hold(&mut runtime, f11.clone(), PhysicalKeyCode::F11, Mods::NONE);

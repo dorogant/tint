@@ -838,6 +838,11 @@ nothing and 118 MB. A picture only the compositor drew had no covers in it after
 seconds after the last picture and every thirty while they keep coming, so the window is built once more after each
 (`Tidied` in `app.rs`).
 
+**Full screen on Windows** (F11) is Rune's borderless window. Rune keeps the window hidden until its first picture in the new
+size, so the desktop flashed up in its place, and the taskbar lay over it for another 46 to 109 ms (the owner, about 0.5.8:
+"glitchy, unpleasant"). `rune/host/src/curtain.rs` lays a picture of the screen over all of it and fades that in 0.18 s once the
+window is whole and nothing stands over its edges. The study has no such curtain: film the program itself, picture by picture.
+
 **The real app on a Mac** (M3, 1360x860 points at 2x, in front, a song on, 2026-12-22), as a share of one core over the eight
 backgrounds: Home 17–23 %, Now Playing 25–29 %, TV mode and Lyrics 19–22 %, paused nothing; 290–360 MB, up to 410 with
 Chladni. The Swift app takes about half of that (`docs/REFERENCE.md`: 7 % and 13.5 %, about 160 MB). A day later, with the

@@ -9,7 +9,7 @@ use crate::components::waits;
 use crate::form;
 use crate::icons::{CHECK, PLUS};
 use crate::model::{Library, Place, Places, Track};
-use crate::theme::{BLACK, SECONDARY, TERTIARY, WHITE, accent, hover, snappy};
+use crate::theme::{BLACK, SECONDARY, Scale, TERTIARY, WHITE, accent, hover, snappy};
 use crate::words::{self, t};
 use rune::{Align, El, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, spacer};
 use std::collections::HashMap;
@@ -22,6 +22,8 @@ pub(crate) struct Sheet {
     at: Option<[f32; 4]>,
     /// The places that were ticked or unticked since it opened, by address.
     changed: HashMap<String, bool>,
+    /// A playlist was made in it, which leaving doesn't take back.
+    made: bool,
 }
 
 impl Sheet {
@@ -45,7 +47,7 @@ pub(crate) fn open(app: &mut Tint, tx: &mut Tx, song: Track, anchor: &str) {
     let uri = song.uri.clone();
     // What was listed for the last song is not true of this one.
     app.library.places = Places { song: uri.clone(), ..Places::default() };
-    app.browse.sheet = Some(Sheet { song, at: None, changed: HashMap::new() });
+    app.browse.sheet = Some(Sheet { song, at: None, changed: HashMap::new(), made: false });
     app.browse.sheet_find = TextEdit::default();
     // Read before the window is next built, so it is never seen elsewhere.
     tx.read_layout(anchor, |app: &mut Tint, at, _| {
@@ -106,7 +108,8 @@ pub(crate) fn sheet(app: &Tint, width: f32, height: f32) -> Option<El> {
     }
     let rule = || el().w_full().h(1.0).my(s.px(8.0)).fill(WHITE.alpha(0.08));
     let mut foot = row().w_full().h(s.px(28.0)).center_y().gap(s.px(8.0)).child(spacer());
-    foot = foot.child(form::push(app, "save-cancel", "Cancel", true, |app: &mut Tint, _: &mut Tx| close(app)));
+    let leave = if sheet.made && sheet.changed.is_empty() { "Done" } else { "Cancel" };
+    foot = foot.child(form::push(app, "save-cancel", leave, true, |app: &mut Tint, _: &mut Tx| close(app)));
     // Until something has changed, Cancel is all there is.
     if !sheet.changed.is_empty() {
         foot = foot.child(form::chief(app, "save-done", "Done", true, done));
@@ -116,7 +119,7 @@ pub(crate) fn sheet(app: &Tint, width: f32, height: f32) -> Option<El> {
         "save-find",
         t("Find a playlist"),
         &app.browse.sheet_find,
-        s.px(288.0),
+        wide(s),
         |app: &mut Tint| &mut app.browse.sheet_find,
         |_: &mut Tint, _: &mut Tx| {},
         done,
@@ -130,11 +133,11 @@ pub(crate) fn sheet(app: &Tint, width: f32, height: f32) -> Option<El> {
             .key("save-sheet")
             .role("dialog")
             .label(t("Add to playlist"))
-            .w(s.px(320.0))
+            .w(wide(s) + s.px(16.0) * 2.0)
             .px(s.px(16.0))
             .py(s.px(16.0))
             .child(s.label(t("Add to playlist"), 16.0, 700.0, 1.0).role("heading"))
-            .child(s.label(&sheet.song.name, 12.0, 400.0, SECONDARY).truncate().mt(s.px(2.0)).mb(s.px(12.0)))
+            .child(s.line(&sheet.song.name, 12.0, 400.0, SECONDARY, wide(s)).mt(s.px(2.0)).mb(s.px(12.0)))
             .child(find)
             .child(new(app, &sheet.song, places.making).mt(s.px(8.0)))
             .child(rule())
@@ -160,13 +163,27 @@ fn new(app: &Tint, song: &Track, making: bool) -> El {
     let (name, song) = (song.name.clone(), song.uri.clone());
     line.focusable(true).hover_fill(hover()).press_scale(0.985).on_press(move |app: &mut Tint, tx: &mut Tx| {
         app.send(tx, Intent::Library(Action::Create { name: name.clone(), song: song.clone() }));
+        // It would not be listed under what is looked for.
+        app.browse.sheet_find = TextEdit::default();
+        if let Some(sheet) = &mut app.browse.sheet {
+            sheet.made = true;
+        }
     })
+}
+
+/// How wide what is in the sheet is.
+fn wide(s: Scale) -> f32 {
+    s.px(288.0)
 }
 
 fn plate(app: &Tint, key: String) -> El {
     let s = app.scale();
-    row().key(key).w_full().h(s.px(48.0)).px(s.px(8.0)).gap(s.px(10.0)).center_y().radius(s.px(8.0))
+    row().key(key).w_full().h(s.px(48.0)).px(s.px(PAD)).gap(s.px(GAP)).center_y().radius(s.px(8.0))
 }
+
+/// Of a row there: from its edges to what is in it, and from one part to the next.
+const PAD: f32 = 8.0;
+const GAP: f32 = 10.0;
 
 /// A playlist and whether the song is in it. While its songs are being read it
 /// can't be ticked: nobody knows yet which way.
@@ -174,11 +191,12 @@ fn choice(app: &Tint, sheet: &Sheet, place: &Place) -> El {
     let s = app.scale();
     let title = name(&place.uri, &place.title);
     let ticked = sheet.is_ticked(place);
-    let mut words = col().gap(s.px(2.0)).grow(1.0).shrink().min_w(0.0).child(s.label(title, 13.0, 500.0, 0.95).truncate());
+    let (side, art) = (s.px(20.0), s.px(36.0));
+    let room = wide(s) - s.px(PAD) * 2.0 - art - side - s.px(GAP) * 2.0;
+    let mut words = col().gap(s.px(2.0)).grow(1.0).shrink().min_w(0.0).child(s.line(title, 13.0, 500.0, 0.95, room));
     if let Some(count) = place.count {
         words = words.child(s.label(words::songs(u64::from(count)), 11.0, 400.0, SECONDARY));
     }
-    let side = s.px(20.0);
     let mark = el().size(side, side).radius(side / 2.0).center();
     let mark = match (place.holds, ticked) {
         (None, _) => mark.fill(WHITE.alpha(0.08)),
@@ -190,7 +208,7 @@ fn choice(app: &Tint, sheet: &Sheet, place: &Place) -> El {
         .role("checkbox")
         .label(title)
         .checked(ticked)
-        .child(picture(app, place.art.as_ref(), &place.uri, s.px(36.0), s.px(5.0)))
+        .child(picture(app, place.art.as_ref(), &place.uri, art, s.px(5.0)))
         .child(words)
         .child(mark);
     if place.holds.is_none() {
@@ -224,7 +242,7 @@ mod tests {
 
     fn opened() -> Sheet {
         let song = Track { uri: "spotify:track:1".into(), name: "Rain".into(), artists: Vec::new(), album: None, duration_ms: 1000.0, explicit: false, art: None, playable: true };
-        Sheet { song, at: None, changed: HashMap::new() }
+        Sheet { song, at: None, changed: HashMap::new(), made: false }
     }
 
     #[test]

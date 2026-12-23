@@ -134,6 +134,14 @@ impl Page for Web {
         unsafe { self.view.goBack() };
     }
 
+    fn see_through(&self, on: bool) {
+        // WebKit has no public name for it. A system that no longer knows this one keeps its ground.
+        if self.view.respondsToSelector(objc2::sel!(_setDrawsBackground:)) {
+            // SAFETY: it was just asked for, and takes one boolean.
+            let () = unsafe { msg_send![&*self.view, _setDrawsBackground: !on] };
+        }
+    }
+
     fn clear(self: Box<Self>) -> Option<Box<dyn Page>> {
         let (store, line, mtm) = (self.store.clone(), self.line.clone(), self.mtm);
         // The page first, or it would go on writing what is being removed.

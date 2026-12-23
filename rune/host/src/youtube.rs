@@ -25,6 +25,7 @@ pub mod system;
 mod tests;
 
 use crate::vault::Vault;
+pub use report::UNNAMED;
 use report::{Report, Said, Sounding};
 use rune::{NativeView, Waker};
 use serde::{Deserialize, Serialize};
@@ -39,7 +40,8 @@ use tint_ui::transport::{Command, Playback, Transport};
 use tint_ui::youtube::{Action, Stage};
 
 /// The script that runs in the site's page.
-const SCRIPT: &str = include_str!("youtube/page.js");
+/// With the sheet of Tint's look, which has no backtick and no backslash in it (a test says so).
+const SCRIPT: &str = concat!("(look => {", include_str!("youtube/page.js"), "})(`", include_str!("youtube/look.css"), "`);");
 
 const KEPT: &str = "youtube.json";
 /// What the site keeps, on a system that asks where to put it.
@@ -118,6 +120,8 @@ pub trait Page {
     /// The page again, or the site's first page when none has loaded yet.
     fn reload(&self);
     fn back(&self);
+    /// Shows Tint's window through whatever the page leaves bare, where the system can do that.
+    fn see_through(&self, _on: bool) {}
     /// The browser that runs the page, where the system says. Its sound comes from one it
     /// has started, so a listener has to take in all of those as well. The Mac's web view
     /// has helpers and doesn't say which one plays.
@@ -198,9 +202,20 @@ struct Site {
     quiet: bool,
     /// Where the site's own volume slider was at the last report.
     slider: Option<f64>,
+    /// What this loading of the page was last told of Tint's look (`look`).
+    look: Option<f64>,
+    /// Tint's window shows through what the page leaves bare.
+    clear: bool,
 }
 
 impl Site {
+    fn see_through(&mut self, on: bool) {
+        if self.clear != on {
+            self.clear = on;
+            self.page.see_through(on);
+        }
+    }
+
     fn forget_document(&mut self) {
         self.quiet = false;
         self.slider = None;
@@ -289,6 +304,11 @@ impl YouTube {
         self.site.as_ref()?.page.process()
     }
 
+    /// What sounds is an advertisement, and none of the song that the page names.
+    pub fn advert(&self) -> bool {
+        self.song.as_ref().is_some_and(|song| song.report.advert)
+    }
+
     pub fn wake_at(&self) -> Option<f64> {
         self.tend_at
     }
@@ -316,7 +336,7 @@ impl YouTube {
         let line = Line::new(wake.clone());
         let page = (self.make)(Place { slot, folder, line: line.clone() });
         state.youtube.stage = if page.is_some() { Stage::Loading } else { Stage::Failed };
-        self.site = page.map(|page| Site { page, line, document: None, past: VecDeque::new(), quiet: false, slider: None });
+        self.site = page.map(|page| Site { page, line, document: None, past: VecDeque::new(), quiet: false, slider: None, look: None, clear: false });
         // The page may have to be looked after from here on, and the time of the
         // next poll was settled before this was asked for.
         wake();
@@ -367,6 +387,7 @@ impl YouTube {
         while let Some(event) = self.site.as_ref().and_then(|site| site.line.next()) {
             changed |= self.heard(state, event);
         }
+        self.dress(state);
         let showing = state.visible && state.nav.web_library();
         let waiting = self.site.as_mut().is_some_and(|site| site.page.tend(showing));
         self.tend_at = (waiting && showing).then_some(state.now + TEND_EVERY);
@@ -377,13 +398,14 @@ impl YouTube {
         let Some(site) = &mut self.site else { return false };
         let shown = &mut state.youtube;
         match event {
-            Event::Said(text) => {
-                self.said(&text);
-                return false;
-            }
+            Event::Said(text) => return self.said(state, &text),
             Event::Arrived(host) => {
                 site.forget_document();
                 self.song = None;
+                site.look = None;
+                // A sign-in is Google's own page, and black on nothing can't be read.
+                site.see_through(!state.settings.youtube_original && host == address::PLAYER);
+                (shown.strange, shown.place, shown.advert) = (false, None, false);
                 shown.host = Some(host);
                 shown.stage = Stage::Ready;
             }
@@ -429,20 +451,50 @@ impl YouTube {
         true
     }
 
-    fn said(&mut self, text: &str) {
+    /// Has the page wear Tint's look or the site's own, as the settings have it now.
+    fn dress(&mut self, state: &State) {
         let Some(site) = &mut self.site else { return };
+        let ours = !state.settings.youtube_original;
+        let look = if ours { f64::from(tint_ui::theme::accent_hex()) } else { -1.0 };
+        // A listener who never asked for it has the site's page left alone.
+        let bare = !ours && site.look.is_none_or(|before| before < 0.0);
+        if !bare && state.youtube.host.as_deref() == Some(address::PLAYER) && site.look != Some(look) {
+            if site.look.is_none_or(|before| (before < 0.0) == ours) {
+                site.see_through(ours);
+            }
+            site.look = Some(look);
+            site.page.control("look", look, 0);
+        }
+    }
+
+    fn said(&mut self, state: &mut State, text: &str) -> bool {
+        let Some(site) = &mut self.site else { return false };
         let report = match report::read(text) {
             Some(Said::Report(report)) => report,
             Some(Said::Ready { document }) => {
                 if site.hears(&document) {
                     site.quiet = false;
                 }
-                return;
+                return false;
             }
-            None => return,
+            Some(Said::Begun) => {
+                // Told before there was a script to hear it, it hasn't heard it.
+                site.look = None;
+                return false;
+            }
+            Some(Said::Look { document, on }) => {
+                if site.past.contains(&document) || state.settings.youtube_original {
+                    return false;
+                }
+                if on.is_none() {
+                    site.see_through(false);
+                }
+                return put(&mut state.youtube.strange, on.is_none()) | put(&mut state.youtube.place, on.flatten());
+            }
+            None => return false,
         };
         if !site.hears(&report.document) || site.quiet {
-            return;
+            return false;
         }
         let before = self.song.take().filter(|song| song.report.document == report.document);
         let slid = report.slider.filter(|slider| site.slider.is_some_and(|before| before != *slider));
@@ -461,6 +513,7 @@ impl YouTube {
                 report,
             }),
         };
+        false
     }
 
     /// Writes the page's song on the player. True when a view has something new to read.
@@ -472,7 +525,7 @@ impl YouTube {
         song.news = false;
         let fresh = std::mem::take(&mut song.fresh);
         let seeked = std::mem::take(&mut song.seeked);
-        let mut changed = fresh;
+        let mut changed = fresh | put(&mut state.youtube.advert, report.advert);
         if fresh {
             player.generation += 1;
             player.lyrics = Lyrics::None;
@@ -581,9 +634,18 @@ impl YouTube {
             }
             (Action::Back, Some(site)) => site.page.back(),
             (Action::Search, Some(site)) => site.page.control("search", 0.0, 0),
-            (Action::Back | Action::Search, None) => {}
-            (Action::Queue, _) => {
+            (Action::Go(place), Some(site)) => {
                 to_the_site(state);
+                site.page.control("go", place as u8 as f64, 0);
+            }
+            (Action::Back | Action::Search | Action::Go(_), None) => {}
+            (Action::Queue, _) => {
+                // In Tint's look the site's bar isn't there to put the page away with.
+                let away = tint_ui::youtube::dressed(state) && tint_ui::youtube::in_view(state) && self.song.as_ref().is_some_and(|song| song.report.open);
+                to_the_site(state);
+                if away {
+                    return self.press("page", 0.0);
+                }
                 // The site's button shows the song's page and puts it away. One that was left
                 // open behind another page of Tint's is there already.
                 if self.song.as_ref().is_some_and(|song| !song.report.open) {

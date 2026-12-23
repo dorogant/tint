@@ -5,6 +5,7 @@
 
 mod editing;
 pub mod releases;
+pub mod relief;
 pub mod search;
 
 use crate::catalog::{self, ARTISTS, LINES, PLAYLISTS, SONGS};
@@ -12,7 +13,6 @@ use editing::sleeve;
 use std::collections::HashSet;
 use tint_ui::app::{Backend, Intent, State, Tint};
 use tint_ui::backdrop::{MusicLayers, MusicalTheme, Partials, Section, SpectrumFrame};
-use tint_ui::mix::{self, Ending, Mix};
 use tint_ui::model::{
     Account, AlbumRef, ArtId, ArtistRef, Card, Collection, CollectionKind, Connect, ConnectSection, DeveloperApp, Device, Engine, Entry, HiddenArtist,
     Home, Library, Line, Loadable, Lyrics, Play, Profile, Recent, Shelf, ShelfKind, Stage, Track,
@@ -58,8 +58,11 @@ pub struct Fixture {
     pub unheard: bool,
     /// Nobody would know a phrase of the song again, to see what knowing one does to a picture.
     pub tuneless: bool,
-    /// When the answer to what was typed in the search field comes.
+    /// The step of the song that was written down last, of those that make its line on Now Playing.
+    written: usize,
+    /// When the answer to what was typed in the search field comes, and what that was.
     finds: Option<f64>,
+    sought: String,
     /// There is no Soloist on the made-up computer.
     pub bare: bool,
     /// The library a made-up browser comes back with, and when it does.
@@ -310,6 +313,7 @@ impl Fixture {
         player.clock = Clock { position_ms: 0.0, at: now, running: true };
         player.transport.playback = Playback::Playing;
         player.lyrics = lyrics();
+        relief::known(state, 1.0);
         self.activate(state, "tint");
         if state.toolbar.open == Some(ConnectSection::Queue) {
             self.load_connect(state, ConnectSection::Queue);
@@ -433,57 +437,6 @@ impl Fixture {
         }
     }
 
-    /// A mix of the study's own songs, there as soon as it is asked for.
-    fn mix(&mut self, state: &mut State, action: mix::Action) {
-        match action {
-            mix::Action::Create => {
-                self.queue = (0..SONGS.len()).map(|position| track((position * 5 + 3) % SONGS.len())).collect();
-                self.start(state, 0);
-                let mut songs = self.queue.iter().cloned();
-                state.mix = Mix {
-                    stage: mix::Stage::Running,
-                    recipe: state.settings.mix,
-                    current: songs.next(),
-                    queued: songs.by_ref().take(2).collect(),
-                    upcoming: songs.collect(),
-                    ..Mix::default()
-                };
-            }
-            mix::Action::Stop => state.mix = Mix::default(),
-            mix::Action::Retry => state.mix.problem = None,
-            // Another choice from the same songs.
-            mix::Action::Steer(recipe) => {
-                state.mix.recipe = recipe;
-                let turn = 1.min(state.mix.upcoming.len());
-                state.mix.upcoming.rotate_left(turn);
-            }
-            mix::Action::Remove(uri) => state.mix.upcoming.retain(|track| track.uri != uri),
-        }
-    }
-
-    /// Moves the mix on with the player, and ends it when something else plays.
-    fn follow_mix(&mut self, state: &mut State) {
-        let mix = &mut state.mix;
-        let (Some(on), Some(current)) = (&state.player.track, &mix.current) else { return };
-        if on.uri == current.uri {
-            return;
-        }
-        let Some(at) = mix.queued.iter().position(|track| track.uri == on.uri) else {
-            *mix = Mix { ending: Some(Ending::Replaced), ..Mix::default() };
-            return;
-        };
-        let passed: Vec<Track> = mix.current.take().into_iter().chain(mix.queued.drain(..at)).collect();
-        mix.played_ms += passed.iter().map(|track| track.duration_ms).sum::<f64>();
-        mix.current = Some(mix.queued.remove(0));
-        while mix.queued.len() < 2 && !mix.upcoming.is_empty() {
-            let next = mix.upcoming.remove(0);
-            mix.queued.push(next);
-        }
-        // What was steered or taken out since is not what the made-up player had lined up.
-        self.queue = mix.current.iter().chain(&mix.queued).chain(&mix.upcoming).cloned().collect();
-        self.at = 0;
-    }
-
     /// The library goes with the account, and waits for the browser to bring it back.
     fn leave(&mut self, state: &mut State) {
         if matches!(state.library.account, None | Some(Account::Connected)) {
@@ -563,7 +516,6 @@ impl Backend for Fixture {
                 }
             }
             Intent::HideArtist { uri, hidden } => self.hide(state, &uri, hidden),
-            Intent::Mix(action) => self.mix(state, action),
             Intent::FindLyrics => state.player.lyrics = lyrics(),
             Intent::FindEngine => state.engine.found = (!self.bare).then(|| "Soloist 1.4.2 (made up)".into()),
             Intent::InstallEngine => state.engine.installing = true,
@@ -574,7 +526,8 @@ impl Backend for Fixture {
                 state.looks.answer(&question.song, genres.iter().map(|genre| (*genre).to_owned()).collect());
             }
             Intent::Show { service: Service::Spotify, route } => Self::show(state, &route),
-            Intent::Show { .. } => {}
+            // Its pages are there at once.
+            Intent::Show { .. } | Intent::Expect(_) => {}
             Intent::Reconnect => {
                 state.player.notice = None;
                 if state.player.transport.playback == Playback::Unavailable {
@@ -619,7 +572,6 @@ impl Backend for Fixture {
                 }
             }
         }
-        self.follow_mix(state);
         self.tell_saved(state);
     }
 
@@ -644,12 +596,12 @@ impl Backend for Fixture {
         let ended = player.clock.running && player.duration_ms() > 0.0 && player.position_ms(state.now) >= player.duration_ms();
         if ended {
             self.step(state, usize::from(state.player.transport.repeat != Repeat::Track));
-            self.follow_mix(state);
         }
         // The analyzer's part: one frame for each thirtieth of the song gone by.
         // No clock of the study's own; the frames the window draws bring it here.
         let player = &state.player;
         if player.clock.running && !self.unheard {
+            self.listen(state);
             let now = (player.generation, (player.position_ms(state.now) * 0.03).max(0.0) as u64);
             if self.heard != Some(now) {
                 // The first of a song, after a pause and after a jump within the song.
@@ -706,8 +658,10 @@ pub fn app() -> Tint {
     }
     let mut history = stats::read(&include_bytes!("../plays.jsonl")[..], NOW).expect("valid study history");
     for play in &mut history.plays {
-        // The study's covers have no addresses to keep in a file.
-        play.cover = SONGS.iter().position(|song| song.title == play.name).map(|index| art(SONGS[index].art).0.to_string());
+        // The study's covers have no addresses to keep in a file, and its songs have one, by their place.
+        let Some(index) = SONGS.iter().position(|song| song.title == play.name) else { continue };
+        play.uri = track(index).uri;
+        play.cover = Some(art(SONGS[index].art).0.to_string());
     }
     app.stats.own = Some(Own::new(&history.plays, NOW, Calendar::new(FixedZone(0), 0)));
     app.stats.rankings = [0, 3, 5].map(|turn| Loadable::Ready(ranking(turn)));
@@ -752,5 +706,6 @@ pub fn app() -> Tint {
     player.transport.playback = Playback::Paused;
     player.context = Some("spotify:playlist:0".into());
     player.lyrics = lyrics();
+    relief::known(&app, 1.0);
     app
 }

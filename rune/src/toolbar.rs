@@ -1,18 +1,20 @@
 //! The strip across the top of the window. It has no fill of its own: pieces of
-//! glass sit straight on the window's backdrop, and the middle one, the surface
-//! switch, swells round the surface that is showing.
+//! glass sit straight on the window's backdrop. Which page shows is not chosen here:
+//! the song's bar opens into the player, and Back, at the start of the strip, leads
+//! from there to where one was and says where that is.
 
-use crate::app::{TOOLBAR, Tint};
+use crate::app::{Intent, TOOLBAR, Tint};
 use crate::components::pill;
-use crate::controls::{Follow, Kit, PRESSED, Segment, segmented, sheen};
+use crate::controls::{PRESSED, sheen};
 use crate::fx::On;
-use crate::icons::{BACK, BACKDROP, PALETTE, SETTINGS};
+use crate::icons::{BACK, BACKDROP, CAPTION, PALETTE, SCREEN, SETTINGS};
 use crate::model::ConnectSection;
-use crate::motion::{BOUNCE, answers};
-use crate::navigation::Surface;
-use crate::theme::Scale;
-use crate::words::t;
-use rune::{ChromeInsets, El, Icon, TextStyle, Tx, el, row, spacer};
+use crate::motion::{BOUNCE, answers, turns};
+use crate::navigation::{Service, Surface};
+use crate::theme::{Scale, WHITE, accent};
+use crate::words::{fill, t};
+use crate::youtube::Action;
+use rune::{ChromeInsets, El, Icon, Tx, el, row, spacer};
 
 /// What the toolbar keeps between view builds. Which popover is open is the
 /// interface's: closing one asks the backend for nothing. One at a time: the
@@ -26,8 +28,6 @@ pub struct ToolbarState {
     pub appearance: bool,
     /// The one the playing cover opens is.
     pub cover: bool,
-    /// Where the surface switch's swell is while the pointer plays with it.
-    switch: Follow,
 }
 
 impl ToolbarState {
@@ -57,50 +57,18 @@ pub fn overlay(app: &Tint) -> Option<El> {
     app.toolbar.open.map(|section| crate::connect::panel(app, section))
 }
 
-/// The strip across the top: Back, the Library / Now Playing / Lyrics switch,
-/// the tools and Search. The window's own buttons stand at one of its ends and
-/// take `chrome` of it: the first on a Mac, the last on Windows.
+/// The strip across the top: Back, Search in the middle of the window over the library, and at the
+/// end the tools, with those of the player and the words before them. The window's own buttons stand
+/// at one of its ends and take `chrome` of it: the first on a Mac, the last on Windows.
 pub fn toolbar(app: &Tint, width: f32, chrome: ChromeInsets) -> El {
     let s = app.scale();
-    let nav = &app.nav;
     let strip = s.px(TOOLBAR);
-    // The switch's swell stands out of its pill and must stay inside the strip.
     let height = s.px(36.0).min(strip - s.px(12.0));
     let gap = s.px(12.0);
     // The Mac's round buttons want more air beside them than Windows' square ones,
     // which bring their own.
     let left = if chrome.leading > 0.0 { chrome.leading + s.px(14.0) } else { s.margin };
     let right = if chrome.trailing > 0.0 { chrome.trailing + s.px(8.0) } else { s.margin };
-
-    // As wide as in the Mac app, and wider for a longer word: under the loupe on the chosen one
-    // letters that come near its rim are pressed together.
-    let surface = |surface, key, name, width: f32| {
-        let name = t(name);
-        let word = rune::text::measure(name, &[], TextStyle::new(s.type_size(12.5), 600.0), None).0;
-        Segment::new(surface, key, name, s.px(width).max((word + s.px(40.0)).ceil()))
-    };
-    let surfaces = [
-        surface(Surface::Library, "library", "Library", 84.0),
-        surface(Surface::NowPlaying, "now-playing", "Now Playing", 116.0),
-        surface(Surface::Lyrics, "lyrics", "Lyrics", 80.0),
-    ];
-    let switch_width: f32 = surfaces.iter().map(|surface| surface.width).sum();
-    let show = |app: &mut Tint, surface: Surface, _: &mut Tx| app.nav.show(surface);
-    let switch = segmented(Kit::of(app), 1, height, &surfaces, nav.surface(), Some(&app.toolbar.switch), show);
-
-    let back = pill(On::BACKGROUND, height).key("back").w(height).justify_center().role("button").label(t("Back"));
-    let back = if nav.can_go_back() {
-        back.focusable(true)
-            .help(t("Back"))
-            .hover_group_pointer()
-            .press_scale(PRESSED)
-            .on_press(|app: &mut Tint| app.nav.back())
-            .child(sheen(height / 2.0))
-            .child(s.symbol(&BACK, 19.0, 0.9))
-    } else {
-        // The same children as when it works, so the glyph keeps its identity when it does.
-        back.disabled(true).child(sheen(height / 2.0).opacity(0.0)).child(s.symbol(&BACK, 19.0, 0.34))
-    };
 
     // Each opens a popover, and the same button closes it. Settings opens over
     // the whole window instead.
@@ -118,22 +86,114 @@ pub fn toolbar(app: &Tint, width: f32, chrome: ChromeInsets) -> El {
     // outside it: the sheet has the keyboard, and a popover beside it could not be used.
     let tools = tools.into_iter().map(|tool| tool.modal_exempt(app.toolbar.is_open()));
     let tools = tools.fold(pill(On::BACKGROUND, height).key("tools").px(between).gap(between), |group, tool| group.child(tool));
+    // They stay as the pages turn. In TV mode they give way to its one button.
+    let (back, tools) = (turns(app, back(app, height)), turns(app, tools));
 
-    // Search takes what is left between the tools and the window's edge. In a
-    // small window at a large size the switch gives way instead.
-    let centred = ((width - switch_width) / 2.0).round();
-    let room = width - right - (centred + switch_width) - gap * 2.0 - tools_width;
-    let search_width = room.clamp(s.px(110.0), s.px(325.0)).round();
-    let switch_left = centred.min(width - right - search_width - tools_width - gap * 2.0 - switch_width);
+    let line = row().size(width, strip).center_y().pl(left).pr(right).child(back).child(spacer());
+    // In a group with the tools it slid out from under them, as that group grew.
+    if app.nav.surface() != Surface::Library {
+        return line.child(turns(app, stage(app, height)).mr(gap)).child(tools);
+    }
+    // The site has a search of its own.
+    if app.nav.service() != Service::Spotify {
+        return line.child(tools);
+    }
+    // On the window's centre line, where the bar has the song, and no wider than the fuller of the
+    // two sides leaves it there: on Windows that is the one with the window's own buttons.
+    let side = (left + height).max(right + tools_width) + gap;
+    let wide = s.px(SEARCH).min(width * 0.4).min(width - side * 2.0).floor();
+    let field = turns(app, crate::search::field(app, wide, height));
+    // Ahead of the tools, as it stands: Tab goes by the order here.
+    line.child(field.absolute(((width - wide) / 2.0).round(), (strip - height) / 2.0)).child(tools)
+}
+
+/// How wide the search field is where there is room for it, in Compact points.
+const SEARCH: f32 = 380.0;
+
+/// How much of a page's name Back shows, in Compact points.
+const NAME: f32 = 220.0;
+
+/// Back, `height` tall: a round button in the library, and a longer one over the player and the words,
+/// which says where it leads. The arrow stands in the same place on both.
+fn back(app: &Tint, height: f32) -> El {
+    let s = app.scale();
+    let arrow = 19.0;
+    let button = pill(On::BACKGROUND, height).key("back").role("button");
+    let face = face(height).pl(((height - s.px(arrow)) / 2.0).floor());
+    // In Tint's look the site has no way back of its own in sight.
+    let site = crate::youtube::in_view(app) && crate::youtube::dressed(app) && app.youtube.can_go_back;
+    if !app.nav.can_go_back() && !site {
+        // The same children as when it works, so the glyph keeps its identity when it does.
+        let button = button.label(t("Back")).disabled(true).child(sheen(height / 2.0).opacity(0.0));
+        return button.child(face.w(height).child(s.symbol(&BACK, arrow, 0.34)));
+    }
+    let button = button
+        .focusable(true)
+        .hover_group_pointer()
+        .press_scale(PRESSED)
+        .on_press(move |app: &mut Tint, tx: &mut Tx| if site { app.send(tx, Intent::YouTube(Action::Back)) } else { app.go_back(tx) })
+        .child(sheen(height / 2.0));
+    let face = face.child(s.symbol(&BACK, arrow, 0.9));
+    let Some(beneath) = app.nav.beneath() else { return button.label(t("Back")).help(t("Back")).child(face.w(height)) };
+    let place = match beneath {
+        Surface::Library => crate::library::called(app),
+        Surface::NowPlaying => t("Now Playing"),
+        Surface::Lyrics => t("Lyrics"),
+    };
+    let name = s.told(place, 12.5, 600.0, 0.96, s.px(NAME)).key("back-name");
+    button.label(fill("Back to %@", &[place])).child(face.gap(s.px(4.0)).pr(s.px(15.0)).child(turns(app, name)))
+}
+
+/// What is on a pill `height` tall that grows and shrinks as the pages turn, cut off where it ends
+/// just then: a name stuck out of it until it had room.
+fn face(height: f32) -> El {
+    row().key("face").h(height).center_y().clip_rounded(height / 2.0)
+}
+
+/// What the player and the page of words have before the tools, `height` tall: every control put away
+/// (TV mode), and beside the player its words. In a corner of the page they were a second line of
+/// buttons right under this one.
+fn stage(app: &Tint, height: f32) -> El {
+    let s = app.scale();
+    let between = s.px(4.0);
+    let screen = tool(s, "tv-mode", t("Hide controls"))
+        .help(t("Hide controls"))
+        .focusable(true)
+        .hover_group_pointer()
+        .press_scale(PRESSED)
+        .on_press(|app: &mut Tint, tx: &mut Tx| app.put_away(true, tx))
+        .child(sheen(s.px(TOOL) / 2.0))
+        .child(s.symbol(&SCREEN, 16.0, 0.86));
+    let face = face(height).px(between).gap(between).child(screen);
+    let face = if app.nav.surface() == Surface::NowPlaying { face.child(beside(app)) } else { face };
+    pill(On::BACKGROUND, height).key("stage-tools").child(face)
+}
+
+/// Shows the words beside the player, or puts them away.
+fn beside(app: &Tint) -> El {
+    let s = app.scale();
+    let split = app.settings.split_lyrics;
+    let tall = s.px(TOOL);
+    let ink = if split { 1.0 } else { 0.86 };
     row()
-        .size(width, strip)
-        .center_y()
-        .pl(left)
-        .pr(right)
-        .child(back)
-        .child(spacer())
-        .child(switch.absolute(switch_left, (strip - height) / 2.0))
-        .child(row().gap(gap).child(tools).child(crate::search::field(app, search_width, height)))
+        .key("toggle-lyrics")
+        .h(tall)
+        .px(s.px(11.0))
+        .radius(tall / 2.0)
+        .center()
+        .gap(s.px(6.0))
+        .fill(if split { accent().alpha(0.3) } else { WHITE.alpha(0.0) })
+        .role("button")
+        .label(t("Lyrics"))
+        .help(if split { t("Hide lyrics") } else { t("Show lyrics") })
+        .focusable(true)
+        .checked(split)
+        .hover_group_pointer()
+        .press_scale(PRESSED)
+        .on_press(|app: &mut Tint| app.settings.split_lyrics ^= true)
+        .child(sheen(tall / 2.0))
+        .child(s.symbol(&CAPTION, 15.0, ink))
+        .child(s.label(t("Lyrics"), 12.5, 600.0, ink))
 }
 
 /// A tool's side in Compact points.

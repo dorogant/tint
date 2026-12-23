@@ -30,6 +30,7 @@ impl Session {
             return;
         }
         self.held = None;
+        self.early = None;
         self.waiting = None;
         self.picked = None;
         let mut aside = Aside::since(state.now);
@@ -72,8 +73,7 @@ impl Session {
         }
     }
 
-    /// Something of Spotify's is started with the sound still the other service's: a mix,
-    /// whose songs were being chosen. The window stops the other one, as it is `called` to.
+    /// Spotify starts while the other service still has the sound.
     pub(super) fn take_back(&mut self, state: &mut State) {
         if self.aside.is_some() {
             state.player.clear();

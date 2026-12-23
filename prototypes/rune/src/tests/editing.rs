@@ -156,7 +156,7 @@ fn a_songs_menu_leaves_out_the_page_it_is_opened_on() {
     // From another view the same words lead back to it.
     let playing = runtime.state.entries(&artist).unwrap()[0].track.clone();
     runtime.state.player.track = Some(playing);
-    turn(&mut runtime, "lyrics");
+    turn(&mut runtime, "bar-lyrics");
     assert!(menu(&mut runtime, "bar-song").contains(&"artist-0".to_owned()));
 }
 
@@ -243,13 +243,20 @@ fn the_sheet_gathers_its_ticks_and_sends_them_together() {
     }
     assert!(!songs(&runtime, out).contains(&song.to_owned()));
 
-    // One made here is named after the song and has it.
+    // One made here is named after the song and has it, and is seen at once whatever was looked for. It stays made, so
+    // there is nothing to cancel.
     sheet(&mut runtime);
+    write(&mut runtime, "no such playlist");
+    assert!(says(&runtime, "Cancel") && !says(&runtime, "Done"));
     let name = runtime.state.entries("spotify:playlist:1").unwrap()[0].track.name.clone();
     tap(&mut runtime, "save-new");
     assert_eq!(edits(&mut runtime), [Action::Create { name: name.clone(), song: song.into() }]);
     let made = &runtime.state.library.places.list[1];
     assert_eq!((made.title.as_str(), made.holds), (name.as_str(), Some(true)));
+    let made = made.uri.clone();
+    run(&mut runtime, 0.4);
+    assert!(runtime.find(&format!("save-{made}")).is_some(), "the new playlist can't be seen");
+    assert!(says(&runtime, "Done") && !says(&runtime, "Cancel"));
 }
 
 #[test]
@@ -691,4 +698,9 @@ fn liking_a_song_puts_it_on_top_of_liked_songs() {
     right(&mut runtime, "bar-song");
     pick(&mut runtime, "unlike");
     assert_eq!(songs(&runtime, Library::SONGS), before);
+}
+
+/// Whether anything in the window is called that.
+fn says(runtime: &Runtime<Tint>, name: &str) -> bool {
+    runtime.accessibility_tree().nodes.iter().any(|(_, node)| node.label() == Some(name))
 }

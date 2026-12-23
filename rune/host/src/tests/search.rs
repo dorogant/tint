@@ -1,6 +1,7 @@
 //! Search against a made-up Spotify on this computer.
 
 use super::*;
+use crate::search::{FRESH, KEPT};
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime, TextEdit};
 use tint_ui::app::{self, Backend, Tint};
 use tint_ui::navigation::Surface;
@@ -49,6 +50,8 @@ fn search_debounces_and_drops_late_first_and_later_pages_even_when_the_text_retu
     assert_eq!(request.param("limit"), Some("10"));
     assert_eq!(request.param("type"), Some("track,artist,album,playlist"));
     for (index, expected) in ["Middle", "Last"].iter().enumerate() {
+        // Long enough for nothing that was found before to be good any more.
+        host.state.now += FRESH + 1.0;
         let revision = host.state.search.revision;
         edit(&mut host, "other");
         edit(&mut host, "  風 & sea  ");
@@ -74,12 +77,75 @@ fn search_debounces_and_drops_late_first_and_later_pages_even_when_the_text_retu
     let taken = host.session.taken();
     more.open();
     first.open();
-    host.until("stale answers delivered", |host| host.session.taken() >= taken + 2);
+    host.until("stale answers delivered", |host| host.session.taken() >= taken + 2 && host.session.rests());
     let results = host.state.search.results.ready().unwrap();
     assert_eq!(results.songs.len(), 1);
     assert_eq!(results.songs[0].track.name, "Last");
     assert!(!results.can_load_more && !results.loading_more);
     assert_eq!(host.to("GET", "/v1/search").len(), 4);
+}
+
+/// Return says that no more is typed, so nothing is waited for. And words that are gone back to,
+/// a letter taken away again, find what they found a moment ago, without asking.
+#[test]
+fn whole_words_are_asked_for_at_once_and_words_gone_back_to_find_the_same_again() {
+    let late = Gate::default();
+    let held = late.clone();
+    let mut host = Host::start(move |request| {
+        if !request.is("GET", "/v1/search") { return None; }
+        if request.offset() == 0 { return found(request.param("q").unwrap(), true); }
+        held.wait();
+        found("Late", false)
+    });
+    let asked = |host: &Host| host.to("GET", "/v1/search").len();
+    let shown = |host: &Host| {
+        let results = host.state.search.results.ready().filter(|_| !host.state.search.looking)?;
+        Some(results.songs.iter().map(|entry| entry.track.name.clone()).collect::<Vec<_>>())
+    };
+    host.until("home", |host| host.state.library.home.ready().is_some() && host.settled());
+    edit(&mut host, "wave");
+    host.session.poll(&mut host.state);
+    host.rest();
+    assert_eq!(asked(&host), 0, "more may be typed");
+    for _ in 0..2 {
+        host.send(Intent::Search(Action::Whole));
+    }
+    host.until("the first words", |host| shown(host).is_some());
+    host.send(Intent::Search(Action::Whole));
+    host.rest();
+    assert_eq!((shown(&host).unwrap(), asked(&host)), (vec!["wave".to_owned()], 1));
+    edit(&mut host, "waves");
+    host.send(Intent::Search(Action::Whole));
+    host.until("the longer ones", |host| shown(host).is_some_and(|names| names == ["waves"]));
+
+    // Back to the first, on to more of what they find, away and back before that comes.
+    edit(&mut host, "wave ");
+    assert_eq!((shown(&host).unwrap(), asked(&host)), (vec!["wave".to_owned()], 2));
+    host.send(Intent::Search(Action::More));
+    host.until("more of them", |host| asked(host) == 3);
+    edit(&mut host, "waves");
+    edit(&mut host, "wave");
+    late.open();
+    host.rest();
+    let results = host.state.search.results.ready().unwrap();
+    assert!(results.can_load_more && !results.loading_more);
+    assert_eq!((shown(&host).unwrap(), asked(&host)), (vec!["wave".to_owned()], 3));
+    host.send(Intent::Search(Action::More));
+    host.until("more of them after all", |host| shown(host).is_some_and(|names| names == ["wave", "Late"]));
+
+    // What was found first is forgotten first, and in time all of it is.
+    for index in 0..KEPT - 1 {
+        edit(&mut host, &format!("{index}"));
+        host.send(Intent::Search(Action::Whole));
+        host.until("another search", |host| shown(host).is_some_and(|names| names == [format!("{index}")]));
+    }
+    edit(&mut host, "waves");
+    assert_eq!(shown(&host).unwrap(), ["waves"]);
+    edit(&mut host, "wave");
+    assert_eq!(shown(&host), None);
+    host.state.now += FRESH + 1.0;
+    edit(&mut host, "waves");
+    assert_eq!(shown(&host), None);
 }
 
 #[test]
@@ -195,7 +261,7 @@ fn wait(runtime: &mut Runtime<Tint>, done: impl Fn(&Tint) -> bool) {
 fn search_field_ime_shortcuts_paging_playback_cards_and_back() {
     let mut runtime = app::window("Offline", offline, &[]).headless_runtime(app::SIZE, Env { system_dark: true, scale: 1.0 });
     runtime.frame(0.0);
-    tap(&mut runtime, "now-playing");
+    tap(&mut runtime, "bar-open");
     let find = || KeyEvent { key: Key::Command('f'), mods: Mods { cmd: true, ..Mods::default() } };
     runtime.key(find());
     runtime.frame(0.016);

@@ -1,9 +1,11 @@
 // What the player, the library and the look of the window say and the Mac app doesn't.
+"Previous song" = "Попередня пісня";
+"Next song" = "Наступна пісня";
 "Pause loading track" = "Зупинити завантаження треку";
 "Device volume" = "Гучність на пристрої";
 "Use the device's volume controls." = "Змініть гучність на самому пристрої.";
 "Looking for lyrics…" = "Шукаю текст…";
-"Lyrics font" = "Шрифт тексту";
+"Lyrics font" = "Шрифт тексту пісні";
 "Modern" = "Сучасний";
 "Classic" = "Класичний";
 "Rounded" = "Округлий";

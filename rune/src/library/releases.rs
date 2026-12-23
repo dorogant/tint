@@ -8,7 +8,8 @@
 use super::collection::{ALBUM_ROW, again, track_row};
 use super::home::{all, arrows, blank, card_size, lines, play, ranks, saying, sideways};
 use super::order::{natural, plain};
-use super::{Action, answers, flight, flying, ghost, open, picture, place, pressed, remark, remark_on, waiting};
+use super::song::way;
+use super::{Action, answers, flight, flying, ghost, leads, open, picture, place, pressed, remark, remark_on, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::components::{swapped, waits};
 use crate::controls::{Kit, Segment, segmented};
@@ -19,7 +20,7 @@ use crate::motion::{KICK, answers as answering};
 use crate::navigation::Route;
 use crate::theme::{Scale, WHITE, accent, choice};
 use crate::words::{self, fill, t};
-use rune::{El, GrowthSpec, Icon, Link, LinkPaint, PopupMenu, TextEdit, Tx, col, el, icon, row, spacer};
+use rune::{El, GrowthSpec, Icon, PopupMenu, TextEdit, Tx, col, el, icon, row, spacer};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -186,7 +187,7 @@ fn switch(app: &Tint, blob: u8, all: &Discography, first: [&'static str; 2], cho
     let wide = |choices: &[Segment<Option<ReleaseKind>>]| choices.iter().map(|choice| choice.width).sum::<f32>();
     let (whole, short) = (choices(0), choices(1));
     let choices = if wide(&whole) <= width { whole } else { short };
-    Some(segmented(Kit::of(app), blob, s.px(30.0), &choices, chosen, None, move |app: &mut Tint, kind, tx: &mut Tx| set(app, tx, kind)))
+    Some(segmented(Kit::of(app), blob, s.px(30.0), &choices, chosen, move |app: &mut Tint, kind, tx: &mut Tx| set(app, tx, kind)))
 }
 
 /// The shelf's strips by their keys: another strip starts at its own first card.
@@ -231,6 +232,9 @@ pub(super) fn shelf(app: &Tint, artist: &Collection, uri: &str, width: f32) -> E
     let set = |app: &mut Tint, _: &mut Tx, kind| {
         if let Some(artist) = app.nav.current().source(app.nav.service()) {
             browse_mut(app, &artist).shelf = kind;
+            // Chosen, a kind starts at its newest.
+            let strip = format!("{} {}", place(app), strip_key(kind));
+            app.browse.strips.remove(&strip);
         }
     };
     if let Some(switch) = switch(app, SHELVES, releases, ["Popular releases", "Popular"], shown, width, set) {
@@ -263,7 +267,7 @@ pub(super) fn shelf(app: &Tint, artist: &Collection, uri: &str, width: f32) -> E
             let near = shown.is_some() && seen.end + AHEAD > here;
             near && ask(app, &whose, shown, here)
         });
-        let strip = sideways(app, key.to_owned(), strip, width, height).child(cards);
+        let strip = sideways(app, key.to_owned(), strip, width, height, |_, _| false).child(cards);
         // Another strip comes in its place: by a press, and as one section for another does.
         let strip = swapped(app, el().key(format!("{key}-strip")).size(width, height).child(strip));
         shelf = shelf.child(el().size(width, height).mount_whole().child(strip));
@@ -413,9 +417,8 @@ fn heading(app: &Tint, artist: &str, data: &Loadable<Collection>, browse: &Brows
     let tools = row().gap(s.px(8.0)).center_y().child(sorting(app, artist, browse)).child(views(app));
     let name = match title {
         Some(title) => {
-            let under = LinkPaint::new().color(WHITE).underline(WHITE.alpha(0.7));
             let name = s.label(title, 28.0, 800.0, 0.94).role("heading").shrink().min_w(0.0).truncate().help_when_truncated(title);
-            let name = name.focusable(false).link(Link::new(0..title.len(), from).hover(under)).link_menu(false);
+            let name = name.focusable(false).link(way(title, &from, 0, title.len())).link_menu(false);
             name.on_link(|app: &mut Tint, uri: &str, _: &mut Tx| {
                 app.nav.open(uri);
             })
@@ -593,7 +596,11 @@ fn grid(app: &Tint, artist: &str, listed: &Rc<[Place]>, more: bool, width: f32) 
     // The last line is filled up with the places of what is to come.
     let count = if more { (here + 1).next_multiple_of(columns) } else { here };
     let (whose, places) = (artist.to_owned(), listed.clone());
-    let grid = lines(app, "releases-grid", "release-cover", width, count, move |app: &Tint, index| {
+    let art = {
+        let (whose, places) = (whose.clone(), places.clone());
+        move |app: &Tint, index: usize| discography(app, &whose)?.get(*places.get(index)?)?.card.art.clone()
+    };
+    let grid = lines(app, "releases-grid", "release-cover", width, count, art, move |app: &Tint, index| {
         let release = places.get(index).and_then(|place| discography(app, &whose)?.get(*place));
         let Some(release) = release else { return blank(app.scale()) };
         let (words, card, play) = (under(release, false), format!("release-cover-{index}"), format!("release-cover-play-{index}"));
@@ -779,11 +786,12 @@ fn head(app: &Tint, release: &Release, first: bool, width: f32) -> El {
         .focusable(true)
         .on_press(opens(source.clone()))
         .child(art);
-    let cover = pressed(app, cover, 0.97);
+    let cover = pressed(app, leads(cover, uri), 0.97);
 
-    let line = LinkPaint::new().color(WHITE).underline(WHITE.alpha(0.7));
-    let title = s.label(&release.card.title, 24.0, 800.0, 0.94).max_lines(2).help_when_truncated(&release.card.title);
-    let title = title.focusable(false).link(Link::new(0..release.card.title.len(), uri.clone()).hover(line)).link_menu(false);
+    let room = width - side - s.px(22.0);
+    let (name, size, weight, lines) = (&release.card.title, 24.0, 800.0, 2);
+    let title = s.lines(name, size, weight, 0.94, room, lines).focusable(false).link_menu(false);
+    let title = title.link(way(name, uri, 0, s.end_of(name, size, weight, room, lines)));
     let title = title.on_link(move |app: &mut Tint, uri: &str, _: &mut Tx| open(app, uri, &source));
     let songs = if release.songs == 0 { String::new() } else { words::songs(release.songs as u64) };
     let facts = [t(release.noun()).to_owned(), release.year().to_owned(), songs];
@@ -800,7 +808,6 @@ fn head(app: &Tint, release: &Release, first: bool, width: f32) -> El {
     let start = play(app, format!("{key}-play"), &release.card, s.px(38.0));
     let buttons = row().gap(s.px(8.0)).center_y().mt(s.px(14.0)).child(start).child(pressed(app, round, 0.93));
 
-    let room = width - side - s.px(22.0);
     // As tall as the cover and no taller: the buttons stand on its lower edge.
     let facts = s.label(facts, 12.5, 500.0, 0.68).mt(s.px(5.0)).truncate();
     let words = col().self_start().w(room).min_h(side).child(spacer()).child(title.w_full()).child(facts).child(buttons);

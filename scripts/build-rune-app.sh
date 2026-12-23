@@ -141,14 +141,17 @@ cp "$ICON" "$CONTENTS/Resources/AppIcon.icns"
 cp "$ROOT/LICENSE" "$CONTENTS/Resources/"
 "$ROOT/scripts/third-party-licenses.sh" --rune "$CONTENTS/Resources/THIRD_PARTY_LICENSES.md"
 
-# The Swift app's own list, so that what both say (the minimum system, the languages, what
-# Tint hears and why) is said once. The program has its words inside it. The folders for
-# the languages are for the system, which asks its questions in the listener's.
+# The Swift app's own list, so that what both say (the minimum system, the languages) is said
+# once. The program has its words inside it. The folders for the languages are for the system,
+# which asks its questions in the listener's.
 PLIST="$CONTENTS/Info.plist"
 cp "$ROOT/Support/Info.plist" "$PLIST"
 plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$PLIST"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
 plutil -replace CFBundleVersion -string "$BUILD_NUMBER" "$PLIST"
+# The Swift app's playhead isn't drawn from the sound, so its list doesn't name it.
+plutil -replace NSAudioCaptureUsageDescription -string \
+    "Tint listens to its Spotify Soloist or YouTube Music player for live backgrounds, the visualizer, the equalizer and the outline of each song on the progress bar. The audio stays on your Mac." "$PLIST"
 # Soloist waits to be picked in Spotify's Devices menu, and macOS asks in the name of the app
 # that started it. Nothing else here needs leave: a web page's own traffic is let through,
 # and with no word about the microphone in this list WebKit refuses it to YouTube's page.
@@ -157,7 +160,7 @@ plutil -insert NSLocalNetworkUsageDescription -string \
 plutil -insert NSBonjourServices -json '["_spotify-connect._tcp"]' "$PLIST"
 plutil -create xml1 "$UKRAINIAN/InfoPlist.strings"
 plutil -insert NSAudioCaptureUsageDescription -string \
-    "Tint слухає свій програвач, Spotify Soloist або YouTube Music, для живого фону, візуалізатора й еквалайзера. Звук не залишає вашого Mac." \
+    "Tint слухає свій програвач, Spotify Soloist або YouTube Music, для живого фону, візуалізатора, еквалайзера й обрису пісні на смузі відтворення. Звук не залишає вашого Mac." \
     "$UKRAINIAN/InfoPlist.strings"
 plutil -insert NSLocalNetworkUsageDescription -string \
     "Spotify на телефоні чи комп'ютері знаходить програвач Tint, Spotify Soloist, у вашій мережі, коли ви їх з'єднуєте." \

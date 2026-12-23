@@ -10,6 +10,7 @@ pub mod collection;
 pub(crate) mod gleam;
 pub mod home;
 pub mod order;
+pub(crate) mod shed;
 pub(crate) mod sheet;
 pub(crate) mod releases;
 mod sidebar;
@@ -74,6 +75,8 @@ pub struct LibraryState {
     /// The page that was last on show, and how far down each was left, the latest at the end.
     page: Option<String>,
     left: Vec<(String, f32)>,
+    /// How far down the sidebar is scrolled.
+    sidebar: f32,
     /// The open "Add to playlist" sheet, and what is typed in its field.
     sheet: Option<sheet::Sheet>,
     sheet_find: TextEdit,
@@ -173,10 +176,69 @@ pub(crate) fn open(app: &mut Tint, uri: &str, source: &str) {
     }
 }
 
+/// Where the keyboard is on a page that has just opened: in front of all that is on it, which may be nothing yet.
+const TOP: &str = "page-top";
+
+/// The library turned from `before` to another page. What had the keyboard on the old one is gone with it,
+/// and left to itself that goes to the last thing in front of the page, the way to YouTube Music. On the new
+/// page Tab goes on from its top. Back it is with what led away.
+pub(crate) fn turned_from(state: &State, before: &(Service, Route), tx: &mut Tx) {
+    let at_top = tx.focused() == Some(TOP);
+    if !at_top && !state.browse.page.as_ref().is_some_and(|page| tx.focus_within(page)) {
+        return;
+    }
+    if !at_top && !tx.focus_visible() {
+        return tx.blur();
+    }
+    let opener = before.1.source(before.0).filter(|_| state.nav.arrival() == Arrival::Instant);
+    match opener.and_then(|uri| state.browse.origin(&uri)) {
+        Some(opener) => tx.focus(opener, true),
+        None => tx.focus(TOP, false),
+    }
+}
+
+/// `body`, which opens the page of `uri` when it is pressed, asking for it as the press begins. A press
+/// takes about a tenth of a second, and Spotify's answer two or three: that much sooner it is there.
+pub(crate) fn leads(body: El, uri: &str) -> El {
+    let uri = uri.to_owned();
+    body.on_pressing_change(move |app: &mut Tint, pressing, tx: &mut Tx| {
+        // Nothing that is in view changes by it.
+        tx.live_only();
+        let page = if uri == Library::SONGS { Some((Service::Spotify, Route::Songs)) } else { Route::of(&uri) };
+        if let Some((Service::Spotify, route)) = page.filter(|_| pressing) {
+            app.send(tx, Intent::Expect(route));
+        }
+    })
+}
+
 /// What the thing at `uri` is called. Names are left as they are: only Liked
 /// Songs is this app's own to say in the listener's language.
 pub(crate) fn name<'a>(uri: &str, title: &'a str) -> &'a str {
     if uri == Library::SONGS { t(title) } else { title }
+}
+
+/// What the thing at `uri` is called on its page, as soon as anything here knows it.
+pub(crate) fn title<'a>(app: &'a State, uri: &str) -> Option<&'a str> {
+    let loaded = app.library.collection(uri).ready().map(|collection| collection.title.as_str());
+    let title = loaded.or_else(|| known(app, uri).map(|card| card.title.as_str()));
+    // A playlist of Spotify's own comes without its name.
+    let title = title.map(|title| if title.is_empty() { t("Playlist") } else { title });
+    title.or((uri == Library::SONGS).then_some("Liked Songs")).map(|title| name(uri, title))
+}
+
+/// What the page that is open here is called, for the way back to it from the player.
+pub(crate) fn called(app: &State) -> &str {
+    let service = app.nav.service();
+    if service == Service::YouTubeMusic {
+        return "YouTube Music";
+    }
+    match app.nav.current() {
+        Route::Home => t("Home"),
+        Route::Search => t("Search"),
+        Route::Albums => t("Albums"),
+        Route::Stats => t("Stats"),
+        list => list.source(service).and_then(|uri| title(app, &uri)).unwrap_or(t("Library")),
+    }
 }
 
 /// The name a cover flies under between what opens `uri`, keyed `source`, and
@@ -241,7 +303,7 @@ fn stamp(text: &str) -> u32 {
 }
 
 /// The colours of the thing called `name`, and the seed they are arranged by.
-fn face(name: &str) -> ([u32; 4], u8) {
+pub(crate) fn face(name: &str) -> ([u32; 4], u8) {
     let stamp = stamp(name);
     (if name == Library::SONGS { LIKED } else { MESHES[stamp as usize % MESHES.len()] }, (stamp >> 8) as u8)
 }
@@ -396,6 +458,10 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
     let service = app.nav.service();
     // The site brings a sidebar of its own.
     if service == Service::YouTubeMusic && app.youtube.opened() {
+        if crate::youtube::dressed(app) {
+            let side = sidebar::sidebar(app, height, under).mount_whole();
+            return row().key("library").size(width, height).gap(s.margin).child(side).child(crate::youtube::plain(app, panel_width, height, under));
+        }
         return crate::youtube::page(app, width, height, under);
     }
     let route = app.nav.current();
@@ -417,7 +483,6 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
             Route::Songs => collection::collection(app, Library::SONGS, content, height - under),
             Route::Albums => home::albums(app, content),
             Route::Releases(_) => releases::page(app, &route.source(service).expect("releases have an artist"), content),
-            Route::Mix => crate::mix::page(app, content),
         }
     };
     let key = if welcome { crate::welcome::PAGE.to_owned() } else { place(app) };
@@ -445,6 +510,10 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
         })
         .scroll_drag_auto_scroll(carrying(app, height, under - below))
         .child(page.px(s.gutter).pt(s.gutter).pb(s.gutter + under - below));
+    // For `turned_from`. Tab doesn't stop at it, and it is no part of the page: a page that can have the keyboard
+    // takes the presses that are for what slides in over it.
+    let top = el().key(TOP).absolute(0.0, 0.0).size(1.0, 1.0).focusable(true).tab_index(-1).no_focus_ring();
+    let top = top.role("group").label(called(app));
     // Keyed: a notice comes and goes over it, and it must not start again at the top for that.
     // Both panels stand whole when the surface comes: the surface itself fades in, and only
     // a page turned to while they stand makes an entrance of its own.
@@ -453,7 +522,7 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
         .size(width, height)
         .gap(s.margin)
         .child(sidebar::sidebar(app, height, under).mount_whole())
-        .child(s.panel().size(panel_width, height).mount_whole().child(turned(app, viewport)))
+        .child(s.panel().size(panel_width, height).mount_whole().child(top).child(turned(app, viewport)))
 }
 
 /// What a page that has nothing to list shows instead: a badge, a title and a
@@ -637,7 +706,6 @@ mod tests {
             app.library.collections.insert(artist.into(), Loadable::Ready(Collection { releases: Discography::default(), ..page(CollectionKind::Artist, true, None) }));
             app.browse.releases.clear();
             draw(&mut app, &Route::Releases("1".into()));
-            draw(&mut app, &Route::Mix);
             app.nav.show_service(Service::YouTubeMusic);
             drop(library(&app, 1200.0, 800.0, 90.0));
             app.nav.show_service(Service::Spotify);

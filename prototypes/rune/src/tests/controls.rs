@@ -154,10 +154,10 @@ fn a_hint_opens_away_from_the_rest_of_the_player() {
         assert!(hint[1] >= 0.0 && hint[1] + hint[3] <= button[1], "{key} is at {button:?}, and its hint at {hint:?}");
         assert!(hint[0] >= 0.0 && hint[0] + hint[2] <= SIZE.0, "{key}'s hint is at {hint:?}");
     };
-    for key in ["play", "next", "like", "bar-lyrics", "open-player", "mute", "volume"] {
+    for key in ["play", "next", "like", "bar-lyrics", "open-player", "mute", "volume", "bar-open"] {
         over(&mut runtime, key);
     }
-    turn(&mut runtime, "now-playing");
+    turn(&mut runtime, "open-player");
     for key in ["shuffle", "play", "next", "like", "tool-queue", "tool-devices", "mute", "volume"] {
         over(&mut runtime, key);
     }

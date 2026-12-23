@@ -8,12 +8,14 @@
 use crate::backdrop::Backdrop;
 use crate::faces::Face;
 use crate::fx::Metal;
-use crate::mix::Recipe;
 use crate::theme::Scale;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::RangeInclusive;
 use tint_history::Period;
+
+mod heading;
+pub use heading::{Behind, Heading, Knob};
 
 /// Reads a choice, or its default when the file names one this build doesn't have.
 pub(crate) fn known<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(deserializer: D) -> Result<T, D::Error> {
@@ -90,6 +92,38 @@ choices! {
 choices! {
     /// How Now Playing shows the cover.
     CoverShape { #[default] Disc => "Disc", Card => "Card" }
+}
+
+choices! {
+    /// What the playhead on Now Playing looks like (`backdrop::playhead`).
+    Playhead {
+        #[default]
+        Dots => "Dots",
+        Sand => "Sand",
+        String => "String",
+        Prism => "Prism",
+        Ridge => "Ridge",
+        Mercury => "Mercury",
+    }
+}
+
+impl Playhead {
+    /// The same in a sentence.
+    pub fn about(self) -> &'static str {
+        match self {
+            Playhead::Dots => "Bars where the song is now. Every other place in it is a dot.",
+            Playhead::Sand => "The song pours sand as it plays, and more of it where it is louder.",
+            Playhead::String => "A string held down at the playhead. The loudest notes decide how it swings.",
+            Playhead::Prism => "White light runs up to a small prism, which splits it into what you hear: bass red, treble violet.",
+            Playhead::Ridge => "How loud the song was, from its beginning to its end: bass, voices, treble.",
+            Playhead::Mercury => "The Play button's metal, drawn into a thread. The beat sends a ripple back along it.",
+        }
+    }
+
+    /// Whether it shows how loud the song was before now. The others only show what sounds.
+    pub fn remembers(self) -> bool {
+        matches!(self, Playhead::Sand | Playhead::Ridge)
+    }
 }
 
 choices! {
@@ -716,12 +750,18 @@ pub struct Settings {
     /// The window is looked at while another program is in front, as on a second monitor: nothing in it
     /// stops for that.
     pub second_monitor: bool,
+    /// YouTube Music's site stands in Tint as the site draws it, and not in Tint's look.
+    pub youtube_original: bool,
     pub background: Background,
     pub visualizer: Visualizer,
     #[serde(deserialize_with = "known")]
     pub cover: CoverShape,
     /// Off, the card holds one turn. The disc never moves.
     pub cover_motion: bool,
+    #[serde(deserialize_with = "known")]
+    pub playhead: Playhead,
+    /// What is behind the heading of a playlist, an album or an artist.
+    pub heading: Heading,
     /// Now Playing shows the lyrics beside the player.
     pub split_lyrics: bool,
     /// What the words of a song are set in.
@@ -743,8 +783,6 @@ pub struct Settings {
     pub stats_range: Range,
     /// An artist's releases are shown as covers alone, without their songs.
     pub releases_as_covers: bool,
-    /// What the listener last asked a mix to be.
-    pub mix: Recipe,
     /// Which of Tint's defaults this was kept with (`DEFAULTS`), none in a file from before they were
     /// counted. A file has every setting in it, also those nobody touched.
     #[serde(default)]
@@ -785,6 +823,7 @@ impl Settings {
         }
         self.background.blur = held(self.background.blur, Background::BLUR, 1.0);
         self.background.figures = held(self.background.figures, Background::FIGURES, 1.0);
+        self.heading = self.heading.held();
         self.equalizer = self.equalizer.held();
         self
     }
@@ -801,10 +840,14 @@ impl Default for Settings {
             glass: Self::DEFAULT_GLASS,
             reduce_motion: false,
             second_monitor: false,
+            // Whose account it is decides: YouTube's terms don't foresee another look (`plans/rune-migration.md`).
+            youtube_original: true,
             background: Background::default(),
             visualizer: Visualizer::default(),
             cover: CoverShape::Disc,
             cover_motion: true,
+            playhead: Playhead::Dots,
+            heading: Heading::default(),
             split_lyrics: true,
             face: Face::default(),
             equalizer: Equalizer::default(),
@@ -815,7 +858,6 @@ impl Default for Settings {
             stats_period: Period::Week,
             stats_range: Range::Weeks,
             releases_as_covers: false,
-            mix: Recipe::default(),
             defaults: Self::DEFAULTS,
         }
     }
@@ -832,7 +874,9 @@ mod tests {
             look.kind = Backdrop::Rain;
             look.tuning.speed = 0.5;
         });
-        settings.visualizer.shape = Shape::Wave;
+        (settings.visualizer.shape, settings.playhead) = (Shape::Wave, Playhead::Mercury);
+        settings.heading.behind = Behind::Strings;
+        settings.heading.turn(1, 0.7);
         settings.equalizer.effect = Effect::UnderwaterWave;
         settings.equalizer.tone = Curve::Rock.tone(true);
         settings.equalizer.save("Rock, but mine");
@@ -850,11 +894,11 @@ mod tests {
     #[test]
     fn a_file_from_another_version_opens_with_defaults_for_what_it_lacks_or_misnames() {
         let settings: Settings =
-            serde_json::from_str(r#"{"size":"enormous","glass":7,"background":{"now":{"kind":"volcano"}},"metal":"gold","stats_period":"decade","unheard_of":1}"#).unwrap();
+            serde_json::from_str(r#"{"size":"enormous","glass":7,"background":{"now":{"kind":"volcano"}},"metal":"gold","playhead":"wave","stats_period":"decade","unheard_of":1}"#).unwrap();
         let settings = settings.held();
         assert_eq!((settings.size, settings.glass, settings.background.now.kind), (Size::Standard, 0.9, Backdrop::Mercury));
         // There was gold once, and rose.
-        assert_eq!((settings.metal, settings.stats_period), (Metal::Chrome, Period::Week));
+        assert_eq!((settings.metal, settings.playhead, settings.stats_period), (Metal::Chrome, Playhead::Dots, Period::Week));
         assert_eq!(settings.visualizer, Visualizer::default());
         assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().held(), Settings::default());
     }

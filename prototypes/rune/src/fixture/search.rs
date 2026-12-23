@@ -25,7 +25,7 @@ pub fn find(text: &str, songs: usize) -> Results {
         subtitle: Some(by(SONGS[song].artist).name),
         art: Some(sleeve(song)),
     });
-    let playlists = (0..PLAYLISTS.len()).filter(|&index| holds(PLAYLISTS[index].0)).map(|index| Card { subtitle: Some("Alex".into()), ..playlist_card(index) });
+    let playlists = (0..PLAYLISTS.len()).filter(|&index| holds(PLAYLISTS[index].0)).map(|index| Card { subtitle: Some(super::editing::owner(index).into()), ..playlist_card(index) });
     let shelf = |title: &str, kind, cards: Vec<Card>| Shelf { title: title.into(), kind, cards, more: None };
     let shelves = [
         shelf("Artists", ShelfKind::Artists, artists.collect()),
@@ -47,7 +47,7 @@ pub fn past() -> Vec<Past> {
         let (title, subtitle) = (SONGS[song].album.into(), Some(SONGS[song].artist.into()));
         Past::Card(Card { uri: format!("spotify:album:{song}"), title, subtitle, art: Some(sleeve(song)) })
     };
-    let playlist = |index: usize| Past::Card(Card { subtitle: Some("Alex".into()), ..playlist_card(index) });
+    let playlist = |index: usize| Past::Card(Card { subtitle: Some(super::editing::owner(index).into()), ..playlist_card(index) });
     let words = |text: &str| Past::Words(text.into());
     vec![
         artist(0),
@@ -68,13 +68,15 @@ impl Fixture {
     pub(super) fn search(&mut self, state: &mut State, action: Action) {
         let shown = &mut state.search;
         match action {
-            Action::Changed if shown.field.text.trim().is_empty() => {
-                self.finds = None;
+            // The answer is there already, or on its way.
+            Action::Changed | Action::Whole if self.sought == shown.field.text => {}
+            Action::Changed | Action::Whole if shown.field.text.trim().is_empty() => {
+                (self.finds, self.sought) = (None, String::new());
                 shown.settle(Loadable::Idle);
             }
-            Action::Changed | Action::Retry => {
+            Action::Changed | Action::Whole | Action::Retry => {
                 shown.begin();
-                self.finds = Some(state.now + TAKES);
+                (self.finds, self.sought) = (Some(state.now + TAKES), shown.field.text.clone());
             }
             Action::More => {
                 let text = shown.field.text.clone();

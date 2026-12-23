@@ -9,6 +9,7 @@ use crate::app::Tint;
 use rune::compose::{DeviceKey, Frame};
 use rune_gpu as g;
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
 /// What shaders are made for, and made anew for when it changes.
@@ -47,6 +48,15 @@ impl Card {
     }
 }
 
+#[cfg(test)]
+impl Card {
+    /// A test's, which draws into `Offscreen`s.
+    pub fn testing(card: &rune::render::Gpu) -> Card {
+        let fit = Fit { device: DeviceKey::next(), formats: [rune::render::OFFSCREEN_FORMAT; 2], linear: false };
+        Card { device: card.device.clone(), queue: card.queue.clone(), cache: None, fit }
+    }
+}
+
 /// What a background's finished picture is kept in: colour as the display takes
 /// it (sRGB-encoded), premultiplied, as the Mac's layer holds it.
 pub(crate) const PICTURE: g::TextureFormat = g::TextureFormat::Rgba8Unorm;
@@ -57,7 +67,15 @@ pub(crate) fn shown(color: u32) -> g::Color {
     g::Color { r, g, b, a: 1.0 }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many shaders this thread has made: the window's own is to make none once the window is there.
+    pub(crate) static MADE_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn module(device: &g::Device, label: &str, source: &str) -> g::ShaderModule {
+    #[cfg(test)]
+    MADE_HERE.set(MADE_HERE.get() + 1);
     rune::gpu::register_wgsl_compiler();
     device.create_shader_module(g::ShaderModuleDescriptor { label: Some(label), source: g::ShaderSource::Wgsl(source.into()) })
 }
@@ -136,18 +154,23 @@ pub(crate) fn written(device: &g::Device, label: &str, size: [u32; 2]) -> g::Tex
     written_as(device, label, size, PICTURE)
 }
 
-/// The same in another format of four bytes to a pixel.
+/// The same in another format.
 pub(crate) fn written_as(device: &g::Device, label: &str, size: [u32; 2], format: g::TextureFormat) -> g::Texture {
     made(device, label, size, format, 1, g::TextureUsages::COPY_DST)
 }
 
-/// `pixels` for so much of a `written` texture, from its upper left corner, row by row.
+/// `pixels` for so much of a `written` texture, from its upper left corner, row by row, in the texture's format.
 pub(crate) fn write(queue: &g::Queue, texture: &g::Texture, size: [u32; 2], pixels: &[u8]) {
+    write_from(queue, texture, 0, size, pixels);
+}
+
+/// The same from the row `first` on.
+pub(crate) fn write_from(queue: &g::Queue, texture: &g::Texture, first: u32, size: [u32; 2], pixels: &[u8]) {
     let [width, height] = size;
     queue.write_texture(
-        g::TexelCopyTextureInfo { texture, mip_level: 0, origin: g::Origin3d::ZERO, aspect: g::TextureAspect::All },
+        g::TexelCopyTextureInfo { texture, mip_level: 0, origin: g::Origin3d { x: 0, y: first, z: 0 }, aspect: g::TextureAspect::All },
         pixels,
-        g::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+        g::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(pixels.len() as u32 / height.max(1)), rows_per_image: Some(height) },
         g::Extent3d { width, height, depth_or_array_layers: 1 },
     );
 }
@@ -222,8 +245,8 @@ pub(crate) type Gone<'a> = &'a (dyn Fn() -> bool + Sync);
 
 /// What `make` makes of each of these, each on a thread of its own.
 ///
-/// Direct3D makes one pipeline at a time, and Rune has a thread that makes ten of its own as the window
-/// opens, up to half a second each. Of shaders that are asked for one after the other every one waits for
+/// Direct3D ends one pipeline at a time, though most of the work before that goes on side by side, and Rune has
+/// a thread that makes ten of its own as the window opens, up to half a second each. Of shaders that are asked for one after the other every one waits for
 /// one of those: Mercury was there 2.9 s after Tint began on it, on an i7-10510U that had never seen it.
 /// Asked for together they wait once.
 pub fn at_once<W: Send, T: Send, const N: usize>(wanted: [W; N], make: impl Fn(W) -> T + Sync) -> [T; N] {
@@ -478,6 +501,20 @@ pub(crate) struct Place {
     pub dusk: [f32; 4],
 }
 
+/// How a `Blit` draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Way {
+    /// Cut to its slot, over what is there.
+    Cut,
+    /// All over the window, in the place of what was there.
+    Whole,
+    /// Many small things, each at a place of its own.
+    Strewn,
+}
+
+/// What a small thing that is `strewn` is told: four numbers, which its shader takes two at a time.
+pub(crate) type Strewn = [f32; 4];
+
 /// Rectangles of the window, each drawn from a picture and a block of numbers of its own.
 /// As `new` makes it, it lays finished pictures at slots: scaled to cover them without
 /// stretching, cut to their rounded corners, and decoded where the frame blends in linear light.
@@ -485,33 +522,98 @@ pub(crate) struct Place {
 /// A picture without a gap in it that fills a window which doesn't blend in linear light can be laid
 /// `whole`, by a shader with a fraction of the work. For every live background that is each frame.
 pub(crate) struct Blit {
-    label: &'static str,
     /// The bytes in a slot's block of numbers.
     numbers: u64,
-    module: g::ShaderModule,
-    places: g::BindGroupLayout,
-    pictures: g::BindGroupLayout,
+    recipe: Recipe,
     sampler: g::Sampler,
     /// What its shader reads besides, whichever picture it lays.
     beside: Option<g::TextureView>,
-    /// By what they draw into, and whether they lay a picture `whole`.
-    pipelines: HashMap<(g::TextureFormat, bool), g::RenderPipeline>,
+    /// By what they draw into, and how. One that isn't there yet draws nothing (`later`).
+    pipelines: HashMap<(g::TextureFormat, Way), Arc<OnceLock<g::RenderPipeline>>>,
     /// One block of numbers per slot drawn in a frame, kept from frame to frame.
     slots: Vec<(g::Buffer, g::BindGroup)>,
     window: [f32; 2],
+    /// The corners of what it draws, a strip of triangles.
+    corners: u32,
+}
+
+/// What a `Blit`'s shaders are made from, which a thread can take along.
+#[derive(Clone)]
+struct Recipe {
+    label: &'static str,
+    module: g::ShaderModule,
+    places: g::BindGroupLayout,
+    pictures: g::BindGroupLayout,
     blend: g::BlendState,
 }
+
+impl Recipe {
+    fn make(&self, device: &g::Device, format: g::TextureFormat, cache: Option<&g::PipelineCache>, way: Way) -> g::RenderPipeline {
+        let Recipe { label, module, places, pictures, blend } = self;
+        #[cfg(test)]
+        MADE_HERE.set(MADE_HERE.get() + 1);
+        let (vertex, fragment) = match way {
+            Way::Cut => ("quad_vertex", "quad_fragment"),
+            Way::Whole => ("quad_vertex", "whole_fragment"),
+            Way::Strewn => ("grain_vertex", "grain_fragment"),
+        };
+        let strewn = [Some(g::VertexBufferLayout {
+            array_stride: size_of::<Strewn>() as u64,
+            step_mode: g::VertexStepMode::Instance,
+            attributes: &g::vertex_attr_array![0 => Float32x2, 1 => Float32x2],
+        })];
+        let layout = device.create_pipeline_layout(&g::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(places), Some(pictures)],
+            immediate_size: 0,
+        });
+        let target = g::ColorTargetState { format, blend: (way != Way::Whole).then_some(*blend), write_mask: g::ColorWrites::ALL };
+        device.create_render_pipeline(&g::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            vertex: g::VertexState {
+                module,
+                entry_point: Some(vertex),
+                compilation_options: Default::default(),
+                buffers: if way == Way::Strewn { &strewn } else { &[] },
+            },
+            fragment: Some(g::FragmentState {
+                module,
+                entry_point: Some(fragment),
+                compilation_options: Default::default(),
+                targets: &[Some(target)],
+            }),
+            primitive: g::PrimitiveState { topology: g::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache,
+        })
+    }
+}
+
+/// Something that is drawn with one `Blit`.
+pub(crate) trait Part {
+    fn blit(&mut self) -> &mut Blit;
+
+    /// Makes the shaders for passes of these formats.
+    fn ready(&mut self, device: &g::Device, formats: [g::TextureFormat; 2], cache: Option<&g::PipelineCache>) {
+        self.blit().all_ready(device, formats, cache);
+    }
+
+    /// What is left to do for that, for whoever has the time. Until it is done the part draws nothing.
+    fn later(&mut self, formats: [g::TextureFormat; 2]) -> Vec<Later> {
+        let once = if formats[0] == formats[1] { &formats[..1] } else { &formats[..] };
+        once.iter().filter_map(|format| self.blit().later(*format)).collect()
+    }
+}
+
+/// A shader that is still to be made.
+pub(crate) type Later = Box<dyn FnOnce(&Card) + Send>;
 
 impl Blit {
     pub fn new(device: &g::Device) -> Blit {
         Blit::shaded(device, "backdrop place", include_str!("place.wgsl"), size_of::<[f32; 16]>() as u64)
-    }
-
-    /// As `new`, but what it lays comes under what its target holds already.
-    pub fn beneath(device: &g::Device) -> Blit {
-        let (src_factor, dst_factor) = (g::BlendFactor::OneMinusDstAlpha, g::BlendFactor::One);
-        let under = g::BlendComponent { src_factor, dst_factor, operation: g::BlendOperation::Add };
-        Blit { blend: g::BlendState { color: under, alpha: under }, ..Blit::new(device) }
     }
 
     /// As it is, but what its shader gives is no picture: it says how bright what is there comes out, twice as
@@ -519,7 +621,12 @@ impl Blit {
     pub fn doubling(self) -> Blit {
         let color = g::BlendComponent { src_factor: g::BlendFactor::Dst, dst_factor: g::BlendFactor::Src, operation: g::BlendOperation::Add };
         let alpha = g::BlendComponent { src_factor: g::BlendFactor::Zero, dst_factor: g::BlendFactor::One, operation: g::BlendOperation::Add };
-        Blit { blend: g::BlendState { color, alpha }, ..self }
+        Blit { recipe: Recipe { blend: g::BlendState { color, alpha }, ..self.recipe }, ..self }
+    }
+
+    /// As it is, but what it draws isn't a rectangle: its `quad_vertex` places so many corners.
+    pub fn with_corners(self, corners: u32) -> Blit {
+        Blit { corners, ..self }
     }
 
     /// One whose `quad_vertex` and `quad_fragment` are in `source`: the numbers come at
@@ -530,87 +637,112 @@ impl Blit {
 
     /// The same for a shader that reads a texture of its own besides, at binding 2 of group 1.
     pub fn beside(device: &g::Device, label: &'static str, source: &str, numbers: u64, beside: Option<g::TextureView>) -> Blit {
+        let more = beside.is_some().then(|| texture_entry(2, false));
+        Blit { beside, ..Blit::reading(device, label, source, numbers, more) }
+    }
+
+    /// The same for a shader that reads so many `more` textures with each picture, from binding 2 of group 1 on,
+    /// and through its sampler if it likes. They come with that (`pictures`).
+    pub fn among(device: &g::Device, label: &'static str, source: &str, numbers: u64, more: u32) -> Blit {
+        Blit::reading(device, label, source, numbers, (2..2 + more).map(|binding| texture_entry(binding, true)))
+    }
+
+    fn reading(
+        device: &g::Device,
+        label: &'static str,
+        source: &str,
+        numbers: u64,
+        more: impl IntoIterator<Item = g::BindGroupLayoutEntry>,
+    ) -> Blit {
         let places = device.create_bind_group_layout(&g::BindGroupLayoutDescriptor {
             label: Some(label),
             entries: &[uniform_entry(0, g::ShaderStages::VERTEX_FRAGMENT)],
         });
-        let entries = [texture_entry(0, true), sampler_entry(1, true), texture_entry(2, false)];
-        let pictures = device.create_bind_group_layout(&g::BindGroupLayoutDescriptor {
-            label: Some(label),
-            entries: &entries[..if beside.is_some() { 3 } else { 2 }],
-        });
+        let entries: Vec<_> = [texture_entry(0, true), sampler_entry(1, true)].into_iter().chain(more).collect();
+        let pictures = device.create_bind_group_layout(&g::BindGroupLayoutDescriptor { label: Some(label), entries: &entries });
+        let blend = g::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
         Blit {
-            label,
             numbers,
-            module: module(device, label, source),
-            places,
-            pictures,
+            recipe: Recipe { label, module: module(device, label, source), places, pictures, blend },
             sampler: smooth_sampler(device),
-            beside,
+            beside: None,
             pipelines: HashMap::new(),
             slots: Vec::new(),
             window: [1.0; 2],
-            blend: g::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+            corners: 4,
         }
     }
 
     /// The pipeline for a pass whose target has `format`: the window's, or a
     /// layer's when Rune fades or blurs the slot in one.
     pub fn ready(&mut self, device: &g::Device, format: g::TextureFormat, cache: Option<&g::PipelineCache>) {
-        self.make(device, format, cache, false);
+        self.make(device, format, cache, Way::Cut);
+    }
+
+    /// The pipelines for passes of all these formats.
+    pub fn all_ready(&mut self, device: &g::Device, formats: [g::TextureFormat; 2], cache: Option<&g::PipelineCache>) {
+        self.make_all(device, formats, cache, Way::Cut);
+    }
+
+    /// The same for what `lay` draws.
+    pub fn all_whole_ready(&mut self, device: &g::Device, formats: [g::TextureFormat; 2], cache: Option<&g::PipelineCache>) {
+        self.make_all(device, formats, cache, Way::Whole);
     }
 
     /// The same for what `lay` draws, with the `whole_fragment` of its source.
     pub fn whole_ready(&mut self, device: &g::Device, format: g::TextureFormat, cache: Option<&g::PipelineCache>) {
-        self.make(device, format, cache, true);
+        self.make(device, format, cache, Way::Whole);
     }
 
-    fn make(&mut self, device: &g::Device, format: g::TextureFormat, cache: Option<&g::PipelineCache>, whole: bool) {
-        let Blit { label, module, places, pictures, pipelines, blend, .. } = self;
-        pipelines.entry((format, whole)).or_insert_with(|| {
-            let layout = device.create_pipeline_layout(&g::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(places), Some(pictures)],
-                immediate_size: 0,
-            });
-            let target = g::ColorTargetState {
-                format,
-                blend: (!whole).then_some(*blend),
-                write_mask: g::ColorWrites::ALL,
-            };
-            device.create_render_pipeline(&g::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: g::VertexState { module, entry_point: Some("quad_vertex"), compilation_options: Default::default(), buffers: &[] },
-                fragment: Some(g::FragmentState {
-                    module,
-                    entry_point: Some(if whole { "whole_fragment" } else { "quad_fragment" }),
-                    compilation_options: Default::default(),
-                    targets: &[Some(target)],
-                }),
-                primitive: g::PrimitiveState { topology: g::PrimitiveTopology::TriangleStrip, ..Default::default() },
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache,
-            })
+    /// The same for what `strew` draws, with the `grain_vertex` and `grain_fragment` of its source.
+    pub fn strewn_ready(&mut self, device: &g::Device, format: g::TextureFormat, cache: Option<&g::PipelineCache>) {
+        self.make(device, format, cache, Way::Strewn);
+    }
+
+    /// What `ready` would do for that format, unless it is done.
+    pub fn later(&mut self, format: g::TextureFormat) -> Option<Later> {
+        let made = self.pipelines.entry((format, Way::Cut)).or_default().clone();
+        let recipe = self.recipe.clone();
+        made.get().is_none().then(|| Box::new(move |card: &Card| _ = made.get_or_init(|| recipe.make(&card.device, format, card.cache.as_ref(), Way::Cut))) as Later)
+    }
+
+    fn make(&mut self, device: &g::Device, format: g::TextureFormat, cache: Option<&g::PipelineCache>, way: Way) {
+        self.pipelines.entry((format, way)).or_default().get_or_init(|| self.recipe.make(device, format, cache, way));
+    }
+
+    /// Asked for together, as in `at_once`. Asked every frame, it starts a thread only for what isn't there.
+    fn make_all(&mut self, device: &g::Device, formats: [g::TextureFormat; 2], cache: Option<&g::PipelineCache>, way: Way) {
+        let [first, second] = formats;
+        let other = self.pipelines.entry((second, way)).or_default().clone();
+        if first == second || other.get().is_some() {
+            return self.make(device, first, cache, way);
+        }
+        let recipe = self.recipe.clone();
+        thread::scope(|threads| {
+            threads.spawn(|| _ = other.get_or_init(|| recipe.make(device, second, cache, way)));
+            self.make(device, first, cache, way);
         });
     }
 
     /// A picture as a slot samples it.
     pub fn picture(&self, device: &g::Device, view: &g::TextureView) -> g::BindGroup {
-        let given = [Some(seen(view)), Some(through(&self.sampler)), self.beside.as_ref().map(seen)];
-        let entries: Vec<_> = (0..).zip(given.into_iter().flatten()).map(|(binding, resource)| g::BindGroupEntry { binding, resource }).collect();
-        device.create_bind_group(&g::BindGroupDescriptor { label: None, layout: &self.pictures, entries: &entries })
+        self.pictures(device, view, self.beside.as_slice())
+    }
+
+    /// The same with the textures its shader reads besides.
+    pub fn pictures(&self, device: &g::Device, view: &g::TextureView, more: &[g::TextureView]) -> g::BindGroup {
+        let given = [seen(view), through(&self.sampler)].into_iter().chain(more.iter().map(seen));
+        let entries: Vec<_> = (0..).zip(given).map(|(binding, resource)| g::BindGroupEntry { binding, resource }).collect();
+        device.create_bind_group(&g::BindGroupDescriptor { label: None, layout: &self.recipe.pictures, entries: &entries })
     }
 
     /// The buffer the `slot`th place of this frame is written to.
     pub fn slot(&mut self, device: &g::Device, slot: usize) -> &g::Buffer {
         while self.slots.len() <= slot {
-            let buffer = uniforms(device, self.label, self.numbers);
+            let buffer = uniforms(device, self.recipe.label, self.numbers);
             let group = device.create_bind_group(&g::BindGroupDescriptor {
                 label: None,
-                layout: &self.places,
+                layout: &self.recipe.places,
                 entries: &[g::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
             });
             self.slots.push((buffer, group));
@@ -627,16 +759,37 @@ impl Blit {
     /// in window pixels, so inside a layer the viewport is moved to match, the
     /// way `rune-fx` places its own.
     pub fn draw(&self, pass: &mut g::RenderPass<'_>, format: g::TextureFormat, origin: [f32; 2], slot: usize, picture: &g::BindGroup) {
-        self.put(pass, (format, false), origin, slot, picture);
+        self.put(pass, (format, Way::Cut), origin, slot, picture, None);
     }
 
     /// As `draw`, for a picture that is laid `whole`.
     pub fn lay(&self, pass: &mut g::RenderPass<'_>, format: g::TextureFormat, origin: [f32; 2], slot: usize, picture: &g::BindGroup) {
-        self.put(pass, (format, true), origin, slot, picture);
+        self.put(pass, (format, Way::Whole), origin, slot, picture, None);
     }
 
-    fn put(&self, pass: &mut g::RenderPass<'_>, way: (g::TextureFormat, bool), origin: [f32; 2], slot: usize, picture: &g::BindGroup) {
-        let (Some(pipeline), Some((_, place))) = (self.pipelines.get(&way), self.slots.get(slot)) else { return };
+    /// Draws the first `count` of `things`, each where it says it is, by the numbers of the `slot`th place.
+    pub fn strew(
+        &self,
+        pass: &mut g::RenderPass<'_>,
+        format: g::TextureFormat,
+        origin: [f32; 2],
+        slot: usize,
+        picture: &g::BindGroup,
+        things: (&g::Buffer, u32),
+    ) {
+        self.put(pass, (format, Way::Strewn), origin, slot, picture, Some(things));
+    }
+
+    fn put(
+        &self,
+        pass: &mut g::RenderPass<'_>,
+        way: (g::TextureFormat, Way),
+        origin: [f32; 2],
+        slot: usize,
+        picture: &g::BindGroup,
+        strewn: Option<(&g::Buffer, u32)>,
+    ) {
+        let (Some(pipeline), Some((_, place))) = (self.pipelines.get(&way).and_then(|made| made.get()), self.slots.get(slot)) else { return };
         if !origin[0].is_finite() || !origin[1].is_finite() {
             return;
         }
@@ -647,7 +800,12 @@ impl Blit {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, place, &[]);
         pass.set_bind_group(1, picture, &[]);
-        pass.draw(0..4, 0..1);
+        // What is strewn is a square each, whatever the shape of the rest.
+        let corners = if strewn.is_some() { 4 } else { self.corners };
+        if let Some((things, _)) = strewn {
+            pass.set_vertex_buffer(0, things.slice(..));
+        }
+        pass.draw(0..corners, 0..strewn.map_or(1, |(_, count)| count));
         if shifted {
             pass.set_viewport(0.0, 0.0, self.window[0], self.window[1], 0.0, 1.0);
         }

@@ -3,9 +3,10 @@
 
 use super::*;
 use crate::account::Live;
-use crate::engine::{self, Found, Process};
+use crate::engine::{self, Found, Process, Starts};
 use std::sync::mpsc::Sender;
 use tint_player::{CoreEvent, Engine, PlayRequest, RepeatMode, TrackInfo};
+use tint_soloist::RemoteStart;
 use tint_ui::app::Backend;
 use tint_ui::model::{Secret, Stage};
 use tint_ui::search::Past;
@@ -456,6 +457,32 @@ fn a_computer_waiting_to_be_paired_leaves_the_bar_with_the_other_device() {
     goes_elsewhere(host, Stage::Pairing("Tint".into()));
 }
 
+/// A song was pressed while none of two devices is active, and the list of them asks where it goes.
+/// This computer is in that list as well.
+#[test]
+fn a_song_that_waits_for_a_device_to_be_chosen_plays_on_this_computer_when_that_is_the_choice() {
+    let two = |request: &Request| match request.path.as_str() {
+        "/v1/me/player/devices" => devices(&[device("kitchen", false, false), device("phone", false, false)]),
+        "/v1/me/player" => Reply::empty(),
+        _ => None,
+    };
+    let deck = Arc::new(Deck::default());
+    let mut host = Host::open(two, State::default(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
+    host.send(Intent::Play(Play::Track(song("Voyager"))));
+    host.until("the list of devices", |host| host.state.connect.choosing && host.settled());
+    assert_eq!((host.state.toolbar.open, deck.told()), (Some(ConnectSection::Devices), vec![]));
+
+    host.send(Intent::PlayHere(true));
+    // The list stays open for what the computer may have to be told: its key, or to pair it.
+    assert_eq!((host.state.toolbar.open, host.state.connect.choosing), (Some(ConnectSection::Devices), false));
+    assert_eq!((shown(&host), host.state.player.transport.playback), (Some("Voyager"), Playback::Loading));
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    deck.says(CONNECTED);
+    host.until("the bar is the engine's", |host| !host.state.connect.remote);
+    assert_eq!(deck.told().last(), Some(&format!("load - 1 {} None", song_uri("Voyager"))));
+    assert!(host.to("PUT", "/v1/me/player/play").is_empty());
+}
+
 #[test]
 fn a_refused_key_says_so_and_trying_again_leaves_the_bar_alone() {
     let deck = Arc::new(Deck::default());
@@ -523,6 +550,25 @@ fn a_key_typed_in_is_kept_and_tried_and_forgotten_when_asked() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// Log out pressed again while the player is still ending. The two waited for each other for as long as the end of the
+/// program waits for both, and the login was still there.
+#[test]
+fn a_login_forgotten_twice_at_once_is_gone_before_the_program_is() {
+    let folder = std::env::temp_dir().join(format!("tint-rune-twice-{}", std::process::id()));
+    let vault = Vault::at(folder.clone());
+    let data = folder.join("Soloist/data");
+    for _ in 0..3 {
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("login"), "made up").unwrap();
+        engine::forget(None, &vault);
+        engine::forget(None, &vault);
+        engine::see_out();
+        assert!(!data.exists());
+    }
+    vault.flush();
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// The next one at this computer finds neither the key nor a player that is still signed in as
 /// the last.
 #[test]
@@ -582,4 +628,74 @@ fn the_engine_goes_with_the_session() {
     drop(host);
     engine::see_out();
     assert!(deck.ended.load(Ordering::SeqCst));
+}
+
+/// The account has Tint on two computers, by the same name. The address of the one a start is for is
+/// kept, so the first start of a run asks for no list.
+#[test]
+fn a_start_through_spotify_knows_this_computer_from_the_run_before() {
+    let folder = std::env::temp_dir().join(format!("tint-rune-starts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let vault = Vault::at(folder.clone());
+    // Which of the two plays, and what Spotify calls this one.
+    let there = Arc::new(Mutex::new((false, "desk")));
+    let known = there.clone();
+    let spotify = Spotify::start(Arc::new(move |request| {
+        let (plays, desk) = *known.lock().unwrap();
+        let named = |id, active| device(id, active, false).replacen(&format!(r#""name":"{id}""#), r#""name":"Tint""#, 1);
+        match request.path.as_str() {
+            "/v1/me/player/devices" => devices(&[device("phone", false, false), named("laptop", !plays), named(desk, plays)]),
+            "/v1/me/player/play" if ![desk, "laptop"].contains(&request.param("device_id").unwrap()) => Reply::status(404),
+            _ => None,
+        }
+    }));
+    let client = client(&spotify, SCOPE);
+    // What Soloist says of itself, and what is asked of Spotify for a song further down an album.
+    let run = |active: bool| Starts::new(client.clone(), vault.clone(), move || active);
+    let ask = |starts: &Starts| {
+        let request = PlayRequest { context_uri: Some("spotify:album:a".into()), start_uri: Some(song_uri("Voyager")), ..PlayRequest::default() };
+        assert!(starts.takes(&request));
+        starts.start(&request, "Tint").expect("a start");
+        vault.flush();
+        let asked = std::mem::take(&mut *spotify.requests.lock().unwrap());
+        asked.iter().filter(|request| request.path != "/api/token").map(Request::line).collect::<Vec<_>>()
+    };
+    let (list, start) = ("GET /v1/me/player/devices".to_owned(), |id: &str| format!("PUT /v1/me/player/play?device_id={id}"));
+    let kept = || {
+        vault.flush();
+        vault.load::<Option<String>>(engine::ADDRESS).flatten()
+    };
+
+    // Soloist isn't active, so of the two it is the one that isn't. That is nothing to go by the next time.
+    assert_eq!(ask(&run(false)), [list.clone(), start("desk")]);
+    assert_eq!(kept(), None);
+    there.lock().unwrap().0 = true;
+    let starts = run(true);
+    assert_eq!((ask(&starts), ask(&starts)), (vec![list.clone(), start("desk")], vec![start("desk")]));
+
+    // The next run, and one after Spotify gave the computer another address.
+    assert_eq!(ask(&run(false)), [start("desk")]);
+    there.lock().unwrap().1 = "desk-2";
+    let starts = run(true);
+    assert_eq!(ask(&starts), [start("desk"), list.clone(), start("desk-2")]);
+    assert_eq!((ask(&starts), ask(&run(true))), (vec![start("desk-2")], vec![start("desk-2")]));
+
+    // Spotify was late to say which of the two is active, so the song went to the other, which takes over.
+    there.lock().unwrap().0 = false;
+    engine::forget(None, &vault);
+    vault.flush();
+    let starts = run(true);
+    assert_eq!(ask(&starts), [list.clone(), start("laptop")]);
+    starts.overtaken();
+    there.lock().unwrap().0 = true;
+    assert_eq!((ask(&starts), kept().as_deref()), (vec![list, start("desk-2")], Some("desk-2")));
+    // One that takes over in a run that started nothing has nothing to do with the address.
+    run(true).overtaken();
+    assert_eq!(kept().as_deref(), Some("desk-2"));
+
+    // It goes with the login it belongs to.
+    engine::forget(None, &vault);
+    engine::see_out();
+    assert_eq!(kept(), None);
+    let _ = std::fs::remove_dir_all(&folder);
 }

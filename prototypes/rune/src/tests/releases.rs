@@ -67,7 +67,7 @@ fn says(runtime: &Runtime<Tint>, words: &str) -> bool {
     runtime.elements().iter().any(|element| element.text.as_ref().is_some_and(|text| text == words))
 }
 
-/// Turns the wheel over the page. "library" is the key of what the toolbar goes there by as well.
+/// Turns the wheel over the page.
 fn scroll(runtime: &mut Runtime<Tint>, by: f32) {
     runtime.wheel(800.0, 420.0, -by);
     run(runtime, 0.6);
@@ -474,6 +474,9 @@ fn a_refusal_is_said_where_the_list_ends_and_asked_about_again_by_a_press() {
     run(&mut runtime, 0.6);
     assert!(runtime.find("releases-singles-card-0").is_some());
     asked(&mut runtime);
+    // Half of it was still under the bar.
+    runtime.update(|_, tx| tx.scroll_center("releases-again"));
+    settle(&mut runtime);
     tap(&mut runtime, "releases-again");
     assert_eq!(asked(&mut runtime), [Action::Releases { artist: ARTIST.into(), of: Some(ReleaseKind::Single), upto: 11 }]);
 }

@@ -12,7 +12,7 @@
 
 use crate::app::Tint;
 use crate::faces::Face;
-use crate::fx::{self, Metal, On};
+use crate::fx::{self, Metal};
 use crate::theme::{INK, Scale, WHITE, accent, choice, hairline, ink, snappy};
 use rune::{Color, Drag, El, Live, Phase, Spring, TextStyle, Tx, el, row, text};
 use std::cell::Cell;
@@ -91,39 +91,17 @@ pub fn spelled(s: Scale, face: Face) -> TextStyle {
     face.words(s.type_size(13.0))
 }
 
-/// What a `segmented` switch whose glass follows the pointer keeps between view
-/// builds. The handlers hold clones; no view reads it for what to show.
-#[derive(Clone)]
-pub struct Follow {
-    /// Where the marker is drawn, from the switch's left edge.
-    place: Live<[f32; 2]>,
-    /// Where the pointer is along the switch, while it is over it.
-    pointer: Rc<Cell<Option<f32>>>,
-}
-
-impl Default for Follow {
-    fn default() -> Follow {
-        Follow { place: Live::new([0.0; 2]), pointer: Default::default() }
-    }
-}
-
 /// A switch between a few choices: one capsule of glass `height` tall whose
 /// outline swells round the chosen segment, which is lit and brighter. The swell
 /// is the invisible marker `blob-{blob}` the glass merges with; when the choice
 /// changes it travels to the new segment on a spring, with one view build, and
 /// with motion off it is simply there. Each segment is a button with `checked`.
-///
-/// With `follow`, the swell also goes to the pointer while it is over the switch
-/// and flows back to the choice when it leaves, through a bound value and no
-/// view build at all. The light stays on the choice throughout, and there a loupe
-/// lies on the word, which slides over the others on its way to the next choice.
 pub fn segmented<S: 'static, T: Copy + PartialEq + 'static>(
     kit: Kit,
     blob: u8,
     height: f32,
     segments: &[Segment<T>],
     selected: T,
-    follow: Option<&Follow>,
     pick: impl Fn(&mut S, T, &mut Tx) + 'static,
 ) -> El {
     let s = kit.scale;
@@ -165,52 +143,22 @@ pub fn segmented<S: 'static, T: Copy + PartialEq + 'static>(
                 .child(face),
         );
     }
-    // One bright edge to a window: the surface switch's, which is the one that follows
-    // the pointer and the one that stands in the toolbar, on nothing but the background.
-    let glass = if follow.is_some() { fx::glass_blob(On::BACKGROUND, 0.35, blob) } else { fx::film_blob(0.35, blob) };
     // The plate under the glass is all a window without materials shows of the pill.
-    let mut pill = el()
+    let pill = el()
         .size(width, height)
         .radius(height / 2.0)
         .fill(WHITE.alpha(0.05))
-        .child(fx::under(glass, height / 2.0));
+        .child(fx::under(fx::film_blob(0.35, blob), height / 2.0));
     let Some((left, span)) = chosen else { return pill.child(tabs) };
     // A little light on the choice, which also marks it where no glass is drawn.
     let inset = (height * 0.11).round();
-    let on_choice = |part: El| {
-        part.absolute(left + inset, inset).size(span - inset * 2.0, height - inset * 2.0).radius(height / 2.0 - inset).motion(kit.travel())
-    };
-    let lit = on_choice(el().key(format!("control-lit-{blob}")).fill(choice()));
+    let lit = el().key(format!("control-lit-{blob}")).absolute(left + inset, inset).size(span - inset * 2.0, height - inset * 2.0);
+    let lit = lit.radius(height / 2.0 - inset).fill(choice()).motion(kit.travel());
     // The marker is barely taller than the pill: where two shapes meet, the glass's own
     // merge already swells the outline by some five points.
     let bulge = (height * 0.03).round();
-    let marker = fx::blob(blob).size(span, height + bulge * 2.0).motion(kit.travel());
-    // A swell that chases the pointer is motion for its own sake: not with motion off.
-    let loupe = follow.and_then(|_| fx::magnifier()).map(|glass| on_choice(glass.key(format!("loupe-{blob}"))));
-    let Some(follow) = follow.filter(|_| !kit.still) else {
-        return pill.child(lit).child(marker.absolute(left, -bulge)).child(tabs).children(loupe);
-    };
-    // The marker is laid out at the pill's start and a bound offset carries it: to the
-    // pointer while it is over the switch, to the choice otherwise.
-    let reach = width - span;
-    let under = move |pointer: f32| (pointer - span / 2.0).clamp(0.0, reach);
-    follow.place.set([follow.pointer.get().map_or(left, under), 0.0]);
-    let (moved, gone) = (follow.clone(), follow.clone());
-    tabs = tabs
-        .on_pointer_move_any(move |pointer, tx| {
-            moved.pointer.set(Some(pointer.x));
-            moved.place.set([under(pointer.x), 0.0]);
-            tx.live_only();
-        })
-        .on_hover_change_any(move |inside, tx| {
-            if !inside {
-                gone.pointer.set(None);
-                gone.place.set([left, 0.0]);
-            }
-            tx.live_only();
-        });
-    pill = pill.child(lit).child(marker.absolute(0.0, -bulge).live_offset(follow.place.smooth(snappy())));
-    pill.child(tabs).children(loupe)
+    let marker = fx::blob(blob).absolute(left, -bulge).size(span, height + bulge * 2.0).motion(kit.travel());
+    pill.child(lit).child(marker).child(tabs)
 }
 
 /// A switch that is on or off: a ball of the trim metal that slides along a

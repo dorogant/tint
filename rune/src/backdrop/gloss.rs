@@ -9,7 +9,7 @@
 
 use super::band::{Bands, Lamp};
 use super::frost::{Window, Work};
-use super::gpu::{self, Blit};
+use super::gpu::{self, Blit, Part};
 use rune_gpu as g;
 
 /// How far past the cover's edge the lamp still lights it, in halves of the cover's side.
@@ -47,17 +47,16 @@ pub(crate) struct Glosses {
     soft: Vec<Option<g::BindGroup>>,
 }
 
+impl Part for Glosses {
+    fn blit(&mut self) -> &mut Blit {
+        &mut self.quads
+    }
+}
+
 impl Glosses {
     pub fn new(device: &g::Device, encoder: &mut g::CommandEncoder) -> Glosses {
         let quads = Blit::shaded(device, "gloss", include_str!("gloss.wgsl"), size_of::<Numbers>() as u64).doubling();
         Glosses { quads, nothing: gpu::pixel(device, encoder, "nothing", g::Color::TRANSPARENT), soft: Vec::new() }
-    }
-
-    /// Makes the shaders for passes of these formats.
-    pub fn ready(&mut self, device: &g::Device, formats: [g::TextureFormat; 2], cache: Option<&g::PipelineCache>) {
-        for format in formats {
-            self.quads.ready(device, format, cache);
-        }
     }
 
     /// Before the window is drawn: this frame's covers. `bands` has the lamp and the soft pictures.
@@ -93,8 +92,10 @@ impl Glosses {
 mod tests {
     use super::*;
     use crate::backdrop::band::{self, Band, Of};
+    use crate::backdrop::mesh::Meshes;
     use crate::backdrop::pane::{decoded, encoded};
     use crate::model::{ArtId, Artwork};
+    use crate::settings::{Behind, Heading};
     use rune::Pixels;
     use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen};
 
@@ -122,12 +123,13 @@ mod tests {
         let of = band::number(&id);
         let off = Offscreen::new(&card.device, WINDOW[0], WINDOW[1]);
         let mut encoder = card.device.create_command_encoder(&Default::default());
-        let (mut bands, mut glosses) = (Bands::new(&card.device), Glosses::new(&card.device, &mut encoder));
+        let (mut bands, mut glosses) = (Bands::new(&gpu::Card::testing(&card)), Glosses::new(&card.device, &mut encoder));
         glosses.ready(&card.device, [OFFSCREEN_FORMAT; 2], None);
-        let shown = [Band { rect: [0.0, 0.0, 320.0, 280.0], clip: [0.0, 0.0, 320.0, 280.0], cut: 0.0, rib: 9.0, of: Of::Cover(of) }];
-        bands.stir(&shown, Some(lamp), 0.0, false);
+        bands.ready(Behind::Wave);
+        let shown = [Band { rect: [0.0, 0.0, 320.0, 280.0], clip: [0.0, 0.0, 320.0, 280.0], cut: 0.0, rib: 9.0, unit: 1.0, of: Of::Cover(of) }];
+        bands.stir(&shown, Heading::default(), Some(lamp), None, 0.0, false);
         let (mut work, window) = (Work { device: &card.device, queue: &card.queue, encoder: &mut encoder, cache: None }, Window { size: WINDOW, scale: 1.0 });
-        bands.prepare(&mut work, window, linear, &shown, 0.0, &art);
+        bands.prepare(&mut work, window, linear, &shown, 0.0, &art, &mut Meshes::made(&card));
         glosses.prepare(&mut work, window, linear, &[cover(pictured.then_some(of))], &bands);
         let [r, g, b] = color.map(|channel| { let shown = f32::from(channel) / 255.0; f64::from(if linear { decoded(shown) } else { shown }) });
         glosses.draw(&mut gpu::begin(&mut encoder, &off.view, g::LoadOp::Clear(g::Color { r, g, b, a: 1.0 })), OFFSCREEN_FORMAT, [0.0; 2], 0);

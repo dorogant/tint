@@ -8,7 +8,7 @@ use crate::icons::{CAPTION, CAR, DEVICE, PHONE, QUEUE, SCREEN};
 use crate::library::identities;
 use crate::library::song::answering;
 use crate::model::{ConnectSection, Device, Stage, Track};
-use crate::motion::{BOUNCE, answers};
+use crate::motion::{BOUNCE, answers, moves};
 use crate::navigation::{Service, Surface};
 use crate::preferences::{Section, standing};
 use crate::theme::{SECONDARY, Scale, WHITE, accent, duration, selection, well};
@@ -25,19 +25,21 @@ use std::mem::discriminant;
 pub(crate) const TOOL: f32 = 26.0;
 
 fn tool(app: &Tint, s: Scale, side: f32, key: &'static str, name: &'static str, glyph: &'static Icon, lit: bool) -> El {
-    face(answers(app, key, BOUNCE, mark(glyph, s.px(side * 0.62), lit, true)), s.px(side), lit, true)
+    let tool = face(answers(app, key, BOUNCE, mark(glyph, s.px(side * 0.62), lit, true)), s.px(side), lit, true)
         .key(key)
         .role("button")
         .label(t(name))
         .focusable(true)
         // While one of their panels is open a press goes from one to the next, or closes it.
-        .modal_exempt(app.toolbar.is_open())
+        .modal_exempt(app.toolbar.is_open());
+    moves(app, key, tool)
 }
 
 /// To the words, and back to the library from them. Now Playing has the words beside the player.
 pub(crate) fn lyrics_tool(app: &Tint, s: Scale) -> El {
     let shown = app.nav.surface() == Surface::Lyrics;
-    tool(app, s, TOOL, "bar-lyrics", if shown { "Hide lyrics" } else { "Show lyrics" }, &CAPTION, shown)
+    // It is told as on or off, so its name stays: "Hide lyrics, on" would be both.
+    tool(app, s, TOOL, "bar-lyrics", "Show lyrics", &CAPTION, shown)
         .checked(shown)
         .help(t(if shown { "Hide lyrics" } else { "Show lyrics" }))
         .help_above()
@@ -130,7 +132,7 @@ pub(crate) fn outline(app: &State) -> u64 {
             }
         }
         ConnectSection::Devices => {
-            discriminant(&app.engine.stage).hash(&mut hasher);
+            (discriminant(&app.engine.stage), connect.choosing).hash(&mut hasher);
             for device in &connect.devices {
                 (&device.id, device.active).hash(&mut hasher);
             }
@@ -141,6 +143,8 @@ pub(crate) fn outline(app: &State) -> u64 {
 
 /// How wide the panel is, in Compact points.
 const WIDE: f32 = 390.0;
+/// From its edges to what is in it.
+const EDGE: f32 = 20.0;
 
 /// The open panel. Drawn only while one is open.
 pub fn panel(app: &Tint, section: ConnectSection) -> El {
@@ -178,8 +182,8 @@ pub fn panel(app: &Tint, section: ConnectSection) -> El {
         .role("dialog")
         .label(title)
         .w(s.px(WIDE))
-        .px(s.px(20.0))
-        .py(s.px(20.0));
+        .px(s.px(EDGE))
+        .py(s.px(EDGE));
     let inside = col().w_full().shrink().min_h(0.0).gap(s.px(12.0)).mount_whole().child(header(app, title));
     // Whatever Spotify's list says, or while it says nothing yet.
     let here = if section == ConnectSection::Devices { this_computer(app) } else { None };
@@ -281,6 +285,9 @@ fn queue(app: &Tint) -> El {
 fn devices(app: &Tint) -> El {
     let s = app.scale();
     let mut column = col().key("devices").gap(s.px(8.0)).shrink().min_h(0.0).scroll(ScrollSpec::default());
+    if app.connect.choosing {
+        column = column.child(s.label(t("Choose where to play."), 13.0, 500.0, 0.85).key("devices-choose").wrap());
+    }
     if app.connect.devices.is_empty() {
         column = column.child(s.label(t("No devices found."), 13.0, 400.0, SECONDARY).key("devices-empty"));
     }
@@ -321,6 +328,8 @@ fn device_row(app: &Tint, device: &Device) -> El {
     let pending = app.connect.transferring.as_ref() == Some(id);
     let active = device.active;
     let restricted = device.restricted;
+    // Spotify calls none the active one while nothing has played for a while, the one that was just picked neither.
+    let next = app.connect.chosen.as_ref() == Some(id) && app.connect.devices.iter().all(|device| !device.active);
     let mut row = row()
         .key(format!("device-{id}"))
         .h(s.px(44.0))
@@ -342,6 +351,8 @@ fn device_row(app: &Tint, device: &Device) -> El {
         row = row.child(s.label(t("Active device"), 11.0, 500.0, 1.0).color(accent()));
     } else if restricted {
         row = row.child(s.label(t("Restricted"), 11.0, 500.0, 1.0)).opacity(0.62).help(t("This device does not accept remote control."));
+    } else if next {
+        row = row.child(s.label(t("Will play here"), 11.0, 500.0, 1.0).color(accent()));
     }
     if !app.connect.can_transfer(device) {
         row.disabled(true)
@@ -359,26 +370,30 @@ fn device_row(app: &Tint, device: &Device) -> El {
 
 fn song(app: &Tint, track: &Track, key: impl Into<String>, position: Option<usize>) -> El {
     let s = app.scale();
+    let (pad, gap, art) = (s.px(8.0), s.px(10.0), s.px(36.0));
+    let long = duration(track.duration_ms);
+    // The names have what the panel leaves them between the cover and the song's length.
+    let room = s.px(WIDE) - s.px(EDGE) * 2.0 - pad * 2.0 - art - gap * 2.0 - s.figures(&long, 11.0, 400.0);
     let current = position.is_none();
     let key = key.into();
     let line = answering(row(), track, key.clone())
         .key(key)
         .h(s.px(46.0))
-        .px(s.px(8.0))
+        .px(pad)
         .radius(s.px(8.0))
         .center_y()
-        .gap(s.px(10.0))
+        .gap(gap)
         .role(if current { "row" } else { "button" })
         .label(track.name.clone())
-        .child(cover(app, track.art.as_ref(), s.px(36.0), s.px(5.0)))
+        .child(cover(app, track.art.as_ref(), art, s.px(5.0)))
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(s.label(&track.name, 12.0, 600.0, if current { 1.0 } else { 0.95 }).shrink().truncate())
-                .child(s.label(track.artist_line(), 11.0, 400.0, SECONDARY).shrink().truncate()),
+                .child(s.line(&track.name, 12.0, 600.0, if current { 1.0 } else { 0.95 }, room).shrink())
+                .child(s.line(&track.artist_line(), 11.0, 400.0, SECONDARY, room).shrink()),
         )
-        .child(s.digits(duration(track.duration_ms), 11.0, 400.0, SECONDARY));
+        .child(s.digits(long, 11.0, 400.0, SECONDARY));
     let Some(position) = position else { return line.fill(selection()) };
     if !app.can_play_queued(position) {
         // While the list is asked for again its rows only take no press.

@@ -2,11 +2,12 @@
 //! costs the graphics card the whole window.
 
 use super::backdrop::{Screen, TURN, behind};
-use super::{FRAME, builds, counting, open, rect, settle, tap, turn};
+use super::{FRAME, builds, centre, counting, open, rect, settle, tap, to_words, turn};
 use rune::Runtime;
 use rune::compose::Compositor;
 use tint_ui::app::{Intent, SIZE, Tint};
 use tint_ui::backdrop::Backdrop;
+use tint_ui::settings::Style;
 use tint_ui::transport::Command;
 
 /// A window over the study's session on a display, and how long ago it was last stepped and last drawn.
@@ -46,15 +47,22 @@ impl Window {
         self.draw(FRAME);
     }
 
-    /// The bars in the middle of the playhead's line on Now Playing, as they are painted: where each is and how large.
-    fn wave(&self) -> Vec<[u32; 4]> {
+    /// What the music moves on Now Playing, as it is painted: the shapes round the cover, where each is and how
+    /// large, and where in the window the middle of the playhead's caret is, in thousandths of a point.
+    fn sung(&self) -> (Vec<[u32; 4]>, i64) {
         let runtime = &self.screen.runtime;
-        let [left, top, width, height] = rect(runtime, "progress-stage");
-        let bars = |place: &[f32; 4]| {
+        let [left, top, width, height] = rect(runtime, "visualizer-ring");
+        let part = |place: &[f32; 4]| {
             let [x, y, w, h] = *place;
-            (left + width * 0.45..left + width * 0.6).contains(&x) && y >= top - 1.0 && y + h <= top + height + 1.0 && w < 12.0
+            x >= left && x + w <= left + width && y >= top && y + h <= top + height && w < 60.0
         };
-        runtime.instances().iter().map(|instance| instance.rect).filter(bars).map(|place| place.map(f32::to_bits)).collect()
+        let ring = runtime.instances().iter().map(|instance| instance.rect).filter(part).map(|place| place.map(f32::to_bits)).collect();
+        (ring, (f64::from(self.caret()) * 1_000.0).round() as i64)
+    }
+
+    /// The middle of the caret in the last picture. The window has a pixel to the point.
+    fn caret(&self) -> f32 {
+        self.screen.gfx.caret().expect("a caret")
     }
 
     fn draw(&mut self, step: f64) {
@@ -246,9 +254,9 @@ fn an_answer_that_says_nothing_new_brings_no_picture_of_its_own() {
 }
 
 /// A laptop's display goes from 60 refreshes a second to 144 when it is plugged in, and a window is moved from one
-/// display to another. The playhead of the page that is open was made for the display before: one that glides has
-/// the window drawn at every refresh until the song is over, and one that is moved on by the pictures stood still
-/// for a second at a time where those come with every refresh.
+/// display to another. The playhead of the page that is open was made for the display before, once: one that glided
+/// had the window drawn at every refresh until the song was over, and one that was moved on by the pictures stood
+/// still for a second at a time where those come with every refresh.
 #[test]
 fn a_page_that_is_open_goes_by_the_display_it_is_on_now() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -266,7 +274,7 @@ fn a_page_that_is_open_goes_by_the_display_it_is_on_now() {
         assert_eq!(even, seen.len(), "from {before} to {now} Hz not all pictures for {stays}: {seen:?}");
         let place = |window: &mut Window| {
             window.woken(0.1, now);
-            rect(&window.screen.runtime, "wave-caret")[0]
+            window.caret()
         };
         let mut places: Vec<f32> = (0..20).map(|_| place(&mut window)).collect();
         places.dedup();
@@ -274,9 +282,9 @@ fn a_page_that_is_open_goes_by_the_display_it_is_on_now() {
     }
 }
 
-/// The pointer over the wave has the window drawn at every refresh, for the bubble that follows it. The next picture
-/// for the music was counted from the last one of any kind, so it never came: the wave and the visualizer stood still
-/// for as long as the pointer moved, and the playhead went on in steps.
+/// The pointer over the playhead has the window drawn at every refresh, for the bubble that follows it. The next
+/// picture for the music was counted from the last one of any kind, so it never came: the visualizer stood still for
+/// as long as the pointer moved, and the playhead went on in steps. The playhead has its place in every picture now.
 #[test]
 fn what_the_music_moves_goes_on_under_a_pointer_that_moves() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -295,23 +303,25 @@ fn what_the_music_moves_goes_on_under_a_pointer_that_moves() {
         let [left, top, width, height] = rect(&window.screen.runtime, "progress-stage");
         let every = 1.0 / hertz;
         let (began, _) = display::NOW.get();
-        let (mut shown, mut before) = (0_u32, window.wave());
+        let (mut shapes, mut places, mut before) = (0_u32, 0_u32, window.sung());
         for at in 1..=hertz as usize {
             let now = began + at as f64 * every + 0.0002;
             let gap = now - display::NOW.get().0;
             display::NOW.set((now, every));
-            // There and back over its end, away from the bars that are looked at.
+            // There and back over the line's end.
             let along = 0.8 + 0.15 * (at as f32 * 0.05).sin();
             window.screen.runtime.pointer_move(left + width * along, top + height / 2.0);
             window.screen.runtime.frame_after_gap(gap);
             window.undrawn = 0.0;
             window.screen.compose(gap, false);
-            let wave = window.wave();
-            shown += u32::from(wave != before);
-            before = wave;
+            let sung = window.sung();
+            shapes += u32::from(sung.0 != before.0);
+            places += u32::from(sung.1 != before.1);
+            before = sung;
         }
-        let near = (f64::from(shown) - wanted).abs() <= 2.0;
-        assert!(near, "{hertz} Hz, slow: {slow}: the wave had {shown} shapes in a second under the pointer, and {wanted} without it");
+        let near = (f64::from(shapes) - wanted).abs() <= 2.0;
+        assert!(near, "{hertz} Hz, slow: {slow}: {shapes} shapes in a second under the pointer, and {wanted} without it");
+        assert!(f64::from(places) >= wanted - 2.0, "{hertz} Hz, slow: {slow}: the playhead was in {places} places in a second");
     }
 }
 
@@ -331,7 +341,7 @@ fn a_background_has_fewer_pixels_once_panes_have_lain_over_it_and_all_of_them_on
     window.watch(2.0, FRAME);
     assert_eq!(size(&window), whole, "on Now Playing");
     // Behind the page that comes in it stays as it is until the page is there.
-    tap(&mut window.screen.runtime, "lyrics");
+    to_words(&mut window.screen.runtime);
     window.watch(0.4, FRAME);
     assert_eq!(size(&window), whole, "while Lyrics come in");
     window.watch(1.0, FRAME);
@@ -388,7 +398,7 @@ fn on_a_second_monitor_everything_goes_on_while_another_program_is_in_front() {
         window.draw(FRAME);
         // As long as what moves needs to come to rest in a window that isn't in front.
         window.watch(3.0, FRAME);
-        let caret = |window: &Window| now_playing.then(|| rect(&window.screen.runtime, "wave-caret")[0]);
+        let caret = |window: &Window| now_playing.then(|| window.caret());
         let from = caret(&window);
         let seen = rate(&window.watch(2.0, FRAME), 2.0);
         assert!(wanted.contains(&seen), "{seen:.1} pictures a second, on Now Playing: {now_playing}");
@@ -438,11 +448,130 @@ fn pictures_of_what_the_music_moves_build_no_view() {
     assert!(pictures > 100 && builds() - before <= 6, "{} views for {pictures} pictures", builds() - before);
 }
 
+/// A page the size of the window takes Rune 1.8 ms of a small core to go over, which it does when anything that is
+/// bound moved, a hairline by half a pixel as well. A shape is drawn again by itself where nothing else did. With the
+/// playhead bound to the song it was every fifth picture of Home, every third of Now Playing, and all of them where
+/// the visualizer is a strip. The times change once a second.
+#[test]
+fn what_the_music_moves_is_drawn_without_going_over_the_page() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let pages = [("home-playing", 30.0), ("playlist-playing", 30.0), ("rays", 60.0), ("bars", 60.0), ("wave", 60.0)];
+    for (scene, hertz) in pages.into_iter().chain([("strip-rays", 60.0), ("strip-bars", 60.0), ("strip-wave", 60.0), ("tv", 60.0)]) {
+        let mut runtime = open(SIZE, 2.0);
+        let (_, set) = crate::SCENES.iter().find(|(name, _)| *name == scene).expect("a scene");
+        runtime.update(|app, _| {
+            set(app);
+            // Words that go on to the next line move the page, and have to.
+            app.settings.split_lyrics = false;
+        });
+        let Some(mut screen) = Screen::over(runtime, SIZE, 2.0) else { return };
+        let mut pictures = |seconds: f64| {
+            let count = (seconds * hertz) as usize;
+            let over = |screen: &Screen| u32::from(screen.runtime.core().last_frame_paint_passes() > 0);
+            (0..count)
+                .map(|_| {
+                    screen.runtime.frame_after_gap(1.0 / hertz);
+                    let walked = over(&screen);
+                    screen.compose(1.0 / hertz, false);
+                    walked
+                })
+                .sum::<u32>()
+        };
+        pictures(3.0);
+        let walked = pictures(3.0);
+        assert!(walked <= 4, "{scene}: {walked} times over the page in three seconds");
+    }
+}
+
+/// Every picture has the caret where the song is, and none where it was: on the element it was drawn for, it
+/// was up to a second behind. Paused it stays there, and from there it glides when the song is moved.
+#[test]
+fn the_caret_is_where_the_song_is_in_every_picture() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for style in [Style::Circular, Style::Normal] {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(|app, _| (app.settings.split_lyrics, app.settings.visualizer.style) = (false, style));
+        turn(&mut runtime, "open-player");
+        let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+        screen.run(1.0);
+        let [left, _, width, _] = rect(&screen.runtime, "progress-stage");
+        let half = rect(&screen.runtime, "wave-caret")[2] / 2.0;
+        let sung = |screen: &Screen| {
+            let state = &screen.runtime.state;
+            let share = (state.player.position_ms(state.now) / state.player.duration_ms()) as f32;
+            left + half + share * (width - half * 2.0)
+        };
+        let caret = |screen: &Screen| screen.gfx.caret().expect("a caret");
+        screen.toggle_playback();
+        for picture in 0..150 {
+            screen.render(FRAME, false);
+            let (at, wanted) = (caret(&screen), sung(&screen));
+            assert!((at - wanted).abs() < 0.02, "{style:?}: the caret at {at} in picture {picture}, the song at {wanted}");
+        }
+        screen.toggle_playback();
+        screen.render(FRAME, false);
+        let stays = caret(&screen);
+        assert!((stays - sung(&screen)).abs() < 0.02);
+        screen.run(1.0);
+        assert_eq!(caret(&screen), stays, "{style:?}: it goes on with the song paused");
+        let element = |screen: &Screen| centre(&screen.runtime, "wave-caret");
+        assert!((element(&screen) - stays).abs() < 0.6, "{style:?}: the element was left behind, at {}", element(&screen));
+        screen.runtime.update(|app, tx| {
+            let (generation, position_ms) = (app.player.generation, app.player.duration_ms() * 0.9);
+            app.send(tx, Intent::Seek { generation, position_ms });
+        });
+        let mut places = vec![stays];
+        for _ in 0..60 {
+            screen.render(FRAME, false);
+            places.push(caret(&screen));
+        }
+        let steps: Vec<f32> = places.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        let far = places[60] - stays;
+        assert!((places[60] - sung(&screen)).abs() < 0.6 && far > 200.0, "{style:?}: from {stays} to {}", places[60]);
+        assert!(steps.iter().all(|step| *step > -1.0 && *step < far * 0.4), "{style:?}: it jumps: {steps:?}");
+        assert!(steps.iter().filter(|step| **step > 1.0).count() > 5, "{style:?}: it jumps: {steps:?}");
+    }
+}
+
+/// The ball is there under the pointer, and nowhere else. It goes with every step of the song then, and with the
+/// times when nobody can see it.
+#[test]
+fn all_of_the_bars_playhead_goes_with_the_song_under_the_pointer() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(mut window) = Window::playing(open(SIZE, 1.0), Backdrop::Mercury) else { return };
+    // Ten times as fast as a song is, for the bar is short.
+    window.change(|app| {
+        app.player.clock.position_ms = 0.0;
+        if let Some(track) = &mut app.player.track {
+            track.duration_ms /= 10.0;
+        }
+    });
+    let [left, top, width, height] = rect(&window.screen.runtime, "progress");
+    // How far the ball gets behind the song in two seconds.
+    let behind = |window: &mut Window| {
+        let apart = |window: &mut Window| {
+            window.watch(0.1, FRAME);
+            let runtime = &window.screen.runtime;
+            (left + runtime.state.progress_played() * width - centre(runtime, "progress-ball")).abs()
+        };
+        (0..20).map(|_| apart(window)).fold(0.0, f32::max)
+    };
+    let unseen = behind(&mut window);
+    assert!(unseen > 5.0, "nobody sees the ball, and it goes along: {unseen} points behind");
+    window.screen.runtime.pointer_move(left + width / 2.0, top + height / 2.0);
+    window.watch(0.2, FRAME);
+    let seen = behind(&mut window);
+    assert!(seen < 0.6, "the ball is {seen} points behind under the pointer");
+    window.screen.runtime.pointer_move(left + width / 2.0, top - 300.0);
+    window.watch(0.2, FRAME);
+    assert!(behind(&mut window) > 5.0, "it goes along after the pointer has left");
+}
+
 /// Tint's own switch, as well as the system's.
 #[test]
 fn with_motion_off_the_words_and_the_pages_jump_and_with_it_on_again_they_glide() {
     let mut runtime = open(SIZE, 1.0);
-    turn(&mut runtime, "lyrics");
+    turn(&mut runtime, "bar-lyrics");
     settle(&mut runtime);
     tap(&mut runtime, "play");
     let mut steps = |still: bool, seconds: f64| {

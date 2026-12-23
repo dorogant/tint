@@ -13,6 +13,12 @@ use tint_web::home::{HomeShelf, ShortcutKind, resume_context};
 use tint_web::uri::{self, Kind};
 use tint_web::{AlbumPage, Artist, Image, PlaylistRef, PopularSongs, TrackEntry, TrackList, UserProfile};
 
+/// Spotify names the picture somebody gave a playlist by one of these two hosts, now by this one and
+/// now by that, and each has all of them, the same to the byte (28 of 28). One name for both, or the
+/// cover that was kept is another one than the one Spotify answers with, and goes and comes again.
+/// The second takes 0.2 seconds over a picture nobody asked for lately, the first 0.7.
+const TWINS: [&str; 2] = ["https://image-cdn-ak.spotifycdn.com/", "https://image-cdn-fa.spotifycdn.com/"];
+
 /// A picture's identity: every size Spotify offers of it, one `width address`
 /// line each. The interface only compares identities, so two rows of one album
 /// share a decode; `source` picks the size a place needs when it is fetched. One
@@ -26,7 +32,10 @@ pub fn art(images: &[Image]) -> Option<ArtId> {
         }
         lines.push_str(&image.width.unwrap_or(0).to_string());
         lines.push(' ');
-        lines.push_str(&image.url);
+        match image.url.strip_prefix(TWINS[0]) {
+            Some(path) => lines.extend([TWINS[1], path]),
+            None => lines.push_str(&image.url),
+        }
     }
     (!lines.is_empty()).then(|| ArtId(lines.into()))
 }
@@ -51,6 +60,17 @@ pub fn source(id: &ArtId, pixels: u32) -> Option<&str> {
         }
     }
     fits.or(largest).map(|(url, _)| url).filter(|url| url.starts_with("https://"))
+}
+
+/// What the cover of a song that is still to come will be called. One on this computer the engine
+/// names by a single address: that of the size it has taken, which is `shown` among those `on` has.
+pub fn alike(shown: &ArtId, on: &ArtId, next: &ArtId) -> Option<ArtId> {
+    if shown.0.contains(' ') {
+        return Some(next.clone());
+    }
+    let sizes = |id: &'_ ArtId| id.0.lines().filter_map(|line| line.split_once(' ')).map(|(_, url)| url.to_owned()).collect::<Vec<_>>();
+    let place = sizes(on).iter().position(|url| **url == *shown.0)?;
+    sizes(next).get(place).map(|url| ArtId::from(url.as_str()))
 }
 
 pub fn track(track: &tint_web::Track) -> Track {
@@ -329,6 +349,26 @@ mod tests {
         // Only HTTPS is ever fetched.
         assert_eq!(source(&ArtId::from("http://c/plain"), 300), None);
         assert_eq!(art(&[]), None);
+
+        // The same picture by the names Spotify's answers give it in turn, and one that only looks like it.
+        let [ak, fa, other] = ["https://image-cdn-ak.spotifycdn.com/image/a", "https://image-cdn-fa.spotifycdn.com/image/a", "https://i.scdn.co/image/a"].map(|url| art(&[image(url, None)]).unwrap());
+        assert_eq!((&ak, source(&ak, 80)), (&fa, Some("https://image-cdn-fa.spotifycdn.com/image/a")));
+        assert_ne!(ak, other);
+    }
+
+    #[test]
+    fn a_song_to_come_has_its_cover_named_as_the_one_that_is_on_has() {
+        let cover = |song: &str| {
+            art(&[image(&format!("https://c/{song}/640"), Some(640)), image(&format!("https://c/{song}/300"), Some(300))]).unwrap()
+        };
+        let (on, next) = (cover("on"), cover("next"));
+        // Another device's are the Web API's, with every size there is.
+        assert_eq!(alike(&on, &on, &next), Some(next.clone()));
+        // The engine's are one address each: the next one's is that of the same size.
+        assert_eq!(alike(&ArtId::from("https://c/on/300"), &on, &next), Some(ArtId::from("https://c/next/300")));
+        // And no guess at one that isn't among those the Web API knows.
+        assert_eq!(alike(&ArtId::from("https://c/elsewhere"), &on, &next), None);
+        assert_eq!(alike(&ArtId::from("https://c/on/300"), &on, &art(&[image("https://c/next/640", None)]).unwrap()), None);
     }
 
     #[test]

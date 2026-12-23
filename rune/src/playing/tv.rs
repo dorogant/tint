@@ -8,10 +8,11 @@ use crate::components::pill;
 use crate::controls::{PRESSED, sheen};
 use crate::fx::On;
 use crate::icons::SCREEN;
+use crate::motion::turns;
 use crate::navigation::Surface;
 use crate::theme::smooth;
 use crate::words::t;
-use rune::{Cursor, El, Key, KeyEvent, Mods, PointerEvent, Transition, Tx, WakeKey};
+use rune::{Cursor, El, Key, KeyEvent, Mods, PointerEvent, Tx, WakeKey};
 
 const WAKE: WakeKey = WakeKey::new(0x7469_6e74_0005);
 
@@ -35,7 +36,7 @@ pub(crate) struct Tv {
 
 impl State {
     /// The controls are put away.
-    pub(crate) fn away(&self) -> bool {
+    pub fn away(&self) -> bool {
         self.tv.away
     }
 
@@ -112,7 +113,7 @@ pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.key_repeat() {
         return true;
     }
-    if app.away() { app.put_away(false, tx) } else { app.nav.back() }
+    if app.away() { app.put_away(false, tx) } else { app.go_back(tx) }
     true
 }
 
@@ -124,7 +125,7 @@ fn on_key_in_the_library(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool 
         return false;
     }
     if !tx.key_repeat() {
-        app.nav.show(Surface::NowPlaying);
+        app.open_player(tx);
     }
     true
 }
@@ -185,5 +186,6 @@ pub(super) fn shown(app: &Tint) -> El {
         .child(s.symbol(&SCREEN, 15.0, 0.85))
         .child(s.label(t("Show controls"), 12.5, 600.0, 0.95));
     let inset = s.margin * 3.0;
-    button.pin(None, Some(inset), Some(inset), None).transition(Transition::opacity())
+    // It lies where the toolbar's tools were.
+    turns(app, button.pin(None, Some(inset), Some(inset), None))
 }

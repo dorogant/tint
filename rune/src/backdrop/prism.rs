@@ -1,16 +1,18 @@
-//! Prism: a lamp behind slanted glass. The slats lean across the whole window and each bends what
-//! is behind it into a satin ribbon of the cover's colours. After the wallpaper Raycast drew for
-//! the end of 2026, but this one is played.
+//! Prism: slats of slanted glass with a lamp behind them, and light on them from above. They lean
+//! across the whole window, and either light is a pale crest on each, bent at the seams, with the
+//! cover's colour behind it. After the pictures Raycast drew for the end of 2026, but this one is
+//! played.
 //!
 //! The slats slide along themselves while the lamp stands: one goes up, the next down, each at a
-//! speed of its own, so their ribbons pass one another. Every slat has a part of the sound for
+//! speed of its own, so its light passes from slat to slat. Every slat has a part of the sound for
 //! itself, the lowest at the lower left and the highest at the upper right: as that gets louder the
-//! slat slides faster and is pushed on its way. A kick is a knock on the middle slat that runs
-//! outwards from one to the next. A snare lets a glint run down the seams, a hat stirs the grain.
-//! The bass is the lamp's breath, the melody lifts it, and chords bend its ring. How strongly the
-//! glass bends goes with how full the song is: in a quiet passage it is nearly clear. When a section
-//! begins the slats slide into line and the glass opens, so the lamp is whole for a moment, and they
-//! part again. A phrase that comes back finds the lamp where it was, in its colours.
+//! slat slides faster, is pushed on its way, and turns up into the light from above, which then runs
+//! far down it. A kick is a knock on the middle slat that runs outwards from one to the next. A snare
+//! lets a glint run down the seams, a hat stirs the grain. The bass is the lamp's breath, the melody
+//! lifts it, and chords bend its ring. How strongly the glass bends goes with how full the song is: in
+//! a quiet passage it is nearly clear. When a section begins the slats slide into line and the glass
+//! opens, so the lamp is whole for a moment and the light from above a straight line, and they part
+//! again. A phrase that comes back finds the lamp where it was, in its colours.
 
 use super::gpu::{self, Canvas, Card, Gone, Pass, Reads};
 use super::rough::{Rough, Sheet};
@@ -41,21 +43,35 @@ const AGAIN: f32 = 1.3;
 const CLOSER: f32 = 0.62;
 /// Seconds a knock takes from one slat to the next.
 const STEP: f32 = 0.038;
-/// How strongly the glass bends when a song is full. At 1 the middle of a rib shows one line of what is behind it.
-const BEND: f32 = 1.12;
+/// How strongly the glass bends when a song is full. At its seams a slat shows what lies a quarter of the
+/// window's height further along it, and nearly all of it on one that is turned up.
+const BEND: f32 = 0.0062;
 /// Seconds the glass stays open as a section begins, and the least from one opening to the next.
 const OPEN: f32 = 1.1;
 const APART: f32 = 14.0;
 /// How soon the lamp's light falls off around it: a third is left at one over the root of this, in the
-/// window's heights. Without it a pale cover's chorus was too bright for white text, 0.24 on average.
-/// Behind a cover it falls off sooner, so that the light stays around it.
-const FALL: f32 = 1.6;
-const FALL_BEHIND: f32 = 2.3;
+/// window's heights. The rest of the window is for the light from above. A cover hides the middle of the
+/// lamp, so behind one it reaches further.
+const FALL: f32 = 3.0;
+const FALL_BEHIND: f32 = 2.0;
+/// How far along a slat, from where the window's upper edge crosses its middle, the light from above begins,
+/// and how far that wanders by itself, in the window's heights. At the very edge there was no crest to see.
+const TOP: f32 = 0.10;
+const SWAY: f32 = 0.09;
+/// How much of a crest is white, and the rest its colour: between two thirds and four fifths of Raycast's are.
+const PALE: f32 = 0.78;
+/// How much of its light a colour shows, with the largest of its three channels at 1. A colour as bright to
+/// the eye as this or less shows all of it: a yellow one was three times as bright as a red one, and white
+/// words were lost on it. What has no colour shows `GRAPHITE`, for a grey cover's light is white: it is black
+/// satin with that, and was a wall of milk without.
+const BRIGHT: f32 = 0.45;
+const GRAPHITE: f32 = 0.27;
 /// How far a grain of the glass throws light along a slat, in the window's heights, and across it, in halves
-/// of a slat; and how much lighter or darker than its place it may be.
-const GRAIN: f32 = 0.09;
+/// of a slat; and how much lighter or darker than its place it may be. Thrown 0.09 far and 0.35 lighter or
+/// darker, as it was at first, it hid the crests.
+const GRAIN: f32 = 0.055;
 const ACROSS: f32 = 0.45;
-const LIGHT: f32 = 0.35;
+const LIGHT: f32 = 0.2;
 
 /// `Prism` in prism.wgsl, float for float.
 #[repr(C)]
@@ -65,7 +81,7 @@ pub(crate) struct Uniforms {
     size: [f32; 4],
     lamp: [f32; 4],
     ring: [f32; 4],
-    side: [f32; 4],
+    front: [f32; 4],
     glass: [f32; 4],
     turn: [f32; 4],
     glints: [f32; 4],
@@ -81,6 +97,8 @@ struct Slat {
     /// How loud its part of the sound is, as the last frame had it and eased.
     heard: f32,
     level: f32,
+    /// How far it is turned up into the light from above, 0 to 1.
+    tilt: Spring,
 }
 
 /// The glass between frames, apart from the GPU.
@@ -120,6 +138,14 @@ fn resting(slat: usize) -> f32 {
     0.13 * (chance(slat) - 0.5)
 }
 
+/// How far a slat is turned up while its part of the sound is `level` loud, after `react`. Two or three of
+/// those in sight are by themselves, and no two neighbours alike: all alike they were a blind, with one
+/// line of light across the window.
+fn tilted(slat: usize, level: f32, react: f32) -> f32 {
+    let own = chance(5 * slat + 2);
+    (0.06 + 0.72 * own * own + 0.7 * react * (level - 0.35)).clamp(0.0, 1.0)
+}
+
 /// The way a slat slides and the sound pushes it: down (1) or up (-1), and its neighbours the other.
 fn way(slat: usize) -> f32 {
     if slat.is_multiple_of(2) { 1.0 } else { -1.0 }
@@ -133,12 +159,13 @@ fn pace(slat: usize) -> f32 {
 impl Default for Glass {
     /// As a window that opens with nothing playing shows it.
     fn default() -> Glass {
-        let slat = |index| Slat { moved: Spring { position: resting(index), velocity: 0.0 }, slid: 0.0, heard: 0.35, level: 0.35 };
+        let still = |position| Spring { position, velocity: 0.0 };
+        let slat = |index| Slat { moved: still(resting(index)), slid: 0.0, heard: 0.35, level: 0.35, tilt: still(tilted(index, 0.35, 1.0)) };
         Glass {
             slats: std::array::from_fn(slat),
             clock: 0.0,
             pace: 0.0,
-            bend: Spring { position: 0.9, velocity: 0.0 },
+            bend: still(0.9),
             opened: APART,
             breath: Spring::default(),
             light: 0.78,
@@ -157,6 +184,13 @@ impl Default for Glass {
 fn smooth(from: f32, to: f32, x: f32) -> f32 {
     let x = ((x - from) / (to - from)).clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// How much of its light a colour may show, whose largest channel is 1.
+fn exposure([r, g, b]: [f32; 3]) -> f32 {
+    let bright = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let coloured = smooth(0.08, 0.45, r.max(g).max(b) - r.min(g).min(b));
+    GRAPHITE + (BRIGHT / bright.max(BRIGHT) - GRAPHITE) * coloured
 }
 
 /// A place in the window's own directions, right and down, as across the slats and along them.
@@ -244,6 +278,8 @@ impl Glass {
                 }
             }
             slat.moved.step(resting(index) + 0.24 * react * (slat.level - 0.35) * way(index), 1.7, 0.62, dt, 4.0);
+            // Slower than a beat: it turns with the song, and not with each hit of it.
+            slat.tilt.step(tilted(index, slat.level, react), 0.55, 0.8, dt, f32::INFINITY);
             slat.slid += way(index) * pace(index) * on * (0.7 + 0.8 * slat.level);
             slat.slid -= AGAIN * (slat.slid / AGAIN).round();
             slat.slid *= (-dt * together).exp();
@@ -277,7 +313,7 @@ impl Glass {
             along: [far / aspect, far],
             across: ACROSS * share,
             slats: [slats * aspect, -slats, 0.5 - 0.5 * (slats * aspect - slats)],
-            large: (0.2 + 0.5 * (scale - 1.0)).clamp(0.2, 0.8),
+            large: (0.2 + 0.25 * (scale - 1.0)).clamp(0.2, 0.6),
             light: LIGHT * share,
         }
     }
@@ -296,9 +332,8 @@ impl Glass {
         // Behind the cover it keeps a third of that.
         let place = [0, 1].map(|i| place[i] * (1.0 - 0.65 * self.near) + self.cover[i] * self.near);
         let [across, along] = turned(place);
-        let radius = 0.34 + 0.045 * self.breath.position + 0.03 * chorus;
-        let (sine, cosine) = wave(0.07, 2.6);
-        let [other, below] = turned([0.42 * reach * cosine - 0.6 * place[0], 0.3 * sine - 0.6 * place[1]]);
+        // Behind a cover it is wider, or its crest lay under the cover's own edge.
+        let radius = 0.34 + 0.05 * self.near + 0.045 * self.breath.position + 0.03 * chorus;
         let ([a, b], [c, d]) = (wave(0.5, 0.4).into(), wave(-0.37, 2.0).into());
         let (three, two): (f32, f32) = (0.035 + 0.05 * self.harmony, 0.06 + 0.05 * self.breath.position.abs());
 
@@ -307,31 +342,41 @@ impl Glass {
         let round = [cosine * (1.0 - known) + x, sine * (1.0 - known) + y];
         let long = round[0].hypot(round[1]).max(0.01);
 
-        let bend = BEND * self.bend.position;
+        let bend = self.bend.position.clamp(0.0, 1.0);
         // In a wider window than most the lamp reaches further, or a third of it has nothing to show,
-        // and in a narrower one its light falls off sooner, for there it fills the window.
+        // and in a narrower one its light falls off sooner, for there it fills the window. So does the
+        // light from above, which is why all of it is less there.
         let narrow = 1.6 / aspect;
-        let closer = 1.0 + (CLOSER * narrow.clamp(0.5, 1.0) - 1.0) * self.bend.position.clamp(0.0, 1.0);
+        let closer = 1.0 + (CLOSER * narrow.clamp(0.5, 1.0) - 1.0) * bend;
         let fall = narrow.clamp(0.5, 1.6) * (FALL + (FALL_BEHIND - FALL) * self.near);
+        let room = (0.6 + 0.25 * aspect).clamp(0.72, 1.0);
+        let glow = 0.8 + 0.2 * tuning.glow;
         let colors = animator.colors();
         Uniforms {
             colors: std::array::from_fn(|i| {
                 let color = animator.theme_tint(colors[i]);
                 let most = color.into_iter().fold(0.1, f32::max);
-                let [r, g, b] = color.map(|channel| (channel / most).max(0.0));
-                [r, g, b, 1.0]
+                // As light that has come through coloured glass. The palette is lifted to be seen on black, and
+                // by itself was greyer than Raycast's.
+                let [r, g, b] = color.map(|channel| (channel / most).max(0.0)).map(|channel| channel * (0.5 + 0.5 * channel));
+                [r, g, b, room * exposure([r, g, b])]
             }),
-            size: [aspect, 1.0 / height, WIDTH, 0.024 + 0.022 * tuning.blur + 0.008 * (tuning.blur - 1.0).max(0.0)],
-            lamp: [across, along, radius, 0.42],
+            size: [aspect, 1.0 / height, WIDTH, 1.0 - bend],
+            // The light from above goes with the song too, but less: it is what is left in a quiet passage.
+            lamp: [across, along, radius, glow * (0.55 + 0.5 * self.light)],
             ring: [three * b, three * a, two * d, two * c],
-            side: [other, below, 0.21 + 0.02 * self.breath.position, 0.75],
-            glass: [bend, 0.42 + 0.2 * wave(0.11, 0.3).0 + 0.2 * self.harmony, 0.12 + 0.06 * self.wide, self.light],
-            turn: [round[0] / long, round[1] / long, 0.38 * tuning.glow, 0.09],
+            front: [0.010 + 0.012 * tuning.blur, 0.070 + 0.035 * tuning.blur, PALE * tuning.glow.min(1.0), 0.10 * tuning.glow],
+            glass: [BEND * bend, 0.42 + 0.08 * self.wide, (1.15 + 0.25 * self.near) * glow * self.light, 0.0],
+            turn: [round[0] / long, round[1] / long, 0.0, 0.0],
             glints: [self.glint.0, self.glint.1, AGAIN, fall],
             slats: std::array::from_fn(|index| {
                 let slat = &self.slats[index];
-                let looks = across + ((index as f32 - MIDDLE) * WIDTH - across) * closer;
-                [slat.moved.position + slat.slid, 0.66 + 0.5 * tuning.reactivity.min(1.4) * slat.level, looks, 0.0]
+                let middle = (index as f32 - MIDDLE) * WIDTH;
+                let looks = across + (middle - across) * closer;
+                // Along a slat the window's upper edge is as much further down as the slat lies further across.
+                let top = middle - std::f32::consts::FRAC_1_SQRT_2 + TOP;
+                let own = SWAY * wave(0.35, 2.4 * f64::from(index as f32 - MIDDLE)).0 + slat.moved.position;
+                [slat.moved.position + slat.slid, top + own * bend, looks, slat.tilt.position]
             }),
         }
     }
@@ -472,42 +517,152 @@ mod tests {
         assert!(furthest(&glass) > 0.3, "{} six seconds later", furthest(&glass));
     }
 
-    /// The colours at the seams are the glass's own. With a cover that has none a slat is white in its middle and
-    /// loses blue first and red last on its way to a seam. The seam is a line of blue, and the grain, which knows
-    /// where the slats lie from numbers of its own, leaves it where it is.
+    /// What the shader makes of `numbers`, behind glass as `rough`.
+    fn drawn(card: &rune::render::Gpu, numbers: &Uniforms, size: [u32; 2], rough: Rough) -> Vec<u8> {
+        let module = gpu::module(&card.device, "prism", &format!("{}\n{SHADER}", tint_song::shader::PRELUDE));
+        let block = gpu::uniforms(&card.device, "prism", size_of::<Uniforms>() as u64);
+        card.queue.write_buffer(&block, 0, bytemuck::bytes_of(numbers));
+        let pass = Pass::new(&card.device, None, "prism", &module, "prism_fragment", gpu::PICTURE, Reads::Nothing);
+        let group = pass.group(&card.device, &block, None);
+        seen_through(card, &pass, &group, size, rough)
+    }
+
+    /// Each pixel of such a picture with the slat it is on, how far from that one's middle it is (a seam is at
+    /// 1), and how far along it.
+    fn places(pixels: &[u8], size: [u32; 2]) -> impl Iterator<Item = (i32, f32, f32, [f32; 3])> {
+        let wide = 0.5 * size[0] as f32 / size[1] as f32;
+        pixels.as_chunks::<4>().0.iter().enumerate().map(move |(at, pixel)| {
+            let [right, down] = [at as u32 % size[0], at as u32 / size[0]].map(|at| (at as f32 + 0.5) / size[1] as f32);
+            let [across, along] = turned([right - wide, down - 0.5]);
+            let place = across / WIDTH + 0.5;
+            (place.floor() as i32, 2.0 * place.rem_euclid(1.0) - 1.0, along, [0, 1, 2].map(|channel| f32::from(pixel[channel]) / 255.0))
+        })
+    }
+
+    /// White slats that bend all they can, in the light from above alone, which begins in the window's middle.
+    fn from_above(tilt: impl Fn(usize) -> f32) -> Uniforms {
+        let mut numbers = Glass::default().uniforms(&BackgroundAnimator::new(), [1290, 860]);
+        numbers.colors = [[1.0; 4]; 4];
+        numbers.size[3] = 0.0;
+        numbers.front[3] = 0.0;
+        numbers.glass = [BEND, 0.36, 0.0, 0.0];
+        numbers.slats = std::array::from_fn(|slat| [0.0, 0.0, 0.0, tilt(slat)]);
+        numbers
+    }
+
+    /// The colours at the seams are the glass's own: with a cover that has none a light climbs the lower seam
+    /// of its slat with blue ahead, and at the upper one it falls back and red is left ahead.
     #[test]
-    fn white_light_comes_apart_at_the_seams_and_the_grain_leaves_them_sharp() {
+    fn light_climbs_one_seam_blue_ahead_and_falls_back_at_the_other_red_ahead() {
+        const SIZE: [u32; 2] = [1290, 860];
+        let Some(card) = rune::render::Gpu::test_headless() else { return };
+        let pixels = drawn(&card, &from_above(|_| 0.5), SIZE, Rough::default());
+        // How far along the slats each colour first has half of the most it gets.
+        let [lower, middle, upper] = [-0.92..-0.88, -0.05..0.05, 0.88..0.92].map(|zone: std::ops::Range<f32>| {
+            const STEPS: usize = 160;
+            let (mut sums, mut counts) = ([[0.0f32; 3]; STEPS], [0.0f32; STEPS]);
+            for (_, _, along, light) in places(&pixels, SIZE).filter(|(_, x, along, _)| zone.contains(x) && along.abs() < 0.4) {
+                let step = ((along + 0.4) / 0.8 * STEPS as f32) as usize;
+                (0..3).for_each(|channel| sums[step.min(STEPS - 1)][channel] += light[channel]);
+                counts[step.min(STEPS - 1)] += 1.0;
+            }
+            [0, 1, 2].map(|channel| {
+                let light: Vec<f32> = (0..STEPS).map(|step| sums[step][channel] / counts[step].max(1.0)).collect();
+                let most = light.iter().copied().fold(0.0, f32::max);
+                light.iter().position(|light| *light > 0.5 * most).expect("there is light") as f32 / STEPS as f32 * 0.8 - 0.4
+            })
+        });
+        let all = format!("red, green and blue begin at {lower:.3?} by the lower seam, {middle:.3?} in the middle, {upper:.3?} by the upper one");
+        assert!(lower[2] < lower[1] - 0.01 && lower[1] < lower[0] - 0.01 && lower[0] < middle[0] - 0.02, "{all}");
+        assert!(upper[2] > upper[1] + 0.01 && upper[1] > upper[0] + 0.01 && upper[0] > middle[0] + 0.02, "{all}");
+        assert!((middle[0] - middle[2]).abs() < 0.025, "{all}");
+    }
+
+    /// The grain knows where the slats lie from numbers of its own. If those were off, light would lie beyond a seam.
+    #[test]
+    fn the_grain_throws_none_of_a_slats_light_onto_the_next() {
+        const SIZE: [u32; 2] = [1290, 860];
+        let Some(card) = rune::render::Gpu::test_headless() else { return };
+        // Every other slat is lit, and on the rest the light begins far below the window.
+        let mut numbers = from_above(|slat| if slat % 2 == 0 { 1.0 } else { 0.0 });
+        numbers.slats.iter_mut().skip(1).step_by(2).for_each(|slat| slat[1] = 9.0);
+        for rough in [Rough::default(), Glass::default().rough(1.5, 1.0, 1.0)] {
+            let pixels = drawn(&card, &numbers, SIZE, rough);
+            let near = |lit: bool| {
+                // A pixel is 0.011 of the way from a slat's middle to its seam.
+                let there = places(&pixels, SIZE).filter(|(slat, x, along, _)| (slat % 2 == 0) == lit && (0.85..0.98).contains(&x.abs()) && (0.0..0.3).contains(along));
+                there.map(|(_, _, _, light)| light[0]).fold(0.0, f32::max)
+            };
+            let (dark, lit) = (near(false), near(true));
+            assert!(dark < 0.2 && lit > 0.5, "{dark} at most beside a slat with {lit}, {rough:?}");
+        }
+    }
+
+    #[test]
+    fn it_is_lightest_along_the_top_and_light_runs_further_down_a_slat_that_is_turned_up() {
         const SIZE: [u32; 2] = [1290, 860];
         let Some(card) = rune::render::Gpu::test_headless() else { return };
         let mut glass = Glass::default();
+        run(&mut glass, 8.0, &Pulse { energy: 0.8, ..Pulse::default() });
+        let pixels = drawn(&card, &glass.uniforms(&BackgroundAnimator::new(), SIZE), SIZE, glass.rough(1.5, 1.0, 1.0));
+        let fifth = pixels.len() / 5;
+        let light = |part: &[u8]| part.as_chunks::<4>().0.iter().map(|p| f32::from(p[0]) + f32::from(p[1]) + f32::from(p[2])).sum::<f32>() / part.len() as f32;
+        let (top, bottom) = (light(&pixels[..fifth]), light(&pixels[4 * fifth..]));
+        assert!(top > 1.7 * bottom, "{top} in the top fifth and {bottom} in the lowest");
+
+        let pixels = drawn(&card, &from_above(|slat| if slat % 2 == 0 { 1.0 } else { 0.0 }), SIZE, Rough::default());
+        let [up, flat] = [0, 1].map(|odd| {
+            let there = places(&pixels, SIZE).filter(|(slat, x, along, _)| slat.rem_euclid(2) == odd && x.abs() < 0.3 && (0.2..0.25).contains(along));
+            let (sum, count) = there.fold((0.0, 0.0), |(sum, count), (_, _, _, light)| (sum + light[1], count + 1.0));
+            sum / count
+        });
+        assert!(up > 3.0 * flat, "a fifth of the window's height down it is {up} on a slat that is turned up and {flat} on a flat one");
+    }
+
+    #[test]
+    fn a_slat_turns_up_as_its_part_of_the_sound_gets_louder_and_no_two_neighbours_stand_alike() {
+        let mut glass = Glass::default();
+        let tilts = |glass: &Glass| glass.slats.map(|slat| slat.tilt.position);
+        let rest = tilts(&glass);
+        let seen = &rest[4..=12];
+        assert!((2..=3).contains(&seen.iter().filter(|tilt| **tilt > 0.5).count()), "{seen:.2?}");
+        assert!(seen.windows(2).all(|pair| (pair[0] - pair[1]).abs() > 0.08), "{seen:.2?}");
+        // The middle of the sound is loud, and with it the window's middle slat, and the rest is silent.
+        let mut frame = SpectrumFrame::QUIET;
+        frame.levels[BANDS / 2 - HEARD - 1..BANDS / 2 + HEARD + 1].fill(1.0);
+        for _ in 0..180 {
+            glass.receive(&frame, &Pulse::default(), &BackgroundConfiguration::default());
+            glass.step(FRAME, &Pulse::default(), &BackgroundConfiguration::default(), 1.0);
+        }
+        let loud = tilts(&glass);
+        assert!(loud[8] > rest[8] + 0.2, "{} where it was {}", loud[8], rest[8]);
+        assert!(loud[5] < rest[5] - 0.1 && loud[11] < rest[11] - 0.1, "{loud:.2?} where it was {rest:.2?}");
+    }
+
+    #[test]
+    fn the_light_from_above_is_one_straight_line_where_the_glass_is_open() {
+        let mut glass = Glass::default();
         run(&mut glass, 8.0, &Pulse { energy: 0.9, ..Pulse::default() });
-        let mut numbers = glass.uniforms(&BackgroundAnimator::new(), SIZE);
-        numbers.colors = [[1.0; 4]; 4];
-        let module = gpu::module(&card.device, "prism", &format!("{}\n{SHADER}", tint_song::shader::PRELUDE));
-        let block = gpu::uniforms(&card.device, "prism", size_of::<Uniforms>() as u64);
-        card.queue.write_buffer(&block, 0, bytemuck::bytes_of(&numbers));
-        let pass = Pass::new(&card.device, None, "prism", &module, "prism_fragment", gpu::PICTURE, Reads::Nothing);
-        let group = pass.group(&card.device, &block, None);
-        for rough in [Rough::default(), glass.rough(1.5, 1.0, 1.0)] {
-            let pixels = seen_through(&card, &pass, &group, SIZE, rough);
-            // How much there is of each colour on average, by how far from its slat's middle a place is: a seam is at 1.
-            let [middle, near, nearer, seam] = [-0.4..0.4, 0.76..0.84, 0.92..0.955, 0.97..0.985].map(|zone: std::ops::Range<f32>| {
-                let (mut sum, mut count) = ([0.0_f32; 3], 0.0);
-                for (at, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
-                    let [right, down] = [at as u32 % SIZE[0], at as u32 / SIZE[0]].map(|at| (at as f32 + 0.5) / SIZE[1] as f32);
-                    let slat = turned([right - 0.75, down - 0.5])[0] / WIDTH + 0.5;
-                    if zone.contains(&(2.0 * slat.rem_euclid(1.0) - 1.0)) {
-                        (0..3).for_each(|channel| sum[channel] += f32::from(pixel[channel]) / 255.0);
-                        count += 1.0;
-                    }
-                }
-                sum.map(|channel| channel / count)
-            });
-            let all = format!("{middle:.3?} in its middle, {near:.3?} and {nearer:.3?} on the way, {seam:.3?} at the seam, {rough:?}");
-            assert!((middle[0] - middle[2]).abs() < 0.01 && middle[0] > 0.15, "{all}");
-            assert!(near[0] > 1.08 * near[1] && near[1] > 1.08 * near[2], "{all}");
-            assert!(nearer[0] > 1.2 * nearer[1].max(nearer[2]), "{all}");
-            assert!(seam[2] > 1.3 * seam[0].max(seam[1]), "{all}");
+        // How far each slat's light begins from where a line along the window's upper edge has it.
+        let off = |glass: &Glass| {
+            let numbers = glass.uniforms(&BackgroundAnimator::new(), [1360, 860]);
+            let from: [f32; SLATS] = std::array::from_fn(|slat| numbers.slats[slat][1] - (slat as f32 - MIDDLE) * WIDTH);
+            from.iter().fold(0.0f32, |most, slat| most.max((slat - from[8]).abs()))
+        };
+        assert!(off(&glass) > 0.05, "they begin in one line while it bends: {}", off(&glass));
+        glass.bend.position = 0.0;
+        assert!(off(&glass) < 1e-4, "{} out of line", off(&glass));
+    }
+
+    #[test]
+    fn a_cover_without_colour_is_graphite_and_a_bright_colour_is_held_back() {
+        for grey in [[1.0; 3], [0.96, 0.98, 1.0], [1.0, 0.97, 0.94]] {
+            assert!(exposure(grey) < 0.3, "{grey:?} shows {}", exposure(grey));
+        }
+        let shown = |color: [f32; 3]| exposure(color) * (0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]);
+        assert_eq!(exposure([1.0, 0.1, 0.1]), 1.0);
+        for bright in [[1.0, 0.9, 0.1], [0.1, 1.0, 0.9], [1.0, 0.6, 0.5]] {
+            assert!((0.4..0.451).contains(&shown(bright)), "{bright:?} is {} bright", shown(bright));
         }
     }
 
@@ -520,7 +675,7 @@ mod tests {
         let numbers = glass.uniforms(&BackgroundAnimator::new(), [1360, 860]);
         let [three, two] = [0, 2].map(|at| numbers.ring[at].hypot(numbers.ring[at + 1]));
         // 0.03 is what a chorus adds to it.
-        let widest = (numbers.lamp[2] + 0.03) * (1.0 + three + two) + 2.0 * numbers.size[3];
+        let widest = (numbers.lamp[2] + 0.03) * (1.0 + three + two) + 2.0 * numbers.front[0];
         assert!(widest < 0.5 * numbers.glints[2], "{widest} from its middle, and it comes again after {}", numbers.glints[2]);
     }
 

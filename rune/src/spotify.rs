@@ -14,6 +14,7 @@ use crate::app::{Backend, Intent, State};
 use crate::model::{AlbumRef, ArtId, ArtistRef, Lyrics, Play, Track};
 use crate::player::{Clock, Disconnect, Notice};
 use crate::transport::{Command, Playback, Repeat, Transport};
+use serde::{Deserialize, Serialize};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use tint_player::{Changes, CoreEvent, Engine, PlayRequest, Player, PlayerError, PlayerState, RepeatMode, Session, TrackInfo};
@@ -115,7 +116,7 @@ fn notice(state: &PlayerState) -> Option<Notice> {
 const AT_ONCE: Duration = Duration::from_millis(100);
 
 /// Where the account was: the song, what it plays from and where in it that is.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Left {
     pub track: Track,
     pub context: Option<String>,
@@ -139,9 +140,9 @@ pub struct Spotify<E: Engine> {
     generation: u64,
     /// The song the snapshot shows, to tell a new one from more news of the same.
     shown: Option<String>,
-    /// The last song the account played and what from, which is shown while the engine has
-    /// none. Play then takes over what Spotify still has, which is that song.
-    offered: Option<(Track, Option<String>)>,
+    /// The last song the account played, which is shown while the engine has none. Play then
+    /// takes over what Spotify still has, which is that song.
+    offered: Option<Left>,
     /// Where the account was when this computer took over, until something plays here.
     left: Option<Left>,
     /// Something has: an answer about before that comes too late.
@@ -213,7 +214,7 @@ impl<E: Engine + 'static> Spotify<E> {
     }
 
     /// What to show from the next `show` on while the engine has no song.
-    pub fn offer(&mut self, last: Option<(Track, Option<String>)>) {
+    pub fn offer(&mut self, last: Option<Left>) {
         self.offered = last;
     }
 
@@ -360,7 +361,10 @@ impl<E: Engine + 'static> Spotify<E> {
                 position_ms = left.position_ms;
                 (Some(left.track.clone()), if from.context_uri.is_some() { &from.context_uri } else { &left.context })
             }
-            (None, _, Some((last, context))) if from.is_connected() => (Some(last.clone()), context),
+            (None, _, Some(last)) if from.is_connected() => {
+                position_ms = last.position_ms;
+                (Some(last.track.clone()), &last.context)
+            }
             (named, ..) => (named.map(track), &from.context_uri),
         };
         let uri = shown.as_ref().map(|track| track.uri.as_str());
@@ -470,6 +474,7 @@ impl<E: Engine + 'static> Backend for Spotify<E> {
             | Intent::SetLiked { .. }
             | Intent::OpenAlbumOf(_)
             | Intent::Show { .. }
+            | Intent::Expect(_)
             | Intent::RefreshConnect(_)
             | Intent::GrantConnect
             | Intent::DisconnectAccount
@@ -482,7 +487,6 @@ impl<E: Engine + 'static> Backend for Spotify<E> {
             | Intent::HideArtist { .. }
             | Intent::LoadLibrary
             | Intent::LoadRanking
-            | Intent::Mix(_)
             | Intent::Library(_)
             | Intent::Sleep(_)
             | Intent::FindEngine

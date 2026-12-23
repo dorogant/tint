@@ -6,6 +6,8 @@ use super::*;
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::mpsc;
+use tint_ui::model::Track;
+use tint_ui::relief::Relief;
 use tint_ui::settings::{Effect, Tone};
 
 /// What the made-up computer does, and what was asked of it.
@@ -150,6 +152,13 @@ impl Drop for Playing {
     }
 }
 
+impl Keeper {
+    /// There is sound to analyse and somebody to see it.
+    fn analyses(&self) -> bool {
+        self.reads() == Some(Pump::INTERVAL)
+    }
+}
+
 /// The keeper with a clock of the test's own, called when it asked to be.
 struct Bench {
     room: Arc<Room>,
@@ -220,6 +229,37 @@ fn nothing_runs_unless_a_song_plays_here_and_something_moves_with_it() {
     assert_eq!(bench.want(&wants(true, true, false)), ["listen 7"]);
     assert_eq!((bench.want(&wants(false, true, false)), bench.due), (vec!["end".into()], None));
     assert_eq!(bench.keeper.standing, Shaping::Idle);
+}
+
+/// Nobody looks, and some of what comes in the song was never heard here: it is read half as often, for a playhead
+/// that shows it. What the next song lacks is known a moment after it has begun, and until then the tap stays.
+#[test]
+fn a_song_with_a_part_nobody_heard_is_listened_to_out_of_sight() {
+    let unseen = |song, lacks| Wants { song, lacks, remembers: true, ..wants(true, false, false) };
+    let mut bench = Bench::new(true);
+    assert_eq!((bench.want(&Wants { remembers: false, ..unseen(1, true) }), bench.due), (vec![], None), "nothing shows how loud it was");
+    assert_eq!(bench.want(&unseen(1, true)), ["listen 7"]);
+    assert!(bench.keeper.reads() == Some(Pump::UNSEEN) && bench.keeper.feed.is_enabled());
+    assert!(bench.pass(200.0).is_empty(), "one tap lasts");
+    // Somebody looks, and looks away again.
+    assert!(bench.want(&Wants { seen: true, ..unseen(1, true) }).is_empty());
+    assert!(bench.keeper.analyses());
+    assert!(bench.want(&unseen(1, true)).is_empty());
+    assert_eq!(bench.keeper.reads(), Some(Pump::UNSEEN));
+    assert!(bench.want(&unseen(2, false)).is_empty() && bench.pass(0.5).is_empty());
+    assert!(bench.keeper.reads().is_none() && !bench.keeper.feed.is_enabled());
+    assert!(bench.want(&unseen(2, true)).is_empty(), "another tap for the same player");
+    // A song that is known costs nothing, and neither does one that is paused.
+    assert!(bench.want(&unseen(3, false)).is_empty());
+    assert_eq!((bench.pass(4.0), bench.due), (vec!["end".to_owned()], None));
+    bench.want(&unseen(4, true));
+    assert_eq!((bench.want(&wants(false, false, false)), bench.due), (vec!["end".to_owned()], None));
+    // It goes on at once with a song that is known. Nothing is made for the sake of the one before.
+    assert_eq!((bench.want(&unseen(5, false)), bench.due), (vec![], None));
+    // Nor is one that is known a reason to go on with a tap that is there for something else.
+    bench.want(&wants(true, true, false));
+    assert!(bench.pass(4.0).is_empty());
+    assert_eq!((bench.want(&unseen(5, false)), bench.due), (vec!["end".to_owned()], None));
 }
 
 #[test]
@@ -724,7 +764,8 @@ fn a_tune_is_known_again_after_a_pause_and_not_after_a_jump() {
                     [level * (TAU * phase).sin(); 2]
                 };
                 feed.capture_interleaved(&(0..1470).flat_map(sample).collect::<Vec<_>>());
-                pump.tick(&feed, passage)
+                pump.read(&feed, passage);
+                pump.frame()
             };
             (0..180).map(tick).collect::<Vec<_>>()
         };
@@ -736,6 +777,107 @@ fn a_tune_is_known_again_after_a_pause_and_not_after_a_jump() {
         assert!(known.contains(&again.last().unwrap().layers.theme.lag_blocks), "{:?}", again.last().unwrap().layers.theme);
         assert!(again[..100].iter().all(|frame| frame.layers.theme.lag_blocks == 0), "nothing reaches across it at once");
     }
+}
+
+/// A song of sixty-four seconds, a step of it a tenth of one, a quarter as loud before its middle as after it.
+fn sings(at: f64) -> f32 {
+    (if at < 32.0 { 0.05 } else { 0.2 }) * (std::f64::consts::TAU * 330.0 * at).sin() as f32
+}
+
+/// Plays the song from one second to another, read once every `every` seconds, and `also` with each read.
+fn plays(pump: &mut Pump, feed: &Feed, relief: &mut Relief, song: u64, (from, to): (f64, f64), every: f64, mut also: impl FnMut(&mut Pump)) {
+    let block = (every * 44_100.0) as usize;
+    for read in 0..((to - from) / every) as usize {
+        let at = |frame: usize| from + (read * block + frame) as f64 / 44_100.0;
+        feed.capture_interleaved(&(0..block).flat_map(|frame| [sings(at(frame)); 2]).collect::<Vec<_>>());
+        pump.read(feed, 1);
+        pump.listen(song, Place { end_ms: at(block) * 1_000.0, length_ms: 64_000.0, volume: 80 }, relief);
+        also(pump);
+    }
+}
+
+/// What is heard is written down where it is in its song, as often as it is read and whether or not it is analysed.
+#[test]
+fn what_is_read_is_written_down_where_it_is_in_the_song() {
+    for (every, seen) in [(Pump::INTERVAL, true), (Pump::UNSEEN, false)] {
+        let (feed, mut pump, mut relief) = (Feed::new(), Pump::new(), Relief::default());
+        feed.set_enabled(true);
+        plays(&mut pump, &feed, &mut relief, 1, (20.0, 44.0), every.as_secs_f64(), |pump| {
+            if seen {
+                pump.frame();
+            }
+        });
+        let shape = relief.shape(3);
+        let voices = |second: f64| shape[(second * 10.0) as usize][1];
+        // The first moment after a start may still be the last song's.
+        assert!(shape[195][3] == 0.0 && shape[212][3] == 1.0 && shape[430][3] == 1.0 && shape[445][3] == 0.0, "every {every:?}");
+        // The quieter half is drawn 0.42 as tall as the loudest, however much quieter it is.
+        assert!((voices(25.0) - 0.42).abs() < 0.03 && (voices(40.0) - 1.0).abs() < 0.05, "{} and {}, every {every:?}", voices(25.0), voices(40.0));
+        assert!(voices(31.5) < 0.5 && voices(32.5) > 0.8, "it gets loud at 32 s, every {every:?}");
+    }
+}
+
+/// While nobody looks the sound is read and not analysed. What the analysis remembers holds, as it does over a pause.
+#[test]
+fn the_analysis_starts_afresh_when_somebody_looks_again() {
+    let (feed, mut pump, mut relief) = (Feed::new(), Pump::new(), Relief::default());
+    feed.set_enabled(true);
+    let cuts = |pump: &mut Pump, relief: &mut Relief, seconds: (f64, f64)| {
+        let mut cuts = Vec::new();
+        plays(pump, &feed, relief, 1, seconds, Pump::INTERVAL.as_secs_f64(), |pump| cuts.push(pump.frame().cut));
+        cuts.iter().filter(|cut| **cut).count()
+    };
+    assert_eq!(cuts(&mut pump, &mut relief, (0.0, 2.0)), 1, "one beginning");
+    assert_eq!(cuts(&mut pump, &mut relief, (2.0, 4.0)), 0);
+    plays(&mut pump, &feed, &mut relief, 1, (4.0, 8.0), Pump::UNSEEN.as_secs_f64(), |_| {});
+    assert_eq!(cuts(&mut pump, &mut relief, (8.0, 10.0)), 1);
+    assert!(!(10..95).any(|step| relief.shape(3)[step][3] < 1.0), "the playhead has missed some of it");
+}
+
+/// A song is written down by the clock of its player. That is set now and then, by a little or by a press, and what
+/// is worked out from it is the same at every poll until then.
+#[test]
+fn the_sounds_thread_knows_where_in_the_song_the_player_is() {
+    let song = |uri: &str| Track {
+        uri: uri.into(),
+        name: "Song".into(),
+        artists: Vec::new(),
+        album: None,
+        duration_ms: 200_000.0,
+        explicit: false,
+        art: None,
+        playable: true,
+    };
+    let mut course = Course::default();
+    let mut player = Player { generation: 1, volume: 0.503, ..Player::default() };
+    course.follow(&player, 0.0);
+    assert_eq!(course.spot, None, "there is no song");
+    player.track = Some(song("a"));
+    player.clock = Clock { position_ms: 10_000.0, at: 5.0, running: true };
+    course.follow(&player, 7.0);
+    let spot = course.spot.clone().expect("a song that plays");
+    assert_eq!((&*spot.uri, spot.volume), ("a", 50));
+    let place = spot.place(spot.at + Duration::from_millis(2_500));
+    assert!((place.end_ms - 14_500.0).abs() < 1.0 && place.length_ms == 200_000.0, "{place:?}");
+    course.follow(&player, 9.0);
+    assert_eq!(course.spot.as_ref(), Some(&spot), "another one at every poll");
+    // Turned down, it is where it was.
+    player.volume = 0.25;
+    course.follow(&player, 9.1);
+    assert_eq!(course.spot, Some(Spot { volume: 25, ..spot.clone() }));
+    let begins = |course: &Course| course.spot.as_ref().map(|spot| spot.position_ms);
+    player.clock = Clock { position_ms: 90_000.0, at: 9.2, running: true };
+    course.follow(&player, 9.2);
+    assert_eq!(begins(&course), Some(90_000.0));
+    player.clock.running = false;
+    course.follow(&player, 9.3);
+    assert_eq!(course.spot, None, "a song that stands is nowhere to be written down");
+    // Another song whose clock happens to be the last one's.
+    player.clock = Clock { position_ms: 0.0, at: 20.0, running: true };
+    course.follow(&player, 20.0);
+    (player.generation, player.track) = (2, Some(song("b")));
+    course.follow(&player, 21.0);
+    assert_eq!((begins(&course), &*course.spot.as_ref().unwrap().uri), (Some(1_000.0), "b"));
 }
 
 #[test]
@@ -812,6 +954,7 @@ fn what_plays_is_analysed_until_it_stops() {
     }
 
     let room = Arc::new(Room::default());
+    let relief = SharedRelief::default();
     let (frames, heard) = mpsc::channel();
     let (known, remembered) = mpsc::channel();
     let mut sound = Sound::new(Box::new(Kicks(room.clone())), Ears {
@@ -821,6 +964,7 @@ fn what_plays_is_analysed_until_it_stops() {
         remember: Box::new(move |heard| {
             let _ = known.send(heard);
         }),
+        relief: relief.clone(),
         known: false,
         wake: Arc::new(|| {}),
     });
@@ -848,6 +992,24 @@ fn what_plays_is_analysed_until_it_stops() {
     assert!(heard.recv_timeout(Duration::from_millis(150)).is_err());
     sound.want(wants(true, true, false));
     heard.recv_timeout(Duration::from_secs(5)).expect("and it goes on");
+    // Nobody looks again, and the song is one that nobody knows: it is written down for the playhead that shows it,
+    // and nothing is analysed.
+    let spot = Spot { uri: "song".into(), at: Instant::now(), position_ms: 10_000.0, length_ms: 64_000.0, volume: 80 };
+    relief.open(Some("song".into()), Relief::default());
+    sound.want(Wants { spot: Some(spot), lacks: true, remembers: true, ..wants(true, false, false) });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let written = loop {
+        if let Some((_, relief)) = relief.news() {
+            break relief.shape(3);
+        }
+        assert!(Instant::now() < deadline, "nothing is written down");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // A step of it is a tenth of a second.
+    let first = written.iter().position(|step| step[3] > 0.0);
+    assert!(first.is_some_and(|step| (103..140).contains(&step)), "a song at its tenth second is written down from step {first:?} on");
+    while heard.try_recv().is_ok() {}
+    assert!(heard.recv_timeout(Duration::from_millis(100)).is_err(), "it is analysed for nobody");
     drop(sound);
     assert_eq!(*room.log.lock().unwrap(), ["listen", "end", "listen", "end"]);
     assert!(remembered.try_iter().all(|known| known), "it only ever heard sound");
@@ -862,6 +1024,7 @@ fn the_interface_hears_of_another_output_once() {
     let ears = Ears {
         hear: Box::new(|_| {}),
         remember: Box::new(|_| {}),
+        relief: SharedRelief::default(),
         known: false,
         wake: Arc::new(move || {
             let _ = wake.lock().unwrap().send(());
@@ -891,7 +1054,7 @@ fn the_program_ends_though_the_systems_sound_doesnt_answer() {
     }
     let (answers, answer) = mpsc::channel();
     let (asks, asked) = mpsc::channel();
-    let ears = Ears { hear: Box::new(|_| {}), remember: Box::new(|_| {}), known: false, wake: Arc::new(|| {}) };
+    let ears = Ears { hear: Box::new(|_| {}), remember: Box::new(|_| {}), relief: SharedRelief::default(), known: false, wake: Arc::new(|| {}) };
     let mut sound = Sound::new(Box::new(Stuck(Mutex::new(answer), asks)), ears);
     sound.want(wants(true, true, false));
     asked.recv_timeout(Duration::from_secs(5)).expect("the system asked for the player's sound");

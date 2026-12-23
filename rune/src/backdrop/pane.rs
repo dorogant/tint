@@ -167,9 +167,7 @@ impl Panes {
 
     /// Makes the shaders for passes of these formats.
     pub fn ready(&mut self, device: &g::Device, formats: [g::TextureFormat; 2], cache: Option<&g::PipelineCache>) {
-        for format in formats {
-            self.quads.ready(device, format, cache);
-        }
+        self.quads.all_ready(device, formats, cache);
     }
 
     /// Before the window is drawn: this frame's panes.

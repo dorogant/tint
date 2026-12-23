@@ -1,5 +1,6 @@
 //! What the pointer does to the heading of a list's page: it carries a lamp along, behind the ribbed glass
-//! (`backdrop::band`) and over the cover (`backdrop::gloss`), and the cover leans toward it.
+//! (`backdrop::band`) and over the cover (`backdrop::gloss`), and the cover leans toward it. The same lamp lights Home's
+//! tiles (`backdrop::tiles`).
 //!
 //! None of it builds a view. The handlers move bound values, Rune carries them on springs, and
 //! the compositor reads where the lamp has got to off an element that shows nothing. With motion
@@ -17,6 +18,16 @@ const LEAN: f32 = 0.12;
 
 /// The window's element that is where the lamp is, and seen as much as it is lit.
 pub(crate) const LAMP: &str = "heading-lamp";
+/// The cover of the heading in small that Settings has it tried on (`preferences::behind`).
+pub(crate) const TRIED: &str = "behind-cover";
+
+/// What the lamp is behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Over {
+    #[default]
+    Heading,
+    Tiles,
+}
 
 pub(crate) struct Gleam {
     /// How the cover is turned about its upright middle, and about its level one, and how large it is drawn.
@@ -27,11 +38,12 @@ pub(crate) struct Gleam {
     lit: Live<f32>,
     /// It was put there since the last picture, and not moved.
     put: Cell<bool>,
+    over: Cell<Over>,
 }
 
 impl Default for Gleam {
     fn default() -> Gleam {
-        Gleam { turn: [Live::new(0.0), Live::new(0.0)], lift: Live::new(1.0), lamp: Live::new([0.0; 2]), lit: Live::new(0.0), put: Cell::new(false) }
+        Gleam { turn: [Live::new(0.0), Live::new(0.0)], lift: Live::new(1.0), lamp: Live::new([0.0; 2]), lit: Live::new(0.0), put: Cell::new(false), over: Cell::default() }
     }
 }
 
@@ -49,7 +61,11 @@ impl Gleam {
         self.lift.set(1.0);
     }
 
-    fn light(&self, at: [f32; 2]) {
+    fn light(&self, over: Over, at: [f32; 2]) {
+        // From one to the other it doesn't go through the window, but is lit anew.
+        if self.over.replace(over) != over {
+            self.lit.snap(0.0);
+        }
         if self.lit.get() > 0.0 {
             self.lamp.set(at);
         } else {
@@ -63,6 +79,15 @@ impl Gleam {
         self.lit.set(0.0);
     }
 
+    /// Where the pointer is in the window, if it carries the lamp there now. The lamp comes after it.
+    pub(crate) fn pointer(&self, over: Over) -> Option<[f32; 2]> {
+        (self.over.get() == over && self.lit.get() > 0.0).then(|| self.lamp.get())
+    }
+
+    pub(crate) fn is_over(&self, over: Over) -> bool {
+        self.over.get() == over
+    }
+
     /// Whether the lamp was put where it is since this was asked last. It leaves no wake then.
     pub(crate) fn was_put(&self) -> bool {
         self.put.take()
@@ -71,7 +96,7 @@ impl Gleam {
 
 /// Whether the pointer carries a lamp. That lights the ground of the heading's words, so there is none while
 /// the system asks for contrast.
-fn has_lamp(app: &Tint) -> bool {
+pub(crate) fn has_lamp(app: &Tint) -> bool {
     !app.still.get() && !eyes().strong
 }
 
@@ -116,15 +141,15 @@ pub(crate) fn leaning(app: &Tint, cover: El, side: f32) -> El {
         .child(turned)
 }
 
-/// `page`, whose uppermost `tall` points are its heading: there the lamp is lit.
-pub(crate) fn lit(app: &Tint, page: El, tall: f32) -> El {
+/// `page`, whose uppermost `tall` points are its heading, or Home's tiles: there the lamp is lit.
+pub(crate) fn lit(app: &Tint, page: El, over: Over, tall: f32) -> El {
     if !has_lamp(app) {
         return page;
     }
     page.on_pointer_move_local(move |app: &mut Tint, at: PointerEvent, tx: &mut Tx| {
         tx.live_only();
         if at.y < tall && !at.touch() {
-            app.browse.gleam.light([at.window_x, at.window_y]);
+            app.browse.gleam.light(over, [at.window_x, at.window_y]);
         } else {
             app.browse.gleam.out();
         }

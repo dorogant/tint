@@ -9,7 +9,7 @@ use crate::controls::{Kit, Segment, segmented};
 use crate::form;
 use crate::fx;
 use crate::icons::{PLAY, STATS};
-use crate::library::{collection, home};
+use crate::library::{collection, home, leads};
 use crate::library::song::{answering, keep};
 use crate::model::{Account, Entry, Loadable, Play};
 use crate::settings::Range;
@@ -90,7 +90,7 @@ fn in_tint(app: &Tint, width: f32, wide: bool) -> El {
         .into_iter()
         .map(|period| Segment::new(period, format!("period-{}", period.key()), t(period.label()), form::segment(s, t(period.label()))))
         .collect();
-    let picker = segmented(Kit::of(app), 2, s.px(30.0), &periods, period, None, |app: &mut Tint, period, _: &mut Tx| {
+    let picker = segmented(Kit::of(app), 2, s.px(30.0), &periods, period, |app: &mut Tint, period, _: &mut Tx| {
         app.settings.stats_period = period;
     });
     let half = col().gap(s.px(20.0)).child(source(s, width, wide, t("In Tint"), note, picker));
@@ -174,14 +174,18 @@ fn ranked(s: Scale, width: f32, index: usize, key: String, name: &str) -> El {
         .px(s.plate)
         .radius(s.px(8.0))
         .center_y()
-        .gap(s.px(12.0))
+        .gap(s.px(APART))
         .role("button")
         .label(name.to_owned())
         .focusable(true)
         .hover_group_pointer()
         .hover_fill(hover())
-        .child(row().w(s.px(20.0)).child(spacer()).child(s.digits((index + 1).to_string(), 12.0, 500.0, 0.52)))
+        .child(row().w(s.px(NUMBER)).child(spacer()).child(s.digits((index + 1).to_string(), 12.0, 500.0, 0.52)))
 }
+
+/// How wide a row's place in the ranking is, and what is between the parts of it.
+const NUMBER: f32 = 20.0;
+const APART: f32 = 12.0;
 
 /// Opens the artist's page, or looks for a name the history kept no address for.
 fn visit(app: &mut Tint, tx: &mut Tx, artist: &StatArtist) {
@@ -196,20 +200,21 @@ fn artists(s: Scale, numbers: &ListeningStats, width: f32) -> El {
     let track = width - s.px(32.0);
     for (index, artist) in numbers.top_artists.iter().enumerate() {
         let fraction = (artist.seconds as f32 / most as f32).max(0.02);
+        let (gap, heard) = (s.px(8.0), length(artist.seconds));
+        let room = (track - gap * 2.0 - s.figures(&heard, 12.0, 400.0)).max(0.0);
         let line = row()
             .w(track)
             .center_y()
-            .gap(s.px(8.0))
-            .child(s.label(&artist.name, 13.0, 500.0, 0.95).shrink().min_w(0.0).truncate())
+            .gap(gap)
+            .child(s.line(&artist.name, 13.0, 500.0, 0.95, room).shrink().min_w(0.0))
             .child(spacer())
-            .child(s.digits(length(artist.seconds), 12.0, 400.0, 0.66));
+            .child(s.digits(heard, 12.0, 400.0, 0.66));
         let meter = meter(s, fraction, track, index == 0);
         let known = artist.clone();
-        list = list.child(
-            ranked(s, width, index, format!("top-artist-{index}"), &artist.name)
-                .on_press(move |app: &mut Tint, tx: &mut Tx| visit(app, tx, &known))
-                .child(col().gap(s.px(6.0)).child(line).child(meter)),
-        );
+        let row = ranked(s, width, index, format!("top-artist-{index}"), &artist.name);
+        let row = if let Some(uri) = &artist.uri { leads(row, uri) } else { row };
+        let row = row.on_press(move |app: &mut Tint, tx: &mut Tx| visit(app, tx, &known));
+        list = list.child(row.child(col().gap(s.px(6.0)).child(line).child(meter)));
     }
     list
 }
@@ -221,13 +226,17 @@ fn songs(app: &Tint, own: &Own, period: Period, width: f32) -> El {
     let corner = s.px(6.0);
     let playing = app.player.track.as_ref().map(|track| track.uri.as_str());
     for (index, (Entry { track, .. }, counted)) in own.songs(period).iter().zip(&own.numbers(period).top_songs).enumerate() {
-        let name = s.label(&track.name, 13.0, 500.0, 0.95).w_full().truncate();
+        let (star, times) = (15.0, format!("{}×", number(counted.plays)));
+        // What the rest of the row leaves the names.
+        let rest = s.px(NUMBER) + side + s.px(star + 7.0) + s.figures(&times, 12.0, 500.0) + s.px(APART) * 5.0;
+        let room = (width - rest).max(0.0);
+        let name = s.line(&track.name, 13.0, 500.0, 0.95, room).w_full();
         let names = col()
             .shrink()
             .min_w(0.0)
             .gap(s.px(2.0))
             .child(if playing == Some(track.uri.as_str()) { name.color(accent()) } else { name })
-            .child(s.label(track.artist_line(), 12.0, 400.0, 0.66).w_full().truncate());
+            .child(s.line(&track.artist_line(), 12.0, 400.0, 0.66, room).w_full());
         let row = ranked(s, width, index, format!("top-song-{index}"), &track.name);
         let art = cover(app, track.art.as_ref(), side, corner);
         let (art, row) = if track.playable {
@@ -242,10 +251,10 @@ fn songs(app: &Tint, own: &Own, period: Period, width: f32) -> El {
         } else {
             (art, row.disabled(true))
         };
-        let times = s.digits(format!("{}×", number(counted.plays)), 12.0, 500.0, 0.68).help(length(counted.seconds));
+        let times = s.digits(times, 12.0, 500.0, 0.68).help(length(counted.seconds));
         let kept = format!("top-song-{index}-keep");
         let row = answering(row, track, kept.clone());
-        list = list.child(row.child(art).child(names).child(spacer()).child(keep(app, kept, track, 15.0, false)).child(times));
+        list = list.child(row.child(art).child(names).child(spacer()).child(keep(app, kept, track, star, false)).child(times));
     }
     list
 }
@@ -260,7 +269,7 @@ fn on_spotify(app: &Tint, width: f32, wide: bool) -> El {
         .enumerate()
         .map(|(index, range)| Segment::new(*range, format!("range-{index}"), t(range.label()), form::segment(s, t(range.label()))))
         .collect();
-    let picker = segmented(Kit::of(app), 3, s.px(30.0), &ranges, range, None, |app: &mut Tint, range, tx: &mut Tx| {
+    let picker = segmented(Kit::of(app), 3, s.px(30.0), &ranges, range, |app: &mut Tint, range, tx: &mut Tx| {
         app.settings.stats_range = range;
         app.stats.all_songs = false;
         app.send(tx, Intent::LoadRanking);

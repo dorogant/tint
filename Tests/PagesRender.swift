@@ -1,21 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// Offscreen renders of the Mix and Stats pages, in English and Ukrainian at
-/// a narrow and a wide width, each in the states a person meets: the
-/// questionnaire, a mix that's playing, a mix that couldn't start; stats with
-/// a month of history, with one day and with none. Everything the pages talk
-/// to is a stand-in: no ReccoBeats, Spotify, player or real settings.
+/// Offscreen renders of Stats in English and Ukrainian, with a month of
+/// history, with one day and with none. No Spotify, player or real settings.
 @main
 @MainActor
 struct PagesRender {
     static let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FLOE_PAGES_DIR"] ?? "/tmp/tint-pages")
-    static var only: Set<String>?
 
     static func main() async {
         _ = NSApplication.shared
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        only = ProcessInfo.processInfo.environment["FLOE_PAGES_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
         FixtureProtocol.install()
         let api = WebAPI(user: UserTokenProvider(), tokens: FixtureTokens(), http: FixtureProtocol.session)
         let library = LibraryModel(api: api)
@@ -25,18 +20,18 @@ struct PagesRender {
         for (language, width) in [("en", 1100.0), ("uk", 700.0)] {
             // FloeSnapshotDir puts flat tints where Liquid Glass would be, which an offscreen render can't draw.
             UserDefaults.standard.setVolatileDomain(["appLanguage": language, "FloeSnapshotDir": directory.path], forName: UserDefaults.argumentDomain)
-            func shoot(_ name: String, _ page: some View, _ models: Models) async {
-                if let only, !only.contains(name.split(separator: "-").first.map(String.init) ?? name) { return }
-                let view = page
+            func shoot(_ name: String, days: Int) async {
+                let history = ListeningHistory(file: nil)
+                await listen(days: days, history: history)
+                let view = StatsView()
                     .padding(28)
                     .frame(width: width, alignment: .topLeading)
                     .environment(player)
                     .environment(library)
                     .environment(Navigator())
                     .environment(SearchModel())
-                    .environment(models.listening)
-                    .environment(models.stats)
-                    .environment(models.mix)
+                    .environment(ListeningRecorder(history: history))
+                    .environment(StatsModel(defaults: TestDefaults.make()))
                     .environment(AppSettings(defaults: TestDefaults.make()))
                     .environment(\.locale, Locale(identifier: language))
                     .environment(\.isOnstage, true)
@@ -71,72 +66,32 @@ struct PagesRender {
                 window.close()
             }
 
-            // Mix
-            await shoot("mix-questions", MixView(), Models())
-            let running = Models()
-            await running.startMix(mood: .bright)
-            await shoot("mix-running", MixView(), running)
-            let failed = Models(history: false)
-            failed.mix.create()
-            await failed.mix.settled()
-            await shoot("mix-nothing", MixView(), failed)
-
-            // Stats
-            let month = Models()
-            await month.listen(days: 30)
-            await shoot("stats-month", StatsView(), month)
-            let day = Models()
-            await day.listen(days: 1)
-            await shoot("stats-day", StatsView(), day)
-            await shoot("stats-none", StatsView(), Models(history: false))
+            await shoot("stats-month", days: 30)
+            await shoot("stats-day", days: 1)
+            await shoot("stats-none", days: 0)
         }
     }
 
-    /// One scenario's models, each with its own stand-ins and settings.
-    @MainActor final class Models {
-        let listening: ListeningRecorder
-        let history = ListeningHistory(file: nil)
-        let stats = StatsModel(defaults: TestDefaults.make())
-        let mix: MixModel
-        let catalog = StubCatalog()
-        let songs = StubLibrary()
-        let fake = FakePlayer()
-
-        init(history: Bool = true) {
-            listening = ListeningRecorder(history: self.history)
-            if history { songs.plays = (0..<8).map { (id: tid("seed", $0), secondsAgo: 1800 * Double($0 + 1)) } }
-            // Real titles from a captured answer, so the rows read like a mix.
-            catalog.respond = { _, fetch in fetch % 2 == 0 ? MixFixtures.pop : MixFixtures.calm }
-            let songs = songs
-            mix = MixModel(catalog: catalog, library: songs, defaults: TestDefaults.make(), now: { songs.now })
-            mix.attach(fake)
+    static func listen(days: Int, history: ListeningHistory) async {
+        func tid(_ prefix: String, _ number: Int) -> String {
+            let tail = String(number)
+            return prefix + String(repeating: "0", count: max(0, 22 - prefix.count - tail.count)) + tail
         }
 
-        func startMix(mood: MixRecipe.Mood) async {
-            mix.draft.mood = mood
-            mix.create()
-            await mix.settled()
-            mix.playerChanged(fake.begin())
-            await mix.settled()
-        }
-
-        /// A listener's month: a few artists, some loved more than others, more on some days.
-        func listen(days: Int) async {
-            let artists = ["Tame Impala", "Röyksopp", "Океан Ельзи", "Radiohead", "Khruangbin", "ДахаБраха", "Air"]
-            let calendar = Calendar.current
-            let now = Date()
-            var number = 0
-            for day in 0..<days {
-                let plays = days == 1 ? 6 : 3 + (day * 7) % 11
-                for index in 0..<plays {
-                    number += 1
-                    let artist = artists[(number * number + day) % artists.count % (3 + number % 5)]
-                    let song = (number * 5 + day) % 9
-                    let at = calendar.date(byAdding: .minute, value: -(day * 24 * 60 + index * 47 + 30), to: now) ?? now
-                    await history.record(Play(uri: "spotify:track:\(tid("p\(artists.firstIndex(of: artist) ?? 0)s", song))", name: "Song \(song + 1)", artists: [artist],
-                                              artistURIs: ["spotify:artist:\(tid("a", artists.firstIndex(of: artist) ?? 0))"], album: "Album", cover: nil,
-                                              durationMs: 215_000, playedAt: at, listenedSeconds: 60 + (number * 37) % 160))
-                }
+        let artists = ["Tame Impala", "Röyksopp", "Океан Ельзи", "Radiohead", "Khruangbin", "ДахаБраха", "Air"]
+        let calendar = Calendar.current
+        let now = Date()
+        var number = 0
+        for day in 0..<days {
+            let plays = days == 1 ? 6 : 3 + (day * 7) % 11
+            for index in 0..<plays {
+                number += 1
+                let artist = artists[(number * number + day) % artists.count % (3 + number % 5)]
+                let song = (number * 5 + day) % 9
+                let at = calendar.date(byAdding: .minute, value: -(day * 24 * 60 + index * 47 + 30), to: now) ?? now
+                await history.record(Play(uri: "spotify:track:\(tid("p\(artists.firstIndex(of: artist) ?? 0)s", song))", name: "Song \(song + 1)", artists: [artist],
+                                          artistURIs: ["spotify:artist:\(tid("a", artists.firstIndex(of: artist) ?? 0))"], album: "Album", cover: nil,
+                                          durationMs: 215_000, playedAt: at, listenedSeconds: 60 + (number * 37) % 160))
             }
         }
     }

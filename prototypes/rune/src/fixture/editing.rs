@@ -202,7 +202,7 @@ pub(super) fn page(index: usize, entries: Vec<Entry>) -> Collection {
         _ => "",
     };
     Collection {
-        byline: if own { "Alex" } else { "Nora Lind" }.into(),
+        byline: owner(index).into(),
         about: about.into(),
         art: playlist_card(index).art,
         entries,
@@ -214,4 +214,9 @@ pub(super) fn page(index: usize, entries: Vec<Entry>) -> Collection {
 /// The picture of the song at `index`, for a card of its album.
 pub(super) fn sleeve(index: usize) -> tint_ui::model::ArtId {
     art(SONGS[index].art)
+}
+
+/// Whose a playlist of the study's library is.
+pub(super) fn owner(index: usize) -> &'static str {
+    if OWN.contains(&index) { "Alex" } else { "Nora Lind" }
 }

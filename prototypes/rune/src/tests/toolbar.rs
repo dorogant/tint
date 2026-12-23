@@ -1,15 +1,16 @@
 //! The toolbar and what it opens, clicked through over the made-up session.
 
-use super::{FRAME, builds, centre, close, counting, log, open, playing, rect, settle, tap};
+use super::{FRAME, centre, close, log, open, playing, rect, settle, tap, turn};
 use crate::fixture::Fixture;
-use rune::{Key, KeyEvent, Mods, Runtime};
+use rune::{ChromeInsets, Key, KeyEvent, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, State, TOOLBAR, Tint};
 use tint_ui::fx::Metal;
-use tint_ui::model::{Connect, ConnectSection, Device};
+use tint_ui::model::{Connect, ConnectSection, Device, Loadable};
 use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::settings::{Language, Size};
 use tint_ui::stats::Period;
 use tint_ui::transport::{Command, Playback};
+use tint_ui::words::t;
 
 #[test]
 fn the_queue_keeps_two_copies_of_one_song_apart() {
@@ -61,6 +62,26 @@ fn a_restricted_device_cannot_be_chosen_and_another_can() {
     active("tint", &runtime.state.connect.devices);
     assert_eq!(runtime.state.player.transport.playback, Playback::Playing);
     assert!(runtime.find("connect-play").is_none(), "it plays here, and here is where it's offered to be brought");
+}
+
+/// The host opens the list for a song that has nowhere to go, and says of a device that was chosen
+/// that it was: Spotify itself calls none the active one before something plays.
+#[test]
+fn the_list_of_devices_says_what_it_was_opened_for_and_where_the_music_will_go() {
+    let mut runtime = open(SIZE, 1.0);
+    let says = |runtime: &Runtime<Tint>, words: &str| runtime.elements().iter().filter(|element| element.text.as_deref() == Some(words)).count();
+    let (ask, next) = (t("Choose where to play."), t("Will play here"));
+    tap(&mut runtime, "tool-devices");
+    assert_eq!((says(&runtime, ask), says(&runtime, next)), (0, 0));
+    runtime.update(|app, _| {
+        app.connect.choosing = true;
+        app.connect.chosen = Some("phone".into());
+    });
+    runtime.frame(FRAME);
+    assert_eq!((says(&runtime, ask), says(&runtime, next)), (1, 0), "another one is active");
+    runtime.update(|app, _| app.connect.devices.iter_mut().for_each(|device| device.active = false));
+    runtime.frame(FRAME);
+    assert_eq!((says(&runtime, ask), says(&runtime, next)), (1, 1));
 }
 
 #[test]
@@ -270,7 +291,9 @@ fn a_failed_refresh_does_not_leave_stale_queue_actions() {
 /// The words, what comes next and where it plays stood in the toolbar, a window away from the song.
 #[test]
 fn the_bar_has_room_for_all_of_it_at_every_window_and_interface_size() {
-    let line = ["shuffle", "previous", "play", "next", "repeat", "open-player", "progress", "bar-lyrics", "tool-queue", "tool-devices", "mute", "volume"];
+    let line = [
+        "shuffle", "previous", "play", "next", "repeat", "open-player", "progress", "bar-lyrics", "tool-queue", "tool-devices", "mute", "volume", "bar-open",
+    ];
     for size in [MIN_SIZE, SIZE, (1920.0, 1080.0)] {
         for interface in Size::ALL {
             let mut runtime = open(size, 1.0);
@@ -285,7 +308,7 @@ fn the_bar_has_room_for_all_of_it_at_every_window_and_interface_size() {
                 edge = x + w - 0.5;
             }
             let end = bar[0] + bar[2] - interface.scale().px(16.0);
-            assert!(edge <= end, "{interface:?} at {size:?}: the volume ends at {edge}, and there is room up to {end}");
+            assert!(edge <= end, "{interface:?} at {size:?}: the last button ends at {edge}, and there is room up to {end}");
             // The song is in the middle of the window wherever there is room for that.
             let song = centre(&runtime, "bar-song");
             assert!(size == MIN_SIZE || close(song, size.0 / 2.0), "{interface:?} at {size:?}: {song}");
@@ -345,9 +368,11 @@ fn the_song_keeps_its_title_in_the_bar_for_as_long_as_its_artists_have_room_to_g
 #[test]
 fn with_the_queue_open_the_player_stays_in_sight_and_goes_on_working() {
     for size in [MIN_SIZE, SIZE] {
-        for (surface, controls) in [("library", &["play", "next", "volume"][..]), ("now-playing", &["cover", "stage-song", "progress-stage", "play", "next", "volume"][..])] {
+        for (surface, controls) in [("library", &["play", "next", "volume"][..]), ("player", &["cover", "stage-song", "progress-stage", "play", "next", "volume"][..])] {
             let mut runtime = open(size, 1.0);
-            tap(&mut runtime, surface);
+            if surface == "player" {
+                tap(&mut runtime, "open-player");
+            }
             settle(&mut runtime);
             tap(&mut runtime, "tool-queue");
             settle(&mut runtime);
@@ -378,7 +403,7 @@ fn the_queue_opens_over_the_controls_of_now_playing_and_at_their_end() {
         let mut runtime = open(size, 1.0);
         runtime.state.settings.size = interface;
         runtime.state.settings.split_lyrics = false;
-        tap(&mut runtime, "now-playing");
+        tap(&mut runtime, "open-player");
         settle(&mut runtime);
         tap(&mut runtime, "tool-queue");
         settle(&mut runtime);
@@ -402,102 +427,85 @@ fn the_words_are_a_press_away_in_the_bar_and_so_is_the_library_from_them() {
     assert_eq!((runtime.state.nav.surface(), runtime.state.nav.current()), (Surface::Library, &Route::Playlist("3".into())));
 }
 
-// MARK: The surface switch
+// MARK: The line at the top
 
-#[test]
-fn the_switch_shows_each_surface_and_its_swell_lands_on_it() {
-    for size in [MIN_SIZE, SIZE] {
-        let mut runtime = open(size, 2.0);
-        // On the first frame the swell is already on Library: nothing slides in.
-        assert_eq!(centre(&runtime, "blob-1"), centre(&runtime, "library"));
-        for (key, surface) in [("lyrics", Surface::Lyrics), ("now-playing", Surface::NowPlaying), ("library", Surface::Library)] {
-            let (from, to) = (centre(&runtime, "blob-1"), centre(&runtime, key));
-            tap(&mut runtime, key);
-            assert_eq!(runtime.state.nav.surface(), surface);
-            // One frame after the press it is on its way, not there yet.
-            let now = centre(&runtime, "blob-1");
-            assert!(from.min(to) < now && now < from.max(to), "{key}: from {from} to {to}, now {now}");
-            settle(&mut runtime);
-            assert!(close(centre(&runtime, "blob-1"), to), "{key}: rests at {}", centre(&runtime, "blob-1"));
-            // The light on the choice went with it, and both stay once the pointer has left.
-            runtime.pointer_move(size.0 / 2.0, size.1 - 160.0);
-            settle(&mut runtime);
-            assert!(close(centre(&runtime, "blob-1"), to));
-            assert!(close(centre(&runtime, "control-lit-1"), to));
-            // The swell is as wide as its tab and stays inside the strip.
-            let ([_, top, wide, tall], [_, _, tab, _]) = (rect(&runtime, "blob-1"), rect(&runtime, key));
-            assert!(close(wide, tab) && top >= 0.0 && top + tall <= TOOLBAR);
-        }
-    }
+/// The room the system takes for the window's own buttons: none in full screen, at the start on a Mac, at the end on Windows.
+fn buttons() -> [ChromeInsets; 3] {
+    let (none, mut mac, mut windows) = (ChromeInsets::default(), ChromeInsets::default(), ChromeInsets::default());
+    (mac.leading, windows.trailing) = (70.0, 138.0);
+    [none, mac, windows]
 }
 
 #[test]
-fn the_toolbar_fits_both_window_sizes_at_every_interface_size() {
-    let line = ["back", "library", "now-playing", "lyrics", "tool-visuals", "tool-appearance", "tool-settings", "search-field"];
-    for size in [MIN_SIZE, SIZE] {
-        for interface in Size::ALL {
-            let mut runtime = open(size, 2.0);
-            runtime.update(|app, _| app.settings.size = *interface);
-            settle(&mut runtime);
-            let strip = interface.scale().px(TOOLBAR);
-            let mut edge = 0.0;
-            for key in line {
-                let [x, y, w, h] = rect(&runtime, key);
-                assert!(x >= edge - 0.5, "{interface:?} at {size:?}: {key} starts at {x}, over what ends at {edge}");
-                assert!(y >= 0.0 && y + h <= strip, "{interface:?} at {size:?}: {key} leaves the strip");
-                edge = x + w;
+fn the_toolbar_has_room_for_its_line_on_every_page_at_every_size() {
+    let long = "Songs for the Whole of a Very Long Winter and What Came After It";
+    for size in [MIN_SIZE, SIZE, (1920.0, 1080.0)] {
+        let mut runtime = open(size, 1.0);
+        runtime.update(move |app, _| {
+            app.settings.reduce_motion = true;
+            app.nav.select(Route::Playlist("3".into()));
+        });
+        settle(&mut runtime);
+        runtime.update(move |app, _| {
+            let Some(Loadable::Ready(page)) = app.library.collections.get_mut("spotify:playlist:3") else { panic!("the page hasn't loaded") };
+            page.title = long.into();
+        });
+        for chrome in buttons() {
+            for (interface, language) in Size::ALL.iter().flat_map(|size| [(*size, Language::English), (*size, Language::Ukrainian)]) {
+                for (surface, line) in [
+                    (Surface::Library, ["back", "search-field", "tools"]),
+                    (Surface::NowPlaying, ["back", "stage-tools", "tools"]),
+                    (Surface::Lyrics, ["back", "stage-tools", "tools"]),
+                ] {
+                    runtime.update(move |app, _| {
+                        (app.settings.size, app.settings.language) = (interface, language);
+                        app.nav.show(surface);
+                    });
+                    settle(&mut runtime);
+                    // A window without a system round it forgets them when the strip's height changes.
+                    runtime.set_chrome_insets(chrome);
+                    settle(&mut runtime);
+                    let case = format!("{surface:?} at {size:?}, {interface:?}, {language:?}, {chrome:?}");
+                    let strip = interface.scale().px(TOOLBAR);
+                    // Eight points at the standard size, and seven at Windows' Compact, which is smaller
+                    // than the Mac's.
+                    let gap = interface.scale().px(8.0) - 0.5;
+                    let mut edge = chrome.leading;
+                    for key in line {
+                        let [x, y, w, h] = rect(&runtime, key);
+                        assert!(x >= edge + gap, "{case}: {key} starts at {x}, right after what ends at {edge}");
+                        assert!(y >= 0.0 && y + h <= strip, "{case}: {key} leaves the strip");
+                        edge = x + w;
+                    }
+                    assert!(edge <= size.0 - chrome.trailing - gap, "{case}: the tools end at {edge}");
+                    // On the window's centre line, as the song is in the bar, and wide enough to be seen as a field.
+                    if surface == Surface::Library {
+                        assert!((centre(&runtime, "search-field") - size.0 / 2.0).abs() <= 0.5, "{case}: {:?}", rect(&runtime, "search-field"));
+                        assert!(rect(&runtime, "search-field")[2] >= 300.0, "{case}: {:?}", rect(&runtime, "search-field"));
+                    }
+                }
             }
-            // On Windows the window's own buttons stand there.
-            let end = size.0 - runtime.chrome_insets().trailing;
-            assert!(edge <= end, "{interface:?} at {size:?}: Search ends at {edge}, and there is room up to {end}");
-        }
-        // With room for it, the switch sits in the middle of the window. Windows' buttons leave
-        // none in the smallest one, and it stands right beside the tools.
-        let runtime = open(size, 2.0);
-        let ([start, ..], [x, _, w, _]) = (rect(&runtime, "library"), rect(&runtime, "lyrics"));
-        if cfg!(windows) && size == MIN_SIZE {
-            assert!(close(x + w + 12.0, rect(&runtime, "tools")[0]));
-        } else {
-            assert!(close((start + x + w) / 2.0, size.0 / 2.0));
         }
     }
 }
 
+/// The same line as over the library, so that nothing on it moves as the pages turn.
 #[test]
-fn the_swell_goes_to_the_pointer_and_back_without_a_view_build() {
-    let mut runtime = counting(SIZE);
-    let home = centre(&runtime, "library");
-    let [x, y, w, h] = rect(&runtime, "lyrics");
-    let before = builds();
-    runtime.pointer_move(x + w / 2.0 - 30.0, y + h / 2.0);
-    settle(&mut runtime);
-    // The swell keeps its width, so over the last tab it stops at the pill's end.
-    let reach = x + w - rect(&runtime, "blob-1")[2] / 2.0;
-    assert!(close(centre(&runtime, "blob-1"), (x + w / 2.0 - 30.0).min(reach)), "at {}", centre(&runtime, "blob-1"));
-    // The light stays on the surface that is showing.
-    assert!(close(centre(&runtime, "control-lit-1"), home));
-    runtime.pointer_move(x + w / 2.0, y + 200.0);
-    settle(&mut runtime);
-    assert!(close(centre(&runtime, "blob-1"), home));
-    assert_eq!(builds(), before, "following the pointer built the view");
-    assert_eq!(runtime.state.nav.surface(), Surface::Library);
-}
-
-#[test]
-fn with_motion_off_the_swell_is_simply_there() {
-    let mut runtime = open(SIZE, 2.0);
-    runtime.update(|app, _| app.settings.reduce_motion = true);
-    runtime.frame(FRAME);
-    for key in ["lyrics", "library", "now-playing"] {
-        tap(&mut runtime, key);
-        assert!(close(centre(&runtime, "blob-1"), centre(&runtime, key)), "{key}");
-        assert!(close(centre(&runtime, "control-lit-1"), centre(&runtime, key)), "{key}");
+fn back_and_the_tools_stay_where_they_are_from_page_to_page() {
+    for size in [MIN_SIZE, SIZE] {
+        let mut runtime = open(size, 1.0);
+        turn(&mut runtime, "playlist-3");
+        settle(&mut runtime);
+        let places = |runtime: &Runtime<Tint>| (rect(runtime, "back")[..2].to_vec(), rect(runtime, "tools"));
+        let before = places(&runtime);
+        for page in ["open-player", "back", "bar-lyrics", "bar-lyrics"] {
+            tap(&mut runtime, page);
+            for frame in 0..60 {
+                assert_eq!(places(&runtime), before, "{frame} frames after {page}");
+                runtime.frame(FRAME);
+            }
+        }
     }
-    // And it does not chase the pointer.
-    let [x, y, w, h] = rect(&runtime, "library");
-    runtime.pointer_move(x + w / 2.0, y + h / 2.0);
-    settle(&mut runtime);
-    assert!(close(centre(&runtime, "blob-1"), centre(&runtime, "now-playing")));
 }
 
 // MARK: Appearance
@@ -548,7 +556,7 @@ fn appearance_picks_the_metal_and_flips_its_switches() {
 #[test]
 fn one_popover_is_open_at_a_time_and_escape_closes_it_first() {
     let mut runtime = open(SIZE, 1.0);
-    tap(&mut runtime, "now-playing");
+    turn(&mut runtime, "open-player");
     for (tool, panel) in [
         ("tool-appearance", "appearance-panel"),
         ("tool-visuals", "visuals-panel"),

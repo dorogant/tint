@@ -7,7 +7,6 @@
 use super::{Loaded, Session};
 use crate::catalog;
 use crate::connect;
-use crate::remote::Remote;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::thread;
@@ -19,6 +18,9 @@ use tint_web::{AlbumPage, AlbumRef, ApiError, Artist, Client, Paging, PopularSon
 /// A release's songs are asked for once it has been in sight this long, in seconds. A list that
 /// is scrolled through passes dozens of them, and each is a request.
 const STILL: f64 = 0.2;
+
+/// How many of an artist's releases Spotify names at once in Development Mode, and `tint-web` asks for.
+const TEN: usize = 10;
 
 /// How many releases' songs are asked for at a time.
 const AT_ONCE: usize = 2;
@@ -36,6 +38,7 @@ type Ten = Result<Paging<AlbumRef>, ApiError>;
 
 /// An artist's page as Spotify answered for it. Only the artist has to answer: without the songs
 /// or some of the releases the page shows the rest.
+#[derive(Clone, PartialEq)]
 pub(super) struct Front {
     pub(super) artist: Artist,
     pub(super) popular: Result<PopularSongs, ApiError>,
@@ -45,18 +48,34 @@ pub(super) struct Front {
 
 impl Front {
     /// All of it at once. That is as many requests as there were for albums and singles together.
-    pub(super) fn ask(client: &Client, remote: &Remote, id: &str) -> Result<Front, ApiError> {
+    pub(super) fn ask(client: &Client, discography: &Client, id: &str) -> Result<Front, ApiError> {
         thread::scope(|scope| {
-            let releases = ReleaseKind::ALL.map(|kind| {
-                let mut remote = remote.clone();
-                scope.spawn(move || remote.releases(client, id, kind, 0))
-            });
+            let releases = ReleaseKind::ALL.map(|kind| scope.spawn(move || ten(discography, id, kind, 0)));
             let artist = client.artist(id);
             let popular = artist.as_ref().map_err(Clone::clone).and_then(|artist| client.more_popular(&PopularSongs::new(), artist));
             let releases = releases.map(|asked| asked.join().unwrap_or_else(|_| Err(ApiError::Network("request failed".into()))));
             Ok(Front { artist: artist?, popular, releases })
         })
     }
+
+    /// What of it didn't come.
+    pub(super) fn refusals(&self) -> impl Iterator<Item = &ApiError> {
+        self.releases.iter().filter_map(|ten| ten.as_ref().err()).chain(self.popular.as_ref().err())
+    }
+
+    pub(super) fn is_whole(&self) -> bool {
+        self.refusals().next().is_none()
+    }
+}
+
+/// The releases of one kind that an artist put out, the newest first, from the place `from` on.
+fn ten(client: &Client, artist: &str, kind: ReleaseKind, from: usize) -> Ten {
+    let group = match kind {
+        ReleaseKind::Album => "album",
+        ReleaseKind::Single => "single",
+        ReleaseKind::Compilation => "compilation",
+    };
+    client.artist_releases(artist, group, from)
 }
 
 /// How far an artist's releases have been read.
@@ -68,7 +87,7 @@ pub(super) struct Reading {
     /// With all of them wanted, how many tens of each kind may still be asked for.
     tens: [usize; ReleaseKind::ALL.len()],
     /// Where the next ten of each kind begin in Spotify's list, which counts what can't be shown too.
-    next: [usize; ReleaseKind::ALL.len()],
+    pub(super) next: [usize; ReleaseKind::ALL.len()],
     /// The releases whose songs are here for this artist's page, by address.
     pub(super) sung: HashSet<String>,
 }
@@ -90,7 +109,7 @@ pub(super) fn first(answers: [Ten; ReleaseKind::ALL.len()]) -> (Discography, Rea
     let (mut all, mut reading) = (Discography::default(), Reading::default());
     for (kind, answer) in ReleaseKind::ALL.into_iter().zip(answers) {
         if take(&mut all.kinds[kind as usize], kind, 0, answer) {
-            reading.next[kind as usize] = Remote::RELEASES;
+            reading.next[kind as usize] = TEN;
         }
     }
     (all, reading)
@@ -108,7 +127,7 @@ fn take(releases: &mut Releases, kind: ReleaseKind, from: usize, answer: Ten) ->
     };
     let total = page.total.map(|total| total as usize);
     // Ten may come as fewer, or as none: one that nobody can read is left out of them.
-    releases.more = page.next.is_some() && total.map_or(!page.items.is_empty(), |total| from + Remote::RELEASES < total);
+    releases.more = page.next.is_some() && total.map_or(!page.items.is_empty(), |total| from + TEN < total);
     for album in &page.items {
         // One that came out since moves the others down, and the last of ten is the first of the next.
         if !releases.items.iter().any(|known| known.card.uri == album.uri) {
@@ -158,7 +177,7 @@ impl Session {
 
     /// Asks for ten more of what keeps so many from being listed. With all of them wanted, for ten
     /// of each kind: the order they come in is of no matter then.
-    fn read_further(&mut self, state: &mut State, artist: &str, again: bool) {
+    pub(super) fn read_further(&mut self, state: &mut State, artist: &str, again: bool) {
         let (Some(known), Some(all)) = (self.artists.get(artist), shown(state, artist)) else { return };
         let (of, upto, tens) = (known.reading.of, known.reading.upto, known.reading.tens);
         let missing: Vec<ReleaseKind> = if upto == usize::MAX {
@@ -186,9 +205,9 @@ impl Session {
         }
         releases.note = None;
         let from = known.reading.next[kind as usize];
-        let (artist, id, mut remote) = (artist.to_owned(), id.to_owned(), self.discography.clone());
-        self.run(move |client| {
-            let answer = remote.releases(client, &id, kind, from);
+        let (artist, id, discography) = (artist.to_owned(), id.to_owned(), self.discography.clone());
+        self.run(move |_| {
+            let answer = ten(&discography, &id, kind, from);
             Loaded::Releases(artist, kind, from, answer)
         });
     }
@@ -203,7 +222,7 @@ impl Session {
         let Some(known) = self.artists.get_mut(artist).filter(|known| known.reading.next[kind as usize] == from) else { return false };
         let Some(all) = shown(state, artist) else { return false };
         if take(&mut all.kinds[kind as usize], kind, from, answer) {
-            known.reading.next[kind as usize] = from + Remote::RELEASES;
+            known.reading.next[kind as usize] = from + TEN;
             known.reading.tens[kind as usize] = known.reading.tens[kind as usize].saturating_sub(1);
             all.revision = revision;
             if from == 0 {

@@ -6,12 +6,13 @@
 //! and everything else that outlives a click. The backend answers by changing
 //! `State`, at once or in a later `poll`. No view decides that a command worked.
 
-use crate::mix::{self, Mix};
 use crate::model::{ArtId, Artwork, Connect, ConnectSection, DeveloperApp, Engine, Library, Link, Lyrics, Palette, Play, Saved, Secret};
+use crate::motion::{turns, turns_first, turns_last};
 use crate::navigation::{Navigator, Route, Service, Surface};
 use crate::player::{Notice, Player};
 use crate::player::bar::{self, BarState};
 use crate::player::notice::notice;
+use crate::player::progress::GoesBy;
 use crate::playing::tv;
 use crate::said::{self, Said};
 use crate::settings::Settings;
@@ -20,7 +21,7 @@ use crate::stats::Stats;
 use crate::theme::{Eyes, Scale};
 use crate::transport::{Command, Playback};
 use rune::{
-    App, AppSpec, Color, ColorScheme, Curve, Cx, Easing, El, Key, KeyEvent, LiveText, Mods, PowerEvent, QuitCleanup, Titlebar, Transition, Tx, WakeKey, Waker, col, el, row,
+    App, AppSpec, Color, ColorScheme, Cx, El, Key, KeyEvent, Mods, PowerEvent, QuitCleanup, Titlebar, Tx, WakeKey, Waker, col, el, row,
 };
 use std::any::Any;
 use std::mem::{Discriminant, discriminant};
@@ -45,6 +46,10 @@ pub enum Intent {
     /// The page now showing. Sent whenever the library's page changes, however it
     /// was reached, so the backend can load what it lacks.
     Show { service: Service, route: Route },
+    /// A press has begun on what leads to one of Spotify's pages. `Show` follows about a tenth of a
+    /// second later, or never, when the press is let go somewhere else. What the page lacks can be
+    /// asked for already.
+    Expect(Route),
     Reconnect,
     SignIn,
     DismissNotice,
@@ -77,8 +82,6 @@ pub enum Intent {
     /// Load Spotify's ranking over the stretch Stats is set to, unless it is
     /// there or on its way. Sent when the stretch changes, and again after one that failed.
     LoadRanking,
-    /// Make a mix, change the one there is, or be done with it.
-    Mix(mix::Action),
     /// Change what is kept in the library and where, or load what that needs.
     Library(crate::library::Action),
     /// The computer is about to sleep (true), or has woken.
@@ -146,9 +149,9 @@ const ANSWER_WAKE: WakeKey = WakeKey::new(0x7469_6e74_000a);
 
 /// What is meant to be seen moving when it changes with nobody pressing anything:
 /// the song, the notice, what is known of the song's words, what the library has,
-/// the songs of a mix, what the queue or the devices are while they are open,
+/// what the queue or the devices are while they are open,
 /// whether something is being said in passing, and whether the song sounds.
-type Showing = (Option<String>, Option<Notice>, Discriminant<Lyrics>, u32, u64, u64, bool, Playback);
+type Showing = (Option<String>, Option<Notice>, Discriminant<Lyrics>, u32, u64, bool, Playback);
 
 /// Everything the views read. A backend may change any of it.
 pub struct State {
@@ -170,9 +173,6 @@ pub struct State {
     pub preferences: crate::preferences::Preferences,
     /// The listener's own numbers.
     pub stats: Stats,
-    pub mix: Mix,
-    /// How far the mix has come, as its page reads it.
-    pub(crate) mix_clock: LiveText,
     pub nav: Navigator,
     /// The app clock at the latest poll or command, in the seconds `poll` is given.
     pub now: f64,
@@ -187,8 +187,6 @@ pub struct State {
     /// What is scrolled goes along with the fingers and the wheel, as a Mac has it until it is told
     /// otherwise ("natural scrolling"): up is a scroll down then. The host asks the system.
     pub scrolls_along: bool,
-    /// What the playhead was bound for when it was last polled: a window in front, and a picture with every refresh.
-    bound: (bool, bool),
     /// Motion is off, by the app's setting or the system's, as the latest view build found it.
     /// The compositor has no other way to ask.
     pub(crate) still: std::cell::Cell<bool>,
@@ -200,10 +198,14 @@ pub struct State {
     pub(crate) answered: Option<crate::motion::Answered>,
     /// What the live backgrounds and the visualizer hear. A host that analyses its playback feeds it.
     pub hearing: crate::backdrop::Hearing,
+    /// What is known of how loud the parts of the playing song are. A host that hears it writes it down.
+    pub relief: crate::relief::SharedRelief,
     /// The look that picks itself for each song.
     pub looks: crate::looks::Looks,
     /// The levels the visualizer is drawn from, which the compositor moves with what is heard.
     pub(crate) meter: crate::visualizer::Meter,
+    /// The dots on Stats, which the compositor moves as another period is chosen.
+    pub(crate) walk: crate::stats::walk::Walk,
     /// The hour of the day where the listener is, 0 to 23, kept by the host: the greeting reads it.
     pub hour: u8,
     pub(crate) bar: BarState,
@@ -219,6 +221,11 @@ pub struct State {
     pub(crate) follow: crate::playing::Follow,
     /// How the cover stands on Now Playing when it is a card.
     pub(crate) sway: crate::playing::cover::Sway,
+    pub(crate) deal: crate::playing::deal::Deal,
+    /// How the disc turns over for another song.
+    pub(crate) turn: crate::playing::turn::Turn,
+    /// The drops that saved songs let go.
+    pub(crate) sheds: crate::library::shed::Sheds,
     pub(crate) stands: crate::playing::cover::Stands,
     pub(crate) tv: crate::playing::tv::Tv,
     /// The first run.
@@ -228,9 +235,25 @@ pub struct State {
     shown: Option<(Service, Route)>,
     /// What the last poll left on screen; None before the first.
     showing: Option<Showing>,
+    tidied: Tidied,
 }
 
 impl State {
+    /// Has the cover know which way it is to go for the song that `intent` brings. For the window's presses `send_at` says
+    /// so, and for those that come past it, as the media keys do, whoever hands them on.
+    pub fn steered(&self, intent: &Intent) {
+        match intent {
+            Intent::Transport(Command::Previous) => self.turn.pressed(true, self.now),
+            Intent::Transport(Command::Next) | Intent::Play(_) => self.turn.pressed(false, self.now),
+            _ => {}
+        }
+    }
+
+    /// Whether the cover would go back for a song that began now.
+    pub fn goes_back(&self) -> bool {
+        self.turn.goes_back(self.now)
+    }
+
     pub fn can_connect(&self) -> bool {
         self.connect.available && self.nav.service() == Service::Spotify && self.player.service == Service::Spotify
     }
@@ -299,9 +322,19 @@ impl State {
     /// Whether anything in sight moves with the music, or takes its look from how it sounds, so
     /// that hearing it is worth what it costs.
     pub fn moves_with_music(&self) -> bool {
-        let behind_the_bands = self.preferences.open == Some(crate::preferences::Section::Equalizer) && self.settings.equalizer.spectrum;
+        use crate::preferences::Section;
+        let open = self.preferences.open;
+        let behind_the_bands = open == Some(Section::Equalizer) && self.settings.equalizer.spectrum;
         let moves = self.settings.background.now.kind.is_live() || self.settings.visualizer.shown || self.looks.listens();
-        self.watched() && !self.settings.reduce_motion && (moves || behind_the_bands)
+        // The song's own line lives where the song is, and samples of it where it is chosen.
+        let playhead = (self.nav.surface() == Surface::NowPlaying && !self.away()) || open == Some(Section::Visualizer);
+        self.watched() && !self.settings.reduce_motion && (moves || playhead || behind_the_bands)
+    }
+
+    /// Whether Now Playing's line shows how loud a song was from its beginning to its end. It is worth hearing one
+    /// once for that when nobody looks as well.
+    pub fn remembers_songs(&self) -> bool {
+        self.settings.playhead.remembers() && !crate::playing::strip(self)
     }
 
     /// The ruler every view measures with.
@@ -344,22 +377,21 @@ impl Default for State {
             version: String::new(),
             preferences: Default::default(),
             stats: Stats::default(),
-            mix: Mix::default(),
-            mix_clock: LiveText::new("0:00"),
             nav: Navigator::default(),
             now: 0.0,
             visible: true,
             focused: true,
             leads: false,
             scrolls_along: false,
-            bound: (true, true),
             still: Default::default(),
             pace: Default::default(),
             ripple: None,
             answered: None,
             hearing: Default::default(),
+            relief: Default::default(),
             looks: Default::default(),
             meter: Default::default(),
+            walk: Default::default(),
             hour: 20,
             bar: BarState::default(),
             toolbar: Default::default(),
@@ -370,12 +402,16 @@ impl Default for State {
             web_address: |_| None,
             follow: Default::default(),
             sway: Default::default(),
+            deal: Default::default(),
+            turn: Default::default(),
+            sheds: Default::default(),
             stands: Default::default(),
             tv: Default::default(),
             welcome: Default::default(),
             updates: Default::default(),
             shown: None,
             showing: None,
+            tidied: Default::default(),
         }
     }
 }
@@ -418,6 +454,7 @@ impl Tint {
         if let Intent::Play(play) = &intent {
             crate::search::started(&mut self.state, play);
         }
+        self.state.steered(&intent);
         self.backend.send(&mut self.state, intent);
     }
 
@@ -430,6 +467,11 @@ impl Tint {
     /// they change once a second without one.
     pub fn progress_times(&self) -> (String, String) {
         self.state.bar.progress.times()
+    }
+
+    /// How much of the song the playhead shows as played, 0 to 1. No view build holds that either.
+    pub fn progress_played(&self) -> f32 {
+        self.state.bar.progress.played()
     }
 
     /// The time in the bubble over the progress track, as it reads now.
@@ -449,15 +491,9 @@ impl Tint {
 
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.state.now = now;
+        self.state.tidied = if self.state.tidied == Tidied::Yes { Tidied::MadeUp } else { Tidied::No };
         let mut changed = self.backend.poll(&mut self.state);
-        // The playhead is bound another way while nothing moves, and where every refresh brings a picture.
-        // A window can be moved to another display with Now Playing open, or a laptop plugged in.
-        let every = if self.state.is_show() { self.state.pace.has_every_refresh() } else { self.state.bound.1 };
-        let bound = (self.state.front(), every);
-        if std::mem::replace(&mut self.state.bound, bound) != bound {
-            self.state.bar.progress.epoch += 1;
-            changed = true;
-        }
+        changed |= self.state.relief.came();
         changed |= crate::looks::follow(self, tx);
         changed |= crate::search::sync_focus(&mut self.state, tx);
         if self.state.toolbar.open.is_some() && !self.state.can_connect() {
@@ -485,6 +521,8 @@ impl Tint {
             self.state.ripple = None;
             changed = true;
         }
+        changed |= self.state.sheds.are_over();
+        changed |= bar::tick(&mut self.state, now, tx);
         // Nothing to build again: it has come to rest where it is.
         if let Some(answered) = self.state.answered.as_mut().filter(|answered| now - answered.at >= crate::motion::ANSWER) {
             answered.over = true;
@@ -493,6 +531,9 @@ impl Tint {
         if self.state.shown.as_ref() != Some(&showing) {
             let before = self.state.shown.replace(showing.clone());
             crate::search::turned(&mut self.state, before.as_ref());
+            if let Some(before) = &before {
+                crate::library::turned_from(&self.state, before, tx);
+            }
             let (service, route) = showing;
             self.backend.send(&mut self.state, Intent::Show { service, route });
             changed = true;
@@ -502,13 +543,13 @@ impl Tint {
         // and lists that arrive, a notice that comes and goes are meant to be seen
         // moving all the same; what the window opens with is simply there.
         let (song, words) = (state.player.track.as_ref().map(|track| track.uri.as_str()), discriminant(&state.player.lyrics));
-        let (library, mixed, saying) = (crate::library::standing(state), state.mix.outline(), state.said.is_some());
+        let (library, saying) = (crate::library::standing(state), state.said.is_some());
         let (listed, playback) = (crate::connect::outline(state), state.player.transport.playback);
-        let rest = (words, library, mixed, listed, saying, playback);
-        let same = state.showing.as_ref().is_some_and(|(before, notice, words, library, mixed, listed, saying, playback)| {
-            before.as_deref() == song && *notice == state.player.notice && (*words, *library, *mixed, *listed, *saying, *playback) == rest
+        let rest = (words, library, listed, saying, playback);
+        let same = state.showing.as_ref().is_some_and(|(before, notice, words, library, listed, saying, playback)| {
+            before.as_deref() == song && *notice == state.player.notice && (*words, *library, *listed, *saying, *playback) == rest
         });
-        let shown = (song.map(str::to_owned), state.player.notice.clone(), words, library, mixed, listed, saying, playback);
+        let shown = (song.map(str::to_owned), state.player.notice.clone(), words, library, listed, saying, playback);
         if !same && state.showing.replace(shown).is_some() {
             tx.animated();
         }
@@ -517,8 +558,14 @@ impl Tint {
         if asked {
             state.show_moved();
         }
-        state.bar.progress.tick(&state.player, now, state.visible, state.pace.moving().then_some(asked), tx);
-        mix::tick(state);
+        let goes = if state.pace.moving() {
+            GoesBy::Pictures(asked)
+        } else if state.pace.hurried() {
+            GoesBy::Display
+        } else {
+            GoesBy::Times
+        };
+        changed |= state.bar.progress.tick(&state.player, now, state.visible, goes, tx);
         let lyrics = state.visible && state.has_words();
         changed | state.follow.tick(&state.player, now, lyrics, tx)
     }
@@ -542,12 +589,10 @@ impl Tint {
         tx.wake_at_key(ANSWER_WAKE, at + crate::motion::ANSWER);
     }
 
-    /// The window went away or came back. Coming back, running tweens are let go:
-    /// the app clock may not have run while nothing was drawn.
+    /// The window went away or came back.
     pub fn set_visible(&mut self, visible: bool, now: f64) {
         self.state.now = now;
         self.state.visible = visible;
-        self.state.bar.progress.epoch += 1;
     }
 }
 
@@ -560,6 +605,30 @@ pub const SIZE: (f32, f32) = (1360.0, 860.0);
 /// M3 with no shader kept from before, and takes 9 ms with this.
 pub const AHEAD: rune::PrewarmEffects = rune::PrewarmEffects::AFFINE;
 
+/// How long after its last picture Rune is to tidy a window up on Windows: longer than one is open. Its own
+/// two seconds put some 7 MB more on the graphics chip of a laptop with every rest, up to 114 with a mouse that
+/// passed now and then, and then all of it was let go of at once, and so on. Without them it is 69 to 73 MB,
+/// and nothing is drawn two seconds after every touch to make up for it.
+const NEVER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What Rune has tidied away since the window was last built.
+///
+/// Rune gives back the covers' room on the graphics chip that isn't needed: with the first picture that comes
+/// thirty seconds after the last time, a second after a picture while the system is short of memory, and on a
+/// Mac ten seconds after any picture that no other followed. One that is only drawn again after that, and not
+/// built again, has none of the covers there. Seen as one more notch of the wheel at the end of a list that was
+/// scrolled through on Windows, and on a Mac as a key pressed after the window had stood still twice: every cover in
+/// the window went, and came back with the next thing that was touched. So the window is built again after each tidying.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Tidied {
+    #[default]
+    No,
+    /// The next picture is the one that makes up for it.
+    Yes,
+    /// That one was the last so far.
+    MadeUp,
+}
+
 /// A named state the window can be photographed in from the command line (`--scene`).
 pub type Scene = (&'static str, fn(&mut Tint));
 
@@ -567,6 +636,16 @@ pub type Scene = (&'static str, fn(&mut Tint));
 /// a window missing `poll` never hears its backend, and one missing
 /// `on_visibility` keeps a stale playhead after it comes back.
 pub fn window(title: &'static str, init: fn() -> Tint, scenes: &'static [Scene]) -> App<Tint> {
+    window_with(view, title, init, scenes)
+}
+
+/// The same with something of the caller's own around [`view`].
+pub fn window_with(
+    view: fn(&Tint, &mut Cx<Tint>) -> El,
+    title: &'static str,
+    init: fn() -> Tint,
+    scenes: &'static [Scene],
+) -> App<Tint> {
     let app = App::new(AppSpec {
         min_size: Some(MIN_SIZE),
         setup: Some(setup),
@@ -587,11 +666,13 @@ pub fn window(title: &'static str, init: fn() -> Tint, scenes: &'static [Scene])
     // those buttons would be black on Tint's dark ground.
     .color_scheme(ColorScheme::Dark)
     .compositor(crate::fx::Gfx::default())
-    .prewarm_effects(AHEAD);
+    .prewarm_effects(AHEAD)
+    .on_rest(on_rest)
+    .on_active_trim(on_active_trim);
     // A display may refresh 120 times a second, and nothing that moves by itself here is fast enough
     // to show it: a Mac draws with every second refresh then. Windows would draw 14 ms after the
     // last, whenever that is, and `Pace` counts the refreshes there.
-    let app = if cfg!(windows) { app } else { app.ambient_fps(70.0) };
+    let app = if cfg!(windows) { app.rest_after(NEVER) } else { app.ambient_fps(70.0) };
     crate::menus::attach(app)
 }
 
@@ -613,6 +694,21 @@ pub fn on_focus(app: &mut Tint, focused: bool, _: &mut Tx) {
 /// `App::on_visibility`.
 pub fn on_visibility(app: &mut Tint, visible: bool, tx: &mut Tx) {
     app.set_visible(visible, tx.clock());
+}
+
+/// `App::on_rest`: `Tidied`.
+pub fn on_rest(app: &mut Tint, _: &mut Tx) -> bool {
+    // The picture asked for here ends in a rest too. If it was the only one since, nothing has to be made up for.
+    let again = app.state.tidied != Tidied::MadeUp;
+    if again {
+        app.state.tidied = Tidied::Yes;
+    }
+    again
+}
+
+/// `App::on_active_trim`: `Tidied`.
+pub fn on_active_trim(_: &mut Tint, _: &mut Tx) -> bool {
+    true
 }
 
 /// `App::on_power`.
@@ -734,20 +830,10 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
         Surface::NowPlaying => (crate::playing::stage(app, inside, room, still), crate::playing::ground(app, inside, room)),
         Surface::Lyrics => (crate::playing::lyrics_page(app, inside, room - under), crate::playing::ground(app, inside, room - under)),
     };
-    // The page that goes is gone before the words of the next are up: faded
-    // through each other they are two pages of text to be read at once.
-    let turns = |part: El| {
-        if still {
-            return part;
-        }
-        let (arrive, leave) = (Curve::tween(0.26, Easing::EASE_OUT), Curve::tween(0.12, Easing::EASE_IN));
-        part.transition(Transition::opacity()).transition_motion(arrive, leave).enter_delay(0.07)
-    };
-    let ground = ground.map(|ground| turns(ground.absolute(0.0, 0.0)));
-    body = body.child(el().key("surface").size(inside, room).children(ground).child(turns(page)));
-    // Drawn before the toolbar, though it comes after it for the keyboard: glass that looks at
-    // the window has it drawn up to there, copied and gone on with, and so the loupe on the
-    // toolbar's switch and the bar over the page need that once and not twice (`fx::over`).
+    let ground = ground.map(|ground| turns(app, ground.absolute(0.0, 0.0)));
+    body = body.child(el().key("surface").size(inside, room).children(ground).child(turns(app, page)));
+    // Painted before the toolbar, though it comes after it for the keyboard: the shadow of the
+    // toolbar's glass falls on the page.
     body = body.paint_order(-1);
     // Behind everything, the background the listener chose, in the playing cover's
     // colours, and dim enough for text to sit on: the glass above has something to
@@ -767,7 +853,9 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
     if app.nav.surface() != Surface::NowPlaying && !away && !sites_bar {
         let top = height - s.margin - stand - s.px(bar::HEIGHT);
         // It comes and goes with the pages that have it: two rows of controls lay over each other.
-        window = window.child(turns(bar::bar(app, inside - stand * 2.0, still)).absolute(s.margin + stand, top));
+        let (left, wide) = (s.margin + stand, inside - stand * 2.0);
+        window = window.child(turns_first(app, bar::glass(app, wide)).absolute(left, top));
+        window = window.child(turns_last(app, bar::bar(app, wide, still)).absolute(left, top));
     }
     if away {
         window = tv::watched(window);
@@ -775,6 +863,8 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
             window = window.child(back);
         }
     }
+    window = window.children(crate::playing::deal::flying(app));
+    window = window.children(bar::resting(app));
     if let Some(open) = crate::toolbar::overlay(app) {
         window = window.child(open);
     }
@@ -797,8 +887,40 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
     if app.ripple.is_some() && !still && !crate::youtube::in_view(app) {
         window = window.child(crate::fx::ripple_slot().key("ripple").absolute(0.0, 0.0).size(width, height));
     }
+    if !app.sheds.is_empty() && !still && app.preferences.open.is_none() {
+        window = window.child(crate::fx::shed().key("shed").absolute(0.0, 0.0).size(width, height).inert());
+    }
     if cfg!(windows) && app.player.transport.playback == Playback::Playing {
         window = window.child(crate::pace::lookout());
     }
     window
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::Env;
+
+    struct Nobody;
+
+    impl Backend for Nobody {
+        fn send(&mut self, _: &mut State, _: Intent) {}
+    }
+
+    /// Built again after a rest, and then left alone: a window that asked for a picture after every one of its
+    /// rests would never have any.
+    #[test]
+    fn a_rest_is_made_up_for_once() {
+        let mut window = window("test", || Tint::new(Nobody), &[]).headless_runtime(SIZE, Env { system_dark: true, scale: 1.0 });
+        let mut rest = |pictures: usize| {
+            for _ in 0..pictures {
+                window.frame(1.0 / 60.0);
+            }
+            window.update_if(on_rest)
+        };
+        assert!(rest(3), "the pictures before it may have used what it gives back");
+        assert!(!rest(1), "only the picture it asked for came since");
+        assert!(rest(2), "somebody has been at the window again");
+        assert!(!rest(1));
+    }
 }

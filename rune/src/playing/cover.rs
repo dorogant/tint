@@ -84,6 +84,11 @@ impl Sway {
         self.unseen.set(true);
     }
 
+    /// How far the card is turned now, in radians.
+    pub(crate) fn turn(&self) -> f32 {
+        self.turn.get()
+    }
+
     /// Turns the card to where it has got, which asks for a picture of the window.
     pub(crate) fn show(&self) {
         if self.unseen.take() {
@@ -124,6 +129,8 @@ pub(crate) struct Stands {
     pub colours: Option<ArtId>,
     /// The playing song's cover while something of it is missing, and when to stop waiting.
     waits: Option<(ArtId, f64)>,
+    /// The song the cover was last there for.
+    song: Option<String>,
     /// When a cover last took another's place, on the app clock.
     turned: Option<f64>,
     /// How large it was last drawn, in points.
@@ -138,13 +145,19 @@ const WAIT_WAKE: WakeKey = WakeKey::new(0x7469_6e74_000c);
 /// Notes at every poll what has come of the playing song's cover. True when the last one's is let
 /// go of without it, which the views have to be built for.
 pub(crate) fn follow(app: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let (mut another, mut over) = (false, false);
+    let (mut another, mut over, mut next) = (false, false, None);
+    let last = app.stands.cover.clone();
     let stands = &mut app.stands;
     if let Some(playing) = app.player.track.as_ref().and_then(|track| track.art.as_ref()) {
         let (held, read) = (app.art.held(playing).is_some(), app.art.palette(playing).is_some());
         if held && stands.cover.as_ref() != Some(playing) {
             another = stands.cover.replace(playing.clone()).is_some();
             stands.turned = another.then_some(now);
+        }
+        // Songs of one album wear one cover, and the disc turns over for each of them all the same.
+        let song = app.player.track.as_ref().map(|track| &track.uri);
+        if held && stands.song.as_ref() != song {
+            next = stands.song.replace(song.cloned().unwrap_or_default()).and(last).map(|last| (last, playing.clone()));
         }
         if read && stands.colours.as_ref() != Some(playing) {
             stands.colours = Some(playing.clone());
@@ -177,9 +190,23 @@ pub(crate) fn follow(app: &mut State, now: f64, tx: &mut Tx) -> bool {
     if another || over {
         tx.animated();
     }
-    let arrives = another && app.nav.surface() == Surface::NowPlaying && !app.still.get();
-    app.sway.follow(arrives, now, tx);
-    over
+    let watched = app.nav.surface() == Surface::NowPlaying && !app.still.get();
+    // Without the compositor nothing would move them on.
+    let able = app.turn.is_able();
+    let mut dealt = false;
+    match next.filter(|_| watched && able) {
+        Some((last, next)) if app.settings.cover == CoverShape::Disc => {
+            app.turn.flip(&last, &next, now);
+            app.meter.falls();
+        }
+        Some((last, next)) => dealt = app.deal.deal(&last, &next, app.turn.is_back(now), app.sway.turn()),
+        None => {}
+    }
+    app.sway.follow(another && watched && !able, now, tx);
+    if dealt {
+        tx.animated();
+    }
+    over | dealt | app.deal.is_over(watched && app.visible, tx)
 }
 
 /// Where a new cover is headed as it dips, in shares of its size, and for how many seconds. The
@@ -189,10 +216,10 @@ const DOWN: f64 = 0.1;
 const WAKE: WakeKey = WakeKey::new(0x7469_6e74_000b);
 
 /// The reflection's room under the card, as a share of the cover's size.
-const FOOT: f32 = 0.16;
+pub(super) const FOOT: f32 = 0.16;
 /// The card's side as a share of the cover's size. The rest is room for the
 /// near edge, which perspective draws about 6% taller than the card.
-const INSET: f32 = 0.9;
+pub(super) const INSET: f32 = 0.9;
 
 /// The room a disc with no ring round it has for its light, as a share of its size like `RING`.
 const LIGHT: f32 = 1.16;
@@ -242,11 +269,14 @@ pub(super) fn stand(app: &Tint, size: f32, still: bool) -> El {
     }
 
     let picture = if card { self::card(app, size, still) } else { disc(app, size) };
+    // It turns over in the place of the disc, which is out of sight for as long.
+    let coin = (!card && !still).then(|| fx::flip().absolute(0.0, 0.0).size(size, size));
+    let picture = if coin.is_some() { el().size(size, size).live_opacity(&app.turn.disc).child(picture) } else { picture };
     let place = el().key("cover").absolute(at, at).size(size, size * (1.0 + foot)).radius(if card { 0.0 } else { size / 2.0 });
     // All of it dips together: a cover that drew back by itself would leave a gap inside its light.
     let stage = dipping(app, el().key("stage-visual").size(width, height).child(round));
     if app.away() {
-        return stage.child(place.child(picture));
+        return stage.child(place.child(picture).children(coin));
     }
     let open = app.toolbar.cover;
     let name = t("Cover and visualizer");
@@ -272,6 +302,7 @@ pub(super) fn stand(app: &Tint, size: f32, still: bool) -> El {
         .hover_group_pointer()
         .on_press(|app: &mut Tint| app.toolbar.cover ^= true)
         .child(picture)
+        .children(coin)
         .child(badge);
     if !open {
         // Over the badge, on the cover itself: under the cover is the song's name.
@@ -297,6 +328,10 @@ pub(crate) fn picture(app: &Tint, place: &str, side: f32, radius: f32) -> El {
     if let Some(playing) = app.player.track.as_ref().and_then(|track| track.art.as_ref()).filter(|playing| art != Some(playing)) {
         app.art.ask(playing, side);
     }
+    pictured(app, art, place, side, radius)
+}
+
+fn pictured(app: &Tint, art: Option<&ArtId>, place: &str, side: f32, radius: f32) -> El {
     let name = art.map_or("none", |art| &*art.0);
     let another = app.stands.turned.is_some_and(|turned| app.now - turned < ARRIVES);
     // The next one is there at once and the last one fades away over it: with both of them half
@@ -309,10 +344,11 @@ pub(crate) fn picture(app: &Tint, place: &str, side: f32, radius: f32) -> El {
         .transition_motion(Curve::tween(0.01, Easing::LINEAR), Curve::tween(0.35, Easing::LINEAR))
 }
 
-/// Keyed for the live backgrounds: this is where a kick lands.
+/// Keyed for the live backgrounds: this is where a kick lands. It throws no shadow: what cuts it to its round would
+/// cut that off as well, and Rune works it out all the same.
 fn disc(app: &Tint, size: f32) -> El {
     let radius = size / 2.0;
-    let disc = el().key("disc").size(size, size).radius(radius).shadow(size * 0.03, size * 0.09, BLACK.alpha(0.45));
+    let disc = el().key("disc").size(size, size).radius(radius);
     // Cut to its round by the frame that flies, as the bar's is, and not by the picture in it.
     flying(app, disc.clip_rounded(radius).child(picture(app, "disc", size, 0.0)))
 }
@@ -347,46 +383,69 @@ fn wash() -> &'static Pixels {
 fn card(app: &Tint, size: f32, still: bool) -> El {
     let side = (size * INSET).round();
     let corner = side * 0.085;
-    // From the card's foot to the foot of the room under the cover.
-    let below = (size * (1.0 + FOOT) - (size + side) / 2.0 - 1.0).max(1.0);
-    let sway = &app.sway;
+    let (sway, deal) = (&app.sway, &app.deal);
+    deal.built(size);
     sway.side.set(side);
     if still || !app.settings.cover_motion {
         sway.clock.set(0.0);
     }
     sway.stand(Sway::turned(sway.clock.get()));
 
-    let across = side * (WIDE + LEAN.tan());
-    let light = el().absolute(-across / 2.0, 0.0).size(across, side).pixels(wash()).live_offset(&sway.glare);
+    // Keyed by whose turn it is: a card that is dealt takes its picture along, and none of it fades on the next one.
+    // Until one that comes back has landed, the last one is still what it lands on.
+    let covered = deal.covered();
+    let own = |place: &str| {
+        let shown = picture(app, place, side, corner);
+        let picture = covered.as_ref().map_or(shown, |last| pictured(app, Some(last), place, side, corner));
+        el().key(format!("lies-{}", deal.number())).size(side, side).mount_whole().transition(Transition::none()).child(picture)
+    };
     let face = el()
         .key("card")
         .size(side, side)
         .radius(corner)
         .clip_rounded(corner)
-        .child(picture(app, "card", side, corner))
-        .child(light)
+        .child(own("card"))
+        .child(glare(app, side))
+        .children(deal.shadow(side, corner))
         .child(el().absolute(0.0, 0.0).size(side, side).radius(corner).border(1.0, WHITE.alpha(0.28)));
+    let mirror = own("mirror");
+    let face = flying(app, face).matched_in_place();
+    el().size(size, size * (1.0 + FOOT)).child(deal.next(turning(size, &sway.turn, Some(deal.floor(mirror)), face)))
+}
+
+/// The light on the card, which wanders over it as it sways.
+pub(super) fn glare(app: &Tint, side: f32) -> El {
+    let across = side * (WIDE + LEAN.tan());
+    el().absolute(-across / 2.0, 0.0).size(across, side).pixels(wash()).live_offset(&app.sway.glare)
+}
+
+/// `face` turned by `turn` over the reflection of `mirror`, in the room of a cover `size` across.
+pub(super) fn turning(size: f32, turn: &Live<f32>, mirror: Option<El>, face: El) -> El {
+    let side = (size * INSET).round();
+    // From the card's foot to the foot of the room under the cover.
+    let below = (size * (1.0 + FOOT) - (size + side) / 2.0 - 1.0).max(1.0);
     // A third as bright where it meets the card, and gone at the foot.
-    let mirror = el()
-        .absolute(0.0, side + 1.0)
-        .size(side, below)
-        .clip_y()
-        .mask_linear(PI, [(0.0, 0.32), (1.0, 0.0)])
-        .a11y_hidden()
-        .child(el().size(side, side).absolute(0.0, 0.0).scale_xy(1.0, -1.0).child(picture(app, "mirror", side, corner)));
+    let mirror = mirror.map(|mirror| {
+        el().absolute(0.0, side + 1.0)
+            .size(side, below)
+            .clip_y()
+            .mask_linear(PI, [(0.0, 0.32), (1.0, 0.0)])
+            .a11y_hidden()
+            .child(el().size(side, side).absolute(0.0, 0.0).scale_xy(1.0, -1.0).child(mirror))
+    });
     let tall = side + 1.0 + below;
     let inset = (size - side) / 2.0;
-    el().size(size, size * (1.0 + FOOT)).child(
-        el().key("card-turn")
-            .absolute(inset, inset)
-            .size(side, tall)
-            .origin(0.5, side / 2.0 / tall)
-            // Near enough to read as depth, too far to distort the artwork.
-            .perspective(side * 2.8)
-            .live_rotate_y(&sway.turn)
-            .child(mirror)
-            .child(flying(app, face).matched_in_place()),
-    )
+    let turned = el()
+        .key("card-turn")
+        .absolute(inset, inset)
+        .size(side, tall)
+        .origin(0.5, side / 2.0 / tall)
+        // Near enough to read as depth, too far to distort the artwork.
+        .perspective(side * 2.8)
+        .live_rotate_y(turn)
+        .children(mirror)
+        .child(face);
+    el().size(size, size * (1.0 + FOOT)).origin(0.5, 0.5 / (1.0 + FOOT)).child(turned)
 }
 
 /// The popover the cover opens (`CoverControls` on the Mac): the rows Settings has, at hand.

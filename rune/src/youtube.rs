@@ -5,9 +5,13 @@
 //!
 //! The site brings its own library, search and player bar, so its page takes the
 //! sidebar's room as well, and Tint's bar leaves it alone.
+//!
+//! A listener who has asked for it (Settings) sees it in Tint's look instead: the host has the page put
+//! on Tint's colours and leave its menu and its bar out, and the window has its own sidebar and bar
+//! around it, as beside Spotify's pages. The site's name, its search and its sign-in stay the site's.
 
 use crate::app::{Intent, State, Tint};
-use crate::icons::BACK;
+use crate::icons::{BACK, UP};
 use crate::navigation::{Service, Surface};
 use crate::theme::{BLACK, SECONDARY, TROUBLE, WHITE, accent, accent_hover};
 use crate::words::{fill, t};
@@ -18,6 +22,8 @@ use rune::{Color, El, Icon, Key, KeyEvent, NativeView, PopupItem, PopupMenu, Tx,
 pub enum Action {
     /// Bring the site into Tint, on this run and on every later one.
     Open,
+    /// To one of the site's own places, by its menu.
+    Go(Place),
     /// Load the page again, or try once more after it couldn't be.
     Reload,
     /// To the site's page before this one.
@@ -32,6 +38,18 @@ pub enum Action {
     SignOut,
     /// Show where the web view this computer lacks can be had.
     GetWebView,
+}
+
+/// What the site's own menu leads to, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Home,
+    Explore,
+    Library,
+}
+
+impl Place {
+    pub const ALL: [Place; 3] = [Place::Home, Place::Explore, Place::Library];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,6 +79,12 @@ pub struct YouTube {
     pub host: Option<String>,
     /// The site has a page before this one.
     pub can_go_back: bool,
+    /// The site isn't what Tint's look was made for: it has changed, and stands as it is.
+    pub strange: bool,
+    /// Which of its places the site shows in Tint's look. None on any other page of it.
+    pub place: Option<Place>,
+    /// An advertisement sounds. The site's own bar has what belongs to it.
+    pub advert: bool,
 }
 
 impl YouTube {
@@ -76,15 +100,23 @@ impl YouTube {
 }
 
 /// The site's page is the one showing.
-pub(crate) fn in_view(state: &State) -> bool {
+pub fn in_view(state: &State) -> bool {
     chosen(state) && state.nav.web_library()
+}
+
+/// The site has Tint's look on. A sign-in on Google's page never has, nor has a site that has changed.
+pub fn dressed(state: &State) -> bool {
+    let site = &state.youtube;
+    let there = matches!(site.stage, Stage::Loading | Stage::Ready) && site.slot.is_some();
+    there && !state.settings.youtube_original && !site.strange && site.host.as_deref().is_none_or(|host| host == HOST)
 }
 
 /// The site shows under a bar of its own, with more on it than Tint's, and two
 /// bars stacked read as a mistake. Tint's stays under that page only for a
-/// Spotify song, which the site's bar can't control.
+/// Spotify song, which the site's bar can't control. In Tint's look it is the other way round, but for
+/// an advertisement, whose links and marks are on the site's bar.
 pub(crate) fn has_the_bar(state: &State) -> bool {
-    in_view(state) && (state.player.track.is_none() || state.player.service != Service::Spotify)
+    in_view(state) && (!dressed(state) || state.youtube.advert) && (state.player.track.is_none() || state.player.service != Service::Spotify)
 }
 
 /// The site has been opened, and its side of the window is the one chosen.
@@ -111,6 +143,8 @@ pub(crate) fn on_key(event: &KeyEvent, tx: &Tx) -> bool {
     has_the_keyboard(tx) && matches!(&event.key, Key::Text(text) if text == " ") && !event.mods.cmd
 }
 
+/// The site itself, as opposed to the pages of a sign-in.
+const HOST: &str = "music.youtube.com";
 const SITE: &str = "youtube-site";
 const ACCOUNT_BUTTON: &str = "youtube-account";
 const SIGN_OUT: &str = "sign-out";
@@ -142,28 +176,43 @@ pub(crate) fn page(app: &Tint, width: f32, height: f32, under: f32) -> El {
     s.panel().key("youtube").instant_changes().size(width, height).child(header(app, width, head)).child(body)
 }
 
+/// The site in Tint's look, on the panel any other page stands on.
+pub(crate) fn plain(app: &Tint, width: f32, height: f32, under: f32) -> El {
+    let slot = app.youtube.slot.as_ref().expect("a site that is dressed has a slot");
+    let site = el().key(SITE).size(width, height - under).native_view(slot);
+    app.scale().panel().key("youtube").instant_changes().size(width, height).child(site)
+}
+
+/// What can be done about the page, for the row of the service in the sidebar.
+pub(crate) fn menu(tx: &mut Tx, at: impl Into<rune::PopupAnchor>) {
+    let menu = PopupMenu::new()
+        .item(PopupItem::new("reload", t("Reload")))
+        .item(PopupItem::new("browser", t("Open in Browser")))
+        .separator()
+        .item(PopupItem::new(SIGN_OUT, t("Sign Out of YouTube Music")));
+    tx.popup_menu(menu, at, |app: &mut Tint, picked: Option<&str>, tx: &mut Tx| {
+        let action = match picked {
+            Some("reload") => Action::Reload,
+            Some("browser") => Action::Browser,
+            Some(SIGN_OUT) => Action::SignOut,
+            _ => return,
+        };
+        app.send(tx, Intent::YouTube(action));
+    });
+}
+
 fn header(app: &Tint, width: f32, height: f32) -> El {
     let s = app.scale();
     let site = &app.youtube;
     let shortcut = if cfg!(target_os = "macos") { fill("Show the %@ library (⌘%lld)", &["Spotify", "1"]) } else { fill("Show the %@ library (Ctrl+%lld)", &["Spotify", "1"]) };
-    let spotify = row()
-        .key("youtube-leave")
-        .h(s.px(24.0))
-        .pl(s.px(6.0))
-        .pr(s.px(11.0))
-        .gap(s.px(3.0))
-        .center_y()
-        .radius(s.px(12.0))
-        .role("button")
-        .label("Spotify")
+    let spotify = way(app, "youtube-leave", &BACK, "Spotify")
         .help(shortcut)
         .help_above()
-        .focusable(true)
-        .fill(WHITE.alpha(0.1))
-        .hover_fill(WHITE.alpha(0.16))
-        .on_press(|app: &mut Tint| app.nav.show_service(Service::Spotify))
-        .child(s.symbol(&BACK, 14.0, 0.9))
-        .child(s.label("Spotify", 12.0, 600.0, 0.95));
+        .on_press(|app: &mut Tint| app.nav.show_service(Service::Spotify));
+    // Everywhere else that is what Tint's bar is for.
+    let player = has_the_bar(app).then(|| {
+        way(app, "youtube-player", &UP, t("Now Playing")).on_press(|app: &mut Tint, tx: &mut Tx| app.open_player(tx))
+    });
     // The window's own Back walks Tint's pages; the site's pages have their own way back.
     let back = glyph(app, "youtube-back", t("Back"), &BACK, site.can_go_back, |app, tx| app.send(tx, Intent::YouTube(Action::Back)));
     let said = match site.stage {
@@ -194,6 +243,28 @@ fn header(app: &Tint, width: f32, height: f32) -> El {
                 }
             });
         }))
+        .children(player)
+}
+
+/// A way from the site's page to another of Tint's, at one end of the line above it. The caller says
+/// what a press does.
+fn way(app: &Tint, key: &'static str, arrow: &'static Icon, place: &str) -> El {
+    let s = app.scale();
+    row()
+        .key(key)
+        .h(s.px(24.0))
+        .pl(s.px(6.0))
+        .pr(s.px(11.0))
+        .gap(s.px(3.0))
+        .center_y()
+        .radius(s.px(12.0))
+        .role("button")
+        .label(place)
+        .focusable(true)
+        .fill(WHITE.alpha(0.1))
+        .hover_fill(WHITE.alpha(0.16))
+        .child(s.symbol(arrow, 14.0, 0.9))
+        .child(s.label(place, 12.0, 600.0, 0.95))
 }
 
 /// Nothing of the site is there: a computer with no connection, or a page whose process ended.

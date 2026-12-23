@@ -24,10 +24,6 @@ struct SidebarView: View {
                     NavRow(title: "Home", systemImage: "house.fill", route: .home, selection: selection)
                     NavRow(title: "Songs", systemImage: "star.fill", route: .songs, selection: selection)
                     NavRow(title: "Albums", systemImage: "square.stack.fill", route: .albums, selection: selection)
-                    // Built on Spotify's catalogue and rankings (`MusicService`).
-                    if library.service.hasMix {
-                        NavRow(title: "Mix", systemImage: "sparkles", route: .mix, selection: selection)
-                    }
                     if library.service.hasRankings {
                         NavRow(title: "Stats", systemImage: "chart.bar.fill", route: .stats, selection: selection)
                     }

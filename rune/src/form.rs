@@ -144,8 +144,50 @@ pub fn pick<T: Copy + PartialEq + 'static>(
             Segment::new(*value, format!("pick-{blob}-{index}"), label, segment(s, label))
         })
         .collect();
-    let switch = segmented(Kit::of(app), blob, s.px(30.0), &segments, chosen, None, move |app: &mut Tint, value, _: &mut Tx| set(app, value));
+    let switch = segmented(Kit::of(app), blob, s.px(30.0), &segments, chosen, move |app: &mut Tint, value, _: &mut Tx| set(app, value));
     dimmed(line(app, name, "", switch), enabled)
+}
+
+/// One of a few things on a tile of its own: its key, a mark over its name, what it is for those who can't see it,
+/// whether it is the one that is chosen, and what a press does.
+pub(crate) type Tile<F> = (String, &'static Icon, &'static str, &'static str, bool, F);
+
+/// These on tiles, so many `across` a line of `width`. `name` is what is chosen here.
+pub(crate) fn tiles<F: Fn(&mut Tint) + 'static>(app: &Tint, name: &str, width: f32, across: usize, all: impl Iterator<Item = Tile<F>>) -> El {
+    let s = app.scale();
+    let gap = s.px(6.0);
+    let room = width - gap * (across - 1) as f32;
+    // In whole points, and what is over goes to the first of a line, a point each.
+    let side = (room / across as f32).floor();
+    let over = (room - side * across as f32) as usize;
+    let mut tiles = row().w(width).flex_wrap().gap(gap).role("radiogroup").label(t(name));
+    for (at, one) in all.enumerate() {
+        tiles = tiles.child(tile(app, one, if at % across < over { side + 1.0 } else { side }));
+    }
+    tiles
+}
+
+/// A mark over a name. The one that is on is lit in the accent, as a preset is.
+fn tile<F: Fn(&mut Tint) + 'static>(app: &Tint, (key, mark, name, about, on, press): Tile<F>, width: f32) -> El {
+    let s = app.scale();
+    let ink = if on { Color::srgb(INK) } else { WHITE.alpha(0.88) };
+    col()
+        .key(key)
+        .size(width, s.px(54.0))
+        .center()
+        .gap(s.px(4.0))
+        .radius(s.px(11.0))
+        .fill(if on { accent().alpha(0.9) } else { WHITE.alpha(0.055) })
+        .role("radio")
+        .label(format!("{}: {}", t(name), t(about)))
+        .checked(on)
+        .focusable(true)
+        .hover_group_pointer()
+        .hover_fill(if on { accent() } else { WHITE.alpha(0.11) })
+        .press_scale(PRESSED)
+        .on_press(press)
+        .child(icon(mark, s.px(20.0)).color(ink))
+        .child(s.label(t(name), 11.5, 600.0, 1.0).color(ink))
 }
 
 /// A button that does something at once, in words.

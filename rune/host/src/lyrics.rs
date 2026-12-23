@@ -1,6 +1,6 @@
-//! The playing song's words, from LRCLIB. They are looked up on a thread of
-//! their own, a song that is no longer on is not looked up at all, and the
-//! last two dozen answers are kept for an hour.
+//! The playing song's words, from LRCLIB, and those of the song that comes next.
+//! Each are looked up on a thread of their own, a song that is no longer on is
+//! not looked up at all, and the last two dozen answers are kept for an hour.
 
 mod lrc;
 mod service;
@@ -28,6 +28,24 @@ struct Signature<'song> {
     duration: Option<f64>,
 }
 
+impl Signature<'_> {
+    /// The same recording. Spotify's queue and the player that has it on may tell its length
+    /// a moment differently.
+    fn fits(&self, other: &Signature<'_>) -> bool {
+        let close = match (self.duration, other.duration) {
+            (Some(one), Some(other)) => (one - other).abs() < 1.0,
+            (one, other) => one == other,
+        };
+        close && (self.title, self.artist, self.album) == (other.title, other.artist, other.album)
+    }
+}
+
+/// Whether there is enough to look for.
+fn is_named(track: &Track) -> bool {
+    let song = signature(track);
+    !song.title.is_empty() && !song.artist.is_empty()
+}
+
 fn signature(track: &Track) -> Signature<'_> {
     let duration = track.duration_ms / 1000.0;
     Signature {
@@ -50,7 +68,7 @@ struct Cache(VecDeque<Cached>);
 impl Cache {
     fn get(&self, track: &Track, now: Instant) -> Option<Lyrics> {
         let song = signature(track);
-        self.0.iter().find(|entry| entry.expires > now && signature(&entry.track) == song).map(|entry| entry.lyrics.clone())
+        self.0.iter().find(|entry| entry.expires > now && signature(&entry.track).fits(&song)).map(|entry| entry.lyrics.clone())
     }
 
     fn save(&mut self, track: Arc<Track>, lyrics: &Lyrics, now: Instant) {
@@ -67,24 +85,18 @@ impl Cache {
     }
 }
 
-pub struct Words {
-    shown: Option<(u64, Arc<Track>)>,
+/// A thread that looks words up. An answer counts while nothing else was asked of it since.
+struct Lane {
+    number: u8,
     revision: Arc<AtomicU64>,
     jobs: Sender<(u64, Arc<Track>)>,
-    answers: Receiver<(u64, Lyrics)>,
-    cache: Cache,
+    /// The song there is no answer for yet.
+    asked: Option<Arc<Track>>,
 }
 
-impl Drop for Words {
-    fn drop(&mut self) {
-        self.revision.fetch_add(1, Ordering::Release);
-    }
-}
-
-impl Words {
-    pub fn new(mut source: Source, wake: Waker) -> Self {
+impl Lane {
+    fn open(number: u8, mut source: Source, replies: Sender<Answer>, wake: Waker) -> Lane {
         let (jobs, requests) = mpsc::channel::<(u64, Arc<Track>)>();
-        let (replies, answers) = mpsc::channel();
         let revision = Arc::new(AtomicU64::new(0));
         let latest = revision.clone();
         thread::spawn(move || {
@@ -99,12 +111,62 @@ impl Words {
                     Err(Failure::Unavailable) => Lyrics::Failed(UNAVAILABLE.into()),
                     Err(Failure::Cancelled) => continue,
                 };
-                if current() && replies.send((ticket, lyrics)).is_ok() {
+                if current() && replies.send(Answer { lane: number, ticket, lyrics }).is_ok() {
                     wake();
                 }
             }
         });
-        Self { shown: None, revision, jobs, answers, cache: Cache::default() }
+        Lane { number, revision, jobs, asked: None }
+    }
+
+    /// Nobody waits for what was asked any more.
+    fn drop_it(&mut self) -> u64 {
+        self.asked = None;
+        self.revision.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// False when the thread is gone.
+    fn ask(&mut self, track: &Arc<Track>) -> bool {
+        let ticket = self.drop_it();
+        self.asked = Some(track.clone());
+        self.jobs.send((ticket, track.clone())).is_ok()
+    }
+
+    /// The song `answer` is about, if it is the one that was asked for.
+    fn take(&mut self, answer: &Answer) -> Option<Arc<Track>> {
+        let fits = answer.lane == self.number && answer.ticket == self.revision.load(Ordering::Acquire);
+        self.asked.take_if(|_| fits)
+    }
+}
+
+impl Drop for Lane {
+    fn drop(&mut self) {
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+}
+
+struct Answer {
+    lane: u8,
+    ticket: u64,
+    lyrics: Lyrics,
+}
+
+pub struct Words {
+    shown: Option<(u64, Arc<Track>)>,
+    /// For the song that is on, and for the one that comes next. When that comes they change places.
+    now: Lane,
+    next: Lane,
+    /// The next song, whose words are looked for while this one plays.
+    expected: Option<Arc<Track>>,
+    answers: Receiver<Answer>,
+    cache: Cache,
+}
+
+impl Words {
+    pub fn new(source: Source, wake: Waker) -> Self {
+        let (replies, answers) = mpsc::channel();
+        let lane = |number| Lane::open(number, source.clone(), replies.clone(), wake.clone());
+        Self { shown: None, now: lane(0), next: lane(1), expected: None, answers, cache: Cache::default() }
     }
 
     pub fn poll(&mut self, player: &mut Player) -> bool {
@@ -116,21 +178,43 @@ impl Words {
             _ => true,
         };
         if changed {
-            let ticket = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
             self.shown = player.track.as_ref().map(|track| (player.generation, Arc::new(track.clone())));
-            player.lyrics = match &self.shown {
-                None => Lyrics::None,
-                Some((_, track)) => self.request(ticket, track),
+            player.lyrics = match self.shown.clone() {
+                None => {
+                    self.now.drop_it();
+                    Lyrics::None
+                }
+                Some((_, track)) => self.request(&track),
             };
         }
-        while let Ok((ticket, lyrics)) = self.answers.try_recv() {
-            if ticket == self.revision.load(Ordering::Acquire) && let Some((_, track)) = &self.shown {
-                self.cache.save(track.clone(), &lyrics, Instant::now());
-                player.lyrics = lyrics;
+        while let Ok(answer) = self.answers.try_recv() {
+            if let Some(track) = self.now.take(&answer) {
+                self.cache.save(track, &answer.lyrics, Instant::now());
+                player.lyrics = answer.lyrics;
                 changed = true;
+            } else if let Some(track) = self.next.take(&answer) {
+                self.cache.save(track, &answer.lyrics, Instant::now());
             }
         }
         changed
+    }
+
+    /// `track` comes next: its words are looked for now, and are there when it does. What of
+    /// them can't be had is looked for again then.
+    pub fn expect(&mut self, track: Option<&Track>) {
+        if self.expected.as_deref().map(signature) == track.map(signature) {
+            return;
+        }
+        self.expected = track.map(|track| Arc::new(track.clone()));
+        let missing = self.expected.clone().filter(|track| is_named(track) && self.cache.get(track, Instant::now()).is_none());
+        match missing {
+            Some(track) => {
+                self.next.ask(&track);
+            }
+            None => {
+                self.next.drop_it();
+            }
+        }
     }
 
     /// Looks once more for words that couldn't be had. Anything else that is
@@ -142,17 +226,21 @@ impl Words {
         }
     }
 
-    fn request(&self, ticket: u64, track: &Arc<Track>) -> Lyrics {
-        let song = signature(track);
-        if song.title.is_empty() || song.artist.is_empty() {
+    fn request(&mut self, track: &Arc<Track>) -> Lyrics {
+        if !is_named(track) {
+            self.now.drop_it();
             return Lyrics::Missing;
         }
         if let Some(lyrics) = self.cache.get(track, Instant::now()) {
+            self.now.drop_it();
             return lyrics;
         }
-        match self.jobs.send((ticket, track.clone())) {
-            Ok(()) => Lyrics::Loading,
-            Err(_) => Lyrics::Failed(UNAVAILABLE.into()),
+        // It is the one that was to come, and its answer is on its way.
+        if self.next.asked.as_ref().is_some_and(|asked| signature(asked).fits(&signature(track))) {
+            std::mem::swap(&mut self.now, &mut self.next);
+            self.next.drop_it();
+            return Lyrics::Loading;
         }
+        if self.now.ask(track) { Lyrics::Loading } else { Lyrics::Failed(UNAVAILABLE.into()) }
     }
 }

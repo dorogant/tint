@@ -125,6 +125,68 @@ fn the_window_goes_on_flat_until_its_glass_is_made() {
     }
 }
 
+/// The glass waits for the shaders of the first page alone, and what only Now Playing has is made after that: the
+/// light round the disc, the playhead's line. Without either the page is there all the same.
+#[test]
+fn what_another_page_has_comes_behind_the_glass() {
+    let opens = |mut gfx: Gfx, soon: bool| {
+        let mut screen = Screen::over(opened(scene("home")), LAPTOP.0, LAPTOP.1)?;
+        screen.gfx = std::mem::take(&mut gfx);
+        while !screen.gfx.has_glass() {
+            screen.run(FRAME);
+        }
+        if !soon {
+            screen.run(1.0);
+        }
+        tap(&mut screen.runtime, "open-player");
+        screen.run(1.5);
+        assert!(!screen.gfx.animating(), "it goes on for nothing");
+        Some(screen.render(FRAME, true))
+    };
+    let Some(whole) = opens(Gfx::default(), false) else { return };
+    for soon in [true, false] {
+        let mut gfx = Gfx::default();
+        painted_by(&mut gfx, scene("home")).expect("a picture");
+        let late = opens(gfx, soon).expect("there was one before");
+        let most = whole.iter().zip(&late).map(|(whole, late)| whole.abs_diff(*late)).max();
+        assert!(most <= Some(2), "with it opened {}, something is missing: {most:?} of 255", if soon { "at once" } else { "later" });
+    }
+}
+
+/// Spotify says which song plays about when the glass is made. The name there was leaves then, and stood at its
+/// place as well: in the picture of the window without glass, for as long as that took to fade.
+#[test]
+fn a_song_that_changes_while_the_glass_comes_is_named_once() {
+    let mut gfx = Gfx::default();
+    painted_by(&mut gfx, scene("home")).expect("a picture");
+    let Some(mut screen) = Screen::over(opened(scene("home")), LAPTOP.0, LAPTOP.1) else { return };
+    screen.gfx = gfx;
+    let plays = |screen: &mut Screen, song: &'static str| {
+        let named = move |app: &mut Tint| {
+            let track = app.player.track.as_mut().expect("a song");
+            (track.name, track.uri) = (song.into(), format!("spotify:track:{song}"));
+        };
+        screen.runtime.update(move |app, _| named(app));
+    };
+    plays(&mut screen, "Its name goes on for a good while");
+    while !screen.gfx.has_glass() {
+        screen.run(FRAME);
+    }
+    let end = |screen: &Screen| rect(&screen.runtime, "bar-artists").iter().step_by(2).sum::<f32>();
+    let ([_, top, _, tall], long) = (rect(&screen.runtime, "bar-artists"), end(&screen));
+    plays(&mut screen, "Short");
+    // Three times as long as the old name takes to go, and before the glass is whole.
+    screen.run(0.15);
+    let picture = screen.render(FRAME, true);
+    let (scale, width) = (LAPTOP.1, (LAPTOP.0.0 * LAPTOP.1) as usize);
+    let (from, to) = (((end(&screen) + 10.0) * scale) as usize, (long * scale) as usize);
+    assert!(to > from + 60, "the names end at {from} and at {to}");
+    let line = (top * scale) as usize..((top + tall) * scale) as usize;
+    let lit = line.flat_map(|y| (from..to).map(move |x| (y * width + x) * 4)).map(|at| picture[at + 1]);
+    let (dark, bright) = lit.fold((255, 0), |(dark, bright), one| (one.min(dark), one.max(bright)));
+    assert!(bright - dark < 24, "where the old name was it is {dark} to {bright} of 255 light");
+}
+
 /// The song that is on may pick another background a second after the window opened, when Spotify has said what it
 /// is, and so may the listener. The glass is still being made then, for the background there was. The window stood
 /// still for the other one's shaders as soon as it had its glass, as if nobody had seen it yet.

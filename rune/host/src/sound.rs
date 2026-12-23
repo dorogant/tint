@@ -10,9 +10,10 @@
 //!
 //! All of it happens on one thread, which sleeps unless a song plays here and
 //! something needs its sound: thirty analysis frames a second while the window
-//! shows something that moves with the music, and one look a second while the
-//! equalizer holds the sound. No test makes a tap or opens an output: they are
-//! given a made-up `Desk`.
+//! shows something that moves with the music, fifteen reads a second while it
+//! doesn't and the song has a part nobody heard yet (`relief`), and one look a
+//! second while the equalizer holds the sound. No test makes a tap or opens an
+//! output: they are given a made-up `Desk`.
 
 // Windows can't keep a player quiet, so there is nothing to shape and play again there.
 #[cfg_attr(windows, allow(dead_code))]
@@ -39,8 +40,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tint_audio::Feed;
 use tint_song::SpectrumFrame;
+use tint_song::relief::Place;
 use tint_ui::model::Shaping;
 use tint_ui::player::{Clock, Player};
+use tint_ui::relief::SharedRelief;
 use tint_ui::settings::Voice;
 
 /// Whose sound it is.
@@ -70,14 +73,47 @@ pub struct Wants {
     /// How often a song was jumped in so far. What sounded before a jump says nothing
     /// about what comes after it.
     pub jumps: u64,
+    /// Where in the song the player is. None while it stands.
+    pub spot: Option<Spot>,
+    /// Some of what comes yet in the song was never heard here. It is written down while the sound is read.
+    pub lacks: bool,
+    /// The playhead shows how loud a song was. What was never heard is listened to then, whether or not
+    /// anybody looks: one that knew only what was looked at would hardly ever know a song.
+    pub remembers: bool,
     pub equalizer: Voice,
     /// It matters which of the computer's outputs is in use.
     pub outputs: bool,
 }
 
+impl Wants {
+    /// The sound is needed for the song's own sake.
+    fn listens(&self) -> bool {
+        self.lacks && self.remembers
+    }
+}
+
 /// A clock set this far from where it was going, in milliseconds, is a jump in the song.
 /// Less is a player that says a little early or late where it is.
 const JUMP_MS: f64 = 1_000.0;
+
+/// Where a playing song was at a moment. It has gone on since.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot {
+    /// The song's address.
+    uri: Arc<str>,
+    at: Instant,
+    position_ms: f64,
+    length_ms: f64,
+    /// How far up the player is turned, in percent.
+    volume: u8,
+}
+
+impl Spot {
+    fn place(&self, now: Instant) -> Place {
+        let since = now.saturating_duration_since(self.at).as_secs_f64() * 1_000.0;
+        Place { end_ms: self.position_ms + since, length_ms: self.length_ms, volume: self.volume }
+    }
+}
 
 /// Where the song that is on was last said to be. Its clock tells of every jump, whether
 /// it was made on Tint's bar, on the site's own page or on a phone.
@@ -86,17 +122,28 @@ struct Course {
     song: u64,
     clock: Option<Clock>,
     jumps: u64,
+    spot: Option<Spot>,
 }
 
 impl Course {
     fn follow(&mut self, player: &Player, now: f64) -> u64 {
+        let length_ms = player.duration_ms();
         let before = self.clock.replace(player.clock).filter(|_| self.song == player.generation);
         self.song = player.generation;
         if let Some(before) = before.filter(|before| *before != player.clock) {
-            let length = player.duration_ms();
-            let off = player.clock.position_ms(now, length) - before.position_ms(now, length);
+            let off = player.clock.position_ms(now, length_ms) - before.position_ms(now, length_ms);
             self.jumps += u64::from(off.abs() > JUMP_MS);
         }
+        let last = self.spot.take().filter(|_| before == Some(player.clock));
+        let song = player.track.as_ref().filter(|_| player.clock.running && length_ms > 0.0);
+        self.spot = song.map(|track| {
+            let volume = (player.volume * 100.0).round() as u8;
+            // As it was, unless the clock was set: worked out anew at every poll it would be another each time.
+            match last.filter(|last| *last.uri == *track.uri && last.length_ms == length_ms) {
+                Some(last) => Spot { volume, ..last },
+                None => Spot { uri: track.uri.as_str().into(), at: Instant::now(), position_ms: player.position_ms(now), length_ms, volume },
+            }
+        });
         self.jumps
     }
 }
@@ -189,7 +236,8 @@ pub fn this_computer() -> Option<Box<dyn Desk>> {
 
 /// How long the equalizer holds the sound after the player stops. The last of
 /// it is still on its way out, and a pause between two songs shouldn't hand the
-/// sound back and forth.
+/// sound back and forth. A tap that only listens is kept for as long once there is
+/// nothing to write down.
 const LINGER: Duration = Duration::from_secs(3);
 /// How long it holds it with nothing set that can be heard, which still costs an output and a
 /// delay. A drag goes through there, and so does a listener who compares, and the sound can be
@@ -251,6 +299,8 @@ struct Keeper {
     played: Option<Instant>,
     /// The last moment the equalizer was on and did something to the sound.
     curved: Option<Instant>,
+    /// The last moment there was something in a song to be written down.
+    lacked: Option<Instant>,
     look: Instant,
     /// When a tap that was refused is asked for again, and how often it was.
     retry: Instant,
@@ -287,6 +337,7 @@ impl Keeper {
             held: None,
             played: None,
             curved: None,
+            lacked: None,
             look: now,
             retry: now,
             refusals: 0,
@@ -302,9 +353,11 @@ impl Keeper {
         }
     }
 
-    /// True while there is sound to analyse and somebody to see it.
-    fn analyses(&self) -> bool {
-        self.held.is_some() && self.wants.playing && self.wants.seen
+    /// How often the sound is read: for what moves with it in sight, or only to write down how
+    /// loud the song is.
+    fn reads(&self) -> Option<Duration> {
+        let wants = self.held.as_ref().map(|_| &self.wants).filter(|wants| wants.playing)?;
+        if wants.seen { Some(Pump::INTERVAL) } else { wants.listens().then_some(Pump::UNSEEN) }
     }
 
     /// Brings what runs in line with what is wanted. Says when it needs to be
@@ -328,6 +381,9 @@ impl Keeper {
         }
         if self.wants.equalizer.shapes() || wants.equalizer.shapes() {
             self.curved = Some(now);
+        }
+        if self.wants.listens() || wants.listens() {
+            self.lacked = Some(now);
         }
         let starts = wants.playing && !self.wants.playing;
         if wants.source != self.wants.source {
@@ -366,7 +422,11 @@ impl Keeper {
         let curved = wants.equalizer.on && self.curved.is_some_and(|curved| now < curved + FLAT);
         let shaping = curved && ours && self.desk.takes_over() && (wants.playing || lingers);
         let seeing = wants.playing && wants.seen;
-        let Some(source) = wants.source.filter(|_| shaping || seeing) else {
+        // What the next song lacks is known a moment after it has begun. A tap that is there is kept
+        // meanwhile, and none is made for it.
+        let lately = self.held.is_some() && self.lacked.is_some_and(|lacked| now < lacked + LINGER);
+        let listening = wants.playing && (wants.listens() || lately);
+        let Some(source) = wants.source.filter(|_| shaping || seeing || listening) else {
             self.rest();
             return None;
         };
@@ -385,8 +445,8 @@ impl Keeper {
             self.curve.set(&self.wants.equalizer, held.tap.rate());
         }
         self.aim(process, shaping && !self.refused && self.rebuilt <= REBUILDS && self.trusts(process), now);
-        if self.feed.is_enabled() != self.analyses() {
-            self.feed.set_enabled(self.analyses());
+        if self.feed.is_enabled() != self.reads().is_some() {
+            self.feed.set_enabled(self.reads().is_some());
         }
         self.standing = match &self.held {
             _ if !shaping => Shaping::Idle,
@@ -563,8 +623,11 @@ struct Shared {
 
 /// Where what is heard goes, and what must be remembered of it.
 pub struct Ears {
-    /// Thirty times a second while there is something to hear, on the sound's own thread.
+    /// Thirty times a second while there is something to hear and somebody to see it, on the
+    /// sound's own thread.
     pub hear: Box<dyn FnMut(SpectrumFrame) + Send>,
+    /// How loud the parts of the song that is on are.
+    pub relief: SharedRelief,
     /// Whether the system lets Tint hear its player, when that was found out.
     pub remember: Box<dyn FnMut(bool) + Send>,
     /// What was last remembered.
@@ -588,9 +651,10 @@ impl Sound {
         Sound { shared, sent: Wants::default(), course: Course::default(), worker }
     }
 
-    /// How often a song was jumped in so far. To be asked at every poll.
-    pub fn jumps(&mut self, player: &Player, now: f64) -> u64 {
-        self.course.follow(player, now)
+    /// How often a song was jumped in so far, and where in the one that is on the player is. To be
+    /// asked at every poll.
+    pub fn follow(&mut self, player: &Player, now: f64) -> (u64, Option<Spot>) {
+        (self.course.follow(player, now), self.course.spot.clone())
     }
 
     /// Says what is wanted now. Cheap to say again.
@@ -644,9 +708,27 @@ impl Drop for Sound {
     }
 }
 
-/// Behind by more than this the analysis starts its count afresh. The computer
-/// may have slept, and an hour of frames would all come due at once.
+/// Behind by more than this the sound is counted afresh. The computer may have
+/// slept, and an hour of reads would all come due at once.
 const LATE: Duration = Duration::from_millis(500);
+
+/// When the sound is read. The analysis counts its frames to find the tempo, so each is timed
+/// from the first and not from the one before: late ones don't add up.
+struct Beat {
+    since: Instant,
+    count: u32,
+    every: Duration,
+}
+
+impl Beat {
+    fn new(every: Duration) -> Beat {
+        Beat { since: Instant::now(), count: 1, every }
+    }
+
+    fn due(&self) -> Instant {
+        self.since + self.every * self.count
+    }
+}
 
 fn run(desk: Box<dyn Desk>, mut ears: Ears, shared: &Shared) {
     let mut keeper = Keeper::new(desk, ears.known, Instant::now());
@@ -654,12 +736,9 @@ fn run(desk: Box<dyn Desk>, mut ears: Ears, shared: &Shared) {
     let mut wants = Wants::default();
     let mut output = None;
     let mut attend: Option<Instant> = None;
-    // The analysis counts its frames to find the tempo, so each is timed from
-    // the first and not from the one before: late ones don't add up.
-    let mut beat: Option<(Instant, u32)> = None;
+    let mut beat: Option<Beat> = None;
     loop {
-        let frame = beat.map(|(since, count)| since + Pump::INTERVAL * count);
-        let due = [attend, frame].into_iter().flatten().min();
+        let due = [attend, beat.as_ref().map(Beat::due)].into_iter().flatten().min();
         let changed = {
             let mut inbox = shared.inbox.lock().unwrap_or_else(PoisonError::into_inner);
             loop {
@@ -682,7 +761,7 @@ fn run(desk: Box<dyn Desk>, mut ears: Ears, shared: &Shared) {
         let now = Instant::now();
         if changed || attend.is_some_and(|due| now >= due) {
             attend = keeper.attend(&wants, now);
-            beat = keeper.analyses().then(|| beat.unwrap_or_else(|| (Instant::now(), 1)));
+            beat = keeper.reads().map(|every| beat.filter(|beat| beat.every == every).unwrap_or_else(|| Beat::new(every)));
             if keeper.known != ears.known {
                 ears.known = keeper.known;
                 (ears.remember)(keeper.known);
@@ -703,14 +782,20 @@ fn run(desk: Box<dyn Desk>, mut ears: Ears, shared: &Shared) {
                 (ears.wake)();
             }
         }
-        if let Some((since, count)) = &mut beat {
-            let due = *since + Pump::INTERVAL * *count;
+        if let Some(beat) = &mut beat {
             let now = Instant::now();
-            if now >= due {
-                (ears.hear)(pump.tick(&keeper.feed, keeper.passage));
-                *count += 1;
-                if now - due > LATE {
-                    (*since, *count) = (now, 1);
+            if now >= beat.due() {
+                pump.read(&keeper.feed, keeper.passage);
+                if let Some(spot) = wants.spot.as_ref().filter(|_| wants.lacks && wants.sounding) {
+                    ears.relief.add(&spot.uri, |relief| pump.listen(wants.song, spot.place(now), relief));
+                }
+                if wants.seen {
+                    (ears.hear)(pump.frame());
+                }
+                if now - beat.due() > LATE {
+                    *beat = Beat::new(beat.every);
+                } else {
+                    beat.count += 1;
                 }
             }
         }

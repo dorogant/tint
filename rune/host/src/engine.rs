@@ -9,12 +9,12 @@ use rune::Waker;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
-use tint_player::{CoreEvent, Engine, WebStart};
-use tint_soloist::{Environment, SoloistBackend, SoloistConfig};
-use tint_web::Client;
+use tint_player::{CoreEvent, Engine, PlayRequest, playback_start};
+use tint_soloist::{Environment, RemoteStart, SoloistBackend, SoloistConfig};
+use tint_web::{Client, StartError};
 use tokio::runtime::Runtime;
 
 /// An engine that is a program of its own.
@@ -45,19 +45,27 @@ pub type Finder = Arc<dyn Fn(&Client, Option<PathBuf>, Waker) -> Result<Found, M
 /// How long an engine that was told to stop is given to be gone.
 const ENDING: Duration = Duration::from_secs(3);
 
-/// Engines told to end and not yet gone. Their folder has room for one, so the
-/// next engine waits for them, and so does the end of the program.
-static LEAVING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+/// Engines told to end and not yet gone, and logins still to be forgotten. Their folder has room for one
+/// engine, so the next one waits for them, and so does the end of the program.
+struct Leaving {
+    engines: usize,
+    logins: usize,
+}
+
+static LEAVING: (Mutex<Leaving>, Condvar) = (Mutex::new(Leaving { engines: 0, logins: 0 }), Condvar::new());
+
+fn left(change: impl FnOnce(&mut Leaving)) {
+    change(&mut LEAVING.0.lock().unwrap());
+    LEAVING.1.notify_all();
+}
 
 /// Ends an engine without waiting for it.
 pub fn dismiss(engine: Arc<dyn Process>) {
-    let (count, gone) = &LEAVING;
-    *count.lock().unwrap() += 1;
+    left(|leaving| leaving.engines += 1);
     thread::spawn(move || {
         engine.end(ENDING);
         drop(engine);
-        *count.lock().unwrap() -= 1;
-        gone.notify_all();
+        left(|leaving| leaving.engines -= 1);
     });
 }
 
@@ -66,13 +74,15 @@ pub fn dismiss(engine: Arc<dyn Process>) {
 /// downloaded stays, as on the Mac.
 pub fn forget(engine: Option<Arc<dyn Process>>, vault: &Vault) {
     let kept = home(vault).map(|home| home.join(DATA));
-    let (count, gone) = &LEAVING;
-    *count.lock().unwrap() += 1;
+    vault.save_later(ADDRESS, &None::<String>);
+    left(|leaving| leaving.logins += 1);
+    if let Some(engine) = engine {
+        dismiss(engine);
+    }
     thread::spawn(move || {
-        if let Some(engine) = engine {
-            engine.end(ENDING);
-        }
-        drop(gone.wait_timeout_while(count.lock().unwrap(), ENDING, |leaving| *leaving > 1));
+        // For the engines alone: two that forget at once would wait for each other.
+        let (leaving, gone) = &LEAVING;
+        drop(gone.wait_timeout_while(leaving.lock().unwrap(), ENDING, |leaving| leaving.engines > 0));
         // Windows gives a folder up only once the program in it has let go of it.
         let began = Instant::now();
         while let Some(kept) = &kept {
@@ -82,19 +92,19 @@ pub fn forget(engine: Option<Arc<dyn Process>>, vault: &Vault) {
             }
             thread::sleep(Duration::from_millis(50));
         }
-        *count.lock().unwrap() -= 1;
-        gone.notify_all();
+        left(|leaving| leaving.logins -= 1);
     });
 }
 
 pub fn leaving() -> bool {
-    *LEAVING.0.lock().unwrap() > 0
+    let leaving = LEAVING.0.lock().unwrap();
+    leaving.engines + leaving.logins > 0
 }
 
-/// Waits until every engine told to end is gone. Never on the interface's thread.
+/// Waits until every engine told to end is gone, and what was to be forgotten with it. Never on the interface's thread.
 pub fn see_out() {
-    let (count, gone) = &LEAVING;
-    drop(gone.wait_timeout_while(count.lock().unwrap(), ENDING, |leaving| *leaving > 0));
+    let (leaving, gone) = &LEAVING;
+    drop(gone.wait_timeout_while(leaving.lock().unwrap(), ENDING, |leaving| leaving.engines + leaving.logins > 0));
 }
 
 /// Where this app's Soloist keeps its things, and the folder in there with its login.
@@ -120,10 +130,11 @@ pub fn soloist(vault: Vault) -> Finder {
             ..SoloistConfig::default()
         };
         let (engine, mut heard) = SoloistBackend::with_runtime(config, runtime().handle().clone());
-        // Soloist can start one song or a whole list; a list from its fourth song is Spotify's to start.
-        engine.set_remote_start(Some(Arc::new(WebStart::new(client.clone()))));
         let engine = Arc::new(engine);
         let running = Arc::downgrade(&engine);
+        let asked = running.clone();
+        let starts = Arc::new(Starts::new(client.clone(), vault.clone(), move || is_active(&asked)));
+        engine.set_remote_start(Some(starts.clone()));
         let (events, inbox) = mpsc::channel();
         thread::spawn(move || {
             let mut guard: Option<(u32, Option<Guard>)> = None;
@@ -133,6 +144,9 @@ pub fn soloist(vault: Vault) -> Finder {
                 if let Some(id) = id && guard.as_ref().is_none_or(|(guarded, _)| *guarded != id) {
                     guard = Some((id, Guard::over(id)));
                 }
+                if matches!(event, CoreEvent::DeviceInactive) {
+                    starts.overtaken();
+                }
                 if events.send(event).is_err() {
                     break;
                 }
@@ -141,6 +155,92 @@ pub fn soloist(vault: Vault) -> Finder {
         });
         Ok(Found { engine, events: inbox, key })
     })
+}
+
+/// Where this computer's address among the account's devices is kept.
+pub const ADDRESS: &str = "here.json";
+
+/// How soon after a start another device's taking over says that the start went there.
+const DOUBT: Duration = Duration::from_secs(5);
+
+/// Soloist can start one song or a whole list; a list from its fourth song is Spotify's to start, which
+/// wants to be told by an address of its own that this computer is meant. To ask for that takes as long
+/// as the start itself, so it is kept: the first press on Play after Tint was opened goes out at once too.
+pub struct Starts {
+    client: Client,
+    vault: Vault,
+    /// Whether Soloist is the account's active device by now.
+    active: Box<dyn Fn() -> bool + Send + Sync>,
+    /// The address, and when something was started there.
+    known: Mutex<(Option<String>, Option<Instant>)>,
+}
+
+impl Starts {
+    /// Reads a file.
+    pub fn new(client: Client, vault: Vault, active: impl Fn() -> bool + Send + Sync + 'static) -> Starts {
+        let address = vault.load::<Option<String>>(ADDRESS).flatten();
+        Starts { client, vault, active: Box::new(active), known: Mutex::new((address, None)) }
+    }
+
+    /// Looks for this computer among the account's devices. Another one may run Tint as well, by the same
+    /// name, so it is told by whether Soloist says that it is active, which only one of them is.
+    fn look(&self, name: &str) -> Result<String, StartError> {
+        let devices = self.client.playback_devices().map_err(StartError::Api)?;
+        let active = (self.active)();
+        let named = devices.into_iter().filter(|device| device.name == name && !device.is_restricted);
+        let mut ours: Vec<_> = named.filter_map(|device| Some((device.is_active == active, device.id?))).collect();
+        ours.sort_by_key(|(same, _)| !same);
+        let (same, address) = ours.into_iter().next().ok_or(StartError::DeviceNotFound)?;
+        if active && same {
+            self.keep(Some(address.clone()));
+        }
+        Ok(address)
+    }
+
+    fn keep(&self, address: Option<String>) {
+        self.vault.save_later(ADDRESS, &address);
+        self.known.lock().unwrap().0 = address;
+    }
+
+    /// Another device is the active one now. Right after a start here, that is where it went: Spotify can
+    /// be a moment late with which of two computers is active, and the address is the other one's.
+    pub fn overtaken(&self) {
+        let begun = self.known.lock().unwrap().1;
+        if begun.is_some_and(|begun| begun.elapsed() < DOUBT) {
+            self.keep(None);
+        }
+    }
+}
+
+impl RemoteStart for Starts {
+    fn takes(&self, request: &PlayRequest) -> bool {
+        playback_start(request).is_some()
+    }
+
+    fn start(&self, request: &PlayRequest, name: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let start = playback_start(request).ok_or("Soloist starts that by itself")?;
+        if !self.client.has_playback_permission() {
+            return Err(StartError::NotPermitted.into());
+        }
+        let known = {
+            let mut known = self.known.lock().unwrap();
+            known.1 = Some(Instant::now());
+            known.0.clone()
+        };
+        if let Some(address) = known {
+            match self.client.start_playback(&start, &address) {
+                // Spotify gives a device a new address now and then.
+                Err(error) if error.status() == Some(404) => {}
+                answer => return Ok(answer?),
+            }
+        }
+        Ok(self.client.start_playback(&start, &self.look(name)?)?)
+    }
+}
+
+/// Whether Soloist says it is the active device by now. It is given no time to become that.
+fn is_active(engine: &Weak<SoloistBackend>) -> bool {
+    engine.upgrade().is_some_and(|engine| runtime().block_on(engine.become_active(Duration::ZERO)))
 }
 
 /// Everywhere Soloist may be: where the listener said, then where Homebrew and
@@ -270,6 +370,15 @@ mod tests {
 
     fn player(program: &str, arguments: &[&str]) -> Child {
         Command::new(program).args(arguments).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("a program every Mac has")
+    }
+
+    /// A start runs on a thread of the engine's own runtime, and asks from there.
+    #[test]
+    fn an_engine_that_isnt_running_is_not_the_active_device() {
+        let engine = Arc::new(SoloistBackend::with_runtime(SoloistConfig::default(), runtime().handle().clone()).0);
+        let asked = Arc::downgrade(&engine);
+        let active = runtime().block_on(async { tokio::task::spawn_blocking(move || is_active(&asked)).await });
+        assert_eq!(active.ok(), Some(false));
     }
 
     #[test]

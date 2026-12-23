@@ -50,7 +50,7 @@ fn metals(app: &Tint) -> El {
         let name = t(metal.name());
         Segment::new(metal, format!("metal-{}", metal.name().to_lowercase()), name, segment(s, name)).with_coin(s, metal)
     });
-    segmented(Kit::of(app), 26, s.px(30.0), &choices, app.settings.metal, None, |app: &mut Tint, metal, _: &mut Tx| {
+    segmented(Kit::of(app), 26, s.px(30.0), &choices, app.settings.metal, |app: &mut Tint, metal, _: &mut Tx| {
         app.settings.metal = metal
     })
 }

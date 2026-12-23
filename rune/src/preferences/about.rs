@@ -103,7 +103,7 @@ pub(super) fn about(app: &Tint) -> Vec<El> {
         .gap(s.px(3.0))
         .child(s.label("Tint", 20.0, 700.0, 1.0))
         .child(s.digits(fill("Version %@", &[&app.version]), 12.5, 500.0, SECONDARY));
-    let link = |key, name: &'static str, link| line(app, name, "", push(app, key, "Open", true, move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Open(link))));
+    let link = |key, name: &'static str, link| line(app, name, "", push(app, key, "Open", true, move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Open(link))).label(t(name)));
     let itself = group(app, "", "A Spotify client with a look of its own. Spotify Premium is required. Not affiliated with Spotify.", [name]);
     let mut thanks = vec![
         link("about-soloist", "Playback engine: Spotify Soloist", Link::AboutSoloist),

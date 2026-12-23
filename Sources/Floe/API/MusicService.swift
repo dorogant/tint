@@ -44,11 +44,8 @@ enum MusicService: String, CaseIterable, Identifiable, Sendable, Codable {
         }
     }
 
-    /// What only Spotify offers in Tint: rankings from listening over months, the
-    /// mix built on ReccoBeats' catalogue of Spotify songs, other devices, and
-    /// editing playlists (not built for YouTube Music yet).
+    /// What only Spotify offers in Tint: rankings, other devices and editing playlists.
     var hasRankings: Bool { self == .spotify }
-    var hasMix: Bool { self == .spotify }
     var hasDevices: Bool { self == .spotify }
     var editsPlaylists: Bool { self == .spotify }
 }

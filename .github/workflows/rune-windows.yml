@@ -186,6 +186,7 @@ jobs:
         include:
           - what: Tests of the live backgrounds
             only: tests::backdrop
+            apart: true
           - what: Tests and pages
             only: --skip tests::backdrop
             pages: true
@@ -229,8 +230,24 @@ jobs:
           key: ${{ steps.kept.outputs.cache-primary-key }}
 
       # No account, no network and no sound card: the answers they are given are made up.
+      #
+      # The live backgrounds have a process for each test, as Rune gives its own. Without a graphics card
+      # Windows draws by itself (d3d10warp.dll), and that writes past the end of a table once one process has
+      # used enough shaders (build 26100, anomalyco/rune#10957). By all signs it was this that ended the one
+      # process they shared on 2026-12-23, with an access violation after 31 tests that had all passed.
       - name: Tests
-        run: cargo test --locked --manifest-path rune/Cargo.toml --workspace --all-features --no-fail-fast -- ${{ matrix.only }}
+        run: |
+          tests=(cargo test --locked --manifest-path rune/Cargo.toml --workspace --all-features)
+          if [[ -z "${{ matrix.apart }}" ]]; then
+            "${tests[@]}" --no-fail-fast -- ${{ matrix.only }}
+            exit
+          fi
+          tests+=(--bin tint-rune-study --)
+          names="$("${tests[@]}" --list ${{ matrix.only }} | tr -d '\r' | sed -n 's/: test$//p')"
+          [[ -n "$names" ]]
+          failed=()
+          for name in $names; do "${tests[@]}" --exact "$name" || failed+=("$name"); done
+          (( ${#failed[@]} == 0 )) || { printf 'FAILED %s\n' "${failed[@]}"; exit 1; }
 
       # Windows has other fonts than the Mac, so a line that fits there may not fit here. Every
       # page in English, and the busiest in Ukrainian, whose words are longer, in the smallest
@@ -251,7 +268,7 @@ jobs:
           # can: a release has no such switch, and would open its window.
           rune/target/debug/tint-rune.exe --snap build/pages/first-page.png --size 1360x860 --scale 1 --at 2 || failed=1
           "$study" --list-scenes | photograph "" --size 1360x860 --scale 1 || failed=1
-          printf '%s\n' home playlist now-playing stats queue devices visuals mix welcome welcome-own-app welcome-connected \
+          printf '%s\n' home playlist now-playing stats queue devices visuals welcome welcome-own-app welcome-connected \
               settings settings-playback settings-appearance settings-account settings-about update-by-hand \
             | TINT_LANGUAGE=uk photograph uk- --size 940x600 --scale 1.5 || failed=1
           exit $failed

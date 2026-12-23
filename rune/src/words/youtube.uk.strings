@@ -5,3 +5,7 @@
 "Signing out…" = "Вихід…";
 "Tint shows YouTube Music’s own site in the system’s web view, and this computer doesn’t have one. Microsoft’s free WebView2 Runtime adds it." = "Tint показує сайт YouTube Music у системному вебпереглядачі, а на цьому комп’ютері його немає. Його додасть безкоштовний WebView2 Runtime від Microsoft.";
 "Get WebView2" = "Отримати WebView2";
+"Explore" = "Огляд";
+"Use YouTube's original look" = "Оригінальний вигляд YouTube";
+"When off, YouTube Music gets Tint's colors, background, sidebar and player bar. YouTube doesn't endorse this. If its site changes, Tint shows the original look." = "Якщо вимкнути, YouTube Music матиме кольори, тло, бічну панель і плеєр Tint. YouTube цього не схвалює. Якщо сайт зміниться, Tint покаже оригінальний вигляд.";
+"YouTube Music" = "YouTube Music";

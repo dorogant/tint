@@ -3,6 +3,8 @@
 mod board;
 mod catalog;
 mod fixture;
+#[cfg(target_os = "macos")]
+mod walked;
 #[cfg(test)]
 mod tests;
 
@@ -11,16 +13,16 @@ use tint_ui::app::{self, Tint};
 use tint_ui::backdrop::Backdrop;
 use tint_ui::faces::Face;
 use tint_ui::fx::Metal;
-use tint_ui::mix::{self, Ending, Energy, Mood, Problem};
 use tint_ui::model::{Account, ArtistRef, Collection, CollectionKind, ConnectSection, Home, Library, Loadable, Lyrics, Shaping, Stage};
-use tint_ui::navigation::{Route, Surface};
+use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::preferences::Section;
 use tint_ui::player::{Disconnect, Notice};
 use tint_ui::search::History;
-use tint_ui::settings::{CoverShape, Effect, Language, Preset, Shape, Size, Style, Tone};
+use tint_ui::settings::{CoverShape, Effect, Language, Playhead, Preset, Shape, Size, Style, Tone};
 use tint_ui::stats::Period;
 use tint_ui::transport::{Command, Playback, Repeat};
 use tint_ui::updates::{Activity, Offer, Updates};
+use tint_ui::youtube::{self, Place, YouTube};
 
 const SCENES: &[app::Scene] = &[
     ("home", |_| {}),
@@ -30,6 +32,13 @@ const SCENES: &[app::Scene] = &[
     ("stats-today", |app| counted(app, Period::Today)),
     ("stats-month", |app| counted(app, Period::Month)),
     ("stats-all", |app| counted(app, Period::All)),
+    // The window round YouTube Music's site in Tint's look. The site itself is a view of the system's, and in no picture.
+    ("youtube", |app| {
+        app.settings.youtube_original = false;
+        let slot = Some(rune::NativeView::new());
+        app.youtube = YouTube { stage: youtube::Stage::Ready, slot, host: Some("music.youtube.com".into()), place: Some(Place::Home), ..YouTube::default() };
+        app.nav.show_service(Service::YouTubeMusic);
+    }),
     ("now-playing", |app| app.nav.show(Surface::NowPlaying)),
     ("lyrics", |app| app.nav.show(Surface::Lyrics)),
     // The visualizer in each of its shapes, round the cover and as a strip under it.
@@ -102,6 +111,29 @@ const SCENES: &[app::Scene] = &[
         app.player.transport.repeat = Repeat::Context;
     }),
     ("stage-gunmetal", |app| trimmed(app, Metal::Gunmetal)),
+    // The song's own line: heard for the first time and as far as it has come, one that has just begun and that
+    // nobody has heard anything of, by a cover without a colour, and one with a part that was skipped.
+    ("stage-first", |app| {
+        fixture::relief::known(app, 64.0 / 252.0);
+        app.nav.show(Surface::NowPlaying);
+        play(app);
+    }),
+    ("stage-new", |app| {
+        colourless(app);
+        fixture::relief::known(app, 0.0);
+        app.player.clock.position_ms = 0.0;
+        app.nav.show(Surface::NowPlaying);
+    }),
+    ("stage-grey", |app| {
+        colourless(app);
+        app.nav.show(Surface::NowPlaying);
+        play(app);
+    }),
+    ("stage-skipped", |app| {
+        fixture::relief::skipped(app, 0.3, 0.55);
+        app.nav.show(Surface::NowPlaying);
+        play(app);
+    }),
     // Names that are too long for their place, a song of more than an hour, and a device that has fallen asleep.
     ("stage-long", |app| {
         app.nav.show(Surface::NowPlaying);
@@ -304,6 +336,17 @@ const SCENES: &[app::Scene] = &[
         asked(app, ConnectSection::Devices);
         (app.connect.loading, app.connect.transferring) = (true, Some("phone".into()));
     }),
+    // None is active: the song that was pressed waits for one to be chosen, and one was.
+    ("devices-choose", |app| {
+        asked(app, ConnectSection::Devices);
+        app.connect.devices.iter_mut().for_each(|device| device.active = false);
+        (app.connect.choosing, app.connect.remote) = (true, true);
+    }),
+    ("devices-chosen", |app| {
+        asked(app, ConnectSection::Devices);
+        app.connect.devices.iter_mut().for_each(|device| device.active = false);
+        (app.connect.chosen, app.connect.remote) = (Some("phone".into()), true);
+    }),
     ("devices-pairing", |app| {
         app.settings.plays_here = true;
         app.engine.stage = Stage::Pairing("Tint on Made-up Mac".into());
@@ -321,6 +364,7 @@ const SCENES: &[app::Scene] = &[
         app.settings.background.now.kind = Backdrop::Chladni;
         settings(app, Section::Background);
     }),
+    ("settings-behind", |app| settings(app, Section::Behind)),
     ("settings-playback", |app| {
         app.engine.found = Some("Soloist 1.4.2 (made up)".into());
         settings(app, Section::Playback);
@@ -396,35 +440,6 @@ const SCENES: &[app::Scene] = &[
     ("still", |app| {
         app.settings.reduce_motion = true;
         behind(app, Backdrop::Mercury);
-    }),
-    // A mix: what it is asked, while its songs are gathered, playing, and when it didn't come to one.
-    ("mix", |app| app.nav.select(Route::Mix)),
-    ("mix-choosing", |app| {
-        (app.settings.mix.mood, app.settings.mix.energy) = (Mood::Mellow, Energy::Calm);
-        app.mix.stage = mix::Stage::Choosing;
-        app.nav.select(Route::Mix);
-    }),
-    ("mix-starting", |app| {
-        app.settings.mix.mood = Mood::Happy;
-        mixed(app);
-        app.mix = mix::Mix { stage: mix::Stage::Starting, recipe: app.settings.mix, upcoming: app.mix.upcoming.clone(), ..Default::default() };
-    }),
-    ("mix-running", |app| {
-        app.settings.mix.mood = Mood::Bright;
-        mixed(app);
-        app.mix.played_ms = 1_126_000.0;
-    }),
-    ("mix-short", |app| {
-        app.settings.mix.mood = Mood::Sad;
-        mixed(app);
-        app.mix.upcoming.truncate(1);
-        (app.mix.searching, app.mix.unchecked, app.mix.origin) = (true, true, Some(mix::Origin::RecentlyPlayed));
-        app.mix.problem = Some(Problem::Busy);
-    }),
-    ("mix-failed", |app| {
-        (app.mix.ending, app.mix.problem) = (Some(Ending::Replaced), Some(Problem::NothingFits));
-        app.settings.mix.mood = Mood::Sad;
-        app.nav.select(Route::Mix);
     }),
     // The first run: before anything, with no developer app built in, while the browser has
     // the listener, and after it sent them back with nothing.
@@ -528,11 +543,6 @@ fn connected(app: &mut Tint, stage: Stage) {
     tint_ui::welcome::stay(app);
 }
 
-fn mixed(app: &mut Tint) {
-    app.nav.select(Route::Mix);
-    app.send_at(0.0, app::Intent::Mix(mix::Action::Create));
-}
-
 fn counted(app: &mut Tint, period: Period) {
     app.settings.stats_period = period;
     app.nav.select(Route::Stats);
@@ -634,6 +644,16 @@ fn pale(app: &mut Tint, backdrop: Backdrop) {
     behind(app, backdrop);
 }
 
+/// The playing song's cover in black and white.
+fn colourless(app: &mut Tint) {
+    let Some(art) = app.player.track.as_ref().and_then(|track| track.art.clone()) else { return };
+    const SIDE: u32 = 256;
+    let shade = |at: u32| (30 + (at / SIDE) * 150 / SIDE + (at % SIDE) * 60 / SIDE) as u8;
+    let rgba: Vec<u8> = (0..SIDE * SIDE).flat_map(|at| [shade(at); 3].into_iter().chain([255])).collect();
+    app.art.set_palette(art.clone(), catalog::palette(&rgba, SIDE as usize));
+    app.art.insert(art, Pixels::from_rgba(SIDE, SIDE, rgba));
+}
+
 /// The same while nobody here hears the song.
 fn unheard(app: &mut Tint, backdrop: Backdrop) {
     if let Some(fixture) = app.backend::<fixture::Fixture>() {
@@ -669,8 +689,8 @@ fn play(app: &mut Tint) {
 }
 
 /// Compact and in English, so that pictures compare; `TINT_SIZE=large` and
-/// `TINT_LANGUAGE=uk` show the same scenes another way, `TINT_FACE=serif` the words. A real window
-/// opens on the scene `TINT_SCENE` names.
+/// `TINT_LANGUAGE=uk` show the same scenes another way, `TINT_FACE=serif` the words, and
+/// `TINT_PLAYHEAD=ridge` the playhead. A real window opens on the scene `TINT_SCENE` names.
 fn dressed() -> Tint {
     let mut app = fixture::app();
     let asked = |name| std::env::var(name).unwrap_or_default();
@@ -690,6 +710,9 @@ fn dressed() -> Tint {
     if let Some(face) = Face::ALL.iter().find(|face| face.label().eq_ignore_ascii_case(&asked("TINT_FACE"))) {
         app.settings.face = *face;
     }
+    if let Some(design) = Playhead::ALL.iter().find(|design| design.label().eq_ignore_ascii_case(&asked("TINT_PLAYHEAD"))) {
+        app.settings.playhead = *design;
+    }
     app
 }
 
@@ -706,5 +729,14 @@ fn main() {
     if std::env::var_os("TINT_BACKDROP").is_some() {
         return board::backdrop().run();
     }
-    window().run();
+    #[cfg(target_os = "macos")]
+    if walked::by_e2e() {
+        return walked::window().run();
+    }
+    let app = window();
+    // Kept above the others, for measuring: a covered window draws nothing, and no program may put itself in front.
+    if std::env::var_os("TINT_FRONT").is_some() {
+        return app.on_ready(|window| window.set_always_on_top(true)).run();
+    }
+    app.run();
 }

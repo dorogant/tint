@@ -12,6 +12,8 @@
 
 #[path = "../src/vault.rs"]
 mod vault;
+/// What `vault` calls the Mac's caches by. This test keeps nothing there.
+const ID: &str = "com.example.tint-test";
 #[path = "../src/youtube.rs"]
 mod youtube;
 
@@ -45,14 +47,17 @@ mod mac {
     use tint_ui::app::{Intent, State};
     use tint_ui::navigation::Service;
     use tint_ui::transport::{Command, Playback, Repeat};
-    use tint_ui::youtube::{Action, Stage};
+    use tint_ui::youtube::{Action, Place, Stage};
 
     const SONG: &str = "https://music.youtube.com/watch?v=01234abc-_Z";
 
     /// The site's page as far as the script knows it.
     const PAGE: &str = r#"
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'">
-        <ytmusic-search-box><input></ytmusic-search-box>
+        <ytmusic-app-layout><i id="content" class="ytmusic-app"></i></ytmusic-app-layout>
+        <ytmusic-nav-bar><ytmusic-search-box><input></ytmusic-search-box></ytmusic-nav-bar>
+        <i id="guide"><ytmusic-guide-entry-renderer active>Home</ytmusic-guide-entry-renderer>
+          <ytmusic-guide-entry-renderer>Explore</ytmusic-guide-entry-renderer><ytmusic-guide-entry-renderer>Library</ytmusic-guide-entry-renderer></i>
         <ytmusic-player-bar repeat-mode="NONE"><span class="title">Test song</span><span class="byline"><a>Singer</a></span>
           <button class="next-button"></button><button class="previous-button"></button>
           <yt-icon-button class="repeat"></yt-icon-button><yt-icon-button class="shuffle"></yt-icon-button>
@@ -256,6 +261,33 @@ mod mac {
         assert_eq!(bench.script("document.activeElement.parentNode.localName"), "ytmusic-search-box");
         println!("ok: a seek, the volume, Next, a start and the search field are the page's own");
 
+        let shown = "[document.documentElement.hasAttribute('tint-look'), getComputedStyle(document.querySelector('ytmusic-player-bar')).display !== 'none'].join()";
+        assert_eq!(bench.script(shown), "false,true", "as the site draws it");
+        bench.state.settings.youtube_original = false;
+        // Pressed, its menu moves the mark and the address, as the site's does.
+        bench.script("const entries = [...document.querySelectorAll('ytmusic-guide-entry-renderer')];
+            entries.forEach((entry, at) => entry.onclick = () => {
+                history.pushState(null, '', ['/', '/explore', '/library'][at]);
+                entries.forEach(other => other.toggleAttribute('active', other === entry));
+            }); ''");
+        for place in [Place::Explore, Place::Library, Place::Home] {
+            bench.send(Intent::YouTube(Action::Go(place)));
+            bench.until("the site's own menu", |bench| bench.state.youtube.place == Some(place));
+        }
+        assert_eq!(bench.script(shown), "true,false", "Tint's bar is there instead");
+        bench.script("bar.setAttribute('is-advertisement', ''); ''");
+        assert_eq!(bench.script(shown), "true,true", "an advertisement keeps the bar it comes with");
+        bench.script("bar.removeAttribute('is-advertisement'); ''");
+        assert_eq!(bench.playback(), Playback::Playing, "none of it stopped the music");
+        bench.script("const next = bar.querySelector('.next-button'); next.remove(); fire('playing'); ''");
+        bench.until("a site whose bar can't be pressed", |bench| bench.state.youtube.strange);
+        assert_eq!(bench.script(shown), "false,true", "stands as it is, with its own bar");
+        bench.script("bar.append(next); ''");
+        bench.state.settings.youtube_original = true;
+        bench.rest();
+        assert_eq!(bench.script(shown), "false,true");
+        println!("ok: Tint's look goes on and comes off, and the sidebar presses the site's own menu");
+
         bench.press(Command::CycleRepeat);
         bench.press(Command::Shuffle);
         bench.send(Intent::SetLiked { uri: "ytmusic:track:01234abc-_Z".into(), liked: true });
@@ -263,14 +295,17 @@ mod mac {
         bench.press(Command::CycleRepeat);
         bench.until("repeat one", |bench| bench.state.player.transport.repeat == Repeat::Track);
         assert_eq!(bench.script("bar.dataset.shuffled"), "1");
-        bench.script("bar.setAttribute('is-advertisement', ''); document.title = ''; ''");
+        assert!(!bench.youtube.advert());
+        bench.script("bar.setAttribute('is-advertisement', ''); document.title = ''; fire('durationchange'); ''");
+        bench.until("the advertisement", |bench| bench.youtube.advert());
         bench.send(Intent::Seek { generation: first, position_ms: 99_000.0 });
         bench.press(Command::Next);
         assert_eq!(bench.script("[video.currentTime, document.title].join()"), "12.5,");
-        bench.script("bar.removeAttribute('is-advertisement'); ''");
+        bench.script("bar.removeAttribute('is-advertisement'); fire('durationchange'); ''");
+        bench.until("the song after it", |bench| !bench.youtube.advert());
         bench.press(Command::Next);
         assert_eq!(bench.script("document.title"), "next");
-        println!("ok: repeat, shuffle and a like are pressed on the site's bar and read back, and an advertisement can't be passed");
+        println!("ok: repeat, shuffle and a like are pressed on the site's bar and read back, and an advertisement is told from a song and can't be passed");
 
         bench.script("bar.querySelector('#volume-slider').setAttribute('value', '50'); ''");
         bench.until("the site's own volume", |bench| bench.state.player.volume > 0.89);

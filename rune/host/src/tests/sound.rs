@@ -20,9 +20,10 @@ use tint_audio::Feed;
 use tint_player::CoreEvent;
 use tint_ui::app::Backend;
 use tint_ui::backdrop::Backdrop;
-use tint_ui::mix::{self, Ending, Mix};
 use tint_ui::model::Stage;
 use tint_ui::navigation::Surface;
+use tint_ui::relief::Relief;
+use tint_ui::settings::Playhead;
 use tint_ui::stats::Period;
 use tint_ui::youtube::Action;
 
@@ -223,13 +224,6 @@ impl Window {
         self.says(Event::Said(report.to_string()));
     }
 
-    /// A mix is asked for, and its first song chosen and sent to be played.
-    fn makes_a_mix(&mut self) -> String {
-        self.send(Intent::Mix(mix::Action::Create));
-        self.until("its first song", |window| window.state.mix.stage == mix::Stage::Starting);
-        self.state.player.track.as_ref().unwrap().name.clone()
-    }
-
     /// The site's song starts.
     fn site_plays(&mut self) {
         self.reports(json!({}));
@@ -238,6 +232,15 @@ impl Window {
 
     fn told(&self) -> Vec<String> {
         std::mem::take(&mut *self.site.told.borrow_mut())
+    }
+
+    /// All of the song that is on was heard here some other time.
+    fn knows_the_song(&self) {
+        let song = self.state.player.track.as_ref().expect("a song");
+        self.state.relief.add(&song.uri, |relief| {
+            *relief = Relief::of(|_| Some([-20.0; 3]));
+            true
+        });
     }
 
     fn bar(&self) -> (Service, Option<&str>, Playback) {
@@ -358,6 +361,44 @@ fn the_service_that_has_the_sound_is_the_one_listened_to() {
     hears(&mut window, &["end", "listen 77"]);
     // Nobody sees anything move.
     window.state.visible = false;
+    hears(&mut window, &["end"]);
+}
+
+/// Two of the playhead's designs show what was heard of a song, so one with a part that never was is listened to
+/// with nobody looking. That ends once all that comes is known. An advertisement in the site's song is none of it.
+#[test]
+fn a_song_nobody_heard_yet_is_listened_to_with_nobody_looking() {
+    let ear = Ear::default();
+    let (deck, mut window) = plays_on(Arc::new(ear.clone()), "unseen", |_| None);
+    let mut told: Vec<&str> = Vec::new();
+    let mut hears = |window: &mut Window, more: &[&'static str]| {
+        told.extend(more);
+        window.until(&format!("{told:?}"), |_| ear.log() == told);
+    };
+    // Seen, it is listened to whatever the playhead is.
+    hears(&mut window, &["listen 77"]);
+    window.state.visible = false;
+    hears(&mut window, &["end"]);
+    for _ in 0..10 {
+        window.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ear.log().len(), 2, "none of the others needs it");
+    window.state.settings.playhead = Playhead::Ridge;
+    hears(&mut window, &["listen 77"]);
+    deck.says(CoreEvent::Paused { position_ms: 5_000.0 });
+    hears(&mut window, &["end"]);
+    window.knows_the_song();
+    deck.says(CoreEvent::Playing { position_ms: 5_000.0 });
+    window.until("it goes on", |window| window.bar().2 == Playback::Playing);
+    ear.plays_for_the_web(40);
+    window.reports(json!({ "advert": true }));
+    window.until("the site's song", |window| window.bar() == SITES);
+    assert!(window.state.relief.lacks("ytmusic:track:01234abc-_Z", 10_000.0, 240_000.0), "it was never heard");
+    // Both the song that is known and the advertisement have been passed over by the time this one is heard.
+    window.site_plays();
+    hears(&mut window, &["listen 40"]);
+    window.knows_the_song();
     hears(&mut window, &["end"]);
 }
 
@@ -546,76 +587,6 @@ fn a_song_on_another_device_is_paused_and_not_looked_at_until_the_sound_is_spoti
     window.send(Intent::YouTube(Action::SignOut));
     assert_eq!(window.bar(), (Service::Spotify, None, Playback::Unavailable));
     window.until("what plays elsewhere", |window| window.bar() == (Service::Spotify, Some("Teardrop"), Playback::Playing));
-}
-
-/// As on the Mac: a mix's first song is a song started on Spotify, and what the bar
-/// shows is what a mix follows.
-#[test]
-fn a_mix_takes_the_sound_with_its_first_song_and_is_over_when_the_site_plays() {
-    let (deck, mut window) = plays_here("mix", |_| None);
-    window.site_plays();
-    window.told();
-    deck.told();
-    let first = window.makes_a_mix();
-    assert_eq!(window.bar(), (Service::Spotify, Some(first.as_str()), Playback::Loading));
-    assert_eq!((window.told(), deck.told()), (QUIET.map(str::to_owned).to_vec(), vec!["volume 32768".to_owned(), load(&first)]));
-    // The engine still stands at the song it was paused on, which doesn't end the mix.
-    window.poll();
-    assert_eq!(window.state.mix.stage, mix::Stage::Starting);
-    deck.plays(&first);
-    window.poll();
-    assert_eq!((window.bar().2, window.state.mix.stage), (Playback::Playing, mix::Stage::Running));
-    deck.told();
-
-    window.says(Event::Said(json!({ "document": "a1", "ready": true }).to_string()));
-    window.reports(json!({ "turn": 2 }));
-    window.poll();
-    assert_eq!((window.bar(), deck.told()), (SITES, vec!["pause".to_owned()]));
-    assert_eq!(window.state.mix, Mix { ending: Some(Ending::Replaced), ..Mix::default() });
-}
-
-#[test]
-fn a_mix_that_starts_on_another_device_stops_the_site() {
-    let mut host = Host::start(|request| match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/v1/me/player") => playing(&track("Teardrop", "MassiveAttack", "Mezzanine"), false, 5_000),
-        ("GET", "/v1/me/player/devices") => devices(&[device("desk", true, false)]),
-        ("PUT", "/v1/me/player/play") => Reply::empty(),
-        _ => None,
-    });
-    host.until("what is paused elsewhere", |host| shown(host) == Some("Teardrop"));
-    let mut window = Window::over("mix-elsewhere", host);
-    window.site_plays();
-    window.told();
-    let first = window.makes_a_mix();
-    assert_eq!((window.bar(), window.told()), ((Service::Spotify, Some(first.as_str()), Playback::Loading), QUIET.map(str::to_owned).to_vec()));
-    window.until("it is sent", |window| !window.asked("PUT", "/v1/me/player/play").is_empty());
-
-    // Another song on the site's page, before the device has named the mix's.
-    window.says(Event::Said(json!({ "document": "a1", "ready": true }).to_string()));
-    window.reports(json!({ "turn": 2, "id": "98765xyz-_A", "title": "Another" }));
-    window.poll();
-    assert_eq!(window.bar(), (Service::YouTubeMusic, Some("Another"), Playback::Playing));
-    assert_eq!(window.state.mix, Mix { ending: Some(Ending::Replaced), ..Mix::default() });
-    window.until("the pause", |window| !window.asked("PUT", "/v1/me/player/pause").is_empty());
-}
-
-#[test]
-fn a_song_a_mix_had_ready_for_the_queue_is_nothing_for_the_sites_bar() {
-    let (deck, mut window) = plays_here("mix-queue", |_| None);
-    let first = window.makes_a_mix();
-    deck.plays(&first);
-    window.poll();
-    // With nothing left to follow the next song, more are looked for as it starts.
-    while let Some(uri) = window.state.mix.upcoming.first().map(|track| track.uri.clone()) {
-        window.send(Intent::Mix(mix::Action::Remove(uri)));
-    }
-    deck.plays(&window.state.mix.queued[0].name.clone());
-    window.poll();
-    deck.told();
-    // They have been found once nothing wakes the window any more.
-    while window.woken.recv_timeout(Duration::from_millis(200)).is_ok() {}
-    window.site_plays();
-    assert_eq!((window.bar(), deck.told()), (SITES, vec!["pause".to_owned()]));
 }
 
 /// As on the Mac. What Spotify plays on another device isn't Tint's to count.

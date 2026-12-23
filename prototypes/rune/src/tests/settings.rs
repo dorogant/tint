@@ -9,7 +9,7 @@ use tint_ui::faces::Face;
 use tint_ui::model::{Account, Link, Secret, Stage};
 use tint_ui::navigation::Route;
 use tint_ui::preferences::Section;
-use tint_ui::settings::{CoverShape, Language, Preset, Size, Style};
+use tint_ui::settings::{Behind, CoverShape, Heading, Language, Playhead, Preset, Size, Style};
 use tint_ui::transport::Command;
 
 const COMMAND: Mods = Mods::CMD;
@@ -73,12 +73,13 @@ fn the_window_behind_settings_hears_no_key_but_the_musics() {
 #[test]
 fn every_section_fits_the_sheet_at_every_size() {
     // The last control of each section's widest rows.
-    let ends: [(Section, &[&str]); 7] = [
-        (Section::Visualizer, &["show-visualizer", "pick-20-1", "pick-21-2", "sensitivity", "pick-22-1", "cover-motion"]),
+    let ends: [(Section, &[&str]); 8] = [
+        (Section::Visualizer, &["show-visualizer", "pick-20-1", "pick-21-2", "sensitivity", "playhead-string", "playhead-mercury", "pick-22-1", "cover-motion"]),
         (Section::Background, &["pick-beams", "preset-rainy", "reactivity", "strobe"]),
+        (Section::Behind, &["behind-stage", "behind-prism", "behind-record", "behind-lands", "behind-knob-2", "behind-light", "behind-reset"]),
         (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save"]),
         (Section::Equalizer, &["equalizer-on", "equalizer-reset", "band-11", "equalizer-effect", "equalizer-view"]),
-        (Section::Appearance, &["pick-23-2", "face-modern", "face-wide", "glass", "second-monitor", "pick-24-2", "accent-amber"]),
+        (Section::Appearance, &["pick-23-2", "face-modern", "face-wide", "glass", "second-monitor", "pick-24-2", "youtube-original", "accent-amber"]),
         (Section::Account, &["account-leave", "redirect-copy", "client-dashboard"]),
         (Section::About, &["about-soloist"]),
     ];
@@ -122,9 +123,17 @@ fn a_setting_takes_effect_at_once() {
     // Nothing to shape while there is no visualizer.
     tap(&mut runtime, "pick-20-0");
     assert_eq!(runtime.state.settings.visualizer.style, Style::Circular);
+    assert_eq!(runtime.state.settings.playhead, Playhead::Dots);
+    for &design in Playhead::ALL.iter().rev() {
+        tap(&mut runtime, &format!("playhead-{}", design.label().to_lowercase()));
+        assert_eq!(runtime.state.settings.playhead, design);
+    }
     tap(&mut runtime, "show-visualizer");
     tap(&mut runtime, "pick-20-0");
     assert_eq!(runtime.state.settings.visualizer.style, Style::Normal);
+    // The visualizer's strip is the playhead now, whatever is chosen.
+    tap(&mut runtime, "playhead-sand");
+    assert_eq!(runtime.state.settings.playhead, Playhead::Dots);
     tap(&mut runtime, "pick-22-1");
     assert_eq!(runtime.state.settings.cover, CoverShape::Card);
 
@@ -161,6 +170,41 @@ fn a_setting_takes_effect_at_once() {
     assert!(!runtime.state.settings.reduce_motion && runtime.state.settings.second_monitor);
     tap(&mut runtime, "pick-23-2");
     assert_eq!(runtime.state.settings.size, Size::Large);
+}
+
+#[test]
+fn what_is_behind_an_album_is_chosen_tried_and_set_on_one_page() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, tx| app.open_settings(Some(Section::Behind), tx));
+    settle(&mut runtime);
+    assert_eq!(runtime.state.settings.heading, Heading::default());
+    for &behind in Behind::ALL {
+        tap(&mut runtime, &format!("behind-{}", behind.label().to_lowercase()));
+        settle(&mut runtime);
+        assert_eq!(runtime.state.settings.heading.behind, behind);
+        assert!(runtime.find("behind-stage").is_some() && runtime.find("behind-knob-2").is_some());
+    }
+    tap(&mut runtime, "behind-koi");
+    settle(&mut runtime);
+    let stands = rect(&runtime, "behind-stage");
+    // Down to the last of them, while what they are tried on stays.
+    let [x, y, w, h] = rect(&runtime, "settings");
+    runtime.wheel(x + w * 0.7, y + h * 0.8, -2000.0);
+    settle(&mut runtime);
+    assert_eq!(rect(&runtime, "behind-stage"), stands);
+    for knob in ["behind-knob-0", "behind-ribs", "behind-light"] {
+        let [x, y, w, h] = rect(&runtime, knob);
+        runtime.pointer_down(x + w * 0.5, y + h / 2.0);
+        runtime.pointer_up(x + w * 0.9, y + h / 2.0);
+        runtime.frame(FRAME);
+    }
+    let set = runtime.state.settings.heading;
+    assert!(set.knobs()[0] > 1.2 && set.ribs > 1.4 && set.light > 1.2, "{set:?}");
+    assert_eq!(set.knobs_of(Behind::Wave), [1.0; 3], "another one's knobs were turned");
+    tap(&mut runtime, "behind-lands");
+    tap(&mut runtime, "behind-reset");
+    let set = runtime.state.settings.heading;
+    assert!(set.is_as_designed() && !set.lands && set.behind == Behind::Koi, "{set:?}");
 }
 
 #[test]

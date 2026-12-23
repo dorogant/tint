@@ -1,8 +1,7 @@
 import Foundation
 import Observation
 
-/// One song listened to in Tint: enough to show it again, count it, and start
-/// a mix from it without asking Spotify.
+/// One song listened to in Tint: enough to show it again and count it without asking Spotify.
 struct Play: Codable, Equatable, Sendable {
     var uri: String
     var name: String
@@ -21,8 +20,7 @@ struct Play: Codable, Equatable, Sendable {
 }
 
 /// What Tint has played, on this Mac only: Spotify's own history holds fifty
-/// songs and says nothing of how long each was listened to, and a mix can only
-/// leave out what you've heard if something remembers it. One JSON line per
+/// songs and says nothing of how long each was listened to. One JSON line per
 /// play in Application Support, appended as songs play; a play that goes on is
 /// written again, and the later line wins.
 actor ListeningHistory {

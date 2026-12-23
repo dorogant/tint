@@ -403,6 +403,7 @@ impl Session {
         self.progress(state, &key);
         let listed = self.lists.get(&key).and_then(|listed| listed.playlist.as_ref());
         let version = listed.or_else(|| self.library.playlist(&id)).and_then(|playlist| playlist.snapshot_id.clone());
+        self.outdate(&key, &id);
         let follows = self.edits.begin(&key);
         self.edits.send(Change::Songs(Songs { playlist: id, how, version, follows, before }), said, together);
     }
@@ -713,7 +714,8 @@ impl Session {
 
     /// Puts a song after the one that plays, wherever that is.
     fn line_up(&mut self, state: &mut State, song: String) {
-        if self.aside.is_none() && !self.playing_here {
+        let idle = self.aside.is_none() && !self.playing_here;
+        if idle {
             // Its answer says how that went.
             if let Some(device) = self.device.clone() {
                 self.commanded();
@@ -725,8 +727,12 @@ impl Session {
                 return;
             }
         }
-        let idle = self.aside.is_none() && !self.playing_here;
-        let taken = self.queue(state, song);
+        let taken = if let Some(here) = self.here.as_mut().filter(|_| self.aside.is_none() && self.playing_here) {
+            self.ahead.grown(state.now);
+            here.queue(state, &song)
+        } else {
+            false
+        };
         self.lined_up(state, match taken {
             true => Ok(()),
             false if idle => Err(connect::player_message(&ApiError::Http { status: 404, message: String::new() })),

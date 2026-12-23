@@ -34,11 +34,14 @@ const LARGEST_SECRET: u64 = 8192;
 enum Job {
     Write(&'static str, Vec<u8>),
     Key(Option<String>),
+    Else(Box<dyn FnOnce() + Send>),
     Flush(Sender<()>),
 }
 
 struct Store {
     folder: PathBuf,
+    /// For what can be had again. None where the system has no place for that.
+    caches: Option<PathBuf>,
     /// None in a test's folder: no test may come near the listener's.
     theirs: Option<Theirs>,
     /// The thread the interface's own saves go through, started by the first.
@@ -73,31 +76,38 @@ pub struct Vault(Option<Arc<Store>>);
 
 impl Vault {
     pub fn open() -> Vault {
-        base().map_or_else(Vault::default, |base| Vault::keeping(base.join("Rune"), Some(Theirs::under(&base))))
+        base().map_or_else(Vault::default, |base| Vault::keeping(base.join("Rune"), caches(), Some(Theirs::under(&base))))
     }
 
     #[cfg(test)]
     pub fn at(folder: PathBuf) -> Vault {
-        Vault::keeping(folder, None)
+        let caches = folder.join("Caches");
+        Vault::keeping(folder, Some(caches), None)
     }
 
     /// One with another Tint's folder beside it, as a test made it up.
     #[cfg(test)]
     pub fn beside(folder: PathBuf, base: &Path) -> Vault {
-        Vault::keeping(folder, Some(Theirs::under(base)))
+        Vault::keeping(folder, None, Some(Theirs::under(base)))
     }
 
-    fn keeping(folder: PathBuf, theirs: Option<Theirs>) -> Vault {
-        Vault(Some(Arc::new(Store { folder, theirs, writer: OnceLock::new(), owed: Arc::default() })))
+    fn keeping(folder: PathBuf, caches: Option<PathBuf>, theirs: Option<Theirs>) -> Vault {
+        Vault(Some(Arc::new(Store { folder, caches, theirs, writer: OnceLock::new(), owed: Arc::default() })))
     }
 
     pub fn is_open(&self) -> bool {
         self.0.is_some()
     }
 
-    /// Where something of this name is kept, for Soloist's own folders.
+    /// Where something of this name is kept, for what reads or removes it by itself.
     pub fn path(&self, name: &str) -> Option<PathBuf> {
         Some(self.0.as_ref()?.folder.join(name))
+    }
+
+    /// Where a cache of this name is. It is out of backups, and on Windows it doesn't travel
+    /// with the listener's profile from one computer to the next.
+    pub fn cache(&self, name: &str) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.caches.as_ref()?.join(name))
     }
 
     /// The folder itself, there and its owner's alone, for what writes a file in it by itself.
@@ -131,6 +141,11 @@ impl Vault {
     /// The other Tint's listening history, which is only ever read.
     pub fn their_plays(&self) -> Option<&Path> {
         Some(&self.0.as_ref()?.theirs.as_ref()?.plays)
+    }
+
+    /// A file as it is, from a thread that may wait for the disk.
+    pub fn get(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.as_ref()?.read(name)
     }
 
     /// Writes a whole file at once, so not from the interface's thread. True when it was kept.
@@ -168,6 +183,11 @@ impl Vault {
         let _ = finished.recv_timeout(Duration::from_secs(2));
     }
 
+    /// Has the thread that writes do `work` with files in its turn, after the saves asked for so far.
+    pub fn later(&self, work: impl FnOnce() + Send + 'static) {
+        self.ask(Job::Else(Box::new(work)));
+    }
+
     /// Has the writer do it, once it has done all it was asked for before.
     fn ask(&self, job: Job) {
         let Some(store) = &self.0 else { return };
@@ -176,12 +196,13 @@ impl Vault {
             // A store of its own over the same files. The last Vault may go before this thread
             // has run at all, and what was asked for until then is still to be written. The
             // queue ends with that Vault, and so does the thread.
-            let files = Store { folder: store.folder.clone(), theirs: None, writer: OnceLock::new(), owed: store.owed.clone() };
+            let files = Store { folder: store.folder.clone(), caches: None, theirs: None, writer: OnceLock::new(), owed: store.owed.clone() };
             std::thread::spawn(move || {
                 while let Ok(job) = queue.recv() {
                     match job {
                         Job::Write(name, bytes) => _ = files.write(name, &bytes),
                         Job::Key(key) => _ = files.set_key(key.as_deref()),
+                        Job::Else(work) => work(),
                         Job::Flush(done) => {
                             files.settle(&mut files.turn());
                             let _ = done.send(());
@@ -254,7 +275,8 @@ impl Store {
     /// leave half a file, or an empty one, where a whole one was.
     fn place(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let (path, fresh) = (self.folder.join(name), self.folder.join(format!("{name}.new")));
-        let written = seal::folder(&self.folder).and_then(|()| seal::create(&fresh, bytes)).and_then(|()| fs::rename(&fresh, &path));
+        let made = seal::folder(&self.folder).and_then(|()| path.parent().filter(|inner| **inner != self.folder).map_or(Ok(()), seal::folder));
+        let written = made.and_then(|()| seal::create(&fresh, bytes)).and_then(|()| fs::rename(&fresh, &path));
         if written.is_err() {
             let _ = fs::remove_file(&fresh);
         }
@@ -336,6 +358,22 @@ fn base() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os(home)?).join(inside))
 }
 
+/// Where the system has a program keep what it can make again: beside the shaders on Windows
+/// (`shaders`), and on a Mac under the name the app goes by there.
+fn caches() -> Option<PathBuf> {
+    let (home, inside) = if cfg!(windows) { ("LOCALAPPDATA", "Tint/Rune".to_owned()) } else { ("HOME", format!("Library/Caches/{}", crate::ID)) };
+    Some(PathBuf::from(std::env::var_os(home)?).join(inside))
+}
+
+/// Puts a file of a cache in its place, its owner's alone as all that is kept here is. Nothing
+/// waits for the disk to have it: one that a power cut leaves empty is had again. One at a time
+/// for a folder, so from `Vault::later`.
+pub fn stash(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    seal::folder(folder)?;
+    let (path, fresh) = (folder.join(name), folder.join("new"));
+    seal::draft(&fresh, bytes).and_then(|_| fs::rename(&fresh, &path)).inspect_err(|_| _ = fs::remove_file(&fresh))
+}
+
 /// A secret another program wrote. Only one that is this user's alone counts.
 fn elsewhere(path: &Path) -> Option<String> {
     let about = path.symlink_metadata().ok()?;
@@ -383,9 +421,14 @@ mod seal {
     }
 
     pub fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        draft(path, bytes)?.sync_all()
+    }
+
+    /// The same without waiting for the disk.
+    pub fn draft(path: &Path, bytes: &[u8]) -> io::Result<File> {
         let mut file = File::create(path)?;
         file.write_all(bytes)?;
-        file.sync_all()
+        Ok(file)
     }
 
     /// `%APPDATA%` is the user's own already.
@@ -400,7 +443,7 @@ mod seal {
 
 #[cfg(not(windows))]
 mod seal {
-    use std::fs::{DirBuilder, Metadata, OpenOptions, Permissions};
+    use std::fs::{DirBuilder, File, Metadata, OpenOptions, Permissions};
     use std::io::{self, Write};
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     use std::path::Path;
@@ -414,11 +457,16 @@ mod seal {
     }
 
     pub fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        draft(path, bytes)?.sync_all()
+    }
+
+    /// The same without waiting for the disk.
+    pub fn draft(path: &Path, bytes: &[u8]) -> io::Result<File> {
         // A copy a crash left behind may have been made by something else, with other rights.
         let _ = std::fs::remove_file(path);
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
         file.write_all(bytes)?;
-        file.sync_all()
+        Ok(file)
     }
 
     pub fn folder(path: &Path) -> io::Result<()> {

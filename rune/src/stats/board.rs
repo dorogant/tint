@@ -3,6 +3,7 @@
 //! the exact number is a hover away.
 
 use super::dates;
+use super::walk::Spark;
 use crate::app::Tint;
 use crate::components::swapped;
 use crate::theme::{Scale, WHITE, accent, eyes, hover};
@@ -74,30 +75,58 @@ fn round(seconds: i64) -> String {
     if minutes == 0 { fill("%lld hr", &[&hours.to_string()]) } else { length(seconds) }
 }
 
-/// The dots of `bars`, each as many columns wide as it has room for. All of it on whole pixels: a
+/// The dots of some bars, each as many columns wide as it has room for. All of it on whole pixels: a
 /// dot is three of them across, and half a pixel off it is a dot of another size and brightness.
-fn dots(bars: &[i64], [width, height]: [f32; 2], s: Scale, scale: f32, inks: impl Fn(usize) -> Color) -> Shape {
-    let snap = |points: f32| (points * scale).round() / scale;
-    let (across, dot) = (snap(s.px(PITCH)), snap(s.px(DOT)));
-    let dark = WHITE.alpha(if eyes().strong { 0.22 } else { 0.1 });
-    let (unit, _) = unit(bars.iter().copied().max().unwrap_or_default());
-    let slot = width / bars.len().max(1) as f32;
-    let columns = ((slot / across) as usize).max(1);
-    // Bars wide enough keep a dark column on either side of them.
-    let between = if columns > 3 { 1 } else { 0 };
-    let mut shape = Shape::with_capacity(bars.len() * columns * ROWS);
-    for (index, seconds) in bars.iter().enumerate() {
-        let left = snap(slot * index as f32 + (slot - (columns - 1) as f32 * across - dot) / 2.0);
-        for column in 0..columns {
-            let inside = (between..columns - between).contains(&column);
-            for row in 0..ROWS {
-                let strength = if inside { lit(*seconds, unit, row) } else { 0.0 };
-                let place = [left + column as f32 * across, snap(height - dot - row as f32 * s.px(PITCH)), dot, dot];
-                shape = shape.rounded_rect(place, dot * 0.3, dark.mix(inks(index), strength));
+pub(super) struct Grid {
+    pub dot: f32,
+    pub dark: Color,
+    /// Where each column of dots starts, from the left, and each row, from below.
+    pub columns: Vec<f32>,
+    pub rows: [f32; ROWS],
+    /// What every dot looks like, column by column, and whether it is lit.
+    inks: Vec<(Color, bool)>,
+}
+
+impl Grid {
+    /// `busiest` is the bar with the most.
+    pub fn new(bars: &[i64], [width, height]: [f32; 2], s: Scale, scale: f32, busiest: Option<usize>) -> Grid {
+        let snap = |points: f32| (points * scale).round() / scale;
+        let (across, dot) = (snap(s.px(PITCH)), snap(s.px(DOT)));
+        let dark = WHITE.alpha(if eyes().strong { 0.22 } else { 0.1 });
+        let (unit, _) = unit(bars.iter().copied().max().unwrap_or_default());
+        let slot = width / bars.len().max(1) as f32;
+        let wide = ((slot / across) as usize).max(1);
+        // Bars wide enough keep a dark column on either side of them.
+        let between = if wide > 3 { 1 } else { 0 };
+        let (mut columns, mut inks) = (Vec::with_capacity(bars.len() * wide), Vec::with_capacity(bars.len() * wide * ROWS));
+        for (index, seconds) in bars.iter().enumerate() {
+            let left = snap(slot * index as f32 + (slot - (wide - 1) as f32 * across - dot) / 2.0);
+            let ink = ink(Some(index) == busiest);
+            for column in 0..wide {
+                let inside = (between..wide - between).contains(&column);
+                columns.push(left + column as f32 * across);
+                inks.extend((0..ROWS).map(|row| {
+                    let strength = if inside { lit(*seconds, unit, row) } else { 0.0 };
+                    (dark.mix(ink, strength), strength > 0.0)
+                }));
             }
         }
+        Grid { dot, dark, columns, rows: std::array::from_fn(|row| snap(height - dot - row as f32 * s.px(PITCH))), inks }
     }
-    shape
+
+    fn all(&self) -> impl Iterator<Item = ([f32; 2], Color, bool)> {
+        let places = self.columns.iter().flat_map(|left| self.rows.iter().map(|top| [*left, *top]));
+        places.zip(&self.inks).map(|(at, (ink, lit))| (at, *ink, *lit))
+    }
+
+    /// The dots that are lit, from left to right and from below.
+    pub fn lit(&self) -> Vec<Spark> {
+        self.all().filter(|(.., lit)| *lit).map(|(at, ink, _)| Spark { at, ink }).collect()
+    }
+
+    pub fn draw(&self, shape: Shape) -> Shape {
+        self.all().fold(shape, |shape, ([left, top], ink, _)| shape.rounded_rect([left, top, self.dot, self.dot], self.dot * 0.3, ink))
+    }
 }
 
 /// A share of the most there is, as one line of the same dots, closer together.
@@ -117,9 +146,9 @@ pub(super) fn meter(s: Scale, share: f32, width: f32, most: bool) -> El {
     line.a11y_hidden().size(width, dot + 1.0)
 }
 
-/// Every period has a board of its own, and one gives way to the next whole: with the bars and the
-/// dates of one taken for the other's, they set out across the lists below for the places of what
-/// they had become.
+/// The dots walk from one period's board to the next's (`walk`). What is written round them gives way
+/// whole: with the bars and the dates of one taken for the other's, they set out across the lists
+/// below for the places of what they had become.
 pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calendar: &Calendar, width: f32) -> El {
     let s = app.scale();
     let count = numbers.bars.len();
@@ -142,24 +171,21 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
     }
     let (gutter, tall) = (s.px(SCALE), s.px(PITCH) * (ROWS - 1) as f32 + s.px(DOT));
     let long = (width - gutter).max(0.0);
-    let mut chart = el().size(width, tall + s.px(DATES));
+    let mut names = el().size(width, tall + s.px(DATES)).absolute(0.0, 0.0);
     // What a row stands for, level with its dots.
     let (unit, every) = unit(most);
     for level in (every..=ROWS).step_by(every) {
         let middle = tall - s.px(DOT) / 2.0 - s.px(PITCH) * (level - 1) as f32;
         let said = s.digits(round(unit * level as i64), 10.5, 500.0, 0.45);
-        chart = chart.child(row().h(s.px(14.0)).center_y().child(said).absolute(0.0, middle - s.px(7.0)));
+        names = names.child(row().h(s.px(14.0)).center_y().child(said).absolute(0.0, middle - s.px(7.0)));
     }
-    let (inks, drawn) = ([ink(false), ink(true)], bars.clone());
-    let lights = canvas_with(move |size, scale| dots(&drawn, size, s, scale, |index| inks[usize::from(Some(index) == busiest)]));
-    chart = chart.child(lights.a11y_hidden().size(long, tall).absolute(gutter, 0.0));
     let slot = long / count.max(1) as f32;
     for (index, seconds) in bars.iter().enumerate() {
         let left = gutter + slot * index as f32;
         let detail = format!("{}: {}", date(index, true), length(*seconds));
         // The plate under the pointer holds the bar with its date, and what it says comes under both.
         let (over, corner) = (s.px(6.0), s.px(6.0).min(slot / 3.0));
-        chart = chart.child(
+        names = names.child(
             el().size(slot, over + tall + s.px(DATES))
                 .radius(corner)
                 .hover_fill(hover())
@@ -171,11 +197,14 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
             let (wide, high) = (s.px(50.0), s.px(14.0));
             let place = (left + (slot - wide) / 2.0).clamp(gutter, (width - wide).max(gutter));
             let short = s.label(date(index, false), 10.5, 500.0, 0.53);
-            chart = chart.child(el().size(wide, high).center().child(short).absolute(place, tall + s.px(6.0)));
+            names = names.child(el().size(wide, high).center().child(short).absolute(place, tall + s.px(6.0)));
         }
     }
-    let whole = col().key(format!("listening-{}", period.key())).gap(s.px(18.0)).child(header).child(chart);
-    col().key("listening-chart").w(width).mount_whole().child(swapped(app, whole))
+    let lights = app.walk.board(s, period, &bars, busiest, app.still.get()).a11y_hidden().size(long, tall).absolute(gutter, 0.0);
+    // The plates under the pointer lie on the dots, as faint as they are.
+    let chart = el().size(width, tall + s.px(DATES)).child(lights).child(swapped(app, names.key(format!("listening-{}", period.key()))));
+    let header = col().w(width).child(swapped(app, header.key(format!("listening-title-{}", period.key()))));
+    col().key("listening-chart").w(width).gap(s.px(18.0)).mount_whole().child(header).child(chart)
 }
 
 #[cfg(test)]
@@ -214,7 +243,7 @@ mod tests {
             let s = crate::settings::Size::Compact.scale();
             let bars: Vec<i64> = (0..count).map(|index| index * 97).collect();
             let tall = s.px(PITCH) * (ROWS - 1) as f32 + s.px(DOT);
-            let shape = dots(&bars, [width, tall], s, scale, |_| WHITE);
+            let shape = Grid::new(&bars, [width, tall], s, scale, None).draw(Shape::new());
             assert!(!shape.ops.is_empty());
             for op in &shape.ops {
                 let rune::shape::Op::Rect { rect, .. } = op else { panic!("not a dot") };

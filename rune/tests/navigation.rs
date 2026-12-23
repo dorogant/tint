@@ -45,7 +45,7 @@ fn reentering_a_surface_drops_the_detour() {
 #[test]
 fn explicit_search_refocuses_but_back_does_not() {
     let mut nav = Navigator::default();
-    nav.select(Route::Mix);
+    nav.select(Route::Songs);
     nav.show(Surface::Lyrics);
     nav.select(Route::Search);
     nav.select(Route::Search);
@@ -59,7 +59,7 @@ fn explicit_search_refocuses_but_back_does_not() {
     assert_eq!(nav.current(), &Route::Search);
     assert_eq!(nav.search_focus_request(), 2);
     nav.close_search();
-    assert_eq!(nav.current(), &Route::Mix);
+    assert_eq!(nav.current(), &Route::Songs);
     assert_eq!(nav.arrival(), Arrival::Instant);
 }
 

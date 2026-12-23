@@ -2,6 +2,7 @@
 //! are kept (`Theme`, `InterfaceScale`, `FloeMotion`) so a view can be read next
 //! to the one it was ported from.
 
+use crate::cut;
 use crate::fx::{self, On};
 use rune::{Color, Curve, Easing, El, HelpLook, Icon, Shadow, Spring, TextStyle, Transition, col, icon, text};
 use std::cell::Cell;
@@ -208,19 +209,67 @@ impl Scale {
     /// The name a page is headed with, as large as it fits `width` on one line. A name too
     /// long for that at the smallest size goes on two; what is cut even so is read on hover.
     pub fn headline(self, name: &str, width: f32, opacity: f32) -> El {
-        let fits = |size: &f32| rune::text::measure(name, &[], style(self.type_size(*size), 800.0), None).0 <= width;
+        let fits = |size: &f32| self.wide(name, *size, 800.0) <= width;
         let title = match [40.0, 34.0].into_iter().find(fits) {
             Some(size) => self.label(name, size, 800.0, opacity),
-            None => self.label(name, 28.0, 800.0, opacity).max_lines(2),
+            None => self.lines(name, 28.0, 800.0, opacity, width, 2),
         };
-        title.w_full().role("heading").help_when_truncated(name)
+        title.w_full().role("heading")
+    }
+
+    /// `label` for a name that has one line of `width` points and may be longer: it is cut there. In a list
+    /// it is always this one and not `label` with `truncate`, which costs twenty times as much (`cut`).
+    pub fn line(self, name: &str, size: f32, weight: f32, opacity: f32, width: f32) -> El {
+        let end = self.end(name, size, weight, width);
+        if end == name.len() {
+            return self.label(name, size, weight, opacity).max_w(width).truncate();
+        }
+        // As wide as its room and not as what is left of it, so what comes after it stays in its place.
+        self.label(cut::shown(name, end), size, weight, opacity).label(name).w(width).truncate()
+    }
+
+    /// `line` with the whole name under the pointer where it is cut.
+    pub fn told(self, name: &str, size: f32, weight: f32, opacity: f32, width: f32) -> El {
+        let line = self.line(name, size, weight, opacity, width);
+        if self.end(name, size, weight, width) < name.len() { line.help(name) } else { line.help_when_truncated(name) }
+    }
+
+    /// `told` for words that have so many `lines`, one under the other.
+    pub fn lines(self, words: &str, size: f32, weight: f32, opacity: f32, width: f32, lines: usize) -> El {
+        let end = self.end_of(words, size, weight, width, lines);
+        if end == words.len() {
+            return self.label(words, size, weight, opacity).max_lines(lines).help_when_truncated(words);
+        }
+        self.label(cut::shown(words, end), size, weight, opacity).label(words).max_lines(lines).help(words)
+    }
+
+    /// How much of `name` such a line shows, in bytes.
+    pub fn end(self, name: &str, size: f32, weight: f32, width: f32) -> usize {
+        cut::end(name, style(self.type_size(size), weight), width)
+    }
+
+    /// The same of `lines`.
+    pub fn end_of(self, words: &str, size: f32, weight: f32, width: f32, lines: usize) -> usize {
+        cut::end_of(words, style(self.type_size(size), weight), width, lines)
+    }
+
+    /// How wide `words` are on one line, in points.
+    pub fn wide(self, words: &str, size: f32, weight: f32) -> f32 {
+        rune::text::measure(words, &[], style(self.type_size(size), weight), None).0
     }
 
     /// Figures that keep their width as they change: times, counts.
     pub fn digits(self, value: impl Into<String>, size: f32, weight: f32, opacity: f32) -> El {
-        text(value.into())
-            .font(TextStyle::new(self.type_size(size), weight).features("'tnum' 1"))
-            .color(ink(opacity))
+        text(value.into()).font(self.even(size, weight)).color(ink(opacity))
+    }
+
+    /// How wide such figures are, in points.
+    pub fn figures(self, value: &str, size: f32, weight: f32) -> f32 {
+        rune::text::measure(value, &[], self.even(size, weight), None).0
+    }
+
+    fn even(self, size: f32, weight: f32) -> TextStyle {
+        TextStyle::new(self.type_size(size), weight).features("'tnum' 1")
     }
 
     pub fn symbol(self, glyph: &'static Icon, size: f32, opacity: f32) -> El {

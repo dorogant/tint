@@ -4,6 +4,7 @@
 use super::{Signature, lrc};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, de::DeserializeOwned};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tint_ui::model::Lyrics;
@@ -14,11 +15,13 @@ const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const EXACT_TOLERANCE: f64 = 6.0;
 const SEARCH_TOLERANCE: f64 = 10.0;
 
+/// Its copies keep to the same rest when the service asks for one.
+#[derive(Clone)]
 pub struct Source {
     agent: ureq::Agent,
     base: Url,
     pause: Duration,
-    backoff: Option<(Instant, Duration)>,
+    backoff: Arc<Mutex<Option<(Instant, Duration)>>>,
 }
 
 pub(super) enum Failure {
@@ -36,7 +39,7 @@ impl Source {
             agent: config.build().into(),
             base: Url::parse("https://lrclib.net/api/").unwrap(),
             pause: Duration::from_millis(250),
-            backoff: None,
+            backoff: Arc::default(),
         }
     }
 
@@ -47,7 +50,7 @@ impl Source {
             agent: config.build().into(),
             base: Url::parse(&format!("http://127.0.0.1:{port}/api/")).unwrap(),
             pause: Duration::ZERO,
-            backoff: None,
+            backoff: Arc::default(),
         }
     }
 
@@ -79,7 +82,7 @@ impl Source {
     }
 
     fn get<Data: DeserializeOwned>(&mut self, url: Url, seconds: u64, current: &impl Fn() -> bool) -> Result<Option<Data>, Failure> {
-        if self.backoff.is_some_and(|(since, delay)| since.elapsed() < delay) {
+        if self.backoff.lock().unwrap().is_some_and(|(since, delay)| since.elapsed() < delay) {
             return Err(Failure::Busy);
         }
         thread::sleep(self.pause);
@@ -94,7 +97,7 @@ impl Source {
         match response.status().as_u16() {
             429 | 503 => {
                 let value = response.headers().get("Retry-After").and_then(|header| header.to_str().ok());
-                self.backoff = Some((Instant::now(), retry_delay(value, Utc::now())));
+                *self.backoff.lock().unwrap() = Some((Instant::now(), retry_delay(value, Utc::now())));
                 Err(Failure::Busy)
             }
             _ if !current() => Err(Failure::Cancelled),

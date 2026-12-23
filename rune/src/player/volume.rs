@@ -5,7 +5,7 @@
 
 use crate::app::{Intent, Tint};
 use crate::icons::{MUTED, VOLUME};
-use crate::motion::replaces;
+use crate::motion::{moves, replaces};
 use crate::player::progress::{Hand, ball, groove};
 use crate::theme::{Scale, WHITE, accent, glide};
 use crate::transport::{Placement, face, mark};
@@ -158,7 +158,7 @@ pub fn volume(app: &Tint, s: Scale, placement: Placement, width: f32, still: boo
     let name = if muted { t("Unmute") } else { t("Mute") };
     // The same small button as shuffle and repeat, a size down.
     let glyph = if muted { &MUTED } else { &VOLUME };
-    let speaker = face(replaces(glyph, mark(glyph, look.picture, false, true)), look.speaker, false, true)
+    let speaker = moves(app, "mute", face(replaces(glyph, mark(glyph, look.picture, false, true)), look.speaker, false, true))
         .key("mute")
         .role("button")
         .label(name)
@@ -180,7 +180,7 @@ pub fn volume(app: &Tint, s: Scale, placement: Placement, width: f32, still: boo
     // The level is a setting, not a moment in a song: its ball stays in sight.
     let knob = ball(app, look.ball.1, hit, look.ball.0, false, Hand { held, enabled: true, still })
         .live_offset(if still { (&volume.knob).into() } else { volume.knob.smooth(glide()) });
-    let slider = el()
+    let slider = moves(app, "volume", el())
         .key("volume")
         .size(width, hit)
         .role("slider")

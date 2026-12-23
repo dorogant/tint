@@ -6,14 +6,16 @@ use crate::app::{TOOLBAR, Tint};
 use crate::components::swapped;
 use crate::controls::{PRESSED, sheen};
 use crate::form::Slides;
-use crate::icons::{CLOSE, INFO, PALETTE, PERSON, PLAY, SPARKLES, TUNE, WAVES};
+use crate::icons::{CLOSE, INFO, PALETTE, PERSON, PLAY, RIBBED, SPARKLES, TUNE, WAVES};
 use crate::theme::{BLACK, SECONDARY, WHITE, accent, hairline, hover, selection};
 use crate::words::t;
 use rune::{Color, Curve, Easing, El, Icon, Key, KeyEvent, ScrollSpec, TextEdit, Transition, Tx, col, el, row, spacer};
 
 mod about;
+mod behind;
 mod equalizer;
 pub(crate) mod looks;
+mod playheads;
 mod sound;
 
 pub(crate) use about::is_client_id;
@@ -24,6 +26,7 @@ pub enum Section {
     #[default]
     Visualizer,
     Background,
+    Behind,
     Playback,
     /// Only where Tint can take the player's sound over.
     Equalizer,
@@ -33,9 +36,10 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Visualizer,
         Section::Background,
+        Section::Behind,
         Section::Playback,
         Section::Equalizer,
         Section::Appearance,
@@ -48,12 +52,20 @@ impl Section {
         match self {
             Section::Visualizer => ("Visualizer", &WAVES, "Make the music visible."),
             Section::Background => ("Background", &SPARKLES, "Set the atmosphere behind your music."),
+            Section::Behind => ("Behind an album", &RIBBED, "Choose what your hand does to the glass there."),
             Section::Playback => ("Playback", &PLAY, "Choose how your music sounds and flows."),
             Section::Equalizer => ("Equalizer", &TUNE, "Shape what you hear."),
             Section::Appearance => ("Appearance", &PALETTE, "Make Tint feel like yours."),
             Section::Account => ("Account", &PERSON, "How Tint signs in to Spotify."),
             Section::About => ("About", &INFO, "A small, native home for your music."),
         }
+    }
+}
+
+impl Section {
+    /// `part` of the sheet for this section, as a key.
+    fn key(self, part: &str) -> String {
+        format!("settings-{part}{}", self.face().0.to_lowercase().replace(' ', "-"))
     }
 }
 
@@ -184,7 +196,7 @@ fn sidebar(app: &Tint, open: Section, width: f32, height: f32) -> El {
         let (name, glyph, _) = section.face();
         let on = section == open;
         let mut line = row()
-            .key(format!("settings-{}", name.to_lowercase()))
+            .key(section.key(""))
             .w_full()
             .h(s.px(34.0))
             .px(s.px(10.0))
@@ -233,13 +245,13 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
         .child(
             el().size(tile, tile).radius(s.px(13.0)).center().fill(accent().alpha(0.14)).a11y_hidden().child(swapped(
                 app,
-                s.symbol(glyph, 21.0, 1.0).color(accent()).key(format!("settings-face-{}", name.to_lowercase())),
+                s.symbol(glyph, 21.0, 1.0).color(accent()).key(section.key("face-")),
             )),
         )
         .child(swapped(
             app,
             col()
-                .key(format!("settings-head-{}", name.to_lowercase()))
+                .key(section.key("head-"))
                 .gap(s.px(2.0))
                 .shrink()
                 .min_w(0.0)
@@ -251,8 +263,9 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
     // Between the edges of the body below, which round for themselves: at Windows' Compact both are 42, and not 43.
     let across = width - 2.0 * s.px(24.0);
     let rows = match section {
-        Section::Visualizer => looks::visualizer(app),
+        Section::Visualizer => looks::visualizer(app, across),
         Section::Background => looks::background(app, across),
+        Section::Behind => behind::rows(app, across),
         Section::Playback => sound::playback(app),
         Section::Equalizer => equalizer::equalizer(app, across),
         Section::Appearance => looks::appearance(app, across),
@@ -263,7 +276,7 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
     let unheard = matches!(section, Section::Visualizer | Section::Background).then(|| crate::visuals::unheard(app, "settings-unheard"));
     // Keyed by section, so each opens at its top.
     let body = col()
-        .key(format!("settings-page-{}", name.to_lowercase()))
+        .key(section.key("page-"))
         .w_full()
         .grow(1.0)
         .shrink()
@@ -274,6 +287,13 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
         .scroll(ScrollSpec::default())
         .children(unheard.flatten())
         .children(rows);
+    // What is tried out stays where it is seen while the rest is scrolled.
+    let body = if section == Section::Behind {
+        let stage = el().px(s.px(24.0)).pb(s.px(18.0)).child(behind::stage(app, across));
+        col().key("settings-behind-all").w_full().grow(1.0).shrink().min_h(0.0).child(stage).child(body)
+    } else {
+        body
+    };
     col().size(width, height).mount_whole().child(header).child(swapped(app, body))
 }
 
@@ -282,6 +302,7 @@ mod tests {
     use super::*;
     use crate::app::{Backend, Intent, State};
     use crate::model::{Account, DeveloperApp, Engine, HiddenArtist, Loadable, Stage};
+    use crate::settings::{CoverShape, Playhead, Style};
 
     struct Nobody;
 
@@ -329,6 +350,16 @@ mod tests {
                     app.library.hidden = if odd { vec![HiddenArtist { uri: "spotify:artist:1".into(), name: "Rain".into() }] } else { Vec::new() };
                     drop(sheet(&app, section, 1200.0, 800.0));
                 }
+            }
+            // What is said under the playhead's designs, and where the visualizer's strip is in their place.
+            for &design in Playhead::ALL {
+                app.settings.playhead = design;
+                drop(sheet(&app, Section::Visualizer, 1200.0, 800.0));
+            }
+            app.settings.visualizer.style = Style::Normal;
+            for cover in [CoverShape::Disc, CoverShape::Card] {
+                app.settings.cover = cover;
+                drop(sheet(&app, Section::Visualizer, 1200.0, 800.0));
             }
             app.connect.available = true;
             app.library.account = Some(Account::Connected);

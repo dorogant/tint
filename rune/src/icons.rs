@@ -23,8 +23,8 @@ macro_rules! glyph {
 glyph!(CHECK, "M5 12.5 10 17.5 19 7");
 glyph!(HOME, solid, "M1 11 12 2l11 9-1.6 1.8L12 5 2.6 12.8ZM5 12l7-5.7 7 5.7v9h-5v-6h-4v6H5Z");
 glyph!(STAR, solid, "M12 1 15 9 23 9 16.5 14 19 22 12 17 5 22 7.5 14 1 9 9 9Z");
+glyph!(EXPLORE, "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3ZM15.5 8.5L13.6 13.6L8.5 15.5L10.4 10.4Z");
 glyph!(ALBUMS, solid, "M3 9Q3 7 5 7H19Q21 7 21 9V20Q21 22 19 22H5Q3 22 3 20ZM5 6V4H19V6ZM7 3V1H17V3Z");
-glyph!(MIX, solid, "M13 4Q13 13 22 13Q13 13 13 23Q13 13 4 13Q13 13 13 4ZM5 1Q5 6 10 6Q5 6 5 11Q5 6 0 6Q5 6 5 1Z");
 glyph!(STATS, solid, "M2 12h5v9H2ZM9.5 7h5v14h-5ZM17 3h5v18h-5Z");
 glyph!(MUSIC, "M2 5h11M2 9h9M2 13h6M16 17V5l6-1v3l-6 1M16 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0");
 glyph!(PLAY, solid, "M6 4Q6 2 8 3L21 11Q22 12 21 13L8 21Q6 22 6 20Z");
@@ -93,3 +93,12 @@ glyph!(DROPS, "M9 3c3.5 4.3 5.5 7 5.5 10a5.5 5.5 0 0 1-11 0c0-3 2-5.7 5.5-10ZM18
 glyph!(ROAD, "M9 4 2.5 20M15 4l6.5 16M12 4v1.5M12 10v2.5M12 17v3");
 glyph!(PLATE, "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM4 4q8 9 16 0M4 20q8-9 16 0");
 glyph!(SHADE, solid, "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20ZM12 4v16a8 8 0 0 0 0-16Z");
+
+// What a hand does to the glass behind an album (`preferences::behind`), and that glass with an album before it.
+glyph!(RIBBED, "M4.5 11h8q1.5 0 1.5 1.5v7q0 1.5-1.5 1.5h-8Q3 21 3 19.5v-7Q3 11 4.5 11ZM5 3v4M10 3v4M15 3v4M20 3v18");
+glyph!(CREST, "M3 3v18M8.5 3c0 5 4 5.5 4 9s-4 4-4 9M14 3c0 5 4 5.5 4 9s-4 4-4 9M21 3v18");
+glyph!(PLUCKED, "M3 2v20M21 2v20M12 2q7.5 10 0 20M12 2q-7.5 10 0 20");
+glyph!(SPLIT, "M11 5 18 18H4ZM1.5 13l5-2M15 11l7.5-1M16.2 13.5l6.3 1");
+glyph!(LAID, "M3.5 3.5h7v7h-7ZM13.5 3.5h7v7h-7ZM3.5 13.5h7v7h-7ZM15.2 15.2h3.6v3.6h-3.6Z");
+glyph!(SWIMS, "M2.5 12C6 6.5 12 6 17 12 12 18 6 17.5 2.5 12ZM17 12l4.5-4.5v9ZM7.2 11v.4");
+glyph!(LOOKS_OUT, "M4 4h9q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM14 5a7 7 0 0 1 0 14M14 9.8a2.2 2.2 0 0 1 0 4.4");

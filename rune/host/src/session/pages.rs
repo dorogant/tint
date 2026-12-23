@@ -16,9 +16,9 @@ use std::collections::HashSet;
 use std::thread;
 use tint_ui::app::State;
 use tint_ui::model::{Collection, CollectionKind, Entry, Kept, Library as Shown, Loadable, Play};
-use tint_ui::navigation::Route;
+use tint_ui::navigation::{Route, Service};
 use tint_web::uri::{self, Kind};
-use tint_web::{Album, ApiError, Artist, Paging, PlaylistRef, PopularSongs, SavedTrack, TrackEntry, TrackList};
+use tint_web::{Album, ApiError, Artist, PageRequest, Paging, PlaylistItem, PlaylistRef, PopularSongs, SavedTrack, TrackEntry, TrackList};
 
 /// Pages kept once left, so going back shows them at once. A long playlist is
 /// a few megabytes of rows; the oldest page goes when a thirteenth is opened.
@@ -30,6 +30,10 @@ const HOME_KEEPS: f64 = 600.0;
 
 /// So is Spotify's ranking on Stats. Spotify works it out about once a day.
 const RANKING_KEEPS: f64 = 3600.0;
+
+/// A page that was asked for as the press on it began isn't asked for again when it opens, unless
+/// that press took longer than this, in seconds.
+const PRESS: f64 = 2.0;
 
 /// How much of a list that is read again has to be back before it takes the place
 /// of what is on screen, in songs. All of a long list would be dozens of requests.
@@ -61,6 +65,11 @@ pub(super) struct Listed {
     refill: Option<usize>,
     /// Which version Spotify has is being asked.
     asking: bool,
+    /// It has said so, and the songs here are of that version.
+    sure: bool,
+    /// Where the first of them are kept for the next run, the version they are of is noted as
+    /// well. Or they have been changed here since, and none is until they are read again.
+    noted: bool,
     /// Liked Songs may have songs at its top that aren't here, and is to be asked.
     renew: bool,
     /// It has been asked.
@@ -105,6 +114,8 @@ pub(super) struct Known {
     /// More songs to go on with are on their way.
     pub(super) asked: bool,
     pub(super) reading: Reading,
+    /// The page is only what was kept, this, and Spotify hasn't answered yet.
+    pub(super) kept: Option<Box<Front>>,
 }
 
 impl Known {
@@ -124,6 +135,36 @@ pub(super) struct Version {
 }
 
 impl Session {
+    /// A press has begun on the way to a page. What isn't here of it is asked for now, before it
+    /// shows. If it never does, it is one more page that is kept.
+    pub(super) fn expect(&mut self, state: &mut State, route: &Route) {
+        let Some(key) = route.source(Service::Spotify) else { return };
+        // The rest is seen to when it opens: what is here may have changed since.
+        if !matches!(state.library.collection(&key), Loadable::Idle) {
+            return;
+        }
+        let showing = self.showing.take();
+        match route {
+            Route::Songs => self.open_songs(state),
+            Route::Playlist(id) => self.open_playlist(state, id),
+            Route::Album(id) => self.open_album(state, id),
+            Route::Artist(id) | Route::Releases(id) => self.open_artist(state, id),
+            _ => {}
+        }
+        self.showing = None;
+        // The one that shows is still the last to go.
+        if let Some(showing) = showing {
+            self.keep(state, &showing);
+        }
+        self.expected = Some((key, state.now));
+    }
+
+    /// Whether the list `key`, which opens now, was asked for as the press on it began: nothing can
+    /// have changed in it since.
+    fn is_expected(&mut self, state: &State, key: &str) -> bool {
+        self.expected.take().is_some_and(|(expected, since)| expected == key && state.now - since < PRESS)
+    }
+
     pub(super) fn show(&mut self, state: &mut State, route: &Route) {
         self.showing = None;
         let artist = if let Route::Artist(id) | Route::Releases(id) = route { Some(uri::uri(Kind::Artist, id)) } else { None };
@@ -131,12 +172,8 @@ impl Session {
         match route {
             Route::Home => {
                 state.hour = super::hour();
-                let failed = match &state.library.home {
-                    Loadable::Failed(_) => true,
-                    // Only what this computer remembers.
-                    Loadable::Ready(home) => home.note.is_some(),
-                    Loadable::Idle | Loadable::Loading => false,
-                };
+                // What is up then is from another day, or only what this computer remembers.
+                let failed = self.library.load_error().is_some();
                 let (awake, dated) = self.refreshed;
                 let age = (state.now - awake).max(tint_history::now() - dated);
                 if failed || age > HOME_KEEPS {
@@ -145,16 +182,9 @@ impl Session {
             }
             Route::Songs => self.open_songs(state),
             Route::Playlist(id) => self.open_playlist(state, id),
-            Route::Album(id) => {
-                let (key, id) = (uri::uri(Kind::Album, id), id.clone());
-                if self.open_page(state, &key) {
-                    self.run(move |client| Loaded::Album(key, client.album_page(&id)));
-                }
-            }
+            Route::Album(id) => self.open_album(state, id),
             Route::Artist(id) | Route::Releases(id) => self.open_artist(state, id),
             Route::Stats => self.rank(state),
-            // The covers of its songs are looked up while they are in sight.
-            Route::Mix => drop(self.show_mix(state)),
             Route::Albums if matches!(state.library.albums, Loadable::Failed(_)) => self.reload(state),
             Route::Albums | Route::Search => {}
         }
@@ -173,7 +203,7 @@ impl Session {
         if shown.ready().is_none() {
             *shown = Loadable::Loading;
         }
-        self.run(move |client| {
+        self.run_both(move |client, _| {
             let artists = client.top_artists_over(top(range), 50);
             Loaded::Ranking(range, artists.and_then(|artists| Ok((artists, client.top_tracks_over(top(range), 50)?))))
         });
@@ -190,6 +220,13 @@ impl Session {
             self.let_go(state, &old);
             // What waited for a page of it can be sent as it is.
             self.release(state, &old);
+        }
+    }
+
+    fn open_album(&mut self, state: &mut State, id: &str) {
+        let (key, id) = (uri::uri(Kind::Album, id), id.to_owned());
+        if self.open_page(state, &key) {
+            self.run(move |client| Loaded::Album(key, client.album_page(&id)));
         }
     }
 
@@ -232,34 +269,63 @@ impl Session {
             Loadable::Ready(_) => self.complete(state, &key),
             Loadable::Idle | Loadable::Failed(_) => {
                 state.library.collections.insert(key.clone(), Loadable::Loading);
-                let (id, remote) = (id.to_owned(), self.discography.clone());
-                self.run(move |client| Loaded::Artist(key, Front::ask(client, &remote, &id).map(Box::new)));
+                let id = id.to_owned();
+                self.run_both(move |client, discography| Loaded::Artist(key.clone(), Front::ask(client, discography, &id).map(Box::new)));
             }
         }
     }
 
     pub(super) fn artist(&mut self, state: &mut State, key: String, front: Result<Box<Front>, ApiError>) -> bool {
-        // Let go and opened again, it was asked for twice. The one that is here may have more by now.
-        if state.library.collection(&key).ready().is_some() {
-            return false;
+        match &front {
+            Ok(front) => front.refusals().for_each(|error| self.heard(error)),
+            Err(error) => self.heard(error),
         }
-        let front = match front {
-            Ok(front) => *front,
-            Err(error) => return self.paged(state, key, Err(&error)),
-        };
-        for error in front.releases.iter().filter_map(|ten| ten.as_ref().err()).chain(front.popular.as_ref().err()) {
-            self.heard(error);
+        if state.library.collection(&key).ready().is_none() {
+            return match front {
+                Ok(front) => self.introduce(state, key, *front, false),
+                Err(error) => self.paged(state, key, Err(&error)),
+            };
         }
+        // One that was only kept stays for as long as Spotify has nothing else to say. Or it was
+        // let go and opened again, and asked for twice: the one that is here may have more by now.
+        let Some(kept) = self.artists.get_mut(&key).and_then(|known| known.kept.take()) else { return false };
+        match front {
+            Ok(front) if front.is_whole() && front != kept => self.introduce(state, key, *front, false),
+            _ => false,
+        }
+    }
+
+    /// Puts an artist's page up: as Spotify has it, or as it was `kept`.
+    fn introduce(&mut self, state: &mut State, key: String, front: Front, kept: bool) -> bool {
+        let kept = kept.then(|| Box::new(front.clone()));
         let note = front.popular.is_err().then(|| SHORT.to_owned());
         let (artist, popular) = (front.artist, front.popular.unwrap_or_default());
         let (releases, reading) = first(front.releases);
-        let page = Collection { note, ..catalog::artist(&artist, &popular, releases) };
+        let revision = state.library.collection(&key).ready().map_or(0, |page| page.revision + 1);
+        let page = Collection { note, revision, ..catalog::artist(&artist, &popular, releases) };
         if !self.paged(state, key.clone(), Ok(page)) {
             return false;
         }
-        self.artists.insert(key.clone(), Known { artist, popular, albums: Vec::new(), beyond: Vec::new(), asked: false, reading });
+        match self.artists.get_mut(&key) {
+            // How far the listener has looked stays, and what is on its way for the page.
+            Some(known) => (known.artist, known.popular, known.reading.next, known.kept) = (artist, popular, reading.next, kept),
+            None => _ = self.artists.insert(key.clone(), Known { artist, popular, albums: Vec::new(), beyond: Vec::new(), asked: false, reading, kept }),
+        }
         self.known_for(state, &key);
+        self.read_further(state, &key, false);
         true
+    }
+
+    /// Shows what was kept of an answer that Spotify is still asked for, where nothing is up yet.
+    pub(super) fn recalled(&mut self, state: &mut State, kept: Loaded) -> bool {
+        match kept {
+            Loaded::Artist(key, Ok(front)) if state.library.collection(&key).ready().is_none() => self.introduce(state, key, *front, true),
+            Loaded::Ranking(range, Ok((artists, songs))) if state.stats.rankings[range as usize].ready().is_none() => {
+                state.stats.rankings[range as usize] = Loadable::Ready(catalog::ranking(&artists, &songs));
+                true
+            }
+            _ => false,
+        }
     }
 
     // MARK: Lists
@@ -267,21 +333,36 @@ impl Session {
     fn list(&mut self, key: &str, playlist: Option<PlaylistRef>, list: TrackList) {
         self.serial += 1;
         let serial = self.serial;
-        let listed = Listed { playlist, list, serial, all: false, wanted: false, stale: false, refill: None, asking: false, renew: false, renewing: false };
+        let listed = Listed {
+            playlist,
+            list,
+            serial,
+            all: false,
+            wanted: false,
+            stale: false,
+            refill: None,
+            asking: false,
+            sure: false,
+            noted: false,
+            renew: false,
+            renewing: false,
+        };
         self.lists.insert(key.to_owned(), listed);
     }
 
     fn open_songs(&mut self, state: &mut State) {
         let key = Shown::SONGS;
         self.keep(state, key);
+        let expected = self.is_expected(state, key);
         match self.lists.get(key).map(|listed| listed.stale || listed.list.error().is_some()) {
             Some(true) => self.reread(state, key),
+            Some(false) if expected => self.go_on(state, key),
             // Songs may have been liked or unliked on a phone since.
             Some(false) => self.renew(true),
             None => {
                 state.library.collections.insert(key.into(), Loadable::Loading);
                 self.list(key, None, TrackList::liked_songs());
-                self.more(state, key);
+                self.begin_list(key);
             }
         }
     }
@@ -289,12 +370,17 @@ impl Session {
     fn open_playlist(&mut self, state: &mut State, id: &str) {
         let key = uri::uri(Kind::Playlist, id);
         self.keep(state, &key);
+        let expected = self.is_expected(state, &key);
         match self.lists.get(&key).map(|listed| listed.stale || listed.list.error().is_some()) {
             Some(true) => return self.reread(state, &key),
             Some(false) => {
-                self.ask_version(&key, true);
+                if !expected {
+                    self.ask_version(&key, true);
+                }
                 return self.go_on(state, &key);
             }
+            // Which playlist it is, is still being looked up.
+            None if expected => return,
             None => {}
         }
         state.library.collections.insert(key.clone(), Loadable::Loading);
@@ -318,8 +404,97 @@ impl Session {
         if closed {
             return self.show_list(state, key);
         }
+        self.begin_list(key);
+    }
+
+    /// Asks for the first songs of a list that was just opened. Those that were kept are looked
+    /// for before Spotify is asked: with them here, only what has changed since is of interest.
+    fn begin_list(&mut self, key: &str) {
+        let Some(listed) = self.lists.get_mut(key) else { return };
+        let Some(first) = listed.list.begin_page() else { return };
+        let (serial, playlist) = (listed.serial, listed.playlist.as_ref().map(|playlist| playlist.id.clone()));
+        let Some(answers) = self.answers.clone() else { return self.ask_first(key, first) };
+        match playlist {
+            Some(id) => {
+                let key = key.to_owned();
+                self.run(move |client| {
+                    let version = answers.version(&id).zip(client.recalling());
+                    let songs = version.and_then(|(version, kept)| Some((version, kept.playlist_items(&id, first.offset).ok()?)));
+                    Loaded::KeptItems(key, serial, first, songs)
+                });
+            }
+            None => self.run(move |client| Loaded::KeptSaved(serial, first, client.recalling().and_then(|kept| kept.saved_tracks(first.offset).ok()))),
+        }
+    }
+
+    /// Asks Spotify for the first songs of a list, and for the version they are of.
+    fn ask_first(&mut self, key: &str, first: PageRequest) {
         self.ask_version(key, false);
-        self.more(state, key);
+        self.ask_page(key, first);
+    }
+
+    fn ask_page(&self, key: &str, page: PageRequest) {
+        let Some(listed) = self.lists.get(key) else { return };
+        let (list, serial) = (key.to_owned(), listed.serial);
+        match listed.playlist.as_ref().map(|playlist| playlist.id.clone()) {
+            Some(id) => self.run(move |client| Loaded::Items(list, serial, page, client.playlist_items(&id, page.offset))),
+            None => self.run(move |client| Loaded::Saved(serial, page, client.saved_tracks(page.offset))),
+        }
+    }
+
+    /// The first songs of a playlist as they were kept, and the version they are of, or that none were.
+    pub(super) fn recalled_items(&mut self, state: &mut State, key: String, serial: u64, first: PageRequest, kept: Option<(String, Paging<PlaylistItem>)>) -> bool {
+        let Some(listed) = self.awaited(&key, serial) else { return false };
+        let Some((version, songs)) = kept else {
+            self.ask_first(&key, first);
+            return false;
+        };
+        if let Some(playlist) = &mut listed.playlist {
+            playlist.snapshot_id = Some(version);
+        }
+        listed.noted = true;
+        let added = listed.list.finish_playlist(first, Ok(songs));
+        self.ask_version(&key, true);
+        self.landed(state, &key, added);
+        true
+    }
+
+    /// The first of Liked Songs as they were kept, or that none were. Any of them may have been
+    /// taken out on a phone since: they are only shown as liked until Spotify has said so.
+    pub(super) fn recalled_songs(&mut self, state: &mut State, serial: u64, first: PageRequest, kept: Option<Paging<SavedTrack>>) -> bool {
+        let key = Shown::SONGS;
+        let Some(listed) = self.awaited(key, serial) else { return false };
+        let Some(songs) = kept else {
+            self.ask_page(key, first);
+            return false;
+        };
+        let added = listed.list.finish_saved(first, Ok(songs));
+        for entry in listed.list.entries() {
+            state.saved.set(&entry.track.uri, Kept::Liked);
+        }
+        self.landed(state, key, added);
+        self.renew(true);
+        true
+    }
+
+    /// Notes which version of a playlist its first songs are of, where they are kept for the next
+    /// run, once they are here and Spotify has named it.
+    fn note_version(&mut self, key: &str) {
+        let Some(answers) = &self.answers else { return };
+        let Some(listed) = self.lists.get_mut(key).filter(|listed| listed.sure && !listed.noted && !listed.list.entries().is_empty()) else { return };
+        let Some(playlist) = &listed.playlist else { return };
+        answers.set_version(&playlist.id, playlist.snapshot_id.as_deref());
+        listed.noted = true;
+    }
+
+    /// The songs of a playlist are changed from here. Those that were kept aren't its first any more.
+    pub(super) fn outdate(&mut self, key: &str, playlist: &str) {
+        if let Some(answers) = &self.answers {
+            answers.set_version(playlist, None);
+        }
+        if let Some(listed) = self.lists.get_mut(key) {
+            listed.noted = true;
+        }
     }
 
     /// The playlist behind an address that isn't in the library.
@@ -355,8 +530,19 @@ impl Session {
         self.serial += 1;
         let shown = listed.list.entries().len().max(listed.refill.unwrap_or(0)).min(REFILL);
         listed.list.reset();
+        let mut playlist = listed.playlist.take();
+        if let Some(playlist) = &mut playlist {
+            // It says how many of them there are for as long as they aren't all here.
+            if let Some(now) = self.library.playlist(&playlist.id) {
+                playlist.item_count = now.item_count;
+            }
+            // Those that come now are kept in the place of the ones it was noted for.
+            if let Some(answers) = &self.answers {
+                answers.set_version(&playlist.id, None);
+            }
+        }
         *listed = Listed {
-            playlist: listed.playlist.take(),
+            playlist,
             list: std::mem::replace(&mut listed.list, TrackList::playlist()),
             serial: self.serial,
             all: listed.all,
@@ -364,6 +550,8 @@ impl Session {
             stale: false,
             refill: (shown > 0).then_some(shown),
             asking: false,
+            sure: false,
+            noted: false,
             renew: false,
             renewing: false,
         };
@@ -406,10 +594,12 @@ impl Session {
             (Ok(version), Some(known)) => {
                 // Its songs were asked for in the same moment, and are of this version.
                 *known = Some(version.clone());
+                listed.sure = true;
                 if self.library.playlist(&id).is_some_and(|playlist| playlist.snapshot_id.as_ref() != Some(&version)) {
                     self.library.playlist_edited(&id, &version, &[], &[], 0);
                     self.library.membership_mut().forget(&id);
                 }
+                self.note_version(&key);
                 self.learn(state, &key);
             }
             // What is known of it stands.
@@ -442,11 +632,7 @@ impl Session {
         }
         listed.wanted = false;
         let Some(page) = listed.list.begin_page() else { return };
-        let (list, serial) = (key.to_owned(), listed.serial);
-        match listed.playlist.as_ref().map(|playlist| playlist.id.clone()) {
-            Some(id) => self.run(move |client| Loaded::Items(list, serial, page, client.playlist_items(&id, page.offset))),
-            None => self.run(move |client| Loaded::Saved(serial, page, client.saved_tracks(page.offset))),
-        }
+        self.ask_page(key, page);
         self.progress(state, key);
     }
 
@@ -455,19 +641,24 @@ impl Session {
         self.lists.get_mut(key).filter(|listed| listed.serial == serial)
     }
 
+    /// Spotify has listed `added` more of Liked Songs. All of them are liked, but for what is just
+    /// being taken out.
+    pub(super) fn liked_more(&mut self, state: &mut State, added: usize) {
+        let Some(listed) = self.lists.get(Shown::SONGS) else { return };
+        let rows = listed.list.entries();
+        let liked = rows[rows.len() - added..].iter().map(|entry| entry.track.uri.as_str()).filter(|song| !self.edits.is_liking(song));
+        for song in liked.clone() {
+            state.saved.set(song, Kept::Liked);
+        }
+        self.library.mark_liked(liked);
+        self.library.set_liked_total(listed.list.total());
+        self.landed(state, Shown::SONGS, added);
+    }
+
     /// A page of songs was taken in by the list `key`: `added` of them, at its end.
     pub(super) fn landed(&mut self, state: &mut State, key: &str, added: usize) {
+        self.note_version(key);
         let Some(listed) = self.lists.get(key) else { return };
-        let rows = listed.list.entries();
-        if listed.playlist.is_none() {
-            // Everything in Liked Songs is liked, but for what is just being taken out of it.
-            let liked = rows[rows.len() - added..].iter().map(|entry| entry.track.uri.as_str()).filter(|song| !self.edits.is_liking(song));
-            for song in liked.clone() {
-                state.saved.set(song, Kept::Liked);
-            }
-            self.library.mark_liked(liked);
-            self.library.set_liked_total(listed.list.total());
-        }
         if let Some(error) = listed.list.error() {
             self.heard(error);
         }
@@ -616,7 +807,16 @@ impl Session {
         listed.renewing = false;
         let (before, had) = (listed.list.total(), listed.list.entries().len());
         let added = match newest {
-            Ok(newest) => listed.list.reconcile(newest, |song| library.is_liked(song)),
+            Ok(newest) => {
+                let liked: Vec<String> = newest.items.iter().map(|saved| saved.track.uri.clone()).filter(|song| library.is_liked(song).is_none()).collect();
+                let added = listed.list.reconcile(newest, |song| library.is_liked(song));
+                self.library.mark_liked(liked.iter().map(String::as_str));
+                // Of those that were kept from another day, the ones further down may still be.
+                for entry in listed.list.entries().iter().filter(|entry| self.library.is_liked(&entry.track.uri).is_none()) {
+                    state.saved.forget(&entry.track.uri);
+                }
+                added
+            }
             Err(error) => {
                 self.heard(&error);
                 self.go_on(state, Shown::SONGS);

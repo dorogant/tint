@@ -11,7 +11,6 @@ pub enum Route {
     Search,
     Songs,
     Albums,
-    Mix,
     Stats,
     Playlist(String),
     Album(String),
@@ -196,6 +195,13 @@ impl Navigator {
         if stack.links.contains(&Route::Search) { &Route::Search } else { &stack.root }
     }
 
+    /// Where Back leads from the player and from the words, which lie over the library: to the other
+    /// of the two, if this one was opened from there. The library's own pages are gone back
+    /// through one by one.
+    pub fn beneath(&self) -> Option<Surface> {
+        (self.surface != Surface::Library).then(|| self.trail.last().copied().unwrap_or_default())
+    }
+
     pub fn can_go_back(&self) -> bool {
         let history = self.history();
         self.surface != Surface::Library || !history.stack.links.is_empty() || !history.earlier.is_empty()
@@ -233,8 +239,8 @@ impl Navigator {
     }
 
     pub fn back(&mut self) {
-        if self.surface != Surface::Library {
-            self.show(self.trail.last().copied().unwrap_or(Surface::Library));
+        if let Some(beneath) = self.beneath() {
+            self.show(beneath);
             return;
         }
         self.arrival = Arrival::Instant;

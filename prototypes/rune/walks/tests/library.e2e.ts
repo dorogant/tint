@@ -1,0 +1,84 @@
+import { describe, test } from '@e2e-dev/desktop';
+import { expect } from 'e2e';
+
+describe('the library', () => {
+  test.beforeEach(async ({ app }) => {
+    await app.open();
+  });
+
+  test.each([
+    ['Songs', 'Liked Songs'],
+    ['Albums', 'Albums'],
+    ['Stats', 'Stats'],
+    ['Night Drive', 'Night Drive'],
+  ])('%s opens from the sidebar', async (name, heading, { screen }) => {
+    await screen.getByRole('switch', name).tap();
+    await expect(screen.getByRole('heading', heading).first()).toBeVisible();
+    await expect(screen.getByRole('heading', 'Good evening, Alex')).toBeHidden();
+  });
+
+  test('a song of a playlist plays', async ({ screen }) => {
+    await screen.getByRole('switch', 'On Repeat').tap();
+    await screen.getByRole('row', 'After the Rain').tap();
+    await expect(screen.getByTestId('bar-title')).toContainText('After the Rain');
+    await expect(screen.getByTestId('play')).toHaveAccessibleName('Pause');
+    // The page's own button pauses it as well.
+    await screen.getByTestId('collection-play').tap();
+    await expect(screen.getByTestId('play')).toHaveAccessibleName('Play');
+    await screen.getByTestId('collection-play').tap();
+    await expect(screen.getByTestId('collection-play')).toHaveAccessibleName('Pause');
+    // Said as well as drawn.
+    await expect(screen.getByRole('row', 'After the Rain').getByRole('image', 'Playing')).toBeVisible();
+    await expect(screen.getByRole('row', 'After the Rain')).toContainText('Explicit');
+  });
+
+  test('a playlist is searched through', async ({ screen }) => {
+    await screen.getByRole('switch', 'On Repeat').tap();
+    await screen.getByRole('textbox', 'Find in playlist').fill('rain');
+    await expect(screen.getByRole('row', 'After the Rain')).toBeVisible();
+    await expect(screen.getByRole('row', 'Everything in Waves')).toBeHidden();
+  });
+
+  test('a playlist is put in another order', async ({ screen }) => {
+    await screen.getByRole('switch', 'On Repeat').tap();
+    await screen.getByRole('button', 'Sort by: Custom order').tap();
+    await screen.getByRole('menuitem', 'Title').tap();
+    await expect(screen.getByRole('button', 'Sort by: Title')).toBeVisible();
+    await expect(screen.getByRole('row').first()).toContainText('After the Rain');
+  });
+
+  test('a song is lined up from its menu', async ({ screen }) => {
+    await screen.getByRole('switch', 'On Repeat').tap();
+    await screen.getByRole('row', 'Dissolve').getByRole('button', 'More').tap();
+    await screen.getByRole('menuitem', 'Add to Queue').tap();
+    await screen.getByRole('button', 'Queue').tap();
+    // It is further down in there anyway. Lined up it comes next.
+    await expect(screen.getByTestId('queue-0')).toContainText('Dissolve');
+  });
+
+  test('a song is put into another playlist from its menu', async ({ screen }) => {
+    await screen.getByRole('switch', 'On Repeat').tap();
+    await screen.getByRole('row', 'Dissolve').getByRole('button', 'More').tap();
+    await screen.getByRole('menuitem', 'Add to playlist…').tap();
+    await screen.getByRole('checkbox', 'Acoustic').tap();
+    await screen.getByRole('button', 'Done').tap();
+    await screen.getByRole('switch', 'Acoustic').tap();
+    await expect(screen.getByRole('row', 'Dissolve')).toBeVisible();
+  });
+
+  test('a search leads to an artist, and Back to what was found', async ({ screen }) => {
+    await screen.getByRole('textbox', 'Search').fill('Vale');
+    await screen.getByRole('button', 'Mira Vale').tap();
+    await screen.getByRole('heading', 'Popular').waitFor();
+    await screen.getByRole('button', 'Back').tap();
+    await expect(screen.getByRole('button', 'Mira Vale')).toBeVisible();
+    await expect(screen.getByRole('textbox', 'Search')).toHaveValue('Vale');
+  });
+
+  test('what is typed in Search goes there, the space too', async ({ desktop, screen }) => {
+    for (const key of ['ControlOrMeta+f', 'i', 'n', 'Space', 'o']) await desktop.keyboard.press(key);
+    await expect(screen.getByTestId('search')).toHaveValue('in o');
+    await expect(screen.getByText('In Orbit').first()).toBeVisible();
+    await expect(screen.getByTestId('play')).toHaveAccessibleName('Play');
+  });
+});

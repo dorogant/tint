@@ -2,9 +2,9 @@
 //! this machine's GPU, into a window that is never shown, and read back. A
 //! machine with no GPU has nothing to draw them on and these say nothing there.
 
-use super::{FRAME, builds, counting, open, rect, settle, tap, turn};
+use super::{FRAME, builds, centre, counting, open, rect, settle, tap, to_words, turn};
 use crate::board;
-use crate::fixture::Fixture;
+use crate::fixture::{Fixture, relief};
 use rune::compose::{CacheTrim, Compositor, Frame};
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -15,7 +15,7 @@ use tint_ui::backdrop::Backdrop;
 use tint_ui::fx::{Gfx, is_slow};
 use tint_ui::navigation::{Route, Surface};
 use tint_ui::preferences::Section;
-use tint_ui::settings::{Background, Preset};
+use tint_ui::settings::{Background, Playhead, Preset};
 use tint_ui::transport::Command;
 
 /// One at a time: several devices drawing at once only measure each other.
@@ -530,12 +530,14 @@ fn the_bars_glass_turns_and_never_jumps() {
         let place = [left, y + h * 0.2, volume[0] - left - 8.0, h * 0.6];
         let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
         screen.run(1.0);
-        for press in ["now-playing", "leave", "lyrics", "library"] {
+        for press in ["open-player", "back", "bar-lyrics", "bar-lyrics"] {
             let mut seen = vec![{
                 let pixels = screen.compose(0.0, true);
                 shade(&within(&screen, &pixels, place))
             }];
             tap(&mut screen.runtime, press);
+            // A button lights up under a pointer that stays on it, and says what it does.
+            screen.runtime.pointer_move(SIZE.0 / 2.0, 200.0);
             seen.extend((0..60).map(|_| {
                 let pixels = screen.draw(FRAME);
                 shade(&within(&screen, &pixels, place))
@@ -543,7 +545,7 @@ fn the_bars_glass_turns_and_never_jumps() {
             let steps = seen.windows(2).map(|pair| (0..3).map(|c| (pair[1][c] - pair[0][c]).abs()).fold(0.0, f32::max));
             // For the first third of a second one page gives way to the other, and the bar with it. It is
             // there before, but for the one on Now Playing, and after.
-            let there = |at: usize| at > 20 || (at == 0 && press != "leave");
+            let there = |at: usize| at > 20 || (at == 0 && press != "back");
             let (at, most) = steps.enumerate().filter(|(at, _)| there(*at)).fold((0, 0.0), |most, now| if now.1 > most.1 { now } else { most });
             assert!(most < 4.0, "{kind:?}, {press}: its colour jumps by {most} of 255 at frame {at}");
         }
@@ -557,43 +559,42 @@ fn over_the_gradient_now_playing_and_the_lyrics_lie_on_one_panel() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut runtime = open(SIZE, 1.0);
     runtime.update(|app, _| app.settings.background = behind(Backdrop::Gradient));
-    turn(&mut runtime, "lyrics");
+    turn(&mut runtime, "bar-lyrics");
     // Left of the words and over the cover, where nothing is on either.
     let [x, y, ..] = rect(&runtime, "lyrics-page");
     let place = [x + 240.0, y + 36.0, 24.0, 24.0];
     let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
     screen.run(1.0);
-    for press in ["now-playing", "lyrics"] {
+    for page in [Surface::NowPlaying, Surface::Lyrics] {
         let light = |screen: &Screen, pixels: &[u8]| mean(&shade(&within(screen, pixels, place)));
         let before = screen.compose(0.0, true);
         let mut seen = vec![light(&screen, &before)];
-        tap(&mut screen.runtime, press);
+        if page == Surface::Lyrics { to_words(&mut screen.runtime) } else { tap(&mut screen.runtime, "open-player") }
         seen.extend((0..40).map(|_| {
             let pixels = screen.draw(FRAME);
             light(&screen, &pixels)
         }));
         let (ends, most) = (seen[0].max(seen[40]), seen.iter().copied().fold(0.0, f32::max));
-        assert!(most < ends + 2.0, "to {press} it gets as light as {most} of 255, where it is {} and {}", seen[0], seen[40]);
+        assert!(most < ends + 2.0, "to {page:?} it gets as light as {most} of 255, where it is {} and {}", seen[0], seen[40]);
     }
 }
 
-/// What fades is drawn apart from the window, and has nothing behind it there. The caret on the wave was a
-/// dull pill until its page had landed, lit glass one picture later, and dull again as the page left.
+/// The playhead's caret was a lens once, and jumped from a dull pill to lit glass as its page landed.
 #[test]
-fn the_caret_on_the_wave_is_glass_as_long_as_it_is_seen() {
+fn the_playhead_fades_with_its_page_and_never_jumps() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for kind in [Backdrop::Mercury, Backdrop::Beams, Backdrop::Gradient] {
+    for (kind, design) in [(Backdrop::Mercury, Playhead::Dots), (Backdrop::Beams, Playhead::Ridge), (Backdrop::Gradient, Playhead::Mercury)] {
         let mut runtime = open(SIZE, 1.0);
         runtime.update(|app, _| {
-            app.settings.background = behind(kind);
+            (app.settings.background, app.settings.playhead) = (behind(kind), design);
             // Near the song's end, where the cover doesn't cross it on its way to the bar and back.
             app.player.clock.position_ms = app.player.duration_ms() * 0.9;
         });
-        turn(&mut runtime, "now-playing");
+        turn(&mut runtime, "open-player");
         let caret = rect(&runtime, "wave-caret");
         let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
         screen.run(1.0);
-        for press in ["library", "now-playing"] {
+        for press in ["back", "open-player"] {
             let mut last = screen.compose(0.0, true);
             tap(&mut screen.runtime, press);
             for frame in 1..=40 {
@@ -606,12 +607,115 @@ fn the_caret_on_the_wave_is_glass_as_long_as_it_is_seen() {
     }
 }
 
+/// Of a song that nobody has heard here yet there is a foot and a caret. The line comes into being behind the caret,
+/// and what is after it stays as it was. Paused, all of it rests.
+#[test]
+fn a_song_is_drawn_into_its_line_as_it_is_heard_for_the_first_time() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime = counting(SIZE);
+    runtime.update(|app, _| {
+        (app.settings.background.now.kind, app.settings.playhead) = (Backdrop::Gradient, Playhead::Ridge);
+        // Each line of the words is a view.
+        app.settings.split_lyrics = false;
+        app.nav.show(Surface::NowPlaying);
+        relief::known(app, 0.0);
+    });
+    settle(&mut runtime);
+    let [x, y, w, _] = rect(&runtime, "progress-stage");
+    let caret = |screen: &Screen| centre(&screen.runtime, "wave-caret");
+    let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+    screen.run(0.2);
+    let from = caret(&screen);
+    let silent = screen.draw(FRAME);
+    screen.toggle_playback();
+    screen.run(1.0);
+    let built = builds();
+    // Twenty seconds of it, ten pictures to each.
+    (0..200).for_each(|_| drop(screen.render(0.1, false)));
+    assert!(builds() - built <= 1, "{} views for a line that grows", builds() - built);
+    let loud = screen.draw(FRAME);
+    let to = caret(&screen);
+    assert!(to - from > 50.0, "the song went from {from} to {to}");
+    // Over the foot, clear of the caret's light at both ends.
+    let light = |pixels: &[u8], left: f32, right: f32| mean(&lumas(&within(&screen, pixels, [left, y + 16.0, right - left, 14.0])));
+    let heard = light(&loud, from + 4.0, to - 27.0) - light(&silent, from + 27.0, to);
+    assert!(heard > 0.15, "what was heard is lighter by {heard}");
+    for (left, right) in [(x + 8.0, from - 27.0), (to + 27.0, x + w - 8.0)] {
+        let other = light(&loud, left, right) - light(&silent, left, right);
+        assert!(other.abs() < 0.01, "from {left} to {right}, where nobody heard it, it is lighter by {other}");
+    }
+    screen.toggle_playback();
+    screen.run(2.0);
+    assert!(!screen.gfx.animating() && !screen.runtime.animating(), "it goes on with the song paused");
+    assert_eq!(screen.draw(FRAME), screen.draw(0.3));
+}
+
+/// Where the playhead's design is chosen, a sample of each is there in its colours, moves with the music and builds
+/// no view for that. Tint hears the song for them, and only while that page is open.
+#[test]
+fn the_samples_of_the_playheads_designs_move_with_the_music() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime = counting(SIZE);
+    runtime.update(|app, _| {
+        app.settings.background.now.kind = Backdrop::Gradient;
+        app.settings.visualizer.shown = false;
+    });
+    settle(&mut runtime);
+    let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+    screen.toggle_playback();
+    screen.run(0.5);
+    assert!(!screen.runtime.state.moves_with_music(), "nothing on Home needs to hear the song");
+    screen.runtime.update(|app, tx| app.open_settings(Some(Section::Visualizer), tx));
+    // The shaders of five of them are made meanwhile, one after the other.
+    screen.run(2.0);
+    assert!(screen.runtime.state.moves_with_music(), "nobody listens to the song for them");
+    let sample = |screen: &Screen, design: &Playhead| {
+        let [x, y, w, _] = rect(&screen.runtime, &format!("playhead-{}", design.label().to_lowercase()));
+        [x + 12.0, y + 7.0, w - 24.0, 46.0]
+    };
+    let places: Vec<_> = Playhead::ALL.iter().map(|design| sample(&screen, design)).collect();
+    // A driver that has other things to do takes longer, some tenths of a second for each. The plain line that
+    // stands in for a design until then has a caret as well, but stands still.
+    let (began, mut last) = (Instant::now(), screen.draw(0.1));
+    loop {
+        let picture = screen.draw(0.13);
+        let plays = |place: &[f32; 4]| {
+            let (before, now) = (within(&screen, &last, *place), within(&screen, &picture, *place));
+            *lumas(&now).last().unwrap() > 0.9 && changed(&before, &now) > 0.01
+        };
+        if places.iter().all(plays) {
+            break;
+        }
+        last = picture;
+        assert!(began.elapsed().as_secs() < 30, "a design never gets its shader");
+    }
+    let built = builds();
+    let pictures: Vec<_> = (0..5).map(|_| screen.draw(0.13)).collect();
+    assert!(builds() - built <= 1, "{} views for what the music moves", builds() - built);
+    for (design, place) in Playhead::ALL.iter().zip(&places) {
+        let seen: Vec<_> = pictures.iter().map(|picture| within(&screen, picture, *place)).collect();
+        assert!(*lumas(&seen[0]).last().unwrap() > 0.9, "{design:?} has no caret");
+        let still = seen.windows(2).map(|pair| changed(&pair[0], &pair[1])).fold(1.0, f32::min);
+        assert!(still > 0.01, "{design:?} stands still while a song plays: {still}");
+    }
+    screen.toggle_playback();
+    screen.run(3.0);
+    assert!(!screen.gfx.animating() && !screen.runtime.animating(), "they go on with the song paused");
+    let (now, later) = (screen.draw(FRAME), screen.draw(0.3));
+    for (design, place) in Playhead::ALL.iter().zip(&places) {
+        assert_eq!(within(&screen, &now, *place), within(&screen, &later, *place), "{design:?} moves with nothing playing");
+    }
+    screen.toggle_playback();
+    tap(&mut screen.runtime, "settings-close");
+    assert!(!screen.runtime.state.moves_with_music(), "it is still listened to with the page closed");
+}
+
 /// It was made for what is under it or for the bare background, and with the controls away it was another
 /// from one picture to the next, up to 23 of 255 lighter, while what is under it took ten to fade.
 #[test]
 fn the_glass_round_the_sung_line_stays_as_it_is_when_the_controls_go_and_come() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (kind, page) in [(Backdrop::Fluid, "now-playing"), (Backdrop::Highway, "lyrics"), (Backdrop::Gradient, "now-playing")] {
+    for (kind, page) in [(Backdrop::Fluid, "open-player"), (Backdrop::Highway, "bar-lyrics"), (Backdrop::Gradient, "open-player")] {
         let mut runtime = open(SIZE, 1.0);
         runtime.update(|app, _| app.settings.background = behind(kind));
         turn(&mut runtime, page);
@@ -690,7 +794,7 @@ fn a_background_that_gets_other_pixels_is_never_out_for_a_moment() {
         });
         let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
         screen.run(1.0);
-        for key in ["open-player", "leave"] {
+        for key in ["open-player", "back"] {
             tap(&mut screen.runtime, key);
             let mut last: Option<f32> = None;
             for frame in 0..100 {
@@ -903,57 +1007,6 @@ fn the_switch_picks_the_look_a_press_by_hand_takes_over_and_forget_gives_it_back
     assert_eq!(press(&mut runtime, "auto-preset"), (true, Preset::Club, true));
 }
 
-/// How wide and how tall the words inside `place` are: what is at least three fifths as light as the
-/// lightest of it. Its edge, where the light of a rim may lie, is left out.
-fn written(screen: &Screen, pixels: &[u8], [x, y, w, h]: [f32; 4]) -> (usize, usize) {
-    let (x, w, y, h) = (x.round() + 5.0, w.round() - 10.0, y.round() + 9.0, h.round() - 18.0);
-    let place = within(screen, pixels, [x, y, w, h]);
-    let greens = || place.as_chunks::<4>().0.iter().map(|pixel| f32::from(pixel[1]));
-    let least = 0.6 * greens().fold(0.0, f32::max);
-    let lit: Vec<_> = greens().enumerate().filter(|(_, green)| *green >= least).map(|(at, _)| (at % w as usize, at / w as usize)).collect();
-    let (columns, rows) = (|| lit.iter().map(|at| at.0), || lit.iter().map(|at| at.1));
-    let long = columns().max().unwrap_or(0) + 1 - columns().min().unwrap_or(0);
-    (long, rows().max().unwrap_or(0) + 1 - rows().min().unwrap_or(0))
-}
-
-/// The word of the surface that shows lies under a loupe: it is larger there, and the words beside it
-/// are as they always are. Where the system asks for less to be seen through, it is only lit.
-#[test]
-fn the_chosen_surfaces_word_is_larger_and_the_others_are_as_they_were() {
-    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut runtime = open(SIZE, 1.0);
-    runtime.update(|app, _| app.settings.background.now.kind = Backdrop::Gradient);
-    let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
-    let words = ["library", "now-playing", "lyrics"];
-    let sizes = |screen: &mut Screen, chosen: &str| {
-        turn(&mut screen.runtime, chosen);
-        // Out of the way: under the pointer a word is brighter, and the swell goes to it.
-        screen.runtime.pointer_move(SIZE.0 / 2.0, SIZE.1 / 2.0);
-        settle(&mut screen.runtime);
-        screen.run(0.1);
-        let pixels = screen.draw(FRAME);
-        words.map(|word| written(screen, &pixels, rect(&screen.runtime, word)))
-    };
-    let seen: Vec<_> = words.map(|chosen| sizes(&mut screen, chosen)).to_vec();
-    for (word, name) in words.into_iter().enumerate() {
-        let plain = seen[(word + 1) % 3][word];
-        for (chosen, sizes) in seen.iter().enumerate() {
-            let (long, tall) = sizes[word];
-            if chosen == word {
-                let grown = (long as f32 / plain.0 as f32, tall as f32 / plain.1 as f32);
-                assert!((1.06..1.3).contains(&grown.0) && (1.05..1.5).contains(&grown.1), "{name} is {grown:?} as large under the loupe");
-            } else {
-                assert!(long.abs_diff(plain.0) <= 1 && tall.abs_diff(plain.1) <= 1, "{name} is {:?} large, and then {plain:?}", (long, tall));
-            }
-        }
-    }
-    screen.runtime.set_system_reduced_transparency(true);
-    let plate = sizes(&mut screen, "lyrics")[2];
-    let plain = seen[0][2];
-    assert!(plate.0.abs_diff(plain.0) <= 1 && plate.1.abs_diff(plain.1) <= 1, "with less transparency it is {plate:?} large, not {plain:?}");
-    assert!(screen.runtime.find("loupe-1").is_none());
-}
-
 /// The colour of some pixels, all of them taken together.
 fn shade(pixels: &[u8]) -> [f32; 3] {
     let mut color = [0.0; 3];
@@ -1008,7 +1061,7 @@ fn glass_on_a_page_that_fades_in_looks_as_it_will_when_it_lands() {
         // From a page without covers, which are bright and go in a moment.
         runtime.update(|app, _| {
             app.settings.background.now.kind = kind;
-            app.nav.select(Route::Mix);
+            app.nav.select(Route::Search);
         });
         settle(&mut runtime);
         let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
@@ -1024,9 +1077,11 @@ fn glass_on_a_page_that_fades_in_looks_as_it_will_when_it_lands() {
         let mut seen: Vec<f32> = (0..45).map(|_| light(&mut screen)).collect();
         screen.run(1.0);
         seen.push(light(&mut screen));
-        let (most, least) = seen.iter().fold((0.0f32, 1.0f32), |(most, least), now| (most.max(*now), least.min(*now)));
-        assert!(most - least > 0.02, "{kind:?}: nothing faded");
-        let step = seen.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0, f32::max);
+        let steps: Vec<f32> = seen.windows(2).map(|pair| (pair[1] - pair[0]).abs()).collect();
+        // By how much the light changes there hangs on where the page before has its words, and so
+        // on the system's letters: 0.042 on a Mac, 0.019 on Windows. A fade takes its time on both.
+        assert!(steps.iter().filter(|step| **step > 0.0005).count() >= 8, "{kind:?}: nothing faded: {seen:.4?}");
+        let step = steps.into_iter().fold(0.0, f32::max);
         assert!(step < 0.035, "{kind:?}: it jumps by {step} from one frame to the next: {seen:.3?}");
     }
 }
@@ -1056,11 +1111,11 @@ fn glass_that_shows_what_is_under_it_shows_the_background_there() {
     };
     let mut bar = vec![light(&mut screen, "bar")];
     // A press, for only what somebody asked for fades.
-    tap(&mut screen.runtime, "library");
+    tap(&mut screen.runtime, "bar-lyrics");
     bar.extend((0..45).map(|_| light(&mut screen, "bar")));
     assert!(bar[0] - bar[45] > 0.02, "the library's page didn't come between: {bar:.3?}");
     glides("bar", &bar);
-    tap(&mut screen.runtime, "now-playing");
+    tap(&mut screen.runtime, "open-player");
     screen.run(1.0);
     // With the controls away there is nothing under the line but the background.
     tap(&mut screen.runtime, "tv-mode");
@@ -1111,11 +1166,11 @@ fn the_toolbars_glass_keeps_its_ground_dark_under_a_lamp() {
     runtime.update(|app, _| {
         app.settings.background.choose(Preset::Intense);
         crate::pale(app, Backdrop::Beams);
+        app.nav.show(Surface::Library);
     });
     // A song that plays never lets the window rest.
     (0..60).for_each(|_| _ = runtime.frame(FRAME));
-    // Search's glass past its word, inside its rim, and the strip of window over it. Beside
-    // Windows' own buttons the field is so short that the word takes a third of it.
+    // Search's glass past its word, inside its rim, and the strip of window over it.
     let [x, y, w, h] = rect(&runtime, "search-field");
     let from = rect(&runtime, "search")[0] + runtime.state.scale().px(48.0);
     let glass = [from, y + 8.0, x + w - h / 2.0 - from, h - 16.0];
@@ -1342,5 +1397,26 @@ fn choosing_a_background_costs() {
             &times[times.len().saturating_sub(3)..],
             times.len()
         );
+    }
+}
+
+/// Rune takes back the covers' room on the graphics chip each time the window rests, also of the ones that have only
+/// been drawn since and not built. Every one of them was gone after the second rest.
+#[test]
+fn the_covers_are_still_there_after_the_window_has_rested_twice() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| app.settings.background.now.kind = Backdrop::Gradient);
+    settle(&mut runtime);
+    let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+    screen.run(1.0);
+    let before = screen.draw(FRAME);
+    for rest in 1..=3 {
+        // What Rune's window does then, and what it asks Tint.
+        screen.runtime.core_mut().rest();
+        screen.runtime.update_if(tint_ui::app::on_rest);
+        screen.run(0.2);
+        let gone = changed(&before, &screen.draw(FRAME));
+        assert!(gone < 0.001, "{:.1} % of the window is another after rest {rest}", gone * 100.0);
     }
 }

@@ -79,8 +79,10 @@ fn an_artist_opens_their_page_and_one_without_an_address_is_looked_for() {
     };
     runtime.state.stats.own = Some(Own::new(&[play], now, Calendar::new(FixedZone(0), 0)));
     settle(&mut runtime);
+    log(&mut runtime);
     press(&mut runtime, "top-artist-0");
     assert_eq!(runtime.state.nav.current(), &Route::Artist("3".into()));
+    assert_eq!(log(&mut runtime)[0], Intent::Expect(Route::Artist("3".into())));
 }
 
 #[test]
@@ -144,4 +146,34 @@ fn a_periods_chart_never_leaves_its_place() {
             assert!(off < 0.002, "{period}: something of the chart crosses the headings below it, {off} at frame {frame}");
         }
     }
+}
+
+/// The dots of one period go to their places in the next one's, and nothing but the first press builds a view.
+#[test]
+fn a_period_s_dots_walk_to_the_next_one_s_and_rest_there() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let shown = |moves: bool| {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(|app, _| {
+            app.settings.background = behind(Backdrop::Gradient);
+            app.settings.reduce_motion = !moves;
+        });
+        turn(&mut runtime, "stats-link");
+        let mut screen = Screen::over(runtime, SIZE, 1.0)?;
+        screen.run(1.0);
+        let chart = rect(&screen.runtime, "listening-chart");
+        let before = screen.draw(FRAME);
+        tap(&mut screen.runtime, "period-month");
+        let mut pictures = Vec::new();
+        for _ in 0..60 {
+            let picture = screen.draw(FRAME);
+            pictures.push(within(&screen, &picture, chart));
+        }
+        Some((within(&screen, &before, chart), pictures))
+    };
+    let (Some((before, walked)), Some((_, still))) = (shown(true), shown(false)) else { return };
+    let steps: Vec<f32> = walked.windows(2).map(|pair| apart(&pair[0], &pair[1])).collect();
+    assert!(apart(&before, &walked[2]) < 0.01, "they jump off: {}", apart(&before, &walked[2]));
+    assert!(steps[8..24].iter().all(|step| *step > 0.0) && steps[46..].iter().all(|step| *step == 0.0), "{steps:?}");
+    assert!(walked[59] == still[59], "they don't end where the board is without motion: {}", apart(&walked[59], &still[59]));
 }

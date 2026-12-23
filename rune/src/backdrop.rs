@@ -14,24 +14,29 @@
 //! to the stage.
 
 pub(crate) mod band;
+mod behind;
 mod chladni;
 pub(crate) mod clear;
 pub(crate) mod coin;
 pub(crate) mod crystal;
 mod depth;
+pub(crate) mod flip;
 pub(crate) mod frost;
 pub(crate) mod gloss;
 pub(crate) mod gpu;
+pub(crate) mod halo;
 mod highway;
-pub(crate) mod lens;
-mod making;
+pub(crate) mod making;
 mod mercury;
+pub(crate) mod mesh;
 mod murmur;
 pub(crate) mod pane;
+pub(crate) mod playhead;
 mod ported;
 mod prism;
 mod rough;
-mod wake;
+pub(crate) mod shed;
+pub(crate) mod tiles;
 
 use crate::app::Tint;
 use crate::looks::sound::{Features, Listener};
@@ -523,8 +528,13 @@ impl Gpu {
     pub(crate) fn ready(card: &gpu::Card, kind: usize) -> Gpu {
         let (device, cache) = (&card.device, card.cache.as_ref());
         let mut made = card.handing(|encoder| Gpu::new(device, encoder, card.fit.device));
-        card.fit.formats.into_iter().for_each(|format| made.blit.whole_ready(device, format, cache));
-        made.painters[kind] = making::painter(card, kind, &|| false).map_or(Made::Never, Made::Ready);
+        // Beside each other: Mercury's five waited 0.8 to 1 s at a first start on Windows for the one that lays its picture.
+        let painter = std::thread::scope(|threads| {
+            let painter = threads.spawn(|| making::painter(card, kind, &|| false));
+            made.blit.all_whole_ready(device, card.fit.formats, cache);
+            painter.join().ok().flatten()
+        });
+        made.painters[kind] = painter.map_or(Made::Never, Made::Ready);
         made
     }
 
@@ -569,7 +579,7 @@ pub(crate) struct Stage {
     /// What they follow while nobody here hears the song.
     murmur: murmur::Murmur,
     make: Make,
-    making: Option<Making>,
+    making: Option<Making<Painter>>,
     /// A frame has been drawn, or the window has been seen without one. It waits for no kind after that.
     open: bool,
     /// The kind whose picture fills the window, which stands in for one that isn't made yet.
@@ -746,7 +756,16 @@ impl Stage {
         }
         let Some((kind, _)) = next(gpu) else { return false };
         if making.is_none() {
-            *making = Making::start(*make, gpu::Card::of(f), kind);
+            let make = *make;
+            // With what lays the window's old background over the new one (`veil`): the window made that itself as
+            // the first one faded in, and stood still for it, where Direct3D takes a third of a second to a second.
+            let veil = gpu.blit.later(gpu::PICTURE);
+            *making = Making::start(gpu::Card::of(f), kind, move |card, gone| {
+                std::thread::scope(|threads| {
+                    veil.map(|veil| threads.spawn(|| veil(card)));
+                    make(card, kind, gone)
+                })
+            });
             if making.is_none() {
                 here(gpu, kind);
             }
@@ -973,7 +992,7 @@ mod tests {
     use crate::settings::Preset;
     use rune::render::{Gpu as Card, OFFSCREEN_FORMAT, Offscreen, Renderer};
     use rune::{App, AppSpec, Env, Runtime, col};
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     struct Nobody;
@@ -1013,9 +1032,9 @@ mod tests {
             Some(Rig { card, ui, off, runtime, stage, playing: true, look, cover, heard: Vec::new(), pixels: Vec::new() })
         }
 
-        /// One frame with this kind behind the window: whether the stage asks for another, how long
-        /// the window waited for it, how bright it is, and how far from the one before.
-        fn frame(&mut self, kind: Backdrop) -> (bool, Duration, f32, f32) {
+        /// One frame with this kind behind the window: whether the stage asks for another,
+        /// how bright it is, and how far from the one before.
+        fn frame(&mut self, kind: Backdrop) -> (bool, f32, f32) {
             let mut encoder = self.card.device.create_command_encoder(&Default::default());
             let size = (self.off.width, self.off.height);
             let window = [size.0 as f32, size.1 as f32];
@@ -1051,9 +1070,7 @@ mod tests {
                 rt: &mut self.runtime,
                 ui: &mut self.ui,
             };
-            let began = Instant::now();
             let more = self.stage.prepare(&mut frame, &slots, &feed, &self.heard);
-            let took = began.elapsed();
             {
                 let mut pass = gpu::onto(frame.encoder, frame.target);
                 self.stage.draw(&mut pass, 0, OFFSCREEN_FORMAT, [0.0; 2]);
@@ -1062,7 +1079,7 @@ mod tests {
             self.ui.submit(&self.card.queue, encoder);
             let last = std::mem::replace(&mut self.pixels, self.off.read(&self.card.device));
             let light: f32 = self.pixels.as_chunks::<4>().0.iter().map(|p| f32::from(p[0]) + f32::from(p[1]) + f32::from(p[2])).sum();
-            (more, took, light / (3.0 * 255.0 * window[0] * window[1]), apart(&last, &self.pixels))
+            (more, light / (3.0 * 255.0 * window[0] * window[1]), apart(&last, &self.pixels))
         }
 
         /// The kind the window shows, whichever it asked for.
@@ -1071,16 +1088,21 @@ mod tests {
             Backdrop::ALL.into_iter().find(|kind| kind.live() == Some(shown))
         }
 
-        /// Frames at a display's pace, so that a thread has the time it would have beside a window,
-        /// until this kind is there. What each frame was like.
-        fn until(&mut self, kind: Backdrop) -> Vec<(bool, Duration, f32, f32)> {
+        /// One at a display's pace, so that a thread has the time it would have beside a window.
+        fn paced(&mut self, kind: Backdrop) -> (bool, f32, f32) {
+            let next = Instant::now() + Duration::from_secs_f32(Rig::FRAME);
+            let frame = self.frame(kind);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            frame
+        }
+
+        /// Such frames until this kind is there. What each was like.
+        fn until(&mut self, kind: Backdrop) -> Vec<(bool, f32, f32)> {
             let began = Instant::now();
             let mut frames = Vec::new();
             while self.shown() != Some(kind) || self.stage.fades.iter().any(Option::is_some) {
                 assert!(began.elapsed() < Duration::from_secs(20), "{kind:?} is still waited for");
-                let next = Instant::now() + Duration::from_secs_f32(Rig::FRAME);
-                frames.push(self.frame(kind));
-                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                frames.push(self.paced(kind));
             }
             frames
         }
@@ -1092,37 +1114,33 @@ mod tests {
         sum as f32 / 255.0 / one.len() as f32
     }
 
-    /// How long Beams' shaders take where they are slow, besides what this computer needs for them.
-    const SLOW: Duration = Duration::from_millis(400);
-
-    fn slow(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
-        if Some(kind) != Backdrop::Beams.live() {
-            return making::painter(card, kind, gone);
+    /// Beams isn't made before somebody lets it go, and counted if that is why nothing came of it.
+    fn waiting(let_go: &AtomicUsize, card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
+        let began = Instant::now();
+        while Some(kind) == Backdrop::Beams.live() && let_go.load(Ordering::Relaxed) == 0 && !gone() && began.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(1));
         }
-        std::thread::sleep(SLOW);
-        making::painter(card, kind, gone)
-    }
-
-    /// The same, counting the kinds given up on the way.
-    fn counting(let_go: &AtomicUsize, card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
-        let made = slow(card, kind, gone);
+        let made = making::painter(card, kind, gone);
         let_go.fetch_add(usize::from(gone() && made.is_none()), Ordering::Relaxed);
         made
     }
 
     #[test]
     fn the_window_goes_on_with_what_it_had_until_a_kind_s_shaders_are_there() {
-        static TOOK: AtomicU64 = AtomicU64::new(0);
-        fn timed(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
+        static LET_ON: AtomicUsize = AtomicUsize::new(0);
+        /// Beams' shaders take as long as the test wants, on a computer that is busy as well.
+        fn held(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
             let began = Instant::now();
-            let made = slow(card, kind, gone);
-            TOOK.store(began.elapsed().as_millis() as u64, Ordering::Relaxed);
-            made
+            while Some(kind) == Backdrop::Beams.live() && LET_ON.load(Ordering::Relaxed) == 0 && began.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            making::painter(card, kind, gone)
         }
         for playing in [true, false] {
-            let Some(mut rig) = Rig::new(timed) else { return };
+            LET_ON.store(0, Ordering::Relaxed);
+            let Some(mut rig) = Rig::new(held) else { return };
             // The one the window opens with is there with its first frame, however long it takes.
-            assert!(rig.frame(Backdrop::Mercury).2 > 0.05 && rig.shown() == Some(Backdrop::Mercury));
+            assert!(rig.frame(Backdrop::Mercury).1 > 0.05 && rig.shown() == Some(Backdrop::Mercury));
             rig.until(Backdrop::Mercury);
             rig.playing = playing;
             for _ in 0..180 {
@@ -1131,19 +1149,30 @@ mod tests {
             assert_eq!(rig.frame(Backdrop::Mercury).0, playing, "a song that is paused leaves nothing to draw");
 
             let before = rig.pixels.clone();
-            let frames = rig.until(Backdrop::Beams);
-            // One that waited for the shaders takes as long as they do, whatever computer this is.
-            let (longest, making) = (frames.iter().map(|frame| frame.1).max().unwrap(), Duration::from_millis(TOOK.load(Ordering::Relaxed)));
-            assert!(making >= SLOW && longest < making / 2, "a frame waited for {longest:?} of the {making:?} they took");
+            // One that waited for the shaders would come back with them.
+            let mut frames: Vec<_> = (0..30).map(|_| rig.paced(Backdrop::Beams)).collect();
+            assert!(rig.shown() == Some(Backdrop::Mercury) && rig.stage.making.as_ref().is_some_and(|making| !making.is_finished()), "a frame waited");
+            LET_ON.store(1, Ordering::Relaxed);
+            frames.extend(rig.until(Backdrop::Beams));
             // Nothing tells the window that a shader is there: it has to ask for its frames meanwhile.
             assert!(frames[..frames.len() - 1].iter().all(|frame| frame.0), "the window stopped before the kind was there");
-            assert!(frames.len() > 20, "it was there after {} frames", frames.len());
             // It comes out of what was there, not in one frame. While a song plays its lamps have a beat,
             // which is no part of that and falls wherever the shaders' time puts it.
-            let steps: Vec<f32> = frames.iter().map(|frame| frame.3).collect();
+            let steps: Vec<f32> = frames.iter().map(|frame| frame.2).collect();
             let (step, whole) = (steps.iter().copied().fold(0.0, f32::max), apart(&before, &rig.pixels));
-            let beat = (0..120).map(|_| rig.frame(Backdrop::Beams).3).fold(0.0, f32::max);
+            let beat = (0..120).map(|_| rig.frame(Backdrop::Beams).2).fold(0.0, f32::max);
             assert!(whole > 0.02 && step < 0.3 * whole + beat, "the window changes by {step} of {whole} in one frame, and by {beat} on a beat: {steps:.3?}");
+        }
+    }
+
+    #[test]
+    fn no_other_background_has_the_window_make_a_shader() {
+        let Some(mut rig) = Rig::new(making::painter) else { return };
+        rig.until(Backdrop::Mercury);
+        let before = gpu::MADE_HERE.get();
+        for kind in Backdrop::ALL.into_iter().filter(|kind| kind.is_live()) {
+            rig.until(kind);
+            assert_eq!(gpu::MADE_HERE.get(), before, "the window stood still for one of {kind:?}'s");
         }
     }
 
@@ -1161,7 +1190,7 @@ mod tests {
             for _ in 0..200 {
                 rig.frame(kind);
             }
-            let (more, _, light, _) = rig.frame(kind);
+            let (more, light, _) = rig.frame(kind);
             assert!(!more && rig.stage.making.is_none(), "{kind:?} is waited for again and again");
             assert!(rig.shown() == Some(Backdrop::Mercury) && light > 0.03, "{kind:?} took the window's background away");
         }
@@ -1169,14 +1198,14 @@ mod tests {
         rig.until(Backdrop::Fluid);
         // And a window that opens with such a kind has its own quiet dark.
         let mut rig = Rig::new(broken).expect("there was one before");
-        let (more, _, light, _) = rig.frame(Backdrop::Beams);
+        let (more, light, _) = rig.frame(Backdrop::Beams);
         assert!(!more && rig.shown().is_none() && (0.005..0.1).contains(&light), "the window is {light} bright");
     }
 
     #[test]
     fn a_kind_nobody_wants_any_more_is_let_go_and_made_when_it_is_asked_for_again() {
         static LET_GO: AtomicUsize = AtomicUsize::new(0);
-        let Some(mut rig) = Rig::new(|card, kind, gone| counting(&LET_GO, card, kind, gone)) else { return };
+        let Some(mut rig) = Rig::new(|card, kind, gone| waiting(&LET_GO, card, kind, gone)) else { return };
         rig.until(Backdrop::Mercury);
         rig.frame(Backdrop::Beams);
         assert!(rig.stage.making.is_some());
@@ -1200,7 +1229,7 @@ mod tests {
     #[test]
     fn a_device_that_goes_while_a_kind_is_made_leaves_nothing_behind_and_the_next_one_starts_afresh() {
         static LET_GO: AtomicUsize = AtomicUsize::new(0);
-        let Some(mut rig) = Rig::new(|card, kind, gone| counting(&LET_GO, card, kind, gone)) else { return };
+        let Some(mut rig) = Rig::new(|card, kind, gone| waiting(&LET_GO, card, kind, gone)) else { return };
         rig.until(Backdrop::Mercury);
         rig.frame(Backdrop::Beams);
         assert!(rig.stage.making.is_some());
@@ -1212,7 +1241,7 @@ mod tests {
         rig.card = Card::test_headless().expect("there was one before");
         (rig.ui, rig.off) = (Renderer::new(&rig.card.device, OFFSCREEN_FORMAT), Offscreen::new(&rig.card.device, 320, 200));
         let frames = rig.until(Backdrop::Beams);
-        assert!(frames[0].2 < 0.1, "there is nothing to go on with but the dark");
+        assert!(frames[0].1 < 0.1, "there is nothing to go on with but the dark");
         // Without a word as well: the key alone says that it is another one.
         rig.card = Card::test_headless().expect("there was one before");
         (rig.ui, rig.off) = (Renderer::new(&rig.card.device, OFFSCREEN_FORMAT), Offscreen::new(&rig.card.device, 320, 200));
@@ -1321,7 +1350,7 @@ mod tests {
                     }
                     hearing.hear(loud);
                     rig.heard = hearing.take();
-                    light = rig.frame(kind).2;
+                    light = rig.frame(kind).1;
                 }
                 Some(light)
             });

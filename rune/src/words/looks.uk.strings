@@ -3,3 +3,18 @@
 "Sand dancing on a plate" = "Пісок, що танцює на пластині";
 "%@ · your choice for this song" = "%@ · ваш вибір для цієї пісні";
 "Forget" = "Забути";
+// The playhead's designs.
+"Playhead" = "Лінія відтворення";
+"Dots" = "Крапки";
+"Sand" = "Пісок";
+"String" = "Струна";
+"Ridge" = "Хребет";
+"Bars where the song is now. Every other place in it is a dot." = "Стовпчики там, де зараз пісня. Решта її місць — крапки.";
+"The song pours sand as it plays, and more of it where it is louder." = "Пісня сипле пісок, поки грає, і де вона гучніша, там його більше.";
+"A string held down at the playhead. The loudest notes decide how it swings." = "Струна, притиснута там, де зараз пісня. Як вона коливається, вирішують найгучніші ноти.";
+"White light runs up to a small prism, which splits it into what you hear: bass red, treble violet." = "Біле світло доходить до маленької призми, і вона розкладає його на те, що ви чуєте: баси червоні, верхи фіолетові.";
+"How loud the song was, from its beginning to its end: bass, voices, treble." = "Наскільки гучною була пісня від початку до кінця: баси, голоси, верхи.";
+"The Play button's metal, drawn into a thread. The beat sends a ripple back along it." = "Метал кнопки відтворення, витягнутий у нитку. Кожен удар пускає нею хвильку назад.";
+"Tint listens to a new song the first time it plays, even while its window is hidden." = "Tint слухає нову пісню, коли вона грає вперше, навіть якщо його вікно сховане.";
+"The visualizer's strip is the playhead now. Choose the Circular style to see one of these." = "Зараз лінією відтворення є смуга візуалізатора. Щоб побачити одну з цих, виберіть круговий стиль.";
+"The visualizer under the card is the playhead now. Hide it to see one of these." = "Зараз лінією відтворення є візуалізатор під карткою. Щоб побачити одну з цих, сховайте його.";

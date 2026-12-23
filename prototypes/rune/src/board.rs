@@ -71,14 +71,13 @@ fn view(_: &Tint, cx: &mut Cx<Tint>) -> El {
         .child(fx::plate(fx::metal_own(Metal::Chrome), 22.0, 22.0, 11.0))
         .child(fx::plate(fx::metal_own(Metal::Chrome), 44.0, 44.0, 22.0));
 
-    let lens = el()
+    let frosted = el()
         .size(520.0, 150.0)
         .child(bars(520.0, 150.0).absolute(0.0, 0.0))
-        .child(fx::plate(fx::loupe(), 96.0, 150.0, 48.0).absolute(150.0, 0.0))
-        .child(fx::plate(fx::sheet(On::DRAWN, 0.0), 96.0, 150.0, 48.0).absolute(300.0, 0.0));
+        .child(fx::plate(fx::sheet(On::DRAWN, 0.0), 96.0, 150.0, 48.0).absolute(212.0, 0.0));
     let pill = el()
         .size(380.0, 56.0)
-        .child(fx::glass_blob(On::BACKGROUND, 0.3, 9).absolute(0.0, 0.0).size(380.0, 56.0).radius(28.0))
+        .child(fx::film_blob(0.35, 9).absolute(0.0, 0.0).size(380.0, 56.0).radius(28.0))
         .child(fx::blob(9).absolute(118.0, -7.0).size(120.0, 70.0))
         .child(
             row()
@@ -101,7 +100,7 @@ fn view(_: &Tint, cx: &mut Cx<Tint>) -> El {
         .size(240.0, 150.0)
         .child(bars(240.0, 150.0).absolute(0.0, 0.0))
         .child(fx::plate(fx::fluted(9.0, 0.2), 200.0, 130.0, 22.0).absolute(20.0, 10.0));
-    let glasses = row().gap(28.0).child(titled("LENS, CLEAR AND FROSTED", lens)).child(titled("PANEL", panel)).child(titled("FLUTED", fluted));
+    let glasses = row().gap(28.0).child(titled("FROSTED", frosted)).child(titled("PANEL", panel)).child(titled("FLUTED", fluted));
 
     let tile = |colors, seed| fx::plate(fx::mesh_of(colors, seed), 150.0, 96.0, 16.0);
     let meshes = row()

@@ -14,10 +14,10 @@
 //! after, a channel differs by 0.5 to 2.3 of 255 on average.
 
 use super::depth::{self, Depth};
+use super::Backdrop;
 use super::gpu::{self, Blit, Canvas, Pass, Place, Reads};
-use super::{Backdrop, GROUND};
+use super::mesh::{Flow, Meshes};
 use crate::model::ArtId;
-use rune_fx::{FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot};
 use rune_gpu as g;
 
 /// Points to a pixel of the small pictures. The blur leaves nothing finer to see.
@@ -106,11 +106,10 @@ struct Under {
 /// in it, and each of its pixels is dear: drawn at the window's own size it cost the
 /// graphics chip more than any of the live backgrounds but one.
 struct Gradient {
-    fx: FxRenderer,
     canvas: Canvas,
     window: Window,
     /// What it was last drawn for, the seconds since, and how many times it has been.
-    of: Option<u64>,
+    of: Option<Flow>,
     waited: f32,
     drawn: u64,
     /// What lays it over the window, first, and the playing cover's copy over each page
@@ -250,9 +249,9 @@ impl Frost {
         self.gradient.as_ref().map(|gradient| (&gradient.canvas.view, gradient.drawn, gradient.canvas.size))
     }
 
-    /// `step` seconds on, draws the window's gradient again if it has moved on from `of` and it
-    /// is time to. True while what there is is behind.
-    pub fn mesh(&mut self, f: &mut Work<'_>, window: Window, formats: (bool, [g::TextureFormat; 2]), of: u64, mesh: &FxLayer, step: f32) -> bool {
+    /// `step` seconds on, draws the window's gradient again if it has flowed on and it is time to.
+    /// True while what there is is behind.
+    pub fn mesh(&mut self, f: &mut Work<'_>, window: Window, formats: (bool, [g::TextureFormat; 2]), flow: Flow, meshes: &mut Meshes, step: f32) -> bool {
         let new = self.gradient.as_ref().is_none_or(|gradient| gradient.window != window);
         if new {
             let last = self.gradient.take();
@@ -260,15 +259,17 @@ impl Frost {
         }
         let gradient = self.gradient.as_mut().expect("made above");
         gradient.waited += step;
-        if gradient.of == Some(of) {
+        if gradient.of == Some(flow) {
             return false;
         }
         if !new && gradient.waited < PACE - 0.002 {
             return true;
         }
-        (gradient.of, gradient.waited) = (Some(of), 0.0);
+        (gradient.of, gradient.waited) = (Some(flow), 0.0);
         gradient.drawn += 1;
-        gradient.draw(f, mesh);
+        let [width, height] = window.size.map(|side| side.max(1) as f32);
+        let across = gradient.canvas.size[0] as f32;
+        meshes.fill(f, &gradient.canvas, [across, height * across / width], flow);
         false
     }
 
@@ -469,12 +470,12 @@ pub(crate) struct Work<'a> {
 impl Gradient {
     /// `last` is the one of a window of another size, which has the shaders already.
     fn new(f: &mut Work<'_>, last: Option<Gradient>, window: Window, (linear, formats): (bool, [g::TextureFormat; 2])) -> Gradient {
-        let (fx, mut quads, depth, drawn) = match last {
-            Some(last) => (last.fx, last.quads, last.depth, last.drawn),
+        let (mut quads, depth, drawn) = match last {
+            Some(last) => (last.quads, last.depth, last.drawn),
             None => {
                 let quads = Blit::new(f.device);
                 let depth = Depth::new(f.device, &quads);
-                (mesher(f.device, f.cache), quads, depth, 0)
+                (quads, depth, 0)
             }
         };
         let canvas = Canvas::new(f.device, "gradient", window.small(), LIGHT);
@@ -487,29 +488,8 @@ impl Gradient {
         let place = Place { rect: [0.0, 0.0, width, down * width / across], window: [width, height], radius: 0.0, strength: 1.0, grain: 1.0, dusk: [0.0; 4] };
         f.queue.write_buffer(quads.slot(f.device, 0), 0, bytemuck::cast_slice(&place.floats(canvas.size, linear)));
         let given = quads.picture(f.device, &canvas.view);
-        Gradient { fx, canvas, window, of: None, waited: 0.0, drawn, quads, given, depth }
+        Gradient { canvas, window, of: None, waited: 0.0, drawn, quads, given, depth }
     }
-
-    fn draw(&mut self, f: &mut Work<'_>, mesh: &FxLayer) {
-        let scale = self.window.scale * self.canvas.size[0] as f32 / self.window.size[0].max(1) as f32;
-        flow(&mut self.fx, f, &self.canvas, mesh, scale);
-    }
-}
-
-/// What draws a gradient into a small picture, in display values.
-pub(super) fn mesher(device: &g::Device, cache: Option<&g::PipelineCache>) -> FxRenderer {
-    let mut fx = FxRenderer::with_pipeline_cache(device, LIGHT, FxOptions { dither: false }, cache);
-    fx.set_srgb_blend(true);
-    fx
-}
-
-/// Draws a gradient into the whole of `canvas`, which has `scale` pixels to one of its points.
-pub(super) fn flow(fx: &mut FxRenderer, f: &mut Work<'_>, canvas: &Canvas, mesh: &FxLayer, scale: f32) {
-    let layers = [mesh.clone()];
-    let frame = FxFrame { viewport: canvas.size, scale: 1.0, layers: &layers, backdrop: None, sources: &[] };
-    fx.prepare_with_encoder(f.device, f.queue, f.encoder, &frame, &[FxSlot::default().scale(scale)]);
-    let mut pass = gpu::begin(f.encoder, &canvas.view, g::LoadOp::Clear(gpu::shown(GROUND)));
-    fx.draw_layer_in(&mut pass, LIGHT, [0.0; 2], 0);
 }
 
 #[cfg(test)]

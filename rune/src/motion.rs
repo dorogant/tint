@@ -71,6 +71,40 @@ pub(crate) fn names(uri: &str, rise: f32, words: El) -> El {
         .transition_motion(Curve::tween(0.32, Easing::cubic(0.7, 0.0, 0.2, 1.0)), Curve::tween(0.1, Easing::EASE_IN))
 }
 
+/// `part` of one of the window's pages, as it gives way to what the next one has in its place. It is gone
+/// before the words of that are up: faded through each other they are two pages of text to be read at once.
+pub(crate) fn turns(app: &Tint, part: El) -> El {
+    fades(app, part, (WAITS, Curve::tween(ARRIVES, Easing::EASE_OUT)), Curve::tween(0.12, Easing::EASE_IN))
+}
+
+/// The bar's glass, which lies over a page that comes and goes with it, and hides the songs there only
+/// while it is whole. In step with them it let them be read through the bar's own words, so it is there
+/// before they are and goes last.
+pub(crate) fn turns_first(app: &Tint, glass: El) -> El {
+    fades(app, glass, (0.03, Curve::tween(0.1, Easing::EASE_OUT)), Curve::tween(0.16, Easing::cubic(0.9, 0.0, 1.0, 0.5)))
+}
+
+/// What is on that glass. The buttons that go from there to Now Playing and back (`moves`) cross the
+/// song's name on their way: it is gone by then, and comes back when they are past it.
+pub(crate) fn turns_last(app: &Tint, words: El) -> El {
+    fades(app, words, (0.16, Curve::tween(0.17, Easing::EASE_OUT)), Curve::tween(0.1, Easing::LINEAR))
+}
+
+/// `part` comes after so many seconds and in so many, and leaves at once.
+fn fades(app: &Tint, part: El, (waits, arrives): (f32, Curve), leaves: Curve) -> El {
+    if app.still.get() { part } else { part.transition(Transition::opacity()).transition_motion(arrives, leaves).enter_delay(waits) }
+}
+
+/// `control` of the player, which the bar and Now Playing both have: as the one opens into the other it
+/// goes from its place there to its place here, as the cover does, and is never seen twice.
+pub(crate) fn moves(app: &Tint, key: &str, control: El) -> El {
+    crate::library::flying(app, control, format!("player-{key}"))
+}
+
+/// How long the page that comes waits for the one that goes, and how long it takes to be there, in seconds.
+const WAITS: f32 = 0.07;
+const ARRIVES: f32 = 0.26;
+
 /// `picture` of `glyph`, on a button that shows another at other times: the one that goes shrinks
 /// away and the one that comes grows in its place.
 pub(crate) fn replaces(glyph: &Icon, picture: El) -> El {

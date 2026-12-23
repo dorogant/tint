@@ -43,6 +43,10 @@ impl Page for Fake {
         self.told.borrow_mut().push("back".into());
     }
 
+    fn see_through(&self, on: bool) {
+        self.told.borrow_mut().push(format!("see through {on}"));
+    }
+
     fn process(&self) -> Option<u32> {
         Some(7)
     }
@@ -556,4 +560,106 @@ fn the_page_ends_with_the_window() {
     bench.youtube.close(&mut bench.state);
     assert_eq!(bench.told(), ["gone"]);
     assert!(bench.state.youtube.slot.is_none() && !bench.youtube.sounds() && bench.youtube.process().is_none());
+}
+
+// MARK: Tint's look
+
+fn looks(told: &[String]) -> Vec<&str> {
+    told.iter().map(String::as_str).filter(|told| told.starts_with("look") || told.starts_with("see")).collect()
+}
+
+#[test]
+fn the_sheet_can_be_handed_in_with_the_script() {
+    let sheet = include_str!("look.css");
+    assert!(!sheet.contains(['`', '\\']) && !sheet.contains("${"));
+    // One rule without the mark would change a site that is to stand as it is.
+    let bare = sheet.split('}').filter_map(|rule| rule.split('{').next()).map(|names| names.split("*/").last().unwrap_or_default().trim());
+    for names in bare.filter(|names| !names.is_empty()) {
+        assert!(names.starts_with("html[tint-look"), "{names}");
+    }
+    // What must never be taken away.
+    for kept in ["ytmusic-logo", "sign-in", "ytp-ad", "ytp-skip", "ad-slot"] {
+        assert!(!sheet.split("*/").any(|part| part.split("/*").next().is_some_and(|rules| rules.contains(kept))), "{kept}");
+    }
+}
+
+#[test]
+fn the_site_stands_as_it_is_until_the_listener_asks_for_tints_look() {
+    let mut bench = Bench::open("look-off");
+    assert!(looks(&bench.told()).is_empty(), "the page is left alone");
+    assert!(!tint_ui::youtube::dressed(&bench.state));
+    bench.state.settings.youtube_original = false;
+    bench.poll();
+    let accent = format!("look {:.3} 0", f64::from(tint_ui::theme::accent_hex()));
+    assert_eq!(looks(&bench.told()), ["see through true", accent.as_str()]);
+    assert!(tint_ui::youtube::dressed(&bench.state));
+    // Once is enough.
+    bench.poll();
+    assert!(looks(&bench.told()).is_empty());
+    bench.state.settings.youtube_original = true;
+    bench.poll();
+    assert_eq!(looks(&bench.told()), ["see through false", "look -1.000 0"]);
+}
+
+#[test]
+fn a_page_that_has_just_begun_is_told_again_and_a_sign_in_never() {
+    let mut bench = Bench::new("look-again");
+    bench.state.settings.youtube_original = false;
+    bench.send(Intent::YouTube(Action::Open));
+    bench.says(Event::Arrived("accounts.google.com".into()));
+    bench.poll();
+    assert!(looks(&bench.told()).is_empty());
+    assert!(!tint_ui::youtube::dressed(&bench.state));
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    bench.poll();
+    assert_eq!(looks(&bench.told()).len(), 2);
+    bench.says(Event::Said(json!({"document": "a1", "begun": true}).to_string()));
+    bench.poll();
+    assert!(looks(&bench.told()).iter().any(|told| told.starts_with("look")));
+}
+
+#[test]
+fn a_site_that_has_changed_gets_its_own_look_and_its_own_bar_back() {
+    let mut bench = Bench::playing("look-strange");
+    bench.state.settings.youtube_original = false;
+    to_the_site(&mut bench.state);
+    bench.poll();
+    bench.told();
+    bench.says(Event::Said(json!({"document": "a1", "look": true, "place": 1}).to_string()));
+    assert!(bench.poll());
+    assert_eq!(bench.state.youtube.place, Some(tint_ui::youtube::Place::Explore));
+    bench.says(Event::Said(json!({"document": "a1", "look": true, "place": -1}).to_string()));
+    assert!(bench.poll());
+    assert_eq!(bench.state.youtube.place, None);
+    bench.says(Event::Said(json!({"document": "a1", "look": false}).to_string()));
+    assert!(bench.poll());
+    assert!(bench.state.youtube.strange && !tint_ui::youtube::dressed(&bench.state));
+    assert_eq!(looks(&bench.told()), ["see through false"]);
+    // The next loading of it may be the site as it was.
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    bench.poll();
+    assert!(!bench.state.youtube.strange);
+}
+
+#[test]
+fn the_queue_button_puts_the_songs_page_away_only_where_the_sites_bar_is_gone() {
+    for (original, pressed) in [(true, 0), (false, 1)] {
+        let mut bench = Bench::playing(&format!("look-queue-{original}"));
+        bench.state.settings.youtube_original = original;
+        to_the_site(&mut bench.state);
+        bench.reports(json!({"page": true}));
+        bench.poll();
+        bench.told();
+        bench.send(Intent::YouTube(Action::Queue));
+        assert_eq!(bench.told().iter().filter(|told| told.starts_with("page")).count(), pressed);
+    }
+}
+
+#[test]
+fn a_place_in_the_sidebar_is_pressed_in_the_sites_menu() {
+    let mut bench = Bench::open("look-go");
+    bench.told();
+    bench.send(Intent::YouTube(Action::Go(tint_ui::youtube::Place::Library)));
+    assert_eq!(bench.told(), ["go 2.000 0"]);
+    assert!(bench.state.nav.web_library());
 }

@@ -5,6 +5,7 @@
 
 use crate::catalog;
 use crate::remote::{Control, Remote, Snapshot};
+use crate::session::Queued;
 use chrono::{DateTime, TimeDelta, TimeZone, Timelike};
 use rune::Waker;
 use std::collections::HashSet;
@@ -13,6 +14,7 @@ use std::thread;
 use std::time::Duration;
 use tint_ui::app::State;
 use tint_ui::model::{ConnectSection, Device, Track};
+use tint_ui::transport::Transport;
 use tint_web::{ApiError, Client, Connect, ConnectLoaded, ConnectRequest, LikedCheck, Offset, PlaybackQueue, PlaybackStart};
 
 pub fn message(error: &ApiError) -> String {
@@ -58,8 +60,9 @@ pub enum Job {
     Transfer(u64, String),
     /// `last` is the device that was active last, for when none is. Here and below.
     Queue { ticket: u64, selected: Selection, last: Option<String> },
-    /// `fallback` is tried when Spotify answers that it can't start `start`.
-    Play { start: PlaybackStart, fallback: Option<PlaybackStart>, shuffle: Option<bool>, last: Option<String> },
+    /// `fallback` is tried when Spotify answers that it can't start `start`. `there` is how
+    /// the active device stood when it was last looked at, if there was one.
+    Play { start: PlaybackStart, fallback: Option<PlaybackStart>, shuffle: Option<bool>, there: Option<Transport>, last: Option<String> },
     Control(String, Control),
     /// A command while no device is active. The one that was last is made active again for
     /// it. `shown` is the song on the bar and how to start it there, for a Play on a device
@@ -67,26 +70,29 @@ pub enum Job {
     Wake { device: Option<String>, control: Control, shown: Option<(Track, PlaybackStart)> },
     /// Puts a song after the one that plays, which the listener asked for and is told of.
     LineUp(String, String),
-    /// The same for a mix, which goes on by itself.
-    HandOver(String, String),
     Volume(String, u32),
     Read(u64),
     /// Where the account was when this computer took over.
     Left,
+    /// What comes after the song at this address, which is on.
+    Ahead(String),
     LikedCheck(LikedCheck),
 }
 
 pub enum Reply {
     Panel(u64, Result<ConnectLoaded, ApiError>),
-    Transferred(u64, Result<(), ApiError>),
+    /// To which device as well.
+    Transferred(u64, String, Result<(), ApiError>),
     Queued(u64, Result<(), ApiError>),
     Played(Result<(), ApiError>),
     Controlled(Result<(), ApiError>),
+    /// Nothing says which of several devices this command is for, or a start where there is none.
+    Several(Option<Control>),
     LinedUp(Result<(), ApiError>),
-    HandedOver(String, Result<(), ApiError>),
     Volume(Result<(), ApiError>),
     Read(u64, Result<Option<Box<Snapshot>>, ApiError>),
     Left(Result<Option<Box<Snapshot>>, ApiError>),
+    Ahead(String, Result<Queued, ApiError>),
     LikedCheck(LikedCheck, Result<Vec<(String, bool)>, ApiError>),
 }
 
@@ -131,6 +137,9 @@ fn songs(queue: PlaybackQueue) -> (Option<Track>, Vec<Track>) {
     (current, upcoming)
 }
 
+/// What Spotify's words are in `target`'s own 404, where there are several devices to choose from.
+const SEVERAL: &str = "several devices";
+
 /// The device a start goes to, and whether it is active: the active one, or the one that was
 /// last, or the only one there is. With several and none of these the listener has to choose.
 fn target(client: &Client, last: Option<&str>) -> Result<(String, bool), ApiError> {
@@ -138,11 +147,29 @@ fn target(client: &Client, last: Option<&str>) -> Result<(String, bool), ApiErro
     let usable: Vec<(String, bool)> = listed.filter_map(|device| Some((device.id.filter(|id| !id.is_empty())?, device.is_active))).collect();
     let active = usable.iter().find(|(_, active)| *active);
     let chosen = active.or_else(|| usable.iter().find(|(id, _)| Some(id.as_str()) == last)).or_else(|| usable.first().filter(|_| usable.len() == 1));
-    chosen.cloned().ok_or(ApiError::Http { status: 404, message: String::new() })
+    chosen.cloned().ok_or_else(|| ApiError::Http { status: 404, message: if usable.is_empty() { String::new() } else { SEVERAL.into() } })
 }
 
-/// Starts something there. Starting wakes a device, and one that hears nothing before it is
-/// active is made so first.
+fn is_choice(error: &ApiError) -> bool {
+    matches!(error, ApiError::Http { message, .. } if message == SEVERAL)
+}
+
+/// Starts something where the music is. Which device that is Spotify knows, so it isn't asked
+/// first, and shuffle is only told what it doesn't stand at: a song that was pressed is one
+/// request and no longer two, a list one and no longer three.
+fn begin_there(client: &Client, remote: &mut Remote, start: &PlaybackStart, shuffle: Option<bool>, there: Transport) -> Result<(), ApiError> {
+    if let Some(on) = shuffle.filter(|on| there.shuffle != Some(*on)) {
+        match remote.control(client, None, Control::Shuffle(on)) {
+            Err(error) if is_gone(&error) => return Err(error),
+            // A device that can't shuffle still starts the list.
+            _ => {}
+        }
+    }
+    remote.start(client, start)
+}
+
+/// Starts something on a device found for it. Starting wakes one, and one that hears nothing
+/// before it is active is made so first.
 fn begin(client: &Client, remote: &mut Remote, last: Option<&str>, start: impl Fn(&mut Remote, &str) -> Result<(), ApiError>) -> Result<(), ApiError> {
     let (id, active) = target(client, last)?;
     match start(remote, &id) {
@@ -193,10 +220,10 @@ fn wake(client: &Client, remote: &mut Remote, device: Option<String>) -> Result<
 /// Sends a command to the device that was active when it was last looked at. It may have
 /// been left alone for so long since that it has to be woken.
 fn command(client: &Client, remote: &mut Remote, id: &str, control: Control) -> Result<(), ApiError> {
-    match remote.control(client, id, control.clone()) {
+    match remote.control(client, Some(id), control.clone()) {
         Err(error) if is_gone(&error) => {
             let (id, _) = wake(client, remote, Some(id.to_owned()))?;
-            remote.control(client, &id, control)
+            remote.control(client, Some(&id), control)
         }
         answer => answer,
     }
@@ -210,7 +237,10 @@ impl Job {
                 let asks = if request.section() == tint_web::ConnectSection::Queue { &clients.queue } else { client };
                 Reply::Panel(ticket, request.run(asks))
             }
-            Self::Transfer(ticket, id) => Reply::Transferred(ticket, client.transfer(&id)),
+            Self::Transfer(ticket, id) => {
+                let answer = client.transfer(&id);
+                Reply::Transferred(ticket, id, answer)
+            }
             Self::Queue { ticket, selected, last } => Reply::Queued(
                 ticket,
                 (|| {
@@ -223,34 +253,55 @@ impl Job {
                     client.start_playback(&playback, &id)
                 })(),
             ),
-            Self::Play { start, fallback, shuffle, last } => Reply::Played(begin(client, remote, last.as_deref(), |remote, id| {
-                if let Some(shuffle) = shuffle {
-                    // A device that can't shuffle still starts the list.
-                    let _ = remote.control(client, id, Control::Shuffle(shuffle));
+            Self::Play { start, fallback, shuffle, there, last } => {
+                let answer = match there.map(|there| begin_there(client, remote, &start, shuffle, there)) {
+                    // No device was active, or none is any more. Or it can't start that. Or looking
+                    // has been too much for Spotify, which `client` was not told.
+                    None | Some(Err(ApiError::Http { status: 400 | 404, .. } | ApiError::RateLimited { .. })) => begin(client, remote, last.as_deref(), |remote, id| {
+                        if let Some(shuffle) = shuffle {
+                            let _ = remote.control(client, Some(id), Control::Shuffle(shuffle));
+                        }
+                        match (client.start_playback(&start, id), &fallback) {
+                            (Err(ApiError::Http { status: 400 | 404, .. }), Some(fallback)) => client.start_playback(fallback, id),
+                            (result, _) => result,
+                        }
+                    }),
+                    Some(answer) => answer,
+                };
+                match answer {
+                    Err(error) if is_choice(&error) => Reply::Several(None),
+                    answer => Reply::Played(answer),
                 }
-                match (client.start_playback(&start, id), &fallback) {
-                    (Err(ApiError::Http { status: 400 | 404, .. }), Some(fallback)) => client.start_playback(fallback, id),
-                    (result, _) => result,
-                }
-            })),
+            }
             Self::Control(id, control) => Reply::Controlled(command(client, remote, &id, control)),
             Self::Wake { device, control, shown } => {
                 let queued = matches!(control, Control::Queue(_));
+                // The volume or shuffle is not worth a question.
+                let asks = matches!(control, Control::Play | Control::Next | Control::Previous).then(|| control.clone());
                 let answer = wake(client, remote, device).and_then(|(id, on)| match (&control, shown) {
                     // It goes on where it was if the device still has it.
                     (Control::Play, Some((song, start))) if on.is_none_or(|on| on.address_of(&song).is_none()) => client.start_playback(&start, &id),
-                    _ => remote.control(client, &id, control),
+                    _ => remote.control(client, Some(&id), control),
                 });
-                if queued { Reply::LinedUp(answer) } else { Reply::Controlled(answer) }
+                match answer {
+                    Err(error) if asks.is_some() && is_choice(&error) => Reply::Several(asks),
+                    answer if queued => Reply::LinedUp(answer),
+                    answer => Reply::Controlled(answer),
+                }
             }
             Self::LineUp(id, song) => Reply::LinedUp(command(client, remote, &id, Control::Queue(song))),
-            Self::HandOver(id, song) => {
-                let taken = remote.control(client, &id, Control::Queue(song.clone()));
-                Reply::HandedOver(song, taken)
-            }
-            Self::Volume(id, percent) => Reply::Volume(remote.control(client, &id, Control::Volume(percent))),
+            Self::Volume(id, percent) => Reply::Volume(remote.control(client, Some(&id), Control::Volume(percent))),
             Self::Read(ticket) => Reply::Read(ticket, remote.read(client).map(|result| result.map(Box::new))),
             Self::Left => Reply::Left(remote.read(client).map(|result| result.map(Box::new))),
+            Self::Ahead(song) => {
+                let queue = if clients.queue.has_playback_permission() { clients.queue.playback_queue() } else { Ok(PlaybackQueue::default()) };
+                let answer = queue.map(|queue| {
+                    let (current, mut upcoming) = songs(queue);
+                    upcoming.retain(|song| song.playable);
+                    (current, upcoming)
+                });
+                Reply::Ahead(song, answer)
+            }
             Self::LikedCheck(check) => {
                 let answer = check.run(&clients.liked);
                 Reply::LikedCheck(check, answer)
@@ -264,7 +315,7 @@ impl Job {
 /// hours for the library and the queue, while the player went on taking commands: with one client
 /// for everything no song could be picked in that time, and no device woken.
 pub fn apart(client: &Client) -> Client {
-    Client::new(client.tokens())
+    client.apart()
 }
 
 /// Who asks for what, see `apart`.
@@ -303,7 +354,7 @@ impl Worker {
     }
 
     pub fn send(&self, job: Job) {
-        let lane = if matches!(job, Job::Panel(..) | Job::Read(_) | Job::Left | Job::LikedCheck(_)) { &self.questions } else { &self.commands };
+        let lane = if matches!(job, Job::Panel(..) | Job::Read(_) | Job::Left | Job::Ahead(_) | Job::LikedCheck(_)) { &self.questions } else { &self.commands };
         let _ = lane.send(job);
     }
 }

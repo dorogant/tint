@@ -615,50 +615,11 @@ above the level it came in at. How it sounds through Soloist needs a listen.
 
 Tint keeps its own record of what it plays, in
 `~/Library/Application Support/Floe/History/plays.jsonl`, on this Mac only: Spotify's
-history holds fifty songs and doesn't say how long each was listened to, and a mix can
-only leave out what you've heard if something remembers it. A song counts once thirty
+history holds fifty songs and doesn't say how long each was listened to. A song counts once thirty
 seconds of it have played (half of it, if it's under a minute), so skipping through a
 list leaves no trace; time paused isn't counted. One JSON line per play, appended as
 songs play and written again when a play goes on (the later line wins); the newest
-20,000 are kept. Nothing in it leaves the Mac except the Spotify IDs a mix starts from
-(below). `scripts/test-history.sh` checks what counts and what survives a restart.
-
-### Mix
-
-The **Mix** page makes a mix to order and steers it while it plays. Spotify gives
-Development Mode apps no recommendations and no measure of mood, so the songs come from
-[ReccoBeats](https://reccobeats.com), an independent service that needs no key: given up
-to five Spotify track IDs it answers with a hundred neighbours, and for any track it
-knows, how cheerful (valence) and how driving (energy) it is. Tint talks to it only
-after the button that creates or steers a mix is pressed, and sends only track IDs: the
-songs the mix starts from and the candidates it asks about. Nothing about the account.
-
-- **The questionnaire**: where to start from (today's listening, this week's, liked
-  songs; a history too thin falls back to Spotify's recently played, then to liked
-  songs, and the page says which was used), whether liked songs may appear (leave out,
-  allow, only liked), whether songs already heard in Tint may, the mood (Sad, Mellow,
-  Any, Bright, Happy), the energy (Calm, Any, Energetic) and the length (30 minutes,
-  1 hour, 2 hours, keep going). Answers are remembered.
-- **Choosing**: a batch is a hundred candidates and their valence and energy. Seeds,
-  songs already in the mix, liked songs and heard songs are left out as asked; the rest
-  are ranked by distance from the mood and energy. Sad and Happy also refuse songs on
-  the wrong side (valence above 0.40, below 0.60); the stops between only rank. No more
-  than two songs by one artist per batch, never two in a row. Each batch starts from a
-  different subset of the seeds, and another is fetched when fewer than ten chosen
-  songs remain. "Only liked" takes the liked songs themselves and picks among them.
-- **Steering**: Spotify's queue can be added to but not cleared, so Tint hands it only
-  the song playing and the next two. Everything further ahead lives in the mix, and
-  Sadder, Happier, Calmer, More energy and the two switches choose it again at once. A
-  change is therefore heard after two songs at most. Songs still the mix's own can be
-  taken out one by one.
-- **Letting go**: the mix follows the player's song changes and runs no timer. When a
-  song plays that it didn't hand out, the user has chosen something else: it stops
-  adding and returns to the questionnaire. It never takes playback back.
-
-`scripts/test-mix.sh` checks the answers' parsing against captured ones, the seeds and
-their rotation, every filter, the ranking, refills, the length, steering and letting go,
-with a stand-in service and player. What the mix sounds like, and whether ReccoBeats'
-neighbours suit a given taste, needs listening.
+20,000 are kept. `scripts/test-history.sh` checks what counts and what survives a restart.
 
 ### Stats
 
@@ -675,7 +636,7 @@ and Like edits stop; this can't undo a change Spotify has already accepted.
 `scripts/test-stats.sh` checks every number against hand-made histories, at local
 day boundaries.
 
-`scripts/render-pages.sh` draws the Mix and Stats pages offscreen in their states, in English
+`scripts/render-pages.sh` draws Stats offscreen with a month, a day or no history, in English
 and Ukrainian.
 
 ### YouTube Music

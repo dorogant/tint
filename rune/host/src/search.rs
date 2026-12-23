@@ -1,5 +1,5 @@
-//! Search over an account: asked once the typing rests, more songs as the list
-//! ends, and an answer to an older question thrown away.
+//! Search over an account: asked once the typing rests or Return says it is done, more
+//! songs as the list ends, and an answer to an older question thrown away.
 
 use crate::{catalog, connect};
 use std::time::{Duration, Instant};
@@ -8,14 +8,29 @@ use tint_ui::model::{Card, Entry, Loadable, Shelf, ShelfKind};
 use tint_ui::search::{Action, Results};
 use tint_web::{ApiError, Search, SearchRequest, SearchResults};
 
+/// For so long an answer is the one Spotify would give again, in seconds, and so many of the last
+/// ones are kept. Words that are gone back to, as when a letter is taken away again, are neither
+/// waited out nor asked about.
+pub(crate) const FRESH: f64 = 600.0;
+pub(crate) const KEPT: usize = 8;
+
+/// The first answer for some words, and when it came.
+struct Known {
+    words: String,
+    found: SearchResults,
+    at: f64,
+}
+
 pub struct Queries {
     origin: Instant,
     search: Search,
+    /// The newest last.
+    known: Vec<Known>,
 }
 
 impl Queries {
     pub fn new() -> Self {
-        Self { origin: Instant::now(), search: Search::new() }
+        Self { origin: Instant::now(), search: Search::new(), known: Vec::new() }
     }
 
     fn instant(&self, now: f64) -> Instant {
@@ -52,17 +67,38 @@ impl Queries {
         if self.search.set_text(&shown.field.text, now) {
             if self.search.is_searching() { shown.begin() } else { shown.settle(Loadable::Idle) }
         }
+        self.known.retain(|known| state.now - known.at < FRESH);
+        let known = self.known.iter().find(|known| known.words == shown.field.text.trim()).map(|known| known.found.clone());
+        // The words are waited out while more may be typed.
+        let whole = action != Action::Changed || known.is_some();
+        let request = self.search.poll(if whole { now + Search::DELAY } else { now })?;
+        let Some(found) = known else { return Some(request) };
+        self.take_in(state, &request, Ok(found));
         None
     }
 
     pub fn finish(&mut self, state: &mut State, request: SearchRequest, answer: Result<SearchResults, ApiError>) -> bool {
+        // More songs are only asked for once the first have come, so an answer to
+        // what is typed now is the first of it, unless its results are up already.
+        let first = state.search.looking || state.search.results.ready().is_none();
+        let found = answer.as_ref().ok().filter(|_| first).cloned();
+        let taken = self.take_in(state, &request, answer);
+        if let Some(found) = found.filter(|_| taken) {
+            let words = request.query().to_owned();
+            self.known.retain(|known| known.words != words);
+            self.known.push(Known { words, found, at: state.now });
+            let past = self.known.len().saturating_sub(KEPT);
+            self.known.drain(..past);
+        }
+        taken
+    }
+
+    fn take_in(&mut self, state: &mut State, request: &SearchRequest, answer: Result<SearchResults, ApiError>) -> bool {
         let error = answer.as_ref().err().map(connect::message);
-        if !self.search.finish(&request, answer) {
+        if !self.search.finish(request, answer) {
             return false;
         }
         let shown = &mut state.search;
-        // More songs are only asked for once the first have come, so an answer to
-        // what is typed now is the first of it, unless its results are up already.
         let more = !shown.looking && shown.results.ready().is_some();
         if let Some(message) = error {
             match &mut shown.results {

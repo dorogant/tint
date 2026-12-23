@@ -8,9 +8,13 @@ use super::address;
 use serde::Deserialize;
 use tint_ui::model::{AlbumRef, ArtId, ArtistRef, Track};
 use tint_ui::transport::Repeat;
+use tint_ui::youtube::Place;
 
 /// A report is under 2 KB. Something far past that isn't one.
 const LONGEST: usize = 64 * 1024;
+
+/// The address of whatever the page plays while it doesn't say which song that is.
+pub const UNNAMED: &str = "ytmusic:player";
 
 /// A week, as on the Mac: longer than anything the site plays.
 const LONGEST_SONG: f64 = 604_800.0;
@@ -29,6 +33,11 @@ pub enum Sounding {
 pub enum Said {
     /// The listener pressed something in a page that had been told to be quiet.
     Ready { document: String },
+    /// The script is there, in a page that has just begun.
+    Begun,
+    /// Tint's look is on the page, which shows this one of the site's places. None: the site isn't as the
+    /// look knows it, and stands as it is.
+    Look { document: String, on: Option<Option<Place>> },
     Report(Report),
 }
 
@@ -49,6 +58,8 @@ pub struct Report {
     pub open: bool,
     /// The site's own volume, 0 to 1, as its slider shows it.
     pub slider: Option<f64>,
+    /// What sounds is an advertisement, whichever song the page names.
+    pub advert: bool,
 }
 
 #[derive(Deserialize)]
@@ -57,6 +68,9 @@ struct Fields {
     document: String,
     turn: u64,
     ready: bool,
+    begun: bool,
+    look: Option<bool>,
+    place: i64,
     state: Option<Sounding>,
     id: String,
     title: String,
@@ -70,6 +84,7 @@ struct Fields {
     like: String,
     page: bool,
     volume: Option<f64>,
+    advert: bool,
 }
 
 impl Default for Fields {
@@ -78,6 +93,9 @@ impl Default for Fields {
             document: String::new(),
             turn: 0,
             ready: false,
+            begun: false,
+            look: None,
+            place: -1,
             state: None,
             id: String::new(),
             title: String::new(),
@@ -92,6 +110,7 @@ impl Default for Fields {
             like: String::new(),
             page: false,
             volume: None,
+            advert: false,
         }
     }
 }
@@ -111,12 +130,19 @@ pub fn read(text: &str) -> Option<Said> {
     if fields.ready {
         return Some(Said::Ready { document });
     }
+    if fields.begun {
+        return Some(Said::Begun);
+    }
+    if let Some(on) = fields.look {
+        let place = usize::try_from(fields.place).ok().and_then(|at| Place::ALL.get(at).copied());
+        return Some(Said::Look { document, on: on.then_some(place) });
+    }
     let in_a_song = 0.0..=LONGEST_SONG;
     if !in_a_song.contains(&fields.seconds) || !in_a_song.contains(&fields.length) {
         return None;
     }
     // A song with no name of its own is still the site's: Tint's bar has to show whose sound it is.
-    let uri = if address::is_video(&fields.id) { format!("ytmusic:track:{}", fields.id) } else { "ytmusic:player".to_owned() };
+    let uri = if address::is_video(&fields.id) { format!("ytmusic:track:{}", fields.id) } else { UNNAMED.to_owned() };
     let track = Track {
         uri,
         name: words(&fields.title).unwrap_or_else(|| "YouTube Music".to_owned()),
@@ -142,6 +168,7 @@ pub fn read(text: &str) -> Option<Said> {
         liked: (!fields.like.is_empty()).then_some(fields.like == "LIKE"),
         open: fields.page,
         slider: fields.volume.filter(|volume| (0.0..=1.0).contains(volume)),
+        advert: fields.advert,
     }))
 }
 
@@ -179,6 +206,7 @@ mod tests {
         assert_eq!(said.track.art, Some(ArtId::from("https://lh3.googleusercontent.com/a")));
         assert_eq!((said.seeked, said.repeat, said.liked, said.slider), (true, Repeat::Context, Some(true), Some(0.5)));
         assert!(said.open && !report(with("page", json!(false))).open);
+        assert!(!said.advert && report(with("advert", json!(true))).advert);
         assert_eq!(report(with("repeat", json!("ONE"))).repeat, Repeat::Track);
         assert_eq!(report(with("repeat", json!("NONE"))).repeat, Repeat::Off);
         assert_eq!(report(with("like", json!("DISLIKE"))).liked, Some(false));

@@ -3,10 +3,10 @@
 //! `LikeButton` and `ArtistLinks` on the Mac). A row, a cell, the bar and Now
 //! Playing all come here, so a song answers the same in each of them.
 
-use super::{Action, sheet};
+use super::shed::shed;
+use super::{Action, leads, sheet};
 use crate::app::{Intent, State, Tint};
 use crate::icons::{ADD, MORE, SAVED};
-use crate::mix;
 use crate::model::{ArtistRef, Kept, Track};
 use crate::motion::{BOUNCE, answers, replaces};
 use crate::navigation::{Route, Service, Surface};
@@ -30,6 +30,9 @@ pub(crate) fn is_listed(track: &Track) -> bool {
     track.uri.starts_with("spotify:track:")
 }
 
+/// The type size of a song's artists.
+const NAMES: f32 = 12.5;
+
 /// What rides under the pointer while a song is carried: its name on a slip.
 pub(crate) fn slip(s: Scale, name: &str) -> El {
     let height = s.px(30.0);
@@ -44,33 +47,46 @@ pub(crate) fn slip(s: Scale, name: &str) -> El {
         .child(s.label(name, 12.5, 600.0, 1.0).color(Color::srgb(INK)).truncate())
 }
 
-/// The names of a song's artists as one line that is cut short where the room
-/// ends, each of them the way to its page. `line` styles the whole of it.
+/// The names of a song's artists as one line that is cut short at `width`
+/// points, each of them the way to its page.
 ///
 /// They are not stops of the Tab key: a list of thirty songs would have forty of
 /// them. The row's menu, which the keyboard reaches, has the same pages.
-pub(crate) fn credits(artists: &[ArtistRef], line: impl FnOnce(String) -> El) -> El {
+pub(crate) fn credits(s: Scale, artists: &[ArtistRef], weight: f32, opacity: f32, width: f32) -> El {
     let mut names = String::new();
     let mut links = Vec::new();
     for artist in artists {
         if !names.is_empty() {
             names.push_str(", ");
         }
-        let from = names.len();
-        names.push_str(&artist.name);
         if let Some(uri) = &artist.uri {
-            links.push((from..names.len(), uri.clone()));
+            links.push((names.len(), &artist.name, uri));
         }
+        names.push_str(&artist.name);
     }
-    let line = line(names);
-    if links.is_empty() {
-        return line;
-    }
-    let under = LinkPaint::new().color(WHITE).underline(WHITE.alpha(0.7));
-    let line = links.into_iter().fold(line.focusable(false), |line, (range, uri)| line.link(Link::new(range, uri).hover(under)));
+    let line = s.line(&names, NAMES, weight, opacity, width);
+    // Those after the place where the names are cut have none.
+    let end = s.end(&names, NAMES, weight, width);
+    links.retain(|(from, ..)| *from < end);
+    let line = match &links[..] {
+        [] => return line,
+        // Of several, the start of a press doesn't say which.
+        [(.., only)] => leads(line, only),
+        _ => line,
+    };
+    let line = links.into_iter().fold(line.focusable(false), |line, (from, name, uri)| line.link(way(name, uri, from, end)));
     line.link_menu(false).on_link(|app: &mut Tint, uri: &str, _: &mut Tx| {
         app.nav.open(uri);
     })
+}
+
+/// The link of `name` to `uri` in a line that has it at `from` and is cut at `end`. It ends there as well,
+/// and is still read as the whole name.
+pub(super) fn way(name: &str, uri: &str, from: usize, end: usize) -> Link {
+    let under = LinkPaint::new().color(WHITE).underline(WHITE.alpha(0.7));
+    let whole = from + name.len();
+    let link = Link::new(from..whole.min(end), uri).hover(under);
+    if end < whole { link.label(name) } else { link }
 }
 
 /// A song's title over its artists. `lit` is the song on the player.
@@ -82,17 +98,24 @@ pub(crate) fn titled(app: &Tint, track: &Track, width: f32, lit: bool) -> El {
 /// anywhere on plays the song.
 pub(crate) fn titles(app: &Tint, track: &Track, width: f32, lit: bool, linked: bool) -> El {
     let s = app.scale();
-    let title = s.label(&track.name, 13.0, 600.0, 0.98).shrink().truncate();
-    let mut title = row().w_full().center_y().gap(s.px(5.0)).child(if lit { title.color(accent()) } else { title });
+    let width = width.max(0.0);
+    let (gap, pad) = (s.px(5.0), s.px(3.0));
+    let room = if track.explicit { width - gap - pad * 2.0 - s.wide("E", 9.0, 700.0) } else { width };
+    let title = s.line(&track.name, 13.0, 600.0, 0.98, room.max(0.0)).shrink();
+    let mut title = row().w_full().center_y().gap(gap).child(if lit { title.color(accent()) } else { title });
     if track.explicit {
-        let letter = s.label("E", 9.0, 700.0, 1.0).color(BLACK);
-        title = title.child(el().h(s.px(12.0)).px(s.px(3.0)).radius(2.0).center().fill(WHITE.alpha(TERTIARY)).child(letter));
+        let letter = s.label("E", 9.0, 700.0, 1.0).color(BLACK).label(t("Explicit"));
+        title = title.child(el().h(s.px(12.0)).px(pad).radius(2.0).center().fill(WHITE.alpha(TERTIARY)).child(letter));
     }
-    let line = |names: String| s.label(names, 12.5, 400.0, 0.63);
-    let names = if linked { credits(&track.artists, line) } else { line(track.artist_line()) };
+    let (weight, opacity) = (400.0, 0.63);
+    let names = if linked {
+        credits(s, &track.artists, weight, opacity, width)
+    } else {
+        s.line(&track.artist_line(), NAMES, weight, opacity, width)
+    };
     // As wide as its words where they fit, so the row past a short name is the
     // row's own to press.
-    col().w(width.max(0.0)).gap(1.0).child(title).child(row().w_full().child(names.shrink().min_w(0.0).truncate()))
+    col().w(width).gap(1.0).child(title).child(row().w_full().child(names.shrink().min_w(0.0)))
 }
 
 /// Keeps a song, or shows where it is kept (`LikeButton` on the Mac): a plus for
@@ -127,6 +150,7 @@ pub(crate) fn keep(app: &Tint, key: impl Into<String>, track: &Track, size: f32,
                 sheet::open(app, tx, song.clone(), &key);
             } else {
                 app.answer(tx, &key);
+                shed(app, tx, &song, &key);
                 app.send(tx, Intent::SetLiked { uri: song.uri.clone(), liked: true });
             }
         })
@@ -179,7 +203,12 @@ pub(crate) fn menu(app: &mut Tint, tx: &mut Tx, track: &Track, from: Option<(Str
         let song = track.uri.clone();
         match picked {
             Some("queue") => app.send(tx, Intent::Library(Action::Queue { song })),
-            Some(like @ ("like" | "unlike")) => app.send(tx, Intent::SetLiked { uri: song, liked: like == "like" }),
+            Some(like @ ("like" | "unlike")) => {
+                if like == "like" {
+                    shed(app, tx, &track, &near);
+                }
+                app.send(tx, Intent::SetLiked { uri: song, liked: like == "like" });
+            }
             Some("add") => sheet::open(app, tx, track.clone(), &near),
             Some("album") => match track.album.as_ref().and_then(|album| album.uri.as_deref()) {
                 Some(album) => leave(app, album),
@@ -197,7 +226,6 @@ pub(crate) fn menu(app: &mut Tint, tx: &mut Tx, track: &Track, from: Option<(Str
                     app.send(tx, Intent::Library(Action::Remove { playlist: playlist.clone(), song }));
                 }
             }
-            Some("unmix") => app.send(tx, Intent::Mix(mix::Action::Remove(song))),
             Some(artist) => {
                 let artist = artist.strip_prefix("artist-").and_then(|at| track.artists.get(at.parse::<usize>().ok()?));
                 if let Some(uri) = artist.and_then(|artist| artist.uri.as_deref()) {
@@ -252,10 +280,6 @@ fn items(app: &State, track: &Track, list: Option<&str>) -> PopupMenu {
     }
     if list.is_some_and(|list| app.library.collection(list).ready().is_some_and(|list| list.editable)) {
         menu = menu.separator().item(item("remove", t("Remove from this playlist")).destructive(true));
-    }
-    // One of the songs a mix has chosen and not yet handed to Spotify.
-    if app.nav.current() == &Route::Mix && app.mix.upcoming.iter().any(|song| song.uri == track.uri) {
-        menu = menu.separator().item(item("unmix", t("Take this song out of the mix")));
     }
     menu
 }

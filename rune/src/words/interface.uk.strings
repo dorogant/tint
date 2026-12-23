@@ -2,6 +2,7 @@
 // sentences are in Support/Localizations/uk.lproj/Localizable.strings.
 
 // The toolbar, the popovers and search
+"Back to %@" = "Назад: %@";
 "Close" = "Закрити";
 "Open" = "Відкрити";
 "Loading…" = "Завантаження…";
@@ -121,13 +122,12 @@
 // Stats
 "What you listened to in Tint on this computer, for 30 seconds or more." = "Те, що ви слухали в Tint на цьому комп'ютері 30 секунд або довше.";
 
-// Mix
-"Anything already played in Tint on this computer." = "Усе, що вже грало в Tint на цьому комп'ютері.";
-
 // Sentences the Mac's table has too, said better: its library goes by two names
 // there. A line here takes the place of the one in that table.
 "Show the %@ library (⌘%lld)" = "Показати медіатеку %1$@ (⌘%2$lld)";
 "Connect your Spotify library to see how Spotify ranks your listening." = "Підключіть медіатеку Spotify, щоб побачити, як Spotify оцінює ваше прослуховування.";
 "A small, native home for your music." = "Маленький рідний дім для вашої музики.";
-"Songs came back, but none fit these answers. Loosen the mood or allow more songs." = "Пісні знайшлися, але жодна не підходить. Виберіть інший настрій або дозвольте більше пісень.";
 "%lld hr" = "%lld год";
+"Choose where to play." = "Оберіть, де грати.";
+"Will play here" = "Гратиме тут";
+"Explicit" = "Ненормативна лексика";

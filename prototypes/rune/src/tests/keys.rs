@@ -1,6 +1,7 @@
 //! The keys and the menu bar's orders, pressed over the made-up session.
 
-use super::{FRAME, log, open, settle, tap, turn};
+use super::library::many_playlists;
+use super::{FRAME, log, open, rect, settle, tap, turn};
 use rune::{Key, KeyEvent, KeyPlatform, Mods, NativeView, PhysicalInput, PhysicalKeyCode, Runtime};
 use tint_ui::app::{Intent, SIZE, Tint};
 use tint_ui::model::{Account, ConnectSection};
@@ -48,6 +49,50 @@ fn the_keys_of_the_menus_do_what_the_menus_say() {
     assert!(matches!(log(&mut runtime)[..], [Intent::Volume(up), Intent::Volume(_), Intent::Volume(down)] if up > before && down < before));
 }
 
+/// The arrows alone, on every page and with a panel open. What moves with them itself, a field and a slider, keeps them.
+#[test]
+fn the_right_arrow_is_the_next_song_and_the_left_one_the_one_before() {
+    let skips = [Intent::Transport(Command::Next), Intent::Transport(Command::Previous)];
+    let arrows = |runtime: &mut Runtime<Tint>| {
+        log(runtime);
+        press(runtime, Key::Right, Mods::NONE);
+        // Held down it skips one.
+        hold(runtime, Key::Right, PhysicalKeyCode::ArrowRight, Mods::NONE);
+        press(runtime, Key::Left, Mods::NONE);
+        log(runtime)
+    };
+    for platform in [KeyPlatform::Mac, KeyPlatform::Windows] {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.set_key_platform(platform);
+        assert_eq!(arrows(&mut runtime), skips, "Home");
+        for page in ["playlist-3", "albums-link", "stats-link", "bar-lyrics", "bar-open", "tool-queue"] {
+            turn(&mut runtime, page);
+            assert_eq!(arrows(&mut runtime), skips, "{page}");
+        }
+    }
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-3");
+    for held in ["row-301", "play", "playlist-3", "collection-play"] {
+        runtime.update(move |_, tx| tx.focus(held, true));
+        runtime.frame(FRAME);
+        assert_eq!(arrows(&mut runtime), skips, "with the keyboard on {held}");
+    }
+    for held in ["volume", "progress"] {
+        runtime.update(move |_, tx| tx.focus(held, true));
+        runtime.frame(FRAME);
+        assert!(arrows(&mut runtime).iter().all(|intent| !matches!(intent, Intent::Transport(_))), "{held} lost its arrows");
+    }
+    // Turned up as far as it goes, it still doesn't let one through.
+    runtime.update(|_, tx| tx.focus("volume", true));
+    press(&mut runtime, Key::End, Mods::NONE);
+    runtime.frame(FRAME);
+    assert!(arrows(&mut runtime).iter().all(|intent| !matches!(intent, Intent::Transport(_))), "the volume at its end");
+    press(&mut runtime, command('f'), Mods::CMD);
+    settle(&mut runtime);
+    press(&mut runtime, Key::Text("a".into()), Mods::NONE);
+    assert!(arrows(&mut runtime).iter().all(|intent| !matches!(intent, Intent::Transport(_))), "Search lost its arrows");
+}
+
 #[test]
 fn a_held_key_skips_one_song_and_goes_on_changing_the_volume() {
     let mut runtime = open(SIZE, 1.0);
@@ -71,14 +116,19 @@ fn search_is_one_key_away_from_anywhere() {
     press(&mut runtime, command('f'), Mods::CMD);
     assert_eq!(runtime.state.nav.current(), &Route::Home);
     runtime.state.library.account = Some(Account::Connected);
-    turn(&mut runtime, "lyrics");
-    tap(&mut runtime, "tool-queue");
-    assert!(runtime.state.toolbar.is_open());
-    press(&mut runtime, command('f'), Mods::CMD);
-    runtime.frame(FRAME);
-    assert_eq!((runtime.state.nav.surface(), runtime.state.nav.current()), (Surface::Library, &Route::Search));
-    assert!(!runtime.state.toolbar.is_open());
-    assert!(runtime.state.search.field.focused);
+    // The field isn't there over the words and the player: it comes with the library, and with the keyboard.
+    for page in ["bar-lyrics", "bar-open"] {
+        turn(&mut runtime, page);
+        assert!(runtime.find("search-field").is_none(), "{page}");
+        tap(&mut runtime, "tool-queue");
+        assert!(runtime.state.toolbar.is_open());
+        press(&mut runtime, command('f'), Mods::CMD);
+        runtime.frame(FRAME);
+        assert_eq!((runtime.state.nav.surface(), runtime.state.nav.current()), (Surface::Library, &Route::Search), "{page}");
+        assert!(!runtime.state.toolbar.is_open());
+        assert!(runtime.state.search.field.focused, "{page}");
+        settle(&mut runtime);
+    }
     // What is being typed keeps the keys that move in it.
     log(&mut runtime);
     press(&mut runtime, Key::Text("a".into()), Mods::default());
@@ -120,7 +170,7 @@ fn every_surface_has_a_key_and_so_has_the_queue() {
     press(&mut runtime, command('u'), Mods::CMD);
     assert!(!queue(&runtime));
     // The controls it opens from come back with it.
-    turn(&mut runtime, "now-playing");
+    turn(&mut runtime, "open-player");
     turn(&mut runtime, "tv-mode");
     assert!(runtime.find("play").is_none());
     press(&mut runtime, command('u'), Mods::CMD);
@@ -147,6 +197,32 @@ fn tab_goes_past_the_search_field_into_the_page_and_return_presses_what_it_reach
         way.push(at);
     }
     panic!("it never came to the page: {way:?}");
+}
+
+/// Most of them aren't built before the list is scrolled to them.
+#[test]
+fn tab_goes_down_a_long_sidebar_one_playlist_after_another() {
+    let mut runtime = open(SIZE, 1.0);
+    many_playlists(&mut runtime, 100);
+    runtime.set_key_platform(KeyPlatform::Mac);
+    let next = |runtime: &mut Runtime<Tint>, mods| {
+        press(runtime, Key::Tab, mods);
+        settle(runtime);
+        let mut at = String::new();
+        runtime.update(|_, tx| at = tx.focused().unwrap_or_default().to_owned());
+        at
+    };
+    assert!((0..60).any(|_| next(&mut runtime, Mods::NONE) == "playlist-0"), "it never came to the first");
+    for index in 1..100 {
+        assert_eq!(next(&mut runtime, Mods::NONE), format!("playlist-{index}"));
+        let ([_, y, _, h], [_, top, _, tall]) = (rect(&runtime, &format!("playlist-{index}")), rect(&runtime, "sidebar"));
+        assert!(y >= top - 0.5 && y + h <= top + tall + 0.5, "{index} has the keyboard at {y}, out of sight");
+    }
+    assert_eq!(next(&mut runtime, Mods::NONE), "service-spotify");
+    let back = Mods { shift: true, ..Mods::NONE };
+    for index in (0..100).rev() {
+        assert_eq!(next(&mut runtime, back), format!("playlist-{index}"));
+    }
 }
 
 #[test]
@@ -212,14 +288,14 @@ fn space_is_the_musics_wherever_the_mouse_has_been() {
         tap(&mut runtime, elsewhere);
         space(&mut runtime, &format!("Search was left for {elsewhere}"));
     }
-    for surface in ["lyrics", "now-playing", "tv-mode"] {
+    for surface in ["bar-lyrics", "open-player", "tv-mode"] {
         turn(&mut runtime, surface);
         space(&mut runtime, surface);
     }
     press(&mut runtime, Key::Escape, Mods::NONE);
     rest(&mut runtime);
     press(&mut runtime, Key::Tab, Mods::NONE);
-    tap(&mut runtime, "library");
+    tap(&mut runtime, "back");
     space(&mut runtime, "Tab had been used, and then the mouse");
 }
 
@@ -272,7 +348,7 @@ fn space_is_the_sites_only_once_the_site_was_clicked() {
     let mut runtime = open(SIZE, 1.0);
     let slot = NativeView::new();
     slot.set_occupied(true);
-    runtime.state.youtube = YouTube { stage: Stage::Ready, slot: Some(slot), host: Some("music.youtube.com".into()), can_go_back: false };
+    runtime.state.youtube = YouTube { stage: Stage::Ready, slot: Some(slot), host: Some("music.youtube.com".into()), ..YouTube::default() };
     turn(&mut runtime, "service-youtube");
     log(&mut runtime);
     press(&mut runtime, Key::Text(" ".into()), Mods::NONE);
@@ -286,4 +362,55 @@ fn space_is_the_sites_only_once_the_site_was_clicked() {
     log(&mut runtime);
     press(&mut runtime, Key::Text(" ".into()), Mods::NONE);
     assert_eq!(log(&mut runtime), [Intent::Transport(Command::TogglePlayPause)]);
+}
+
+/// Left to itself it went on to YouTube Music, the last thing in front of the page, with a ring round it:
+/// a playlist opened with Return, and Return again, and Spotify's library was gone.
+#[test]
+fn the_keyboard_goes_with_the_page_that_opens_and_back_to_what_opened_it() {
+    let at = |runtime: &mut Runtime<Tint>| {
+        settle(runtime);
+        let mut at = (String::new(), false);
+        runtime.update(|_, tx| at = (tx.focused().unwrap_or_default().to_owned(), tx.focus_visible()));
+        at
+    };
+    let tab_to = |runtime: &mut Runtime<Tint>, key: &str| {
+        assert!((0..400).any(|_| {
+            press(runtime, Key::Tab, Mods::NONE);
+            let mut there = false;
+            runtime.update(|_, tx| there = tx.focused() == Some(key));
+            there
+        }));
+    };
+    let lit = |key: &str| (key.to_owned(), true);
+    let nowhere = (String::new(), false);
+    let mut runtime = open(SIZE, 1.0);
+    runtime.set_key_platform(KeyPlatform::Mac);
+    tab_to(&mut runtime, "tile-1");
+    press(&mut runtime, Key::Enter, Mods::NONE);
+    // The page itself, which may have nothing on it yet. Return again does nothing there, and Tab goes on.
+    assert_eq!(at(&mut runtime), ("page-top".to_owned(), false));
+    let shown = runtime.state.nav.current().clone();
+    press(&mut runtime, Key::Enter, Mods::NONE);
+    assert_eq!((runtime.state.nav.current(), runtime.state.nav.service()), (&shown, Service::Spotify));
+    press(&mut runtime, command('['), Mods::CMD);
+    assert_eq!(at(&mut runtime), lit("tile-1"));
+    press(&mut runtime, Key::Enter, Mods::NONE);
+    press(&mut runtime, Key::Tab, Mods::NONE);
+    assert_eq!(at(&mut runtime), lit("collection-play"));
+    press(&mut runtime, command('['), Mods::CMD);
+    assert_eq!(at(&mut runtime), lit("tile-1"));
+    // What stays between two pages keeps it.
+    tab_to(&mut runtime, "playlist-1");
+    press(&mut runtime, Key::Enter, Mods::NONE);
+    assert_eq!(at(&mut runtime), lit("playlist-1"));
+    // Nothing is lit for the mouse, though what was typed in goes with its page.
+    for leave in [true, false] {
+        turn(&mut runtime, "playlist-3");
+        tap(&mut runtime, "collection-find");
+        press(&mut runtime, Key::Text("r".into()), Mods::NONE);
+        assert_eq!(at(&mut runtime), ("collection-find".to_owned(), false));
+        if leave { press(&mut runtime, command('['), Mods::CMD) } else { turn(&mut runtime, "playlist-1") }
+        assert_eq!(at(&mut runtime), nowhere);
+    }
 }

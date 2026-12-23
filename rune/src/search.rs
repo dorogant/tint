@@ -12,7 +12,7 @@ use crate::form;
 use crate::fx::On;
 use crate::icons::{ALERT, CLOSE, SEARCH};
 use crate::library::song::answering;
-use crate::library::{answers, badge, collection, failed, flight, flying, ghost, home, is_artist, open, picture, pressed, standin, waiting};
+use crate::library::{answers, badge, collection, failed, flight, flying, ghost, home, is_artist, leads, open, picture, pressed, standin, waiting};
 use crate::model::{Account, ArtistRef, Card, Entry, Loadable, Play, Shelf, Track};
 use crate::navigation::{Arrival, Route, Service, Surface};
 use crate::stats::Stats;
@@ -23,7 +23,10 @@ use rune::{Align, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, spac
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Something was typed, and more may be on its way.
     Changed,
+    /// The words are whole as they are: Return was pressed, or they were picked.
+    Whole,
     Retry,
     More,
 }
@@ -147,7 +150,7 @@ pub(crate) fn sync_focus(state: &mut State, tx: &mut Tx) -> bool {
 pub(crate) fn look_up(app: &mut Tint, name: &str, tx: &mut Tx) {
     app.search.field = TextEdit::new(name);
     app.nav.show_search();
-    app.send(tx, Intent::Search(Action::Changed));
+    app.send(tx, Intent::Search(Action::Whole));
     app.search.history.enter(name.trim());
 }
 
@@ -216,7 +219,6 @@ pub(crate) fn field(app: &Tint, width: f32, height: f32) -> El {
     let mark = if app.search.waits() { waits(app) } else { scale.symbol(&SEARCH, 15.0, 0.65) };
     let icon = el().size(scale.px(32.0), height).center().child(mark);
     if !app.can_search() {
-        if app.nav.service() != Service::Spotify { return el().w(width); }
         return capsule.disabled(true).child(icon).child(scale.label(t("Search"), 12.5, 500.0, 0.5));
     }
     let field = &app.search.field;
@@ -244,9 +246,8 @@ pub(crate) fn field(app: &Tint, width: f32, height: f32) -> El {
             app.nav.show_search();
             let words = app.search.field.text.trim().to_owned();
             app.search.history.enter(&words);
-            if matches!(app.search.results, Loadable::Failed(_)) {
-                app.send(tx, Intent::Search(Action::Retry));
-            }
+            let failed = matches!(app.search.results, Loadable::Failed(_));
+            app.send(tx, Intent::Search(if failed { Action::Retry } else { Action::Whole }));
         });
     let icon = button("search-focus", t("Focus search"), icon.radius(height / 2.0), |app: &mut Tint| app.nav.select(Route::Search));
     capsule = capsule.child(icon).child(input);
@@ -309,9 +310,10 @@ fn past(app: &Tint, past: &Past, width: f32) -> El {
     // Room for the cross, so the name never runs under it.
     let room = width - side - s.px(6.0);
     let titled = |picture: El, name: &str, about: Option<&str>| {
-        let mut names = col().w((room - art - s.px(12.0)).max(0.0)).gap(1.0).child(s.label(name, 13.0, 600.0, 0.98).truncate());
+        let line = (room - art - s.px(12.0)).max(0.0);
+        let mut names = col().w(line).gap(1.0).child(s.line(name, 13.0, 600.0, 0.98, line));
         if let Some(about) = about {
-            names = names.child(s.label(about, 12.5, 400.0, 0.63).truncate());
+            names = names.child(s.line(about, 12.5, 400.0, 0.63, line));
         }
         row().size(room, art).gap(s.px(12.0)).center_y().child(picture).child(names)
     };
@@ -355,7 +357,7 @@ fn past(app: &Tint, past: &Past, width: f32) -> El {
         Past::Song(track) => answering(plate, track, source.clone()),
         Past::Card(card) => {
             let uri = card.uri.clone();
-            plate.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| answers(app, tx, &uri, press))
+            leads(plate, &card.uri).on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| answers(app, tx, &uri, press))
         }
     };
     let (key, said) = (past.key(), fill("Remove %@ from recent searches", &[name]));

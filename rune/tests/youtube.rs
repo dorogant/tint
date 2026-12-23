@@ -7,7 +7,7 @@ use tint_ui::app::{self, Backend, Intent, State, Tint};
 use tint_ui::model::{AlbumRef, Track};
 use tint_ui::navigation::{Service, Surface};
 use tint_ui::player::Notice;
-use tint_ui::settings::Size;
+use tint_ui::settings::{Language, Size};
 use tint_ui::transport::Playback;
 use tint_ui::youtube::{Action, Stage};
 
@@ -222,6 +222,48 @@ fn the_web_view_is_kept_while_another_page_shows() {
     arrive(&mut runtime, song(Service::Spotify));
     fades(&mut runtime);
     assert!(shows(&runtime, "bar-lyrics") && !shows(&runtime, "bar-queue"));
+}
+
+/// Everywhere else Tint's bar is what opens the player, and the site's page is without it.
+#[test]
+fn the_player_is_a_press_away_from_the_sites_page_whichever_bar_is_there() {
+    let mut runtime = runtime(opened);
+    let turns = |runtime: &mut Runtime<Tint>| (0..40).for_each(|_| _ = runtime.frame(FRAME));
+    for (service, way, other) in [(Service::YouTubeMusic, "youtube-player", "bar-open"), (Service::Spotify, "bar-open", "youtube-player")] {
+        arrive(&mut runtime, song(service));
+        turns(&mut runtime);
+        assert!(shows(&runtime, way) && !shows(&runtime, other), "{service:?}");
+        tap(&mut runtime, way);
+        assert!(runtime.state.nav.surface() == Surface::NowPlaying && runtime.native_views().is_empty(), "{service:?}");
+        turns(&mut runtime);
+        assert!(runtime.accessibility_tree().nodes.iter().any(|(_, node)| node.label() == Some("Back to YouTube Music")));
+        tap(&mut runtime, "back");
+        turns(&mut runtime);
+        assert_eq!((runtime.state.nav.surface(), runtime.native_views().len()), (Surface::Library, 1), "{service:?}");
+    }
+}
+
+#[test]
+fn the_line_above_the_site_has_room_in_the_smallest_window() {
+    let spec = AppSpec { poll: Some(app::poll), ..AppSpec::new("test", app::MIN_SIZE, opened, app::view) };
+    let mut runtime = App::new(spec).headless_runtime(app::MIN_SIZE, Env { system_dark: true, scale: 1.0 });
+    let line = ["youtube-leave", "youtube-back", "youtube-host", "youtube-said", "youtube-reload", "youtube-browser", "youtube-account", "youtube-player"];
+    for size in Size::ALL {
+        for language in [Language::English, Language::Ukrainian] {
+            runtime.update(move |app, _| {
+                (app.settings.size, app.settings.language) = (*size, language);
+                app.youtube.stage = Stage::Loading;
+            });
+            runtime.frame(FRAME);
+            let mut edge = rect(&runtime, "youtube")[0];
+            for key in line {
+                let [x, _, w, _] = rect(&runtime, key);
+                assert!(x >= edge && w > 20.0, "{size:?}, {language:?}: {key} is {w} wide at {x}, after what ends at {edge}");
+                edge = x + w;
+            }
+            assert!(edge <= app::MIN_SIZE.0 - runtime.state.scale().margin, "{size:?}, {language:?}: the line ends at {edge}");
+        }
+    }
 }
 
 #[test]

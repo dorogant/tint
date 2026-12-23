@@ -4,7 +4,7 @@
 use rune::Pixels;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// A picture's identity: what the artwork store is asked for. It is the backend's
@@ -111,6 +111,10 @@ pub struct Connect {
     pub devices: Vec<Device>,
     /// The device a transfer was asked for, until the list confirms it.
     pub transferring: Option<String>,
+    /// The one that music goes to while none is active, if it is known.
+    pub chosen: Option<String>,
+    /// Something is to be played, and which device it is for has to be chosen first.
+    pub choosing: bool,
 }
 
 impl Connect {
@@ -600,6 +604,8 @@ pub enum Kept {
 pub struct Saved {
     songs: HashMap<String, Kept>,
     wanted: RefCell<Vec<String>>,
+    /// The songs a view has drawn without an answer, until there is one.
+    lacking: RefCell<HashSet<String>>,
     /// See `Artwork::waker`.
     waker: Option<rune::Waker>,
 }
@@ -608,15 +614,31 @@ impl Saved {
     pub fn get(&self, song: &str) -> Option<Kept> {
         let known = self.songs.get(song).copied();
         if known.is_none() {
-            let mut wanted = self.wanted.borrow_mut();
-            if let Some(wake) = self.waker.as_ref().filter(|_| wanted.is_empty()) {
-                wake();
-            }
-            if !wanted.iter().any(|asked| asked == song) {
-                wanted.push(song.to_owned());
+            self.want(song);
+            let mut lacking = self.lacking.borrow_mut();
+            if !lacking.contains(song) {
+                lacking.insert(song.to_owned());
             }
         }
         known
+    }
+
+    /// Asks about a song that is about to come into sight. The answer is there by then, and
+    /// is no news to a view.
+    pub fn ready(&self, song: &str) {
+        if !self.songs.contains_key(song) {
+            self.want(song);
+        }
+    }
+
+    fn want(&self, song: &str) {
+        let mut wanted = self.wanted.borrow_mut();
+        if let Some(wake) = self.waker.as_ref().filter(|_| wanted.is_empty()) {
+            wake();
+        }
+        if !wanted.iter().any(|asked| asked == song) {
+            wanted.push(song.to_owned());
+        }
     }
 
     /// The songs views asked about since the last call and got no answer for.
@@ -624,11 +646,14 @@ impl Saved {
         std::mem::take(self.wanted.get_mut())
     }
 
-    /// True when that wasn't known, or was something else.
+    /// True when a view has drawn the song without that, or with something else.
     pub fn set(&mut self, song: &str, kept: Kept) -> bool {
         match self.songs.get_mut(song) {
             Some(known) => std::mem::replace(known, kept) != kept,
-            None => self.songs.insert(song.to_owned(), kept).is_none(),
+            None => {
+                self.songs.insert(song.to_owned(), kept);
+                self.lacking.get_mut().remove(song)
+            }
         }
     }
 
@@ -655,6 +680,7 @@ impl Saved {
     pub fn clear(&mut self) {
         self.songs.clear();
         self.wanted.get_mut().clear();
+        self.lacking.get_mut().clear();
     }
 
     pub fn set_waker(&mut self, waker: rune::Waker) {
@@ -694,7 +720,7 @@ impl Lyrics {
 }
 
 /// What a cover's colours come to (`CoverPalette` on the Mac), as 0xRRGGBB.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Palette {
     /// What the window's background is mixed from, in no order.
     pub colors: [u32; 4],
@@ -712,6 +738,10 @@ pub struct Artwork {
     covers: HashMap<ArtId, Cover>,
     palettes: HashMap<ArtId, Palette>,
     wanted: RefCell<Vec<(ArtId, u32)>>,
+    /// The covers of what is about to come into sight, asked for since the last `take_wanted`, and
+    /// by the latest build before it. No view has a place for them yet.
+    early: RefCell<Vec<(ArtId, u32)>>,
+    placeless: Vec<ArtId>,
     /// The covers views had nothing to draw for since the last `take_wanted`, and the ones the
     /// latest build before it hadn't: whoever looks at the window sees those come.
     lacking: RefCell<Vec<ArtId>>,
@@ -722,6 +752,8 @@ pub struct Artwork {
     round: Cell<u64>,
     /// A view asked for a cover since the last `take_wanted`.
     drawn: Cell<bool>,
+    /// How many covers views have drawn so far.
+    placed: Cell<u64>,
     /// Brings a poll after a view build that missed a cover. Without it a page
     /// that has just been drawn would wait for the next click to ask for its pictures.
     waker: Option<rune::Waker>,
@@ -736,8 +768,19 @@ struct Cover {
     light: f32,
     /// The round a view last drew it in.
     used: Cell<u64>,
+    /// How that was, once one has.
+    drawn: Cell<Option<Drawn>>,
     /// How it came, until it has been seen to come.
     came: RefCell<Option<Came>>,
+}
+
+#[derive(Clone, Copy)]
+struct Drawn {
+    round: u64,
+    /// The largest side it had in that round, in pixels.
+    pixels: u32,
+    /// Which of the covers it was, counted from the program's start.
+    place: u64,
 }
 
 /// A cover that has just come to a place somebody looks at.
@@ -788,7 +831,11 @@ impl Artwork {
         self.drawn.set(true);
         let cover = self.covers.get(id);
         if let Some(cover) = cover {
-            cover.used.set(self.round.get());
+            let round = self.round.get();
+            cover.used.set(round);
+            let again = cover.drawn.get().filter(|drawn| drawn.round == round);
+            let first = || Drawn { round, pixels, place: self.placed.replace(self.placed.get() + 1) };
+            cover.drawn.set(Some(again.map_or_else(first, |drawn| Drawn { pixels: drawn.pixels.max(pixels), ..drawn })));
         }
         if cover.is_none_or(|cover| cover.side < pixels) {
             self.want(id, pixels);
@@ -807,14 +854,26 @@ impl Artwork {
         }
     }
 
+    /// Has a cover `side` points across ready that is about to come into sight. One that is there
+    /// when its place is first built costs no build of its own, and isn't seen to come.
+    pub fn ready(&self, id: &ArtId, side: f32) {
+        if !self.covers.contains_key(id) {
+            self.note(&self.early, id, (side * self.density.get().max(1.0)).ceil() as u32);
+        }
+    }
+
     fn want(&self, id: &ArtId, pixels: u32) {
-        let mut wanted = self.wanted.borrow_mut();
-        if let Some(wake) = self.waker.as_ref().filter(|_| wanted.is_empty()) {
+        self.note(&self.wanted, id, pixels);
+    }
+
+    fn note(&self, list: &RefCell<Vec<(ArtId, u32)>>, id: &ArtId, pixels: u32) {
+        let mut list = list.borrow_mut();
+        if let Some(wake) = self.waker.as_ref().filter(|_| list.is_empty()) {
             wake();
         }
-        match wanted.iter_mut().find(|(known, _)| known == id) {
+        match list.iter_mut().find(|(known, _)| known == id) {
             Some((_, largest)) => *largest = (*largest).max(pixels),
-            None => wanted.push((id.clone(), pixels)),
+            None => list.push((id.clone(), pixels)),
         }
     }
 
@@ -836,8 +895,9 @@ impl Artwork {
         self.insert_sized(id, pixels, u32::MAX);
     }
 
-    /// A cover decoded for a place `side` pixels across.
-    pub fn insert_sized(&mut self, id: ArtId, pixels: Pixels, side: u32) {
+    /// A cover decoded for a place `side` pixels across. False when no view has a place for it
+    /// yet, so that none has to be built for it.
+    pub fn insert_sized(&mut self, id: ArtId, pixels: Pixels, side: u32) -> bool {
         let (width, height) = pixels.size();
         let bytes = width as usize * height as usize * 4;
         let light = light(&pixels);
@@ -847,14 +907,44 @@ impl Artwork {
             Some(small) => (small.used.get() + 1 >= round && small.side < side / 4 * 3).then(|| Some(small.pixels.clone())),
             None => (self.lacked.contains(&id) || self.lacking.get_mut().contains(&id)).then_some(None),
         };
+        let news = over.is_some() || !self.placeless.contains(&id);
         let came = RefCell::new(over.map(|over| Came { over, round, at: None }));
-        self.covers.insert(id, Cover { pixels, side, bytes, light, used: Cell::new(round), came });
+        self.covers.insert(id, Cover { pixels, side, bytes, light, used: Cell::new(round), drawn: Cell::default(), came });
+        news
+    }
+
+    /// The picture at `before` is another one now, `id`, as a playlist's is with other songs in it. It is
+    /// drawn for that until the new one comes and fades in over it, where the place would be empty between them.
+    pub fn stand_in(&mut self, before: &ArtId, id: &ArtId) {
+        if self.covers.contains_key(id) {
+            return;
+        }
+        let Some(Cover { pixels, bytes, light, used, .. }) = self.covers.get(before) else { return };
+        // Of a side that is too small for any place, so the new one is asked for all the same.
+        let cover = Cover { pixels: pixels.clone(), side: 0, bytes: *bytes, light: *light, used: used.clone(), drawn: Cell::default(), came: RefCell::default() };
+        self.covers.insert(id.clone(), cover);
     }
 
     /// How bright the cover gets, 0 to 1: what white words over a soft copy of it
     /// have to stand out from. None while it is not decoded.
     pub fn light(&self, id: &ArtId) -> Option<f32> {
         self.covers.get(id).map(|cover| cover.light)
+    }
+
+    /// The side in pixels it is decoded for, if it is. Asks for nothing.
+    pub fn side(&self, id: &ArtId) -> Option<u32> {
+        self.covers.get(id).map(|cover| cover.side)
+    }
+
+    /// The covers the latest view build drew, the first of them first, each with the side in
+    /// pixels it was drawn at.
+    pub fn on_screen(&self) -> Vec<(ArtId, u32)> {
+        // A build counts as a round of its own once a poll has come after it.
+        let latest = if self.drawn.get() { Some(self.round.get()) } else { self.round.get().checked_sub(1) };
+        let drawn = self.covers.iter().filter_map(|(id, cover)| Some((id, cover.drawn.get()?)));
+        let mut drawn: Vec<_> = drawn.filter(|(_, drawn)| Some(drawn.round) == latest).collect();
+        drawn.sort_unstable_by_key(|(_, drawn)| drawn.place);
+        drawn.into_iter().map(|(id, drawn)| (id.clone(), drawn.pixels)).collect()
     }
 
     /// The cover as it was last decoded, however small, and how bright it gets. Asks for nothing.
@@ -909,14 +999,19 @@ impl Artwork {
     }
 
     /// The covers views missed since the last call, each with the largest side in
-    /// pixels it was wanted at.
+    /// pixels it was wanted at. Those that are only about to be missed are the last of them.
     pub fn take_wanted(&mut self) -> Vec<(ArtId, u32)> {
+        let mut wanted = std::mem::take(self.wanted.get_mut());
+        let mut early = std::mem::take(self.early.get_mut());
+        early.retain(|(id, _)| !wanted.iter().any(|(known, _)| known == id));
         // Polls outnumber view builds; only a build makes the covers it didn't draw older.
         if self.drawn.replace(false) {
             self.round.set(self.round.get() + 1);
             self.lacked = std::mem::take(self.lacking.get_mut());
+            self.placeless = early.iter().map(|(id, _)| id.clone()).collect();
         }
-        std::mem::take(self.wanted.get_mut())
+        wanted.append(&mut early);
+        wanted
     }
 
     /// How many view builds have asked for covers. A backend counts by it how
@@ -931,6 +1026,8 @@ impl Artwork {
         self.covers.clear();
         self.palettes.clear();
         self.wanted.get_mut().clear();
+        self.early.get_mut().clear();
+        self.placeless.clear();
         self.lacking.get_mut().clear();
         self.lacked.clear();
     }
@@ -993,6 +1090,29 @@ mod tests {
         assert!((cover(|x, _| x % 2 == 0) - 0.5).abs() < 0.13);
     }
 
+    #[test]
+    fn what_a_view_build_drew_is_told_in_its_order_and_as_large_as_it_was() {
+        let mut art = Artwork::default();
+        let of = |name: &str| ArtId::from(name);
+        for name in ["row", "tile", "elsewhere", "never"] {
+            art.insert_sized(of(name), Pixels::from_rgba(1, 1, vec![0; 4]), 400);
+        }
+        art.set_density(2.0);
+        assert_eq!(art.on_screen(), []);
+        art.get(&of("elsewhere"), 40.0);
+        assert_eq!(art.on_screen(), [(of("elsewhere"), 80)]);
+        art.take_wanted();
+        assert_eq!(art.on_screen(), [(of("elsewhere"), 80)], "until there is another build");
+        // One that isn't here has nothing to be drawn with.
+        for (name, side) in [("tile", 40.0), ("missing", 40.0), ("row", 20.0), ("tile", 100.0), ("tile", 40.0)] {
+            art.get(&of(name), side);
+        }
+        for _ in 0..3 {
+            assert_eq!(art.on_screen(), [(of("tile"), 200), (of("row"), 40)]);
+            art.take_wanted();
+        }
+    }
+
     /// Rows that scroll by are asked about together, once each.
     #[test]
     fn a_song_nobody_has_asked_about_is_noted_until_there_is_an_answer() {
@@ -1007,6 +1127,36 @@ mod tests {
         assert!(!saved.review(|_, known| Some(known)));
         assert!(saved.review(|song, _| (song == "a").then_some(Kept::Playlist)));
         assert_eq!((saved.get("a"), saved.get("b")), (Some(Kept::Playlist), None));
+    }
+
+    /// What a list asks for ahead of itself is there when it gets to it.
+    #[test]
+    fn what_is_had_ready_is_news_to_no_view_unless_one_got_to_it_first() {
+        let mut saved = Saved::default();
+        saved.ready("next");
+        saved.ready("late");
+        assert!(saved.get("late").is_none());
+        assert_eq!(saved.take_wanted(), ["next", "late"]);
+        assert_eq!(["next", "late"].map(|song| saved.set(song, Kept::Liked)), [false, true]);
+        saved.ready("next");
+        assert_eq!((saved.get("next"), saved.take_wanted()), (Some(Kept::Liked), vec![]));
+        assert!(saved.set("next", Kept::Nowhere), "it is another answer than was drawn");
+
+        let (mut art, picture) = (Artwork::default(), Pixels::from_rgba(1, 1, vec![90; 4]));
+        let of = |name: &str| ArtId::from(name);
+        art.ready(&of("next"), 40.0);
+        art.ready(&of("row"), 40.0);
+        assert!(art.get(&of("row"), 40.0).is_none());
+        assert_eq!(art.take_wanted(), [(of("row"), 40), (of("next"), 40)], "what is in sight first");
+        assert_eq!(art.take_wanted(), [], "polls outnumber view builds");
+        assert_eq!(["next", "row"].map(|name| art.insert_sized(of(name), picture.clone(), 40)), [false, true]);
+        art.ready(&of("next"), 40.0);
+        art.ready(&of("late"), 40.0);
+        assert!(art.get(&of("next"), 40.0).is_some() && art.under(&of("next"), 1.0).is_none(), "it was there all along");
+        assert_eq!(art.take_wanted(), [(of("late"), 40)]);
+        assert!(art.get(&of("late"), 40.0).is_none());
+        art.take_wanted();
+        assert!(art.insert_sized(of("late"), picture, 40));
     }
 
     /// A cover comes as a host brings it: asked for after the view build that missed it, and put in
@@ -1034,6 +1184,18 @@ mod tests {
         art.insert_sized(of("row"), picture(240), 240);
         let under = art.get(&of("row"), 240.0).and_then(|_| art.under(&of("row"), 6.0)).flatten();
         assert_eq!(under.expect("the smaller copy").size(), (40, 40));
+
+        // Another picture in its place has this one there until it comes.
+        art.stand_in(&of("row"), &of("other"));
+        assert_eq!(art.get(&of("other"), 40.0).expect("the one before").size(), (240, 240));
+        assert_eq!(art.take_wanted(), [(of("other"), 40)]);
+        assert!(art.insert_sized(of("other"), picture(40), 40));
+        art.stand_in(&of("row"), &of("other"));
+        assert_eq!(art.get(&of("other"), 40.0).expect("the new one").size(), (40, 40));
+        assert_eq!(art.under(&of("other"), 6.5).flatten().expect("the one before").size(), (240, 240));
+        art.stand_in(&of("nowhere"), &of("nothing"));
+        assert!(art.held(&of("nothing")).is_none());
+        art.take_wanted();
 
         // Nobody missed this one, nobody looks at the page that missed the next, and the playing
         // song's has the last one's in its place.

@@ -6,7 +6,7 @@ use super::*;
 use rune::{Key, KeyEvent, KeyPlatform, Mods};
 use std::time::Instant;
 use tint_ui::model::Collection;
-use tint_ui::settings::Settings;
+use tint_ui::settings::{Behind, Settings};
 
 /// Opens the page of a playlist whose cover is all one colour, and waits until it is at rest.
 fn page(runtime: &mut Runtime<Tint>, [r, g, b]: [u8; 3]) {
@@ -241,6 +241,44 @@ fn a_cover_that_leans_flies_home_all_the_same() {
     assert!(apart(way[89], tile) < 0.5, "it came back to {:?} and not to {tile:?}", way[89]);
 }
 
+#[test]
+fn a_cover_s_light_comes_out_into_the_tile_under_the_pointer_alone() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let Some(mut screen) = Screen::over(counting(SIZE), SIZE, 1.0) else { return };
+    screen.run(1.5);
+    let ([first, second], before) = ([0, 1].map(|tile| rect(&screen.runtime, &format!("tile-{tile}"))), builds());
+    // Right of the name and left of Play.
+    let clear = |[x, y, w, h]: [f32; 4]| [x + w - 84.0, y + 6.0, 24.0, h - 12.0];
+    let dark = screen.draw(FRAME);
+    point(&mut screen, [first[0] + 120.0, first[1] + 28.0], 0.0);
+    assert!(rests(&mut screen, before), "it is never done coming out, or built a view");
+    let lit = screen.draw(FRAME);
+    let other = |picture: &[u8], part| within(&screen, picture, part) != within(&screen, &dark, part);
+    assert!(other(&lit, clear(first)) && !other(&lit, clear(second)));
+    point(&mut screen, AWAY, 0.0);
+    assert!(rests(&mut screen, before), "it is never done going back");
+    assert!(screen.draw(FRAME) == dark, "something is left of it");
+}
+
+/// The pointer lies on the heading of the page that opens, where the tile was.
+#[test]
+fn the_lamp_of_a_tile_doesn_t_go_along_to_its_page() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let opened = |lies: bool| {
+        let mut screen = Screen::over(open(SIZE, 1.0), SIZE, 1.0)?;
+        screen.runtime.update(|app, _| app.settings.heading.lands = false);
+        screen.run(1.5);
+        let [x, y, w, h] = rect(&screen.runtime, "tile-1");
+        point(&mut screen, if lies { [x + w * 0.6, y + h / 2.0] } else { AWAY }, 0.6);
+        screen.runtime.update(|app, _| app.nav.select(Route::Playlist("1".into())));
+        screen.run(1.5);
+        let picture = screen.draw(FRAME);
+        let band = rect(&screen.runtime, "collection-band");
+        Some(within(&screen, &picture, band))
+    };
+    assert!(opened(true) == opened(false));
+}
+
 /// A window that is covered draws nothing, and what was stirred up is no reason to.
 #[test]
 fn a_window_nobody_sees_asks_for_nothing_while_the_ribs_swing() {
@@ -280,6 +318,43 @@ fn words_can_be_read_where_the_lamp_is() {
     }
 }
 
+/// The same for every version of what a hand does to the glass, where the heading's words stand. A crest that goes by
+/// may take a little more from them than what stays there does.
+#[test]
+fn words_can_be_read_whatever_a_hand_does_there() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let covers: &[[u8; 3]] = if std::env::var_os("ALL_COVERS").is_some() { &[[60, 50, 70], [143; 3], [255; 3], [40, 170, 90]] } else { &[[143; 3]] };
+    for cover in covers {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(|app, _| app.settings.glass = *Settings::GLASS.start());
+        let Some(mut screen) = drawn(runtime, *cover) else { return };
+        // Right of the short words this page has.
+        let [x, y, side, _] = rect(&screen.runtime, "library-cover");
+        let at = [x + side + 250.0, y + side * 0.36];
+        let read = |screen: &mut Screen| {
+            let picture = screen.draw(FRAME);
+            let ground = mean(&lights(screen, &picture, [at[0] - 10.0, at[1] - 6.0, 21.0, 12.0]));
+            contrast(ground + (1.0 - ground) * 0.1, 0.72)
+        };
+        for behind in Behind::ALL.iter().copied() {
+            screen.runtime.update(move |app, _| app.settings.heading.behind = behind);
+            point(&mut screen, AWAY, 0.7);
+            let before = read(&mut screen);
+            let mut passes = before;
+            for step in 0..24 {
+                let left = 1.0 - (step as f32 / 12.0).min(1.0);
+                point(&mut screen, [at[0] - 80.0 * left, at[1] + 30.0 * left], FRAME);
+                passes = passes.min(read(&mut screen));
+            }
+            screen.run(1.0);
+            let rests = read(&mut screen);
+            println!("{cover:?}, {behind:?}: {before:.2}, {passes:.2} as the hand comes and {rests:.2} under it");
+            assert!(passes >= 4.0 || passes > before - 0.55, "{behind:?} takes {passes} from words that had {before} to 1 on {cover:?}");
+            assert!(rests >= 4.5 || rests > before - 0.4, "{behind:?} leaves {rests} to words that had {before} to 1 on {cover:?}");
+        }
+    }
+}
+
 /// What a picture costs the graphics chip, and what the processor took to tell it: with the pointer away, going round
 /// on the glass, and going round on the cover.
 ///
@@ -294,20 +369,26 @@ fn what_the_pointer_costs() {
     screen.run(1.0);
     screen.made_ahead();
     let [x, y, side, _] = rect(&screen.runtime, "library-cover");
-    for (what, about, wide) in [("away", AWAY, 0.0), ("on the glass", glass(&screen, 0.4), 90.0), ("on the cover", [x + side / 2.0, y + side / 2.0], side * 0.4)] {
-        // What is drawn for the first time has its shaders made ahead of that.
+    let places = [("away", AWAY, 0.0), ("on the glass", glass(&screen, 0.4), 90.0), ("on the cover", [x + side / 2.0, y + side / 2.0], side * 0.4)];
+    let others = Behind::ALL.iter().filter(|behind| **behind != Behind::Wave);
+    // Wave everywhere, the others where they are seen, and Wave once more: a computer that is busy gives itself away.
+    let mut measured: Vec<_> = places.iter().map(|place| (Behind::Wave, *place)).chain(others.map(|behind| (*behind, places[1]))).collect();
+    measured.push((Behind::Wave, places[1]));
+    for (behind, (what, about, wide)) in measured {
+        screen.runtime.update(|app, _| app.settings.heading.behind = behind);
+        // A version has its shader made when it is first chosen.
+        point(&mut screen, AWAY, 1.5);
         let mut first = 0.0f64;
         for step in 0..12 {
             let began = Instant::now();
             point(&mut screen, [about[0] + step as f32, about[1]], FRAME);
             first = first.max(began.elapsed().as_secs_f64() * 1000.0);
         }
-        println!("{first:6.2} ms for the longest of the first dozen");
         let mut turn = 0.0f32;
         let (chip, told) = screen.chip_time_as(FRAME, |runtime| {
             turn += 0.2;
             runtime.pointer_move(about[0] + wide * turn.cos(), about[1] + wide * turn.sin());
         });
-        println!("{chip:6.2} ms, {told:5.2} of it to tell  the pointer {what}");
+        println!("{behind:?}: {chip:.2} ms, {told:.2} of it to tell, the pointer {what}; {first:.1} for the longest of the first dozen");
     }
 }

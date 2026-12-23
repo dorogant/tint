@@ -41,9 +41,10 @@ fn wait(runtime: &mut Runtime<Tint>, what: &str, done: impl Fn(&Runtime<Tint>) -
 }
 
 /// Presses `key` wherever it is on the page. With no developer app built in, what the
-/// first step takes is all there and the second is under the window's edge.
+/// first step takes is all there and the second is under the window's edge. In the middle, for just
+/// inside that edge lies the bar, and a press there is the bar's.
 fn tap(runtime: &mut Runtime<Tint>, key: &'static str) {
-    runtime.update(move |_, tx| tx.scroll_into_view(key));
+    runtime.update(move |_, tx| tx.scroll_center(key));
     for _ in 0..60 {
         runtime.frame(0.016);
     }

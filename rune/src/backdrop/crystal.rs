@@ -2,7 +2,7 @@
 //! being sung. It shows the window's background sharp where the page has it blurred.
 
 use super::frost::{Window, Work};
-use super::gpu::{self, Blit};
+use super::gpu::{self, Blit, Part};
 use rune_gpu as g;
 
 /// One bar, in window pixels.
@@ -31,18 +31,17 @@ pub(crate) struct Crystals {
     behind: Option<(g::TextureView, g::BindGroup)>,
 }
 
+impl Part for Crystals {
+    fn blit(&mut self) -> &mut Blit {
+        &mut self.quads
+    }
+}
+
 impl Crystals {
     pub fn new(device: &g::Device, encoder: &mut g::CommandEncoder) -> Crystals {
         let quads = Blit::shaded(device, "crystal", include_str!("crystal.wgsl"), size_of::<Numbers>() as u64);
         let nothing = quads.picture(device, &gpu::pixel(device, encoder, "nothing", g::Color::TRANSPARENT));
         Crystals { quads, nothing, behind: None }
-    }
-
-    /// Makes the shaders for passes of these formats.
-    pub fn ready(&mut self, device: &g::Device, formats: [g::TextureFormat; 2], cache: Option<&g::PipelineCache>) {
-        for format in formats {
-            self.quads.ready(device, format, cache);
-        }
     }
 
     /// Before the window is drawn: this frame's bars, and the background they look at, if it has one.

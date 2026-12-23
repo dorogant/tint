@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::fixture::Fixture;
-use rune::{App, AppSpec, Cx, El, Env, PopupEntry, Runtime};
+use rune::{App, AppSpec, Cx, El, Env, Key, KeyEvent, Mods, PopupEntry, Runtime};
 use std::cell::Cell;
 use tint_ui::app::{Intent, MIN_SIZE, SIZE};
 use tint_ui::model::{Loadable, Play};
@@ -12,6 +12,7 @@ use tint_ui::transport::Playback;
 
 // One file per part of the interface, so each can grow without the others.
 mod backdrop;
+mod bar;
 mod controls;
 mod editing;
 mod equalizer;
@@ -19,18 +20,20 @@ mod evening;
 mod gleam;
 mod keys;
 mod library;
-mod mix;
+mod names;
 mod opening;
 mod pace;
 mod releases;
 mod search;
 mod settings;
+mod shed;
 mod stage;
 mod stats;
 mod toolbar;
 mod updates;
 mod welcome;
 mod words;
+mod site;
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -74,6 +77,13 @@ fn turn(runtime: &mut Runtime<Tint>, key: &str) {
     for _ in 0..30 {
         runtime.frame(FRAME);
     }
+}
+
+/// Presses the key of the page of words. From Now Playing, which has them beside the player, only that
+/// and the menu lead there.
+fn to_words(runtime: &mut Runtime<Tint>) {
+    runtime.key(KeyEvent { key: Key::Command('4'), mods: Mods::CMD });
+    runtime.frame(FRAME);
 }
 
 /// Where the element keyed `key` is drawn now: left, top, width, height.
@@ -159,14 +169,15 @@ fn a_song_a_surface_and_the_way_back() {
         assert_eq!(runtime.state.nav.surface(), Surface::NowPlaying);
         tap(&mut runtime, "toggle-lyrics");
         assert!(!runtime.state.settings.split_lyrics);
-        turn(&mut runtime, "lyrics");
+        to_words(&mut runtime);
+        settle(&mut runtime);
         tap(&mut runtime, "line-7");
         assert_eq!(runtime.state.player.clock.position_ms, 69_500.0);
         turn(&mut runtime, "back");
         assert_eq!(runtime.state.nav.surface(), Surface::NowPlaying);
         tap(&mut runtime, "play");
         assert_eq!(runtime.state.player.transport.playback, Playback::Playing);
-        turn(&mut runtime, "leave");
+        turn(&mut runtime, "back");
         assert_eq!(runtime.state.nav.surface(), Surface::Library);
         assert_eq!(runtime.state.nav.current(), &Route::Playlist("0".into()));
         tap(&mut runtime, "home-link");
@@ -193,7 +204,7 @@ fn stats_period_survives_back_and_surface_changes() {
             tap(&mut runtime, &format!("period-{}", period.key()));
             assert_eq!(stats(&runtime), (period, plays));
         }
-        tap(&mut runtime, "lyrics");
+        tap(&mut runtime, "bar-lyrics");
         tap(&mut runtime, "back");
         assert_eq!(runtime.state.nav.current(), &Route::Stats);
         tap(&mut runtime, "back");
@@ -211,7 +222,8 @@ fn a_page_is_announced_once_and_loads() {
     assert!(matches!(runtime.state.library.collection(uri), Loadable::Idle));
     tap(&mut runtime, "playlist-2");
     runtime.frame(FRAME);
-    assert_eq!(log(&mut runtime), [Intent::Show { service: Service::Spotify, route: Route::Playlist("2".into()) }]);
+    let opened = Intent::Show { service: Service::Spotify, route: Route::Playlist("2".into()) };
+    assert_eq!(log(&mut runtime), [Intent::Expect(Route::Playlist("2".into())), opened]);
     assert!(runtime.state.library.collection(uri).ready().is_some());
     assert!(runtime.find("collection").is_some());
     // A page the service doesn't have says so and stays usable.
@@ -235,8 +247,9 @@ fn the_second_copy_of_a_song_starts_where_it_is() {
     let [Intent::Play(Play::InContext { context, track, index: Some(4) })] = &sent[..] else { panic!("sent {sent:?}") };
     assert_eq!((context.as_str(), track.uri.as_str()), ("spotify:playlist:3", "spotify:track:3"));
     assert_eq!(playing(&runtime), "spotify:track:3");
+    // It is what plays now, so the large button pauses it and doesn't start it over.
     tap(&mut runtime, "collection-play");
-    assert_eq!(log(&mut runtime), [Intent::Play(Play::Context { uri: "spotify:playlist:3".into(), shuffled: false })]);
+    assert_eq!(log(&mut runtime), [Intent::Transport(Command::TogglePlayPause)]);
     assert_eq!(playing(&runtime), "spotify:track:3");
     tap(&mut runtime, "collection-shuffle");
     assert_eq!(runtime.state.player.transport.shuffle, Some(true));
@@ -262,7 +275,7 @@ fn a_song_that_ends_gives_way_to_the_next() {
 /// when the next one's come up from below. Two names over each other are read as neither.
 #[test]
 fn another_songs_names_rise_into_place_as_the_last_ones_lift_away() {
-    for page in [None, Some("now-playing")] {
+    for page in [None, Some("open-player")] {
         let mut runtime = open(SIZE, 1.0);
         for _ in 0..30 {
             runtime.frame(FRAME);
@@ -292,7 +305,7 @@ fn another_songs_names_rise_into_place_as_the_last_ones_lift_away() {
 #[test]
 fn the_lyrics_follow_a_playing_song() {
     let mut runtime = open(SIZE, 1.0);
-    turn(&mut runtime, "lyrics");
+    turn(&mut runtime, "bar-lyrics");
     let top = |runtime: &Runtime<Tint>, line: usize| runtime.presented(&format!("line-{line}")).expect("the line").0[1];
     // Paused at 1:04, on the seventh line. Nothing moves and nothing is asked for.
     let (sung, next) = (top(&runtime, 6), top(&runtime, 7));

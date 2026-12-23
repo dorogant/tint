@@ -12,16 +12,20 @@ mod connect;
 mod display;
 mod engine;
 mod front;
+#[cfg(target_os = "macos")]
+mod heap;
 mod history;
 mod looks;
 mod lyrics;
 mod media;
 mod place;
+mod relief;
 mod remote;
 mod search;
 mod session;
 #[cfg(any(windows, test))]
 mod shaders;
+mod shelf;
 mod sound;
 mod updates;
 mod vault;
@@ -32,6 +36,10 @@ mod tests;
 use computer::{Bare, This};
 use std::sync::Arc;
 use vault::Vault;
+
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static HEAP: heap::Heap = heap::Heap;
 
 /// The name one running copy is known by. Not the Mac app's: both may run.
 const ID: &str = "com.antonchurchyn.floe.rune";

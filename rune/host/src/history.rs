@@ -4,8 +4,8 @@
 //! `tint-history` decides what counts as a play and keeps the file. It reads and
 //! writes at every call, so it lives on a thread here, which is started by the
 //! first question or the first play. The other Tint on this computer has a
-//! history as well. What this one lacks of it is copied over, so that Stats and
-//! Mix don't start from nothing; its file is only ever read.
+//! history as well. What this one lacks of it is copied over, so that Stats
+//! doesn't start from nothing; its file is only ever read.
 
 use crate::catalog;
 use crate::vault::Vault;

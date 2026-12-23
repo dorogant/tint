@@ -7,7 +7,7 @@ use crate::navigation::{Route, Service, Surface};
 use crate::transport::Command;
 use crate::words;
 use crate::youtube::{self, Action};
-use rune::{App, AppHandle, KeyEvent, KeyPlatform, Keybind, Label, MenuItem, Shortcut, Tx};
+use rune::{App, AppHandle, Key, KeyEvent, KeyPlatform, Keybind, Label, MenuItem, Mods, Shortcut, Tx};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -36,8 +36,8 @@ const MENUS: [(&str, &[&[Order]]); 3] = [
             &[
                 order("Spotify Library", ["mod+1"; 2], |app, _| library(app, Service::Spotify)),
                 order("YouTube Music Library", ["mod+2"; 2], |app, _| library(app, Service::YouTubeMusic)),
-                order("Now Playing", ["mod+3"; 2], |app, _| surface(app, Surface::NowPlaying)),
-                order("Lyrics", ["mod+4"; 2], |app, _| surface(app, Surface::Lyrics)),
+                order("Now Playing", ["mod+3"; 2], |app, tx| over(app, Surface::NowPlaying, tx)),
+                order("Lyrics", ["mod+4"; 2], |app, tx| over(app, Surface::Lyrics, tx)),
             ],
             &[order("Queue", ["mod+u"; 2], queue)],
         ],
@@ -76,7 +76,7 @@ fn back(app: &mut Tint, tx: &mut Tx) {
         // The site's pages have a way back of their own.
         app.send(tx, Intent::YouTube(Action::Back));
     } else {
-        app.nav.back();
+        app.go_back(tx);
     }
 }
 
@@ -98,9 +98,9 @@ fn library(app: &mut Tint, service: Service) {
     app.nav.show_service(service);
 }
 
-fn surface(app: &mut Tint, surface: Surface) {
+fn over(app: &mut Tint, surface: Surface, tx: &mut Tx) {
     uncover(app);
-    app.nav.show(surface);
+    app.show_over(surface, tx);
 }
 
 fn queue(app: &mut Tint, tx: &mut Tx) {
@@ -135,12 +135,31 @@ impl Order {
     }
 }
 
+/// The arrows by themselves are the songs' too, wherever nothing else moves with them. The site has its own for them,
+/// and a field whose caret is at its end lets one through.
+fn skips(event: &KeyEvent, tx: &Tx) -> Option<Command> {
+    if event.mods != Mods::NONE || tx.text_focused() || youtube::has_the_keyboard(tx) {
+        return None;
+    }
+    match event.key {
+        Key::Right => Some(Command::Next),
+        Key::Left => Some(Command::Previous),
+        _ => None,
+    }
+}
+
 /// Keys nothing with focus took: a text field keeps its own ⌘← and ⌘→.
 pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     let order = MENUS.iter().flat_map(|(_, groups)| groups.iter()).flat_map(|group| group.iter()).find(|order| order.is(event, tx));
-    let Some(order) = order else { return false };
-    (order.act)(app, tx);
-    true
+    if let Some(order) = order {
+        (order.act)(app, tx);
+        return true;
+    }
+    let skip = skips(event, tx);
+    if let Some(command) = skip {
+        transport(app, command, tx);
+    }
+    skip.is_some()
 }
 
 /// The menus, in the language the window speaks.

@@ -253,7 +253,6 @@ struct MainView: View {
         case .search: SearchView()
         case .songs: SongsView()
         case .albums: AlbumsView()
-        case .mix: MixView()
         case .stats: StatsView()
         case let .playlist(id): PlaylistView(id: id)
         case let .album(id): AlbumView(id: id)

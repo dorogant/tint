@@ -23,6 +23,7 @@ const TABLES: &[&str] = &[
     include_str!("words/welcome.uk.strings"),
     include_str!("words/updates.uk.strings"),
     include_str!("words/equalizer.uk.strings"),
+    include_str!("words/behind.uk.strings"),
 ];
 
 thread_local! {

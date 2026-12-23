@@ -2,8 +2,9 @@
 
 use super::*;
 use tint_ui::app::State;
-use tint_ui::model::{Account, Card, Collection, CollectionKind, Library};
+use tint_ui::model::{Account, ArtId, Card, Collection, CollectionKind, Entry, Library};
 use tint_ui::settings::Size;
+use tint_ui::transport::Command;
 
 const PAGE: &str = "spotify:playlist:1";
 
@@ -22,6 +23,13 @@ fn seen(runtime: &Runtime<Tint>, key: &str) -> f32 {
 fn arrives(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State) + 'static) {
     runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(change));
     runtime.frame(FRAME);
+}
+
+/// Gives the listener `count` playlists, none of them the study's own.
+pub(super) fn many_playlists(runtime: &mut Runtime<Tint>, count: usize) {
+    let playlist = |index: usize| Card { uri: format!("spotify:playlist:many{index}"), title: format!("Playlist {index}"), subtitle: None, art: None };
+    arrives(runtime, move |state| state.library.playlists = Loadable::Ready((0..count).map(playlist).collect()));
+    settle(runtime);
 }
 
 /// Presses `key` and follows the element keyed `cover` for a second and a half.
@@ -74,7 +82,7 @@ fn a_cover_flies_only_to_the_page_it_opens() {
         run(&mut runtime, 1.0);
         flown
     };
-    for link in ["stats-link", "home-link", "mix-link", "albums-link", "home-link", "songs-link", "stats-link", "back"] {
+    for link in ["stats-link", "home-link", "albums-link", "home-link", "songs-link", "stats-link", "back"] {
         assert_eq!(flown(link), 0, "{link}");
     }
     assert_eq!([flown("home-link"), flown("tile-1"), flown("back")], [0, 1, 1]);
@@ -370,8 +378,15 @@ fn a_playlist_that_heads_the_list_is_seen_going_there() {
         playlists[..5].rotate_right(1);
         let Loadable::Ready(home) = &mut state.library.home else { return };
         home.shortcuts[..5].rotate_right(1);
+        home.recent.rotate_right(1);
     });
     assert!(near(place(&runtime, 4), fifth, 30.0) && near(tile(&runtime), before, 40.0), "it jumped");
+    // They were all empty plates for a tenth of a second, and their covers and names came again.
+    for (cover, name) in [("library-tile-cover", "tile"), ("library-side-cover-playlist", "row"), ("library-recent-cover", "song")] {
+        for index in 1..5 {
+            assert!(seen(&runtime, &format!("{cover}-{index}")) > 0.99, "{name} {index} lost its cover on the way");
+        }
+    }
     settle(&mut runtime);
     assert!(near(place(&runtime, 4), first, 0.5) && near(tile(&runtime), head, 0.5));
 }
@@ -415,7 +430,7 @@ fn a_page_gone_back_to_is_where_it_was_left_and_one_opened_anew_at_its_top() {
     assert!(close(place(&runtime, "recent-0"), left));
     // From Now Playing the same.
     turn(&mut runtime, "open-player");
-    turn(&mut runtime, "library");
+    turn(&mut runtime, "back");
     settle(&mut runtime);
     assert!(close(place(&runtime, "recent-0"), left));
     // Chosen in the sidebar it is a page begun again.
@@ -452,6 +467,155 @@ fn a_page_of_a_thousand_albums_builds_the_ones_in_view() {
     settle(&mut runtime);
     let later = built(&runtime);
     assert!(later[0] > 100 && later.len() < 80, "{} are built from {}", later.len(), later[0]);
+}
+
+/// They are part of every picture, whatever page stands beside them.
+#[test]
+fn the_sidebar_builds_the_playlists_near_the_ones_in_view_and_is_where_it_was_left() {
+    let mut runtime = open(SIZE, 1.0);
+    many_playlists(&mut runtime, 300);
+    let built = |runtime: &Runtime<Tint>| (0..300).filter(|index| runtime.find(&format!("playlist-{index}")).is_some()).collect::<Vec<_>>();
+    let place = |runtime: &Runtime<Tint>, index: usize| rect(runtime, &format!("playlist-{index}"))[1];
+    let first = built(&runtime);
+    assert!(first[0] == 0 && first.len() < 40, "{} are built", first.len());
+    let (top, step) = (place(&runtime, 0), place(&runtime, 1) - place(&runtime, 0));
+    let foot = |runtime: &Runtime<Tint>| rect(runtime, "sidebar")[1] + rect(runtime, "sidebar")[3];
+    // By a little at a time no row that comes into view is missing, and by a lot each is where it belongs.
+    let [x, _, w, _] = rect(&runtime, "playlist-2");
+    let mut down = 0.0;
+    for by in [30.0; 40].into_iter().chain([5_000.0, -700.0]) {
+        runtime.wheel(x + w / 2.0, 400.0, -by);
+        settle(&mut runtime);
+        down += by;
+        let built = built(&runtime);
+        assert!(built.len() < 40, "{} are built", built.len());
+        built.iter().for_each(|index| assert!(close(place(&runtime, *index), top - down + *index as f32 * step), "{index} at {down}"));
+        let (upper, lower) = (built[0], built[built.len() - 1]);
+        assert!(upper == 0 || place(&runtime, upper) < 0.0, "{upper} is the first at {down}");
+        assert!(place(&runtime, lower) > foot(&runtime), "{lower} is the last at {down}");
+    }
+
+    let chosen = built(&runtime)[built(&runtime).len() / 2];
+    let left = place(&runtime, chosen);
+    turn(&mut runtime, &format!("playlist-{chosen}"));
+    turn(&mut runtime, "open-player");
+    assert!(runtime.find("sidebar").is_none());
+    turn(&mut runtime, "back");
+    assert!(close(place(&runtime, chosen), left), "it was at {left} and is at {}", place(&runtime, chosen));
+    settle(&mut runtime);
+    assert!(close(place(&runtime, chosen), left) && close(rect(&runtime, "library-selection")[1], left));
+
+    // Played, it goes to the top, which is out of sight, and is seen to leave.
+    let row = format!("library-playlist:spotify:playlist:many{chosen}");
+    let before = rect(&runtime, &row);
+    arrives(&mut runtime, move |state| {
+        state.player.context = Some(format!("spotify:playlist:many{chosen}"));
+        let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
+        playlists[..=chosen].rotate_right(1);
+    });
+    assert!(near(rect(&runtime, &row), before, step * 20.0), "it jumped to {:?}", rect(&runtime, &row));
+    settle(&mut runtime);
+    assert!(close(rect(&runtime, &row)[1], top - down));
+}
+
+/// Scrolls the page, or what else is `across`, both ways by so many points a picture, its covers each coming so many
+/// pictures `late` after they were asked for. `shown` is the cover, and the song, of what an element with this key is;
+/// each has to be there when that is built.
+fn has_ready(runtime: &mut Runtime<Tint>, across: f32, by: f32, late: usize, shown: impl Fn(&str) -> Option<(ArtId, Option<String>)>) {
+    const BEFORE: usize = 60;
+    let there = (250.0 * 14.0 / by) as usize;
+    let mut coming = std::collections::VecDeque::from(vec![vec![]; late]);
+    for at in 0..BEFORE + there * 8 / 5 {
+        if at >= BEFORE {
+            runtime.wheel(across, 420.0, if at < BEFORE + there { -by } else { by });
+        }
+        runtime.frame(FRAME);
+        let built: Vec<_> = runtime.elements().iter().filter_map(|element| shown(element.key.as_deref()?)).collect();
+        assert!(built.len() > 5, "{} are built", built.len());
+        for (art, song) in built.into_iter().filter(|_| at >= BEFORE) {
+            assert!(runtime.state.art.side(&art).is_some(), "{} at {at}", art.0);
+            assert!(song.is_none_or(|song| runtime.state.saved.get(&song).is_some()), "the tick of {} at {at}", art.0);
+        }
+        coming.push_back(runtime.state.art.take_wanted());
+        for (art, side) in coming.pop_front().unwrap_or_default() {
+            // Asked for once more while it was on its way.
+            if runtime.state.art.side(&art) == Some(side) {
+                continue;
+            }
+            let news = runtime.state.art.insert_sized(art, rune::Pixels::from_rgba(1, 1, vec![90; 4]), side);
+            // One that comes after the list was turned round has lost its place, and may cost a build.
+            assert!(at < BEFORE || late > 1 || !news, "a view is built for it at {at}");
+        }
+    }
+}
+
+/// Each that came after its row was built was a build of the whole page: 190 of 600 pictures of a playlist
+/// scrolled by 12 points each had one, and 117 have.
+#[test]
+fn a_page_that_is_scrolled_has_the_covers_and_ticks_ready_that_come_next() {
+    let art = |index: usize| ArtId::from(format!("made-{index}"));
+    let song = |index: usize| format!("spotify:track:made{index}");
+    let mut runtime = open(SIZE, 1.0);
+    let mut list = crate::fixture::playlist(1);
+    let known: Vec<_> = list.entries.iter().map(|entry| entry.track.clone()).collect();
+    let entry = |index: usize| Entry::new(index as u64, tint_ui::model::Track { uri: song(index), art: Some(art(index)), ..known[index % known.len()].clone() });
+    (list.entries, list.revision) = ((0..300).map(entry).collect(), 77);
+    hold(&mut runtime, Loadable::Ready(list));
+    runtime.update(|app, _| app.nav.select(Route::Playlist("1".into())));
+    has_ready(&mut runtime, 800.0, 14.0, 1, |key| {
+        let index = key.strip_prefix("row-")?.parse().ok()?;
+        Some((art(index), Some(song(index))))
+    });
+
+    let mut runtime = open(SIZE, 1.0);
+    let album = move |index: usize| Card { uri: format!("spotify:album:made{index}"), title: format!("Album {index}"), subtitle: None, art: Some(art(index)) };
+    arrives(&mut runtime, move |state| state.library.albums = Loadable::Ready((0..300).map(album).collect()));
+    runtime.update(|app, _| app.nav.select(Route::Albums));
+    has_ready(&mut runtime, 800.0, 14.0, 1, |key| Some((art(key.strip_prefix("album-")?.parse().ok()?), None)));
+}
+
+/// On Windows not one cover was whole for half a second when eighty playlists were flung through: each had begun to
+/// come as its row did, and the row was gone before it was there.
+#[test]
+fn a_sidebar_that_is_flung_has_the_covers_of_what_comes_ready() {
+    let art = |index: usize| ArtId::from(format!("made-{index}"));
+    let mut runtime = open(SIZE, 1.0);
+    let playlist = move |index: usize| Card { uri: format!("spotify:playlist:many{index}"), title: format!("Playlist {index}"), subtitle: None, art: Some(art(index)) };
+    arrives(&mut runtime, move |state| state.library.playlists = Loadable::Ready((0..300).map(playlist).collect()));
+    settle(&mut runtime);
+    has_ready(&mut runtime, 100.0, 85.0, 4, |key| Some((art(key.strip_prefix("playlist-")?.parse().ok()?), None)));
+}
+
+/// The strip on Home has every album that was saved, which may be hundreds.
+
+#[test]
+fn a_long_strip_builds_the_cards_near_the_ones_in_view_and_a_cover_finds_its_way_back_to_it() {
+    let mut runtime = open(SIZE, 1.0);
+    let Loadable::Ready(home) = &mut runtime.state.library.home else { panic!("no Home") };
+    let known = home.shelves[1].cards.clone();
+    home.shelves[1].cards = known.iter().cycle().take(300).cloned().collect();
+    runtime.update(|_, tx| tx.scroll_center("shelf-1"));
+    settle(&mut runtime);
+    let built = |runtime: &Runtime<Tint>| (0..300).filter(|index| runtime.find(&format!("shelf-1-card-{index}")).is_some()).collect::<Vec<_>>();
+    let first = built(&runtime);
+    assert!(first[0] == 0 && first.len() < 25, "{} are built", first.len());
+    for _ in 0..8 {
+        tap(&mut runtime, "shelf-1-on");
+        settle(&mut runtime);
+    }
+    let later = built(&runtime);
+    assert!(later[0] > 10 && later.len() < 30, "{} are built from {}", later.len(), later[0]);
+
+    let [left, _, width, _] = rect(&runtime, "shelf-1");
+    let card = later.into_iter().find(|index| rect(&runtime, &format!("shelf-1-card-{index}"))[0] > left + width / 2.0);
+    let card = format!("shelf-1-card-{}", card.expect("a card in the right half"));
+    let cover = format!("{card}-cover");
+    let place = rect(&runtime, &cover);
+    let there = flight(&mut runtime, &card, "library-cover");
+    assert!(near(there[0], place, 40.0), "it set out from {:?}, the card's is at {place:?}", there[0]);
+    let back = flight(&mut runtime, "back", &cover);
+    assert!(near(back[0], there[89], 40.0), "it set out from {:?}, the page's is at {:?}", back[0], there[89]);
+    assert!(near(back[89], place, 0.5), "it came back to {:?} and not to {place:?}", back[89]);
 }
 
 #[test]
@@ -494,4 +658,60 @@ fn a_card_offers_only_what_can_be_done_with_it() {
     // An artist can be hidden from the shelf they are on, and from no other place.
     assert_eq!(menu(&mut runtime, "spotify:artist:0"), ["play", "shuffle", "hide"]);
     assert_eq!(menu(&mut runtime, "spotify:artist:elsewhere"), ["play", "shuffle"]);
+}
+
+/// What opens a page asks for it while the button is still down, and opens it when that comes up.
+#[test]
+fn a_press_asks_for_its_page_before_it_opens_it() {
+    let ways = [
+        ("home-link", "tile-1"),
+        ("home-link", "tile-6"),
+        ("home-link", "shelf-0-card-0"),
+        ("home-link", "playlist-2"),
+        ("home-link", "songs-link"),
+        ("home-link", "bar-artist-0"),
+        ("albums-link", "album-3"),
+        ("playlist-1", "spotify:album:2"),
+        ("playlist-1", "spotify:artist:2"),
+    ];
+    for (page, key) in ways {
+        let mut runtime = open(SIZE, 1.0);
+        turn(&mut runtime, page);
+        log(&mut runtime);
+        let place = runtime.elements().iter().find(|element| element.key.as_deref() == Some(key)).map(|element| element.rect);
+        let [x, y, w, h] = place.unwrap_or_else(|| panic!("no {key} on {page}"));
+        runtime.pointer_down(x + w / 2.0, y + h / 2.0);
+        runtime.frame(FRAME);
+        let asked = log(&mut runtime);
+        runtime.pointer_up(x + w / 2.0, y + h / 2.0);
+        runtime.frame(FRAME);
+        let opened = log(&mut runtime);
+        let [Intent::Show { service: Service::Spotify, route }] = &opened[..] else { panic!("{key} opened {opened:?}") };
+        assert_eq!(asked, [Intent::Expect(route.clone())], "{key}");
+    }
+}
+
+/// As on Spotify: on the page of what plays the large button pauses it and goes on, and on another's it starts that.
+#[test]
+fn the_large_button_of_a_page_that_plays_pauses_it_and_goes_on() {
+    let mut runtime = open(SIZE, 1.0);
+    let pressed = |runtime: &mut Runtime<Tint>| {
+        log(runtime);
+        tap(runtime, "collection-play");
+        run(runtime, 0.4);
+        log(runtime)
+    };
+    let says = |runtime: &Runtime<Tint>| runtime.accessibility_tree().nodes.iter().filter(|(_, node)| node.label() == Some("Pause")).count();
+    let toggle = [Intent::Transport(Command::TogglePlayPause)];
+    turn(&mut runtime, "playlist-1");
+    assert_eq!(pressed(&mut runtime), [Intent::Play(Play::Context { uri: PAGE.into(), shuffled: false })]);
+    // The bar's and this one.
+    assert_eq!(says(&runtime), 2);
+    assert_eq!(pressed(&mut runtime), toggle);
+    assert_eq!((runtime.state.player.transport.playback, says(&runtime)), (Playback::Paused, 0));
+    assert_eq!(pressed(&mut runtime), toggle);
+    assert_eq!(runtime.state.player.transport.playback, Playback::Playing);
+    turn(&mut runtime, "playlist-3");
+    assert_eq!(says(&runtime), 1);
+    assert!(matches!(&pressed(&mut runtime)[..], [Intent::Play(Play::Context { .. })]));
 }

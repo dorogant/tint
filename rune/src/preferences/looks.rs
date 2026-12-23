@@ -11,7 +11,7 @@ use crate::visuals;
 use crate::words::t;
 use rune::{Color, El, Tx, el, row};
 
-pub(super) fn visualizer(app: &Tint) -> Vec<El> {
+pub(super) fn visualizer(app: &Tint, width: f32) -> Vec<El> {
     vec![
         group(
             app,
@@ -19,6 +19,7 @@ pub(super) fn visualizer(app: &Tint) -> Vec<El> {
             "Visual only. Audio is sampled about 30 times per second while Tint is active. Playback volume is unchanged.",
             drawing(app),
         ),
+        super::playheads::playheads(app, width),
         group(app, "Cover", "How Now Playing shows the album cover. The card keeps its visualizer below it.", cover(app)),
     ]
 }
@@ -153,6 +154,14 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
         ),
         group(
             app,
+            "YouTube Music",
+            "When off, YouTube Music gets Tint's colors, background, sidebar and player bar. YouTube doesn't endorse this. If its site changes, Tint shows the original look.",
+            [switch(app, "youtube-original", "Use YouTube's original look", "", settings.youtube_original, true, |app, on| {
+                app.settings.youtube_original = on
+            })],
+        ),
+        group(
+            app,
             "Hidden artists",
             "To hide an artist from Your top artists on Home, right-click it. Spotify's own ranking doesn't change.",
             hidden,
@@ -174,7 +183,7 @@ fn faces(app: &Tint, room: f32) -> El {
             Segment::new(face, key, t(face.label()), wide(face) + air * 2.0).set_in(face)
         })
         .collect();
-    segmented(Kit::of(app), 25, s.px(30.0), &choices, app.settings.face, None, |app: &mut Tint, face, _: &mut Tx| {
+    segmented(Kit::of(app), 25, s.px(30.0), &choices, app.settings.face, |app: &mut Tint, face, _: &mut Tx| {
         app.settings.face = face
     })
 }

@@ -169,21 +169,16 @@ fn a_device_that_has_gone_leaves_the_song_to_the_only_one_there_is() {
 }
 
 /// A song picked on a page goes where music played last, as Play does, whatever else is listed;
-/// once that has gone, to the only one there is; and of several the listener has to choose.
+/// and once that has gone, to the only one there is.
 #[test]
 fn a_song_picked_while_no_device_is_active_goes_where_music_played_last() {
-    for (closed, phone, goes) in [(false, true, Some("desk")), (true, false, Some("kitchen")), (true, true, None)] {
+    for (closed, phone, goes) in [(false, true, "desk"), (true, false, "kitchen")] {
         let desk = Desk::paused();
         let mut host = forgotten(&desk);
         desk.closed.store(closed, Ordering::SeqCst);
         desk.phone.store(phone, Ordering::SeqCst);
         host.send(Intent::Play(Play::Track(here::song("Aerodynamic"))));
         host.until("an answer", |host| (desk.plays.load(Ordering::SeqCst) || host.message().is_some()) && host.settled());
-        let Some(goes) = goes else {
-            assert_eq!(told(&host), Vec::<String>::new());
-            assert!(host.message().unwrap().starts_with("No Spotify device is active."), "{:?}", host.message());
-            continue;
-        };
         // It heard nothing before it was woken.
         let start = format!("PUT /v1/me/player/play?device_id={goes}");
         assert_eq!((told(&host), host.message()), (vec![start.clone(), "PUT /v1/me/player".into(), start], None));
@@ -191,6 +186,78 @@ fn a_song_picked_while_no_device_is_active_goes_where_music_played_last() {
         assert_eq!(host.to("PUT", "/v1/me/player/play")[1].json(), serde_json::json!({ "uris": [song_uri("Aerodynamic")] }));
         assert_eq!((bar(&host).0, bar(&host).1), (Some("Aerodynamic"), Playback::Loading), "until the next look says that it plays");
     }
+}
+
+/// The device that played last has gone, and two others are there.
+fn between_two(desk: &Arc<Desk>) -> Host {
+    let host = forgotten(desk);
+    desk.closed.store(true, Ordering::SeqCst);
+    desk.phone.store(true, Ordering::SeqCst);
+    host
+}
+
+fn asked_where(host: &mut Host) {
+    host.until("the list of devices", |host| host.state.connect.choosing && host.state.connect.devices.len() == 2 && host.settled());
+    assert_eq!((host.state.toolbar.open, host.message()), (Some(ConnectSection::Devices), None));
+    assert_eq!(bar(host), (Some("Voyager"), Playback::Paused, 187_000.0), "nothing plays yet");
+}
+
+/// "No Spotify device is active" was all it said, with both of them in the list.
+#[test]
+fn of_several_devices_the_listener_chooses_and_the_song_that_was_picked_plays_there() {
+    let desk = Desk::paused();
+    let mut host = between_two(&desk);
+    host.send(Intent::Play(Play::Track(here::song("Aerodynamic"))));
+    asked_where(&mut host);
+    assert_eq!(told(&host), Vec::<String>::new());
+
+    host.send(Intent::Transfer { device: "kitchen".into() });
+    assert_eq!((host.state.toolbar.open, host.state.connect.choosing), (None, false));
+    assert_eq!((bar(&host).0, bar(&host).1), (Some("Aerodynamic"), Playback::Loading));
+    host.until("the start", |host| desk.plays.load(Ordering::SeqCst) && host.settled());
+    let start = "PUT /v1/me/player/play?device_id=kitchen".to_owned();
+    assert_eq!((told(&host), host.message()), (vec![start.clone(), "PUT /v1/me/player".into(), start], None));
+    assert_eq!(host.to("PUT", "/v1/me/player/play")[1].json(), serde_json::json!({ "uris": [song_uri("Aerodynamic")] }));
+
+    // It is known from then on.
+    desk.active.store(false, Ordering::SeqCst);
+    desk.plays.store(false, Ordering::SeqCst);
+    look(&mut host);
+    host.send(Intent::Play(Play::Track(here::song("Teardrop"))));
+    host.until("the next one", |host| desk.plays.load(Ordering::SeqCst) && host.settled());
+    assert!(!host.state.connect.choosing);
+}
+
+#[test]
+fn play_asks_where_as_well_and_closing_the_list_calls_it_off() {
+    let desk = Desk::paused();
+    let mut host = between_two(&desk);
+    let play = Intent::Transport(Command::TogglePlayPause);
+    host.send(play.clone());
+    asked_where(&mut host);
+    // Closed again, a device chosen later is only chosen.
+    host.state.toolbar.open = None;
+    host.session.poll(&mut host.state);
+    assert!(!host.state.connect.choosing);
+
+    host.send(play);
+    asked_where(&mut host);
+    host.send(Intent::Transfer { device: "phone".into() });
+    host.until("the song goes on", |host| desk.plays.load(Ordering::SeqCst) && host.settled());
+    let start = &host.to("PUT", "/v1/me/player/play")[0];
+    assert_eq!((start.param("device_id"), &start.json()["position_ms"]), (Some("phone"), &serde_json::json!(187_000)));
+}
+
+/// Nothing plays, so Spotify calls none of them the active one, whatever was chosen.
+#[test]
+fn a_device_that_was_chosen_is_said_to_be_while_none_is_active() {
+    let desk = Desk::paused();
+    let mut host = between_two(&desk);
+    host.state.toolbar.open = Some(ConnectSection::Devices);
+    host.until("the list", |host| host.state.connect.devices.len() == 2 && host.settled());
+    host.send(Intent::Transfer { device: "phone".into() });
+    host.until("the move", |host| host.to("PUT", "/v1/me/player").len() == 1 && !host.state.connect.loading && host.settled());
+    assert_eq!(host.state.connect.chosen.as_deref(), Some("phone"));
 }
 
 /// The queue has been open since before the device was forgotten.
@@ -232,8 +299,10 @@ fn a_tint_just_opened_offers_the_last_song_and_play_starts_it_where_music_played
     let (vault, there) = (Vault::at(folder.clone()), desk.clone());
     let mut host = Host::open(move |request| there.answer(request), State::default(), nobody(), vault.clone());
     host.until("the paused song", |host| host.state.player.track.is_some() && host.settled());
-    vault.flush();
     drop(host);
+    // Which song it was wasn't noted.
+    crate::shelf::forget(&vault);
+    vault.flush();
 
     desk.active.store(false, Ordering::SeqCst);
     let there = desk.clone();
@@ -340,7 +409,7 @@ fn a_press_while_a_picked_song_loads_stops_it() {
     host.send(Intent::Transport(Command::TogglePlayPause));
     assert_eq!(bar(&host), (Some("Aerodynamic"), Playback::Paused, 0.0));
     host.until("both are answered", |host| told(host).len() == 2 && host.settled());
-    assert_eq!(told(&host), [format!("PUT /v1/me/player/play?{DESK}"), format!("PUT /v1/me/player/pause?{DESK}")]);
+    assert_eq!(told(&host), ["PUT /v1/me/player/play".to_owned(), format!("PUT /v1/me/player/pause?{DESK}")]);
     assert!(!desk.plays.load(Ordering::SeqCst));
 }
 

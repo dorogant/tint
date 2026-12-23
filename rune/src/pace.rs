@@ -97,9 +97,11 @@ struct Beat {
     every: Cell<Option<f64>>,
     /// When the last picture was to be asked for. It is drawn as late as the wake came.
     asked: Cell<f64>,
-    /// What asks for it: a bound value that changes has the window drawn as it is. A `poll`
+    /// What asks for it: a bound value that is set has the window drawn as it is. A `poll`
     /// that says something changed would have every view built again, thirty times a second.
     pulse: Live<f32>,
+    /// The next comes as soon as the display takes one, whoever asks.
+    hurried: Cell<bool>,
 }
 
 impl Default for Beat {
@@ -115,6 +117,7 @@ impl Default for Beat {
             every: Cell::default(),
             asked: Cell::default(),
             pulse: Live::new(0.0),
+            hurried: Cell::default(),
         }
     }
 }
@@ -168,7 +171,8 @@ impl Pace {
         if due {
             beat.due.set(true);
             beat.asked.set(next);
-            beat.pulse.set(1.0 - beat.pulse.get());
+            // It counts as set although it is what it was. One that changes has Rune look for what is bound to it.
+            beat.pulse.set_with_velocity(0.0, 0.0);
             // It is drawn with the refresh this was in time for. When it comes later the wake
             // finds that out, and sets another.
             next += stays;
@@ -181,13 +185,15 @@ impl Pace {
         due
     }
 
-    /// The window was drawn at `now`, and `moving` is whether another picture should follow.
+    /// The window was drawn at `now`, and `moving` is whether another picture should follow. `hurried` is
+    /// whether one does with the next refresh.
     ///
     /// One that nobody asked for here is a hand's, and the next isn't counted from it. Under a pointer that
     /// moves there is one of those with every refresh, and each put the music's off again: the wave and the
     /// visualizer stood still for as long as the pointer moved over them.
-    pub(crate) fn drawn(&self, now: f64, moving: bool) {
+    pub(crate) fn drawn(&self, now: f64, moving: bool, hurried: bool) {
         let beat = &*self.0;
+        beat.hurried.set(hurried);
         let (asked, went_on) = (beat.due.replace(false), beat.moving.replace(moving));
         if asked || !went_on {
             beat.drawn.set(now);
@@ -221,14 +227,24 @@ impl Pace {
         self.0.moving.get()
     }
 
+    /// Every refresh brings a picture for now.
+    pub(crate) fn hurried(&self) -> bool {
+        self.0.hurried.get()
+    }
+
     /// Whether to go on drawing: a picture is due, or nothing is set yet that would ask for it.
     pub(crate) fn wants_more(&self) -> bool {
         self.0.moving.get() && (self.0.due.get() || !self.0.armed.get())
     }
 
     /// Belongs in the window on every page, and shows nothing.
+    ///
+    /// It is bound to the one thing of an element that isn't painted, a number for a screen reader, and this
+    /// one is hidden from those. Bound to its opacity, as it was, it had Rune walk the whole page for every
+    /// picture, though nothing on it had changed but what the compositor draws: on an M3 that was 15 % of the
+    /// instructions Home took with a song playing.
     pub(crate) fn pulse(&self) -> El {
-        el().key("pulse").absolute(0.0, 0.0).size(0.0, 0.0).inert().live_opacity(&self.0.pulse)
+        el().key("pulse").absolute(0.0, 0.0).size(0.0, 0.0).inert().live_range_value(&self.0.pulse).a11y_hidden()
     }
 }
 

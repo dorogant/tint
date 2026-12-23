@@ -31,9 +31,11 @@ fn the_keys_steer_the_song_here_and_signing_out_takes_it_off_the_panel() {
     assert!(from.is_some_and(|ms| ms < 1000.0), "{told:?}");
 
     deck.told();
-    for key in [Key::Pause, Key::Next, Key::Previous, Key::Seek(61_000.0)] {
+    // The cover goes back for Previous here too.
+    for (key, back) in [(Key::Pause, false), (Key::Next, false), (Key::Previous, true), (Key::Seek(61_000.0), true), (Key::Next, false)] {
         paper.press(key);
         live.poll(&mut state);
+        assert_eq!(state.goes_back(), back, "after {key:?}");
     }
     let told = deck.told();
     assert!(told.starts_with(&["pause".into()]), "{told:?}");

@@ -7,10 +7,11 @@ use crate::app::{Intent, Tint};
 use crate::components::coin;
 use crate::fx::{self, Glow};
 use crate::icons::{NEXT, PAUSE, PLAY, PREV, REPEAT, REPEAT_ONE, SHUFFLE};
-use crate::motion::{BOUNCE, KICK, answers, replaces, ring};
+use crate::motion::{BOUNCE, KICK, answers, moves, replaces, ring};
 use crate::theme::{BLACK, Scale, WHITE, accent, accent_hex, accent_hover, hover_in, hover_out, press, release};
 use crate::words::t;
 use rune::{El, Icon, Side, Transition, Tx, el, icon, row};
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -31,8 +32,9 @@ pub enum Playback {
     Playing,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Repeat {
+    #[default]
     Off,
     Context,
     Track,
@@ -82,7 +84,7 @@ pub fn controls(app: &Tint, s: Scale, placement: Placement) -> El {
             }
             _ => face(replaces(glyph, answers(app, key, BOUNCE, mark)), across, lit, enabled),
         };
-        let body = body.key(key).role("button").label(name);
+        let body = moves(app, key, body.key(key).role("button").label(name));
         if !enabled {
             return body.disabled(true).opacity(0.35);
         }
@@ -107,9 +109,9 @@ pub fn controls(app: &Tint, s: Scale, placement: Placement) -> El {
         .center_y()
         .gap(gap)
         .child(shuffle_button)
-        .child(small("previous", t("Previous"), &PREV, size, false, Command::Previous))
+        .child(small("previous", t("Previous song"), &PREV, size, false, Command::Previous))
         .child(play(app, s, playback, side).help_side(HINT))
-        .child(small("next", t("Next"), &NEXT, size, false, Command::Next))
+        .child(small("next", t("Next song"), &NEXT, size, false, Command::Next))
         .child(repeat_button.checked(repeating))
 }
 
@@ -120,15 +122,8 @@ fn play(app: &Tint, s: Scale, playback: Playback, side: f32) -> El {
         Playback::Loading => (&PAUSE, t("Pause loading track")),
         Playback::Playing => (&PAUSE, t("Pause")),
     };
-    let mut button = el().key("play").size(side, side).radius(side / 2.0).role("button").label(name);
-    if playback == Playback::Loading {
-        // Waiting for the song: rings leave the coin, and a quiet one stays on its
-        // edge, which is all there is to see with motion off.
-        button = button
-            .child(fx::under(fx::radar(accent_hex(), s.px(14.0), 1.6), side / 2.0))
-            .child(el().absolute(-2.0, -2.0).size(side + 4.0, side + 4.0).radius(side / 2.0 + 2.0).border(1.5, accent().alpha(0.75)));
-    }
-    let button = button.child(coin(app, glyph, side, (side * 0.45).round()));
+    let button = el().key("play").size(side, side).radius(side / 2.0).role("button").label(name);
+    let button = moves(app, "play", button.child(coin(app, glyph, side, (side * 0.45).round())));
     if playback == Playback::Unavailable {
         return button.disabled(true).opacity(0.35);
     }

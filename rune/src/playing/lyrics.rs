@@ -118,18 +118,15 @@ fn rest(app: &Tint) -> f32 {
     if app.away() && app.nav.surface() == Surface::NowPlaying { 0.4 } else { 0.5 }
 }
 
-/// The words of the playing song in a column `width` by `height`. The page's corner
-/// controls lie over its first `over` points, and a line has faded out by the time it
-/// would run under them.
-pub(super) fn words(app: &Tint, width: f32, height: f32, over: f32) -> El {
+/// The words of the playing song in a column `width` by `height`.
+pub(super) fn words(app: &Tint, width: f32, height: f32) -> El {
     let s = app.scale();
-    let over = if app.away() { 0.0 } else { over };
     let note = |glyph, words: &str| message(app, width, height, glyph, words, false);
     // As large as the column allows, in half points as everywhere.
     let size = ((width / 18.0).clamp(s.type_size(22.0), s.type_size(34.0)) * 2.0).round() / 2.0;
     let (kind, words) = match &app.player.lyrics {
-        Lyrics::Synced(lines) => ("timed", timed(app, lines, size, width, height, over)),
-        Lyrics::Plain(lines) => ("plain", plain(app, lines, size, width, height, over)),
+        Lyrics::Synced(lines) => ("timed", timed(app, lines, size, width, height)),
+        Lyrics::Plain(lines) => ("plain", plain(app, lines, size, width, height)),
         Lyrics::None if app.player.track.is_some() => ("none", el()),
         Lyrics::None => ("none", note(&CAPTION, t("Pick a song to see its lyrics."))),
         Lyrics::Loading => ("loading", message(app, width, height, &CAPTION, t("Looking for lyrics…"), true)),
@@ -178,7 +175,7 @@ fn failed(app: &Tint, message: El) -> El {
     message.child(form::push(app, "lyrics-again", "Try again", true, |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::FindLyrics)))
 }
 
-fn plain(app: &Tint, lines: &[String], size: f32, width: f32, height: f32, over: f32) -> El {
+fn plain(app: &Tint, lines: &[String], size: f32, width: f32, height: f32) -> El {
     let s = app.scale();
     let pad = s.px(29.0);
     let words = text(lines.join("\n"))
@@ -187,28 +184,13 @@ fn plain(app: &Tint, lines: &[String], size: f32, width: f32, height: f32, over:
         .wrap_anywhere()
         .font(app.settings.face.words(size * 0.94))
         .color(WHITE.alpha(0.82));
-    let list = col()
-        .key(format!("plain-lyrics-{}", app.player.generation))
-        .size(width, height)
-        .scroll(ScrollSpec::default())
-        .scroll_edge_fade(s.px(32.0))
-        .child(
-            col()
-                .px(pad)
-                .pt(if app.away() { s.px(56.0) } else { over + s.px(16.0) })
-                .pb(s.px(56.0))
-                .gap(s.px(14.0))
-                .child(s.label(t("These lyrics have no timing."), 12.0, 500.0, TERTIARY))
-                .child(words),
-        );
-    // One element round the list whether or not it fades, so that the list keeps its place
-    // when the controls are put away.
-    let over = if app.away() { 0.0 } else { over };
-    let window = el().size(width, height - over).absolute(0.0, over).child(list.absolute(0.0, -over));
-    el().size(width, height).child(if app.away() { window } else { window.clip_fade_linear(0.0, s.px(14.0), 0.0, 0.0) })
+    let page = col().px(pad).py(s.px(56.0)).gap(s.px(14.0));
+    let page = page.child(s.label(t("These lyrics have no timing."), 12.0, 500.0, TERTIARY)).child(words);
+    let list = col().key(format!("plain-lyrics-{}", app.player.generation)).size(width, height);
+    list.scroll(ScrollSpec::default()).scroll_edge_fade(s.px(32.0)).child(page)
 }
 
-fn timed(app: &Tint, lines: &[Line], size: f32, width: f32, height: f32, over: f32) -> El {
+fn timed(app: &Tint, lines: &[Line], size: f32, width: f32, height: f32) -> El {
     let s = app.scale();
     let follow = &app.follow;
     let still = app.still.get();
@@ -223,7 +205,7 @@ fn timed(app: &Tint, lines: &[Line], size: f32, width: f32, height: f32, over: f
     let half = height * (1.0 - resting);
     let mut list = col()
         .key(LIST)
-        .absolute(0.0, -above - over)
+        .absolute(0.0, -above)
         .size(width, half * 2.0)
         .scroll(ScrollSpec::default())
         .on_scroll_offset_state(|app: &mut Tint, at: ScrollPos, tx: &mut Tx| {
@@ -249,8 +231,8 @@ fn timed(app: &Tint, lines: &[Line], size: f32, width: f32, height: f32, over: f
     // the column, drawn and laid in the window for every one of the window's own.
     let list = el()
         .key("lyrics-window")
-        .size(width, height - over)
-        .absolute(0.0, over)
+        .size(width, height)
+        .absolute(0.0, 0.0)
         .clip_fade_linear(0.0, height * 0.1, 0.0, height * 0.12)
         .child(list);
 

@@ -540,7 +540,7 @@ fn a_pause_reaches_a_song_of_an_artists_that_waits_for_more() {
     gate.open();
     host.until("both are answered", |host| host.session.rests() && host.settled());
     let told: Vec<String> = host.lines().into_iter().filter(|line| line.starts_with("PUT")).collect();
-    assert_eq!(told, ["PUT /v1/me/player/play?device_id=desk", "PUT /v1/me/player/pause?device_id=desk"]);
+    assert_eq!(told, ["PUT /v1/me/player/play", "PUT /v1/me/player/pause?device_id=desk"]);
     assert_eq!(starts(&host), [(hits(10), 9)]);
 }
 
@@ -819,6 +819,96 @@ fn liked_songs_opened_again_have_what_was_liked_and_unliked_on_a_phone() {
         host.session.rests()
     });
     assert_eq!(rows(&host, Library::SONGS), liked.lock().unwrap()[..100]);
+}
+
+// MARK: Before it is open
+
+/// Every album has one song.
+fn one_song(request: &Request) -> Option<Reply> {
+    let about = album_ref(request.path.strip_prefix("/v1/albums/")?.trim_start_matches('0'), "DaftPunk");
+    Reply::json(format!(r#"{{{},"tracks":{}}}"#, &about[1..about.len() - 1], page(&[album_track("Only", "DaftPunk")], 1, 0, false)))
+}
+
+/// A page is asked for as the press on it begins, and only once: when the press has ended, it is on its way or here.
+#[test]
+fn a_page_is_asked_for_as_the_press_that_opens_it_begins() {
+    const LIKED: &str = "/v1/me/tracks";
+    let (list, found) = (Stored::of("Mine", &["One", "Two"]), Stored::of("Found", &["Three"]));
+    let elsewhere = found.clone();
+    let answers = move |request: &Request| match request.path.as_str() {
+        LIKED => slice(request, 3, 50, |place| format!(r#"{{"added_at":"2026-01-01T00:00:00Z","track":{}}}"#, track(&format!("Liked{place}"), "DaftPunk", "Discovery"))),
+        _ => one_song(request).or_else(|| elsewhere.answer(request)),
+    };
+    let mut host = Host::start(account(&[&list], answers.clone()));
+    host.rest();
+    let album = format!("/v1/albums/{}", id("Homework"));
+    let asked = |host: &Host| {
+        [&album, &list.items(), &list.path(), LIKED, &found.path(), &found.items()].map(|path| host.to("GET", path).len())
+    };
+    let pages = [
+        (Route::Album(id("Homework")), [1, 0, 0, 0, 0, 0]),
+        (Route::Playlist(id("Mine")), [1, 1, 1, 0, 0, 0]),
+        (Route::Songs, [1, 1, 1, 1, 0, 0]),
+        // One that isn't in the library is looked up first, and its version asked for after that.
+        (Route::Playlist(id("Found")), [1, 1, 1, 1, 2, 1]),
+    ];
+    for (route, asks) in pages {
+        let uri = route.source(Service::Spotify).unwrap();
+        host.send(Intent::Expect(route.clone()));
+        host.show(route.clone());
+        host.rest();
+        assert_eq!(asked(&host), asks, "{route:?}, on its way");
+        assert!(!rows(&host, &uri).is_empty(), "{route:?} isn't here");
+    }
+    // An answer that is here before the press ends isn't asked for again either.
+    let mut host = Host::start(account(&[&list], answers));
+    host.rest();
+    for route in [Route::Playlist(id("Mine")), Route::Songs] {
+        host.send(Intent::Expect(route.clone()));
+        host.rest();
+        host.state.now += 0.1;
+        host.show(route);
+        host.rest();
+    }
+    assert_eq!(asked(&host), [0, 1, 1, 1, 0, 0]);
+    // Opened again later, both are compared with what Spotify has by then.
+    host.state.now += 60.0;
+    for route in [Route::Playlist(id("Mine")), Route::Songs] {
+        host.send(Intent::Expect(route.clone()));
+        host.show(route);
+        host.rest();
+    }
+    assert_eq!(asked(&host), [0, 1, 2, 2, 0, 0]);
+}
+
+/// A press that is let go beside what it began on has opened nothing.
+#[test]
+fn a_press_that_ends_elsewhere_leaves_the_open_page_alone() {
+    let list = Stored::of("Mine", &["One", "Two"]);
+    let mut host = Host::start(account(&[&list], one_song));
+    host.rest();
+    let uri = list.uri();
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    // Fifteen of them, and twelve pages are kept.
+    for number in 0..15 {
+        host.send(Intent::Expect(Route::Album(id(&format!("Album{number}")))));
+        host.rest();
+        assert_eq!(rows(&host, &uri), ["One", "Two"], "after {number}");
+    }
+    // It is still the one that is showing: what changes in it is read at once.
+    list.change(|songs| songs.push(Some("Three".into())));
+    host.send(Intent::LoadLibrary);
+    host.rest();
+    assert_eq!(rows(&host, &uri), ["One", "Two", "Three"]);
+    // One that is opened long after a press on it is looked at again, as any other.
+    let versions = |host: &Host| host.to("GET", &list.path()).len();
+    let before = versions(&host);
+    host.show(Route::Home);
+    host.state.now += 60.0;
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    assert_eq!(versions(&host), before + 1);
 }
 
 // MARK: Whose it is

@@ -17,7 +17,7 @@ pub(crate) struct Rough {
     pub across: f32,
     /// Which slat a place of the picture is on: its shares right and down times the first two, and the third.
     pub slats: [f32; 3],
-    /// What share of the grains is two pixels wide, and how much lighter or darker than its place one may be.
+    /// How much of the glass has grains two pixels wide, and how much lighter or darker than its place one may be.
     pub large: f32,
     pub light: f32,
 }
@@ -26,8 +26,9 @@ pub(crate) struct Rough {
 const SIDE: u32 = 256;
 
 /// What each grain does, a pixel for a pixel of the window, as rough.wgsl reads it. How far it throws light
-/// is near nothing more often than not. Four pixels are one large grain or four small ones, so that no two
-/// places of the glass are alike.
+/// is near nothing more often than not. Every pixel has a grain of its own, and on them lie those that are two
+/// pixels wide, wherever they fell, until `large` of the glass is under one: in rows, as they were at
+/// first, they made squares of the light.
 fn grains(large: f32) -> Vec<u8> {
     // Marsaglia's xorshift: numbers from 0 to 1, and the same ones every time.
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
@@ -37,16 +38,18 @@ fn grains(large: f32) -> Vec<u8> {
         state ^= state << 17;
         (state >> 40) as f32 / 16_777_216.0
     };
-    let mut pixels = vec![[0; 4]; (SIDE * SIDE) as usize];
-    for (down, right) in (0..SIDE).step_by(2).flat_map(|down| (0..SIDE).step_by(2).map(move |right| (down, right))) {
-        let is_large = chance() < large;
-        let mut grain = [0; 4];
-        for (number, at) in [(down, right), (down, right + 1), (down + 1, right), (down + 1, right + 1)].into_iter().enumerate() {
-            if number == 0 || !is_large {
-                let [a, b, light] = [chance(), chance(), chance()].map(|chance| 2.0 * chance - 1.0);
-                grain = [0.5 * (a + b), 0.5 * (a - b), light, 0.0].map(|part| (127.0 * part).round() as i8 as u8);
-            }
-            pixels[(at.0 * SIDE + at.1) as usize] = grain;
+    let grain = |chance: &mut dyn FnMut() -> f32| {
+        let [a, b, light] = [chance(), chance(), chance()].map(|chance| 2.0 * chance - 1.0);
+        [0.5 * (a + b), 0.5 * (a - b), light, 0.0].map(|part| (127.0 * part).round() as i8 as u8)
+    };
+    let mut pixels: Vec<[u8; 4]> = (0..SIDE * SIDE).map(|_| grain(&mut chance)).collect();
+    // They fall on each other as well: of all of it, so many leave the wanted share free.
+    let fallen = -(1.0 - large.clamp(0.0, 0.95)).ln() * (SIDE * SIDE) as f32 / 4.0;
+    for _ in 0..fallen as usize {
+        let [right, down] = [chance(), chance()].map(|at| (at * SIDE as f32) as u32);
+        let wide = grain(&mut chance);
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            pixels[((down + y) % SIDE * SIDE + (right + x) % SIDE) as usize] = wide;
         }
     }
     pixels.into_flattened()
@@ -68,7 +71,7 @@ impl Rough {
 pub(crate) struct Sheet {
     quads: Blit,
     grains: g::Texture,
-    /// What share of the grains in there is large.
+    /// How much of what is in there is under large ones.
     large: Option<f32>,
     /// The picture behind it.
     behind: Option<g::BindGroup>,
@@ -84,7 +87,7 @@ impl Sheet {
 
     /// Makes its shader for what it is drawn into: the window and the layers in it.
     pub fn ready(&mut self, device: &g::Device, formats: [g::TextureFormat; 2], cache: Option<&g::PipelineCache>) {
-        formats.into_iter().for_each(|format| self.quads.whole_ready(device, format, cache));
+        self.quads.all_whole_ready(device, formats, cache);
     }
 
     pub fn put_over(&mut self, device: &g::Device, picture: &g::TextureView) {
@@ -143,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_grains_are_even_and_as_many_of_them_large_as_they_should_be() {
-        for large in [0.0, 0.3, 0.8, 1.0] {
+        for large in [0.0, 0.2, 0.45, 0.6] {
             let pixels = grains(large);
             let grain = |right: u32, down: u32| pixels.as_chunks::<4>().0[(down * SIDE + right) as usize];
             let count = (SIDE * SIDE) as f32;
@@ -154,10 +157,16 @@ mod tests {
                 let wanted = if part == 2 { 0.577 } else { 0.408 };
                 assert!(mean.abs() < 0.015 && (spread - wanted).abs() < 0.012, "{part}: {mean} on average and {spread} from it, {large} of them large");
             }
-            let blocks = (0..SIDE).step_by(2).flat_map(|down| (0..SIDE).step_by(2).map(move |right| (right, down)));
-            let whole = blocks.filter(|(x, y)| [(1, 0), (0, 1), (1, 1)].iter().all(|(a, b)| grain(x + a, y + b) == grain(*x, *y))).count();
-            let share = 4.0 * whole as f32 / count;
-            assert!((share - large).abs() < 0.02, "{share} of the grains are large, not {large}");
+            // One is large where a pixel beside it is just like it. Some have others on them and show too little.
+            let at = |right: u32, down: u32| grain(right % SIDE, down % SIDE);
+            let all = || (0..SIDE).flat_map(|down| (0..SIDE).map(move |right| (right, down)));
+            let beside = [(1, 0), (SIDE - 1, 0), (0, 1), (0, SIDE - 1)];
+            let share = all().filter(|(x, y)| beside.iter().any(|(a, b)| at(x + a, y + b) == at(*x, *y))).count() as f32 / count;
+            assert!((share - large).abs() < 0.035, "{share} of the glass is under large grains, not {large}");
+            // As many of them begin at an odd place as at an even one.
+            let whole: Vec<_> = all().filter(|(x, y)| [(1, 0), (0, 1), (1, 1)].iter().all(|(a, b)| at(x + a, y + b) == at(*x, *y))).collect();
+            let even = whole.iter().filter(|(x, y)| x % 2 == 0 && y % 2 == 0).count() as f32 / whole.len().max(1) as f32;
+            assert!(large == 0.0 || (0.2..0.3).contains(&even), "{even} of the large grains lie in rows of two");
         }
         assert!(include_str!("rough.wgsl").contains(&format!("const SIDE: u32 = {SIDE}u;")), "the shader has another size for them");
     }

@@ -1,16 +1,16 @@
 //! What the music is doing, drawn: the ring round the cover or the strip along the
-//! page's foot (`VisualizerView` on the Mac), and the line of bars the playhead's lens
-//! stands on. Where there is a strip, that is the lens's line.
+//! page's foot (`VisualizerView` on the Mac), which the playhead's caret stands on.
 //!
 //! None of it costs a view build. The compositor moves the `Meter` on once a
 //! frame from what the analyzer heard, and Rune draws these shapes again from
 //! it, and nothing else. Paused, hidden or with motion off the meter comes to
 //! rest and no frame is asked for.
 
-use crate::app::Tint;
+use crate::app::{State, Tint};
 use crate::backdrop::SpectrumFrame;
+use crate::player::progress::Played;
 use crate::settings::{Shape as Kind, Style};
-use crate::theme::{BLACK, Scale, WHITE, accent};
+use crate::theme::{BLACK, WHITE, accent};
 use rune::{Color, El, LineCap, LiveRev, Shape, canvas_with_live};
 use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
@@ -33,10 +33,14 @@ pub(crate) struct Reading {
     awake: f32,
     /// 0 to 1 once the song is heard. A song on another device never is.
     hears: f32,
+    /// How high the ring stands, 0 to a little over 1: it lies down as the disc turns over and leaps when that comes down.
+    up: f32,
+    /// Seconds since it leapt.
+    leapt: f32,
 }
 
 impl Reading {
-    const REST: Reading = Reading { levels: [0.0; BANDS], bands: [0.0; BANDS], flow: 0.0, awake: 0.0, hears: 0.0 };
+    const REST: Reading = Reading { levels: [0.0; BANDS], bands: [0.0; BANDS], flow: 0.0, awake: 0.0, hears: 0.0, up: 1.0, leapt: CALM };
 
     /// How loud the song is round a frequency, 0 to 1 over the analyzer's `RANGE`. It hears from
     /// 40 Hz to 16 kHz. Past either end the last band dies away, as a song's own ends do.
@@ -60,6 +64,8 @@ struct Dial {
     silence: Cell<f32>,
     /// It has moved on since the shapes were last told to.
     unseen: Cell<bool>,
+    /// Where the ring's height is on its way to, and how fast.
+    stands: Cell<(f32, f32)>,
     rev: LiveRev,
 }
 
@@ -72,7 +78,8 @@ impl Default for Meter {
     fn default() -> Meter {
         let silence = Cell::new(f32::INFINITY);
         let (now, heard, pace) = (Cell::new(Reading::REST), Cell::new(([0.0; BANDS], [0.0; BANDS])), Cell::new(0.5));
-        Meter(Rc::new(Dial { now, heard, pace, silence, unseen: Cell::default(), rev: LiveRev::new() }))
+        let stands = Cell::new((1.0, 0.0));
+        Meter(Rc::new(Dial { now, heard, pace, silence, unseen: Cell::default(), stands, rev: LiveRev::new() }))
     }
 }
 
@@ -82,7 +89,27 @@ const HUSH: f32 = 0.5;
 /// How near a value has to be to where it is going to be there.
 const THERE: f32 = 0.002;
 
+/// How long the ring takes to be calm again after it leapt, in seconds.
+const CALM: f32 = 0.7;
+
 impl Meter {
+    /// The disc turns over, and the ring round it lies down.
+    pub(crate) fn falls(&self) {
+        self.0.stands.set((0.0, self.0.stands.get().1));
+    }
+
+    /// It lies down, or is about to.
+    pub(crate) fn is_down(&self) -> bool {
+        self.0.stands.get().0 == 0.0
+    }
+
+    /// The disc has come down: the ring leaps up, and the leap runs round it from below.
+    pub(crate) fn leaps(&self) {
+        self.0.stands.set((1.0, 0.0));
+        let now = self.0.now.get();
+        self.0.now.set(Reading { up: 0.0, leapt: 0.0, ..now });
+    }
+
     /// Moves on by `dt` seconds. Between two analysis frames the levels glide
     /// from one to the next, so a display that refreshes faster than the
     /// analyzer hears shows no steps. True while anything still moves.
@@ -113,8 +140,22 @@ impl Meter {
         now.awake += (awake - now.awake) * ease(5.0);
         now.hears += (hears - now.hears) * ease(5.0);
         now.flow += f64::from(dt * now.awake * if hearing { dial.pace.get() } else { 0.6 });
+        let (goal_up, mut rises) = dial.stands.get();
+        let pull = std::f32::consts::TAU / 0.36;
+        for _ in 0..4 {
+            rises += (pull * pull * (goal_up - now.up) - 1.64 * pull * rises) * dt / 4.0;
+            now.up += rises * dt / 4.0;
+        }
+        let stands = (now.up - goal_up).abs() < THERE && rises.abs() < THERE;
+        if stands {
+            (now.up, rises) = (goal_up, 0.0);
+        }
+        now.leapt = (now.leapt + dt).min(CALM);
+        dial.stands.set((goal_up, rises));
         let near = |shown: &Levels, goal: &Levels| shown.iter().zip(goal).all(|(shown, goal)| (goal - shown).abs() < THERE);
-        let arrived = near(&now.levels, &goal)
+        let arrived = stands
+            && now.leapt >= CALM
+            && near(&now.levels, &goal)
             && near(&now.bands, &loud)
             && (awake - now.awake).abs() < THERE
             && (hears - now.hears).abs() < THERE;
@@ -122,6 +163,7 @@ impl Meter {
         if !moving {
             // To the exact value, so a meter at rest is the same every time it is looked at.
             now = Reading { flow: before.flow, ..Reading::REST };
+            dial.stands.set((1.0, 0.0));
         }
         if now != before {
             dial.now.set(now);
@@ -176,7 +218,7 @@ pub(crate) fn ring(app: &Tint, diameter: f32) -> El {
     let (kind, gain, tints) = (app.settings.visualizer.shape, app.settings.visualizer.sensitivity, Tints::of(app));
     let side = diameter * RING;
     let ring = app.meter.canvas(move |size, now, shape| {
-        let levels = voiced(now, gain);
+        let levels = leaping(now, voiced(now, gain));
         match kind {
             Kind::Rays => radial_rays(size, &levels, tints, shape),
             Kind::Bars => radial_bars(size, &levels, tints, shape),
@@ -188,20 +230,66 @@ pub(crate) fn ring(app: &Tint, diameter: f32) -> El {
 
 /// The visualizer unrolled into a strip, in the size the caller gives it.
 pub(crate) fn strip(app: &Tint) -> El {
+    unrolled(app, None)
+}
+
+/// The same as the playhead's line while a song plays: bright up to where that is, and `ahead` as strong
+/// after it.
+///
+/// It looks like a pale strip with a part of a bright one over it, which it is while the song stands: the two
+/// are no more than a few of 255 apart. That one is everything twice, the pale one in a picture of its own, and
+/// Rune goes over the whole page each time the part gets longer. On an M3 Now Playing with it took 365 million
+/// instructions a second with the wave, and takes 240 like this.
+pub(crate) fn sung(app: &Tint, played: &Played, ahead: f32) -> El {
+    unrolled(app, Some((played.clone(), ahead)))
+}
+
+fn unrolled(app: &Tint, song: Option<(Played, f32)>) -> El {
     let (kind, gain, tints) = (app.settings.visualizer.shape, app.settings.visualizer.sensitivity, Tints::of(app));
     app.meter.canvas(move |size, now, shape| {
         let levels = voiced(now, gain);
+        let tone = song.as_ref().map_or(Tone::EVEN, |(played, ahead)| Tone { until: played.share() * size[0], ahead: *ahead });
         match kind {
-            Kind::Rays => rays(size, &levels, tints, shape),
-            Kind::Bars => bars(size, &levels, tints, shape),
-            Kind::Wave => beads(size, &levels, now.flow, tints, shape),
+            Kind::Rays => rays(size, &levels, tints, tone, shape),
+            Kind::Bars => bars(size, &levels, tints, tone, shape),
+            Kind::Wave => beads(size, &levels, now.flow, tints, tone, shape),
         }
     })
 }
 
+/// How strongly the parts of a strip are drawn: as they are up to `until`, and from there on `ahead` as strong.
+#[derive(Clone, Copy)]
+struct Tone {
+    until: f32,
+    ahead: f32,
+}
+
+impl Tone {
+    const EVEN: Tone = Tone { until: f32::INFINITY, ahead: 0.0 };
+
+    /// The ink of a part from `left` to `right` that has nothing under it, in the ink it has by itself. It is to
+    /// look as in a pale strip with some of a bright one over it.
+    fn ink(self, ink: Color, left: f32, right: f32) -> Color {
+        let sung = ((self.until - left) / (right - left)).clamp(0.0, 1.0);
+        ink.alpha(1.0 - (1.0 - self.ahead * ink.a) * (1.0 - ink.a * sung))
+    }
+
+    /// The same for a part on another one, `under`. Both strips have the two over each other, so there is more of
+    /// what is on top to see than one of them lets through: its colour is further from the one under it for that.
+    fn over(self, under: Color, ink: Color, left: f32, right: f32) -> Color {
+        let sung = ((self.until - left) / (right - left)).clamp(0.0, 1.0);
+        let both = 1.0 - (1.0 - under.a) * (1.0 - ink.a);
+        let lets = (1.0 - self.ahead * both) / (1.0 - self.ahead * under.a) * (1.0 - ink.a * sung);
+        let seen = ink.a * sung + self.ahead * ink.a * (1.0 - both * sung);
+        let much = (1.0 - lets).max(0.001);
+        let far = under.alpha(1.0).mix(ink.alpha(1.0), seen / much);
+        Color { r: far.r.clamp(0.0, 1.0), g: far.g.clamp(0.0, 1.0), b: far.b.clamp(0.0, 1.0), a: much }
+    }
+}
+
 /// Whether Now Playing shows the ring, and whether it shows the strip. A cover
 /// that stands on its reflection leaves a ring no way round it.
-pub(crate) fn shown(app: &Tint, card: bool) -> (bool, bool) {
+pub(crate) fn shown(app: &State, card: bool) -> (bool, bool) {
     let visualizer = &app.settings.visualizer;
     let circular = visualizer.style == Style::Circular && !card;
     (visualizer.shown && circular, visualizer.shown && !circular)
@@ -213,7 +301,7 @@ fn gained(levels: &Levels, gain: f32) -> Levels {
 
 /// The levels a ring or a strip is drawn at. A song that plays where nobody here hears it
 /// has none, and a row of dots under a playing song looks broken: a low swell runs through
-/// it instead, at a pace of its own, as in the playhead's line.
+/// it instead, at a pace of its own.
 fn voiced(now: &Reading, gain: f32) -> Levels {
     let alone = now.awake * (1.0 - now.hears);
     let mut levels = gained(&now.levels, gain);
@@ -224,6 +312,19 @@ fn voiced(now: &Reading, gain: f32) -> Levels {
             let quick = (now.flow * 1.7 + along * 11.0).sin() * 0.05;
             *level = level.max((0.16 + (slow + quick) as f32) * alone);
         }
+    }
+    levels
+}
+
+/// The ring's levels as the disc turns over.
+fn leaping(now: &Reading, mut levels: Levels) -> Levels {
+    if now.up == 1.0 && now.leapt >= CALM {
+        return levels;
+    }
+    let (front, dies) = (now.leapt * 2.2, 0.85 * now.awake * (1.0 - now.leapt / CALM));
+    for (band, level) in levels.iter_mut().enumerate() {
+        let off = (band as f32 / (BANDS - 1) as f32 - front) / 0.105;
+        *level = (*level * now.up.max(0.0) + dies * (-off * off).exp()).min(1.0);
     }
     levels
 }
@@ -392,7 +493,7 @@ fn closed_line(outline: &[[f32; 2]], width: f32) -> Vec<[f32; 2]> {
 
 /// The rays unrolled: they grow both ways from the middle line, bass in the
 /// centre and treble at both ends.
-fn rays([width, height]: [f32; 2], levels: &Levels, tints: Tints, mut shape: Shape) -> Shape {
+fn rays([width, height]: [f32; 2], levels: &Levels, tints: Tints, tone: Tone, mut shape: Shape) -> Shape {
     const RAYS: usize = 120;
     let thick = (width / RAYS as f32 * 0.38).max(1.2);
     let middle = height / 2.0;
@@ -401,16 +502,18 @@ fn rays([width, height]: [f32; 2], levels: &Levels, tints: Tints, mut shape: Sha
         let across = (ray as f32 + 0.5) / RAYS as f32;
         let level = sample(levels, (2.0 * across - 1.0).abs());
         let (x, half) = (across * width, reach * (0.03 + 0.97 * level));
+        let (left, right) = (x - thick / 2.0, x + thick / 2.0);
         // Saturated at the tips, pale in the middle.
+        let (tips, core) = (tints.deep.alpha(lit(level)), tints.pale.alpha(0.7 * lit(level)));
         shape = shape
-            .segment([x, middle - half], [x, middle + half], thick, LineCap::Round, tints.deep.alpha(lit(level)))
-            .segment([x, middle - half * 0.5], [x, middle + half * 0.5], thick, LineCap::Round, tints.pale.alpha(0.7 * lit(level)));
+            .segment([x, middle - half], [x, middle + half], thick, LineCap::Round, tone.ink(tips, left, right))
+            .segment([x, middle - half * 0.5], [x, middle + half * 0.5], thick, LineCap::Round, tone.over(tips, core, left, right));
     }
     shape
 }
 
 /// The ring's bars unrolled along the foot of the strip.
-fn bars([width, height]: [f32; 2], levels: &Levels, tints: Tints, mut shape: Shape) -> Shape {
+fn bars([width, height]: [f32; 2], levels: &Levels, tints: Tints, tone: Tone, mut shape: Shape) -> Shape {
     const BARS: usize = BANDS * 2;
     let step = width / BARS as f32;
     let thick = (step * 0.5).max(2.0);
@@ -419,19 +522,23 @@ fn bars([width, height]: [f32; 2], levels: &Levels, tints: Tints, mut shape: Sha
         let level = levels[if bar < BANDS { BANDS - 1 - bar } else { bar - BANDS }];
         let x = (bar as f32 + 0.5) * step;
         let (from, to) = ([x, foot], [x, foot - (height - thick) * (0.04 + 0.96 * level)]);
+        let (glow, ink) = (tints.deep.alpha(0.1), tints.at(level).alpha(0.92));
         shape = shape
-            .segment(from, to, thick * 1.8, LineCap::Round, tints.deep.alpha(0.1))
-            .segment(from, to, thick, LineCap::Round, tints.at(level).alpha(0.92));
+            .segment(from, to, thick * 1.8, LineCap::Round, tone.ink(glow, x - thick * 0.9, x + thick * 0.9))
+            .segment(from, to, thick, LineCap::Round, tone.over(glow, ink, x - thick / 2.0, x + thick / 2.0));
     }
     shape
 }
 
 /// A twisted ribbon of beads drifting sideways, bass in the middle. Each bead
 /// takes its height from the spectrum at its own centre, so beads stay round and
-/// swell or shrink as they pass; a dimmer ribbon shows through the pinches.
-fn beads([width, height]: [f32; 2], levels: &Levels, flow: f64, tints: Tints, mut shape: Shape) -> Shape {
+/// swell or shrink as they pass; a dimmer ribbon is behind, and seen at the pinches.
+fn beads([width, height]: [f32; 2], levels: &Levels, flow: f64, tints: Tints, tone: Tone, mut shape: Shape) -> Shape {
     const BEADS: f32 = 12.0;
     const STEPS: usize = 192;
+    // In points: the least a part is wide and high, and how far the ribbon behind goes under the one in front.
+    const LEAST: f32 = 0.03;
+    const UNDER: f32 = 0.5;
     let middle = height / 2.0;
     let mut blurred = [0.0; BANDS];
     smoothed(levels, &mut blurred);
@@ -440,25 +547,49 @@ fn beads([width, height]: [f32; 2], levels: &Levels, flow: f64, tints: Tints, mu
         (middle - 3.0) * (0.08 + 0.92 * sample(&blurred, (2.0 * along - 1.0).abs())) * (PI * along).sin().max(0.0).sqrt()
     };
     let phase = ((flow * 1.1) % std::f64::consts::TAU) as f32;
-    for (shift, ink) in [(PI / 2.0, tints.deep.alpha(0.3)), (0.0, tints.at(0.45).alpha(0.9))] {
-        let half = |step: usize| {
-            let along = step as f32 / STEPS as f32;
-            let angle = PI * BEADS * along + phase + shift;
-            let bead = ((angle / PI).floor() + 0.5) * PI;
-            // Beads cut by the strip's edge still close to a point.
-            let edge = ((PI * along).sin() * 4.0).clamp(0.0, 1.0);
-            swell((bead - phase - shift) / (PI * BEADS)) * angle.sin().abs() * edge
-        };
-        let mut ribbon = Vec::with_capacity(STEPS * 6);
-        for step in 0..STEPS {
-            let (left, right) = (step as f32 / STEPS as f32 * width, (step + 1) as f32 / STEPS as f32 * width);
-            let (a, b) = (half(step), half(step + 1));
-            ribbon.extend([[left, middle - a], [right, middle - b], [right, middle + b]]);
-            ribbon.extend([[left, middle - a], [right, middle + b], [left, middle + a]]);
-        }
-        shape = shape.triangles(ribbon, vec![ink]);
+    let half = |along: f32, shift: f32| {
+        let angle = PI * BEADS * along + phase + shift;
+        let bead = ((angle / PI).floor() + 0.5) * PI;
+        // Beads cut by the strip's edge still close to a point.
+        let edge = ((PI * along).sin() * 4.0).clamp(0.0, 1.0);
+        let tall = swell((bead - phase - shift) / (PI * BEADS)) * angle.sin().abs() * edge;
+        if along > 0.0 && along < 1.0 { tall.max(LEAST) } else { tall }
+    };
+    // One more step ends where the song is. Rune goes over the whole page when a shape has more parts than
+    // before or fewer, and leaves out one without a size: each has some, and what isn't seen is there as well.
+    let mut places: Vec<f32> = (0..=STEPS).map(|step| step as f32 / STEPS as f32).collect();
+    if tone.until.is_finite() {
+        let (until, least) = (tone.until / width, LEAST / width);
+        let after = places.partition_point(|place| *place < until).clamp(1, STEPS);
+        places.insert(after, until.clamp(places[after - 1] + least, places[after] - least));
     }
-    shape
+    let (front, behind) = (tints.at(0.45).alpha(0.93), tints.deep.alpha(0.3));
+    let (mut ribbon, mut inks) = (Vec::with_capacity(places.len() * 6), Vec::with_capacity(places.len() * 2));
+    let (mut lobes, mut dim) = (Vec::with_capacity(places.len() * 12), Vec::with_capacity(places.len() * 4));
+    for step in places.windows(2) {
+        let [left, right] = [step[0], step[1]].map(|along| along * width);
+        // Two triangles between one height and another at either end of the step, counted from the middle.
+        let part = |[a, b]: [[f32; 2]; 2]| {
+            let [a0, a1, b0, b1] = [[left, middle + a[0]], [right, middle + a[1]], [left, middle + b[0]], [right, middle + b[1]]];
+            [a0, a1, b1, a0, b1, b0]
+        };
+        let tall = [step[0], step[1]].map(|along| half(along, 0.0));
+        ribbon.extend(part([tall.map(|a| -a), tall]));
+        inks.extend([tone.ink(front, left, right); 2]);
+        let far = [step[0], step[1]].map(|along| half(along, PI / 2.0));
+        if far[0] > tall[0] || far[1] > tall[1] {
+            // What stands out over the front one and under it. Seen through that, it would be a pattern in it.
+            let from = tall.map(|a| (a - UNDER).max(0.0));
+            let to = [0, 1].map(|end| far[end].max(from[end] + LEAST));
+            lobes.extend(part([to.map(|a| -a), from.map(|a| -a)]));
+            lobes.extend(part([from, to]));
+            dim.extend([tone.ink(behind, left, right); 4]);
+        }
+    }
+    for _ in dim.len()..(places.len() - 1) * 4 {
+        shape = shape.hidden();
+    }
+    shape.triangles(lobes, dim).triangles(ribbon, inks)
 }
 
 /// Averages neighbouring bands into as many groups as `out` holds, then blurs
@@ -496,70 +627,6 @@ pub(crate) fn gap(app: &Tint, size: f32, sung: bool) -> El {
         shape
     });
     dots.size(width, height)
-}
-
-/// How thick the playhead's bars are and how far apart, in Compact points.
-const BAR: (f32, f32) = (3.0, 4.0);
-
-/// The playhead's line: bars that swell and pinch into a string of beads, each
-/// with a share of the spectrum of its own (bass in the middle of the line), and
-/// drift with the music. A song nobody here hears (another device plays it)
-/// swells slowly at a pace of its own, and a paused one leaves the beads where
-/// they were, smaller. `inks` is the cover's palette, along the line.
-pub(crate) fn line(app: &Tint, s: Scale, inks: [Color; 4]) -> El {
-    let (thick, gap, gain) = (s.px(BAR.0), s.px(BAR.1), app.settings.visualizer.sensitivity);
-    app.meter.canvas(move |[width, height], now, mut shape| {
-        let now = &Reading { levels: gained(&now.levels, gain), ..*now };
-        let count = (((width + gap) / (thick + gap)) as usize).max(1);
-        let indent = (width - (count as f32 * (thick + gap) - gap)) / 2.0 + thick / 2.0;
-        let beads = Beads::of(now, count);
-        for bar in 0..count {
-            let along = bar as f32 / (count - 1).max(1) as f32;
-            let half = (height - thick) / 2.0 * beads.height(along);
-            let x = indent + bar as f32 * (thick + gap);
-            let ink = blend(&inks, along);
-            shape = shape.segment([x, height / 2.0 - half], [x, height / 2.0 + half], thick, LineCap::Round, ink);
-        }
-        shape
-    })
-}
-
-/// What the playhead's bars take their heights from, worked out once for all of them.
-struct Beads<'a> {
-    now: &'a Reading,
-    count: f32,
-    blurred: [f32; BANDS / 2],
-}
-
-impl Beads<'_> {
-    /// Of a line of so many `bars`: about sixteen to a bead, whatever the line's width.
-    fn of(now: &Reading, bars: usize) -> Beads<'_> {
-        let mut blurred = [0.0; BANDS / 2];
-        smoothed(&now.levels, &mut blurred);
-        Beads { now, count: (bars as f32 / 16.0).round().max(2.0), blurred }
-    }
-
-    /// How tall the bar `along` the line stands, as a share of the tallest.
-    fn height(&self, along: f32) -> f32 {
-        let (now, beads) = (self.now, self.count);
-        // Begins inside a bead, so a line at rest doesn't start with a stub.
-        let phase = ((now.flow * 1.1) % std::f64::consts::TAU) as f32 + 1.1;
-        let angle = PI * beads * along + phase;
-        let bead = (((angle / PI).floor() + 0.5) * PI - phase) / (PI * beads);
-        let heard = 0.25 + 0.75 * sample(&self.blurred, (2.0 * bead - 1.0).abs());
-        let alone = 0.62 + 0.24 * (now.flow as f32 * 0.7 + bead * 9.0).sin();
-        let resting = 0.55 + 0.25 * (bead * 11.0).sin();
-        let playing = alone + (heard - alone) * now.hears;
-        let swell = resting + (playing - resting) * now.awake;
-        0.06 + 0.94 * swell.clamp(0.0, 1.0) * angle.sin().abs().powf(0.9)
-    }
-}
-
-/// The colour `along` a line that runs through the four in order.
-fn blend(inks: &[Color; 4], along: f32) -> Color {
-    let at = along.clamp(0.0, 1.0) * 3.0;
-    let from = (at as usize).min(2);
-    inks[from].mix(inks[from + 1], at - from as f32)
 }
 
 #[cfg(test)]
@@ -662,10 +729,66 @@ mod tests {
                 Op::Segment { a, b, width, .. } => [*a, *b].into_iter().for_each(|point| reach(point, width / 2.0)),
                 Op::Stroke { points, width, .. } => points.iter().for_each(|point| reach(*point, width / 2.0)),
                 Op::Tris(triangles) => triangles.points.iter().for_each(|point| reach(*point, 0.0)),
+                Op::Hidden => {}
                 other => panic!("not measured: {other:?}"),
             }
         }
         extent
+    }
+
+    /// One part on another, both `ahead` as strong, and then the two again at full strength where the song has been:
+    /// that is what a strip is that stands. The one that goes with the song has two parts for the four.
+    #[test]
+    fn a_strip_drawn_once_looks_like_a_bright_one_over_a_pale_one() {
+        let laid = |ground: f32, ink: Color| ground + (ink.r - ground) * ink.a;
+        let ahead = 0.34;
+        for (under, ink) in [(Color::srgb(0x3060c0).alpha(0.4), Color::srgb(0x90b0f0).alpha(0.3)), (accent().alpha(0.1), WHITE.alpha(0.9))] {
+            for (until, sung) in [(0.0, 0.0), (10.0, 1.0)] {
+                let tone = Tone { until, ahead };
+                for ground in [0.0, 0.2, 1.0] {
+                    let pale = ground + (laid(laid(ground, under), ink) - ground) * ahead;
+                    let twice = if sung > 0.0 { laid(laid(pale, under), ink) } else { pale };
+                    let once = laid(laid(ground, tone.ink(under, 2.0, 4.0)), tone.over(under, ink, 2.0, 4.0));
+                    assert!((once - twice).abs() < 0.03, "over {ground}, sung {sung}: {once} instead of {twice}");
+                }
+            }
+        }
+        // What stands is drawn in the inks it has.
+        let (under, ink) = (accent().alpha(0.4), WHITE.alpha(0.3));
+        let same = |a: Color, b: Color| [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)].iter().all(|(a, b)| (a - b).abs() < 0.001);
+        assert!(same(Tone::EVEN.ink(under, 0.0, 1.0), under) && same(Tone::EVEN.over(under, ink, 0.0, 1.0), ink));
+    }
+
+    /// Rune leaves out a triangle that has no size, and goes over the whole page when a shape has more parts or
+    /// fewer than it had. The ribbon's beads drift through each other and through the song's place.
+    #[test]
+    fn the_ribbon_has_as_many_parts_in_every_picture() {
+        let size = [900.0, 44.0];
+        let tints = Tints { deep: accent(), pale: WHITE };
+        let mut seen = std::collections::BTreeSet::new();
+        for picture in 0..400 {
+            let at = picture as f32;
+            let levels = std::array::from_fn(|band| 0.5 + 0.5 * (at * 0.31 + band as f32 * 0.7).sin());
+            let tone = Tone { until: at / 400.0 * size[0], ahead: 0.34 };
+            let shape = beads(size, &levels, f64::from(at) * 0.05, tints, tone, Shape::new());
+            let mut parts = 0;
+            for op in &shape.ops {
+                match op {
+                    Op::Hidden => parts += 1,
+                    Op::Tris(triangles) => {
+                        parts += triangles.points.len() / 3;
+                        for corners in triangles.points.chunks(3).filter(|corners| corners.iter().all(|[x, _]| *x > 0.0 && *x < size[0])) {
+                            let [a, b, c] = [corners[0], corners[1], corners[2]].map(|point| point.map(|side| (side * 64.0).round()));
+                            let twice = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                            assert!(twice != 0.0, "a triangle without a size at {} in picture {picture}", corners[0][0]);
+                        }
+                    }
+                    other => panic!("not counted: {other:?}"),
+                }
+            }
+            seen.insert(parts);
+        }
+        assert_eq!(seen.len(), 1, "{seen:?} parts");
     }
 
     #[test]
@@ -679,9 +802,9 @@ mod tests {
                         radial_rays(size, &levels, tints, Shape::new()),
                         radial_bars(size, &levels, tints, Shape::new()),
                         halo(size, &levels, flow, tints, Shape::new()),
-                        rays(size, &levels, tints, Shape::new()),
-                        bars(size, &levels, tints, Shape::new()),
-                        beads(size, &levels, flow, tints, Shape::new()),
+                        rays(size, &levels, tints, Tone::EVEN, Shape::new()),
+                        bars(size, &levels, tints, Tone::EVEN, Shape::new()),
+                        beads(size, &levels, flow, tints, Tone::EVEN, Shape::new()),
                     ]
                 };
                 for size in [[300.0, 300.0], [900.0, 84.0]] {
@@ -698,19 +821,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn the_playheads_bars_are_beads_that_the_music_swells() {
-        let heights = |now: &Reading| (0..80).map(|bar| Beads::of(now, 80).height(bar as f32 / 79.0)).collect::<Vec<_>>();
-        let peak = |heights: &[f32]| heights.iter().fold(0.0f32, |most, height| most.max(*height));
-        let rest = heights(&Reading::REST);
-        assert!(rest.iter().all(|height| (0.05..=1.0).contains(height)));
-        // Five beads: the line is pinched between them even at rest.
-        let pinches = rest.windows(3).filter(|near| near[1] < near[0] && near[1] <= near[2]).count();
-        assert_eq!(pinches, 5);
-        let loud = Reading { levels: [1.0; BANDS], awake: 1.0, hears: 1.0, ..Reading::REST };
-        let quiet = Reading { levels: [0.1; BANDS], awake: 1.0, hears: 1.0, ..Reading::REST };
-        assert!(peak(&heights(&loud)) > 0.95 && peak(&heights(&quiet)) < 0.4);
     }
 }

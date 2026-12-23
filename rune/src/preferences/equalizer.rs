@@ -170,7 +170,7 @@ fn head(app: &Tint) -> El {
         .gap(s.px(14.0))
         .child(output)
         .child(spacer())
-        .child(segmented(Kit::of(app), 27, s.px(30.0), &modes, equalizer.tone.pro, None, |app: &mut Tint, pro, _: &mut Tx| {
+        .child(segmented(Kit::of(app), 27, s.px(30.0), &modes, equalizer.tone.pro, |app: &mut Tint, pro, _: &mut Tx| {
             change(app, |equalizer| equalizer.tone.pro = pro)
         }))
         .child(toggle(Kit::of(app), "equalizer-on", t("Equalizer"), equalizer.on, |app: &mut Tint, on, _: &mut Tx| {

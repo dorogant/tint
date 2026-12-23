@@ -11,14 +11,12 @@ tint-web.workspace = true
 tint-artwork.workspace = true
 tint-player.workspace = true
 tint-history.workspace = true
-# Chooses the songs of a mix.
-tint-mix.workspace = true
 # What the live backgrounds hear, and on its way there: a ring between two threads, the sound brought to
 # one rate, and the tap on the player on Windows.
 tint-song = { path = "../song" }
-tint-audio = { git = "https://github.com/dorogant/tint", rev = "a05b77710b0389ad0ec22b04f6d881c14740e421" }
+tint-audio = { git = "https://github.com/dorogant/tint", rev = "4273f73cba7f003123e3bf5c660d35d182dd1b13" }
 # Runs Spotify's own headless player, which is the listener's to install.
-tint-soloist = { git = "https://github.com/dorogant/tint", rev = "a05b77710b0389ad0ec22b04f6d881c14740e421" }
+tint-soloist = { git = "https://github.com/dorogant/tint", rev = "4273f73cba7f003123e3bf5c660d35d182dd1b13" }
 # Update signatures are written in it.
 base64 = "0.23"
 chrono = "0.4"

@@ -7,17 +7,16 @@
 //! copy of the cover lies inside the panel, for the glass on it to bend.
 
 pub(crate) mod cover;
+pub(crate) mod deal;
 pub(crate) mod lyrics;
+pub(crate) mod turn;
 pub(crate) mod tv;
 
 pub(crate) use lyrics::Follow;
 
-use crate::app::{TOOLBAR, Tint};
-use crate::components::pill;
+use crate::app::{State, TOOLBAR, Tint};
 use crate::connect::{beside_the_panel, devices_tool, queue_tool};
-use crate::controls::{PRESSED, sheen};
 use crate::fx;
-use crate::icons::{CAPTION, DOWN, SCREEN};
 use crate::library::song::answering;
 use crate::model::Track;
 use crate::motion::names;
@@ -26,11 +25,11 @@ use crate::player::progress::progress;
 use crate::player::volume::{self, volume};
 use crate::player::wave;
 use crate::settings::CoverShape;
-use crate::theme::{SECONDARY, Scale, WHITE, accent, label, on_pane, on_words};
+use crate::theme::{SECONDARY, Scale, WHITE, label};
 use crate::transport::Placement;
 use crate::visualizer;
 use crate::words::t;
-use rune::{Color, El, Side, Transition, Tx, col, el, row, spacer};
+use rune::{Color, El, Side, Transition, col, el, row, spacer};
 
 /// The playing cover's three lights (0xRRGGBB): its palette with each colour's
 /// strongest channel raised to full, as the light round the disc shows them.
@@ -71,40 +70,12 @@ fn depth(app: &Tint, width: f32, height: f32) -> Option<El> {
     Some(fx::depth().key("stage-depth").absolute(0.0, 0.0).size(width, height).radius(s.corner).a11y_hidden())
 }
 
-/// The corner controls' height, and how far from the page's edges they stand, in Compact points.
-const CORNER: f32 = 32.0;
-const EDGE: f32 = 16.0;
-
-/// Puts the controls away: TV mode's button, on both pages that have one.
-fn screen(app: &Tint) -> El {
-    let s = app.scale();
-    let side = s.px(CORNER - 6.0);
-    el().key("tv-mode")
-        .size(side, side)
-        .radius(side / 2.0)
-        .center()
-        .role("button")
-        .label(t("Hide controls"))
-        .help(t("Hide controls"))
-        .focusable(true)
-        .hover_group_pointer()
-        .press_scale(PRESSED)
-        .on_press(|app: &mut Tint, tx: &mut Tx| app.put_away(true, tx))
-        .child(sheen(side / 2.0))
-        .child(s.symbol(&SCREEN, 15.0, 0.85))
-}
-
 pub fn lyrics_page(app: &Tint, width: f32, height: f32) -> El {
     let s = app.scale();
-    let (corner, live) = (s.px(CORNER), app.settings.background.now.kind.is_live());
+    let live = app.settings.background.now.kind.is_live();
     let glass = if live && !app.away() { s.reading() } else { s.bare() };
-    let words = lyrics::words(app, s.px(780.0).min(width - s.px(32.0)), height, s.px(EDGE) + corner);
-    let page = glass.key("lyrics-page").size(width, height).center().child(words);
-    if app.away() {
-        return page;
-    }
-    let tools = pill(on_words(live), corner).key("stage-corner").px(s.px(3.0)).child(screen(app));
-    page.child(tools.pin(None, Some(s.px(EDGE)), Some(s.px(EDGE)), None))
+    let words = lyrics::words(app, s.px(780.0).min(width - s.px(32.0)), height);
+    glass.key("lyrics-page").size(width, height).center().child(words)
 }
 
 /// The page these sizes are for, in points, and how much less and more of them another one gets: all
@@ -151,7 +122,7 @@ pub(crate) const STRIP: f32 = 78.0;
 
 /// How the page is shared out. Its foot has one height, and the cover all the rest.
 struct Plan {
-    /// The ruler for everything but the words and the corners.
+    /// The ruler for everything but the words.
     s: Scale,
     cover: f32,
     /// What the foot takes, with the gap over it.
@@ -198,7 +169,7 @@ impl Plan {
 }
 
 /// Whether the visualizer is a strip here, and not a ring round the cover.
-pub(crate) fn strip(app: &Tint) -> bool {
+pub(crate) fn strip(app: &State) -> bool {
     visualizer::shown(app, app.settings.cover == CoverShape::Card).1
 }
 
@@ -213,7 +184,6 @@ pub(crate) fn foot(app: &Tint, width: f32, height: f32) -> f32 {
 
 pub fn stage(app: &Tint, width: f32, height: f32, still: bool) -> El {
     let s = app.scale();
-    let live = app.settings.background.now.kind.is_live();
     let pad = s.px(PAD);
     let plan = Plan::of(app, width, height);
     let inner = height - pad * 2.0 - plan.foot;
@@ -239,32 +209,7 @@ pub fn stage(app: &Tint, width: f32, height: f32, still: bool) -> El {
         let strip = visualizer::strip(app).key("visualizer-strip").size(wide, plan.s.px(STRIP));
         layout = layout.child(rises(row().key("stage-strip").child(strip)));
     }
-
-    let corner = s.px(CORNER);
-    let leave = pill(on_pane(live), corner)
-        .key("leave")
-        .w(corner)
-        .justify_center()
-        .role("button")
-        .label(t("Back"))
-        .help(t("Back"))
-        .focusable(true)
-        .hover_group_pointer()
-        .press_scale(PRESSED)
-        .on_press(|app: &mut Tint| app.nav.back())
-        .child(sheen(corner / 2.0))
-        .child(s.symbol(&DOWN, 16.0, 0.85));
-    // Those on the right share one pill: one glass, not two.
-    let right = pill(on_pane(live), corner).key("stage-corner").px(s.px(3.0)).gap(s.px(2.0));
-    let right = right.child(screen(app)).child(beside(app));
-
-    let panel = s.bare().key("stage").size(width, height).child(layout);
-    if app.away() {
-        return panel;
-    }
-    panel
-        .child(leave.absolute(s.px(EDGE), s.px(EDGE)))
-        .child(right.pin(None, Some(s.px(EDGE)), Some(s.px(EDGE)), None))
+    s.bare().key("stage").size(width, height).child(layout)
 }
 
 /// The cover in the middle of its part of the page, `height` tall, and under it the song while the
@@ -328,7 +273,7 @@ fn song(app: &Tint, s: Scale, width: f32, alone: bool) -> El {
         title = title.child(el().w(side));
     }
     let title = title
-        .child(s.label(&track.name, size, 700.0, 0.96).shrink().truncate().role("heading").help_when_truncated(track.name.clone()))
+        .child(s.told(&track.name, size, 700.0, 0.96, room.max(0.0)).shrink().role("heading"))
         .child(like(app, track, star * grown).help_above());
     let words = col().absolute(0.0, 0.0).size(width, tall);
     // Across the column: its children sit on its centre line.
@@ -382,35 +327,8 @@ fn slab(app: &Tint, width: f32, height: f32) -> El {
     // light behind it, or against the ribs of fluted glass, which was tried here.
     let live = app.settings.background.now.kind.is_live();
     let slab = if app.away() { slab } else { slab.child(crate::theme::slab(live, corner)) };
-    let slab = slab.child(lyrics::words(app, width, height, s.px(EDGE - PAD + CORNER)));
+    let slab = slab.child(lyrics::words(app, width, height));
     if app.still.get() { slab } else { slab.transition(Transition::offset(s.px(40.0), 0.0).combined(Transition::opacity())) }
-}
-
-/// Shows the words beside the player, or puts them away.
-fn beside(app: &Tint) -> El {
-    let s = app.scale();
-    let split = app.settings.split_lyrics;
-    let tall = s.px(CORNER - 6.0);
-    let ink = if split { 1.0 } else { 0.78 };
-    row()
-        .key("toggle-lyrics")
-        .h(tall)
-        .px(s.px(11.0))
-        .radius(tall / 2.0)
-        .center()
-        .gap(s.px(6.0))
-        .fill(if split { accent().alpha(0.3) } else { WHITE.alpha(0.0) })
-        .role("button")
-        .label(t("Lyrics"))
-        .help(if split { t("Hide lyrics") } else { t("Show lyrics") })
-        .focusable(true)
-        .checked(split)
-        .hover_group_pointer()
-        .press_scale(PRESSED)
-        .on_press(|app: &mut Tint| app.settings.split_lyrics ^= true)
-        .child(sheen(tall / 2.0))
-        .child(s.symbol(&CAPTION, 14.0, ink))
-        .child(s.label(t("Lyrics"), 12.0, 600.0, ink))
 }
 
 #[cfg(test)]

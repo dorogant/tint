@@ -65,7 +65,7 @@ fn a_first_launch_opens_on_two_steps_and_looks_once_for_what_the_second_needs() 
     assert!(there(&runtime, "welcome-step-1") && there(&runtime, "welcome-step-2"));
     assert_eq!(log(&mut runtime).iter().filter(|intent| **intent == Intent::FindEngine).count(), 1);
     // Every page of a library that isn't there is this one. Tint's own count needs no account.
-    for (link, welcome) in [("songs-link", true), ("mix-link", true), ("stats-link", false), ("home-link", true)] {
+    for (link, welcome) in [("songs-link", true), ("stats-link", false), ("home-link", true)] {
         turn(&mut runtime, link);
         assert_eq!(there(&runtime, "welcome"), welcome, "{link}");
     }
@@ -328,7 +328,9 @@ fn the_button_to_press_first_is_always_in_sight() {
 #[test]
 fn in_a_low_window_the_way_in_stays_in_sight() {
     let mut runtime = launch(MIN_SIZE);
-    // What opens is brought into view, as far as the page goes.
+    // What opens is brought into view, as far as the page goes. The button itself starts under the bar.
+    runtime.update(|_, tx| tx.scroll_center("welcome-ahead"));
+    settle(&mut runtime);
     tap(&mut runtime, "welcome-ahead");
     settle(&mut runtime);
     let bar = rect(&runtime, "bar")[1];
@@ -392,7 +394,7 @@ fn a_player_that_was_refused_can_be_tried_again_or_given_another_key() {
 
 #[test]
 fn whatever_is_chosen_next_is_a_way_on() {
-    for (link, page) in [("home-link", Route::Home), ("songs-link", Route::Songs), ("mix-link", Route::Mix)] {
+    for (link, page) in [("home-link", Route::Home), ("songs-link", Route::Songs)] {
         let mut runtime = open(SIZE, 1.0);
         runtime.update(|app, _| connected(app, Stage::Off));
         settle(&mut runtime);

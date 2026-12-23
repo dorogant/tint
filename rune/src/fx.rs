@@ -14,20 +14,22 @@
 //! frame is asked for, and the window rests exactly as it did before there were
 //! materials. A one-shot (a ripple) runs to its end and then stops the same way.
 //! The one exception is `radar`, which says that something is waiting: most of
-//! what is waited for (a song loading, a device to be picked) comes while nothing
+//! what is waited for (a connection, a device to be picked) comes while nothing
 //! plays, so it keeps a clock of its own for as long as it is on screen.
 
 mod compositor;
+mod plate;
 
 pub use compositor::{Gfx, is_slow};
 
-use crate::backdrop::{Backdrop, band, clear, frost};
+use crate::backdrop::mesh::Flow;
+use crate::backdrop::{Backdrop, band, clear, frost, halo, playhead};
 use crate::model::ArtId;
 use crate::theme::{eyes, hairline};
 use rune::{Color, El, Transition, effect, el};
 use rune_fx::{
     FillAnchor, FlutedGlassParams, Fx, FxLayer, GlowParams, GlowStyle, LensParams, LiquidMetalParams, MeshGradientParams,
-    PulseParams, PulseStyle, Shape, Stops, rgb,
+    PulseParams, PulseStyle, Rgb, Shape, Stops, rgb,
 };
 
 const METAL: u32 = 1;
@@ -41,6 +43,10 @@ const BACKDROP: u32 = 8;
 const DEPTH: u32 = 9;
 const BAND: u32 = 10;
 const GLOSS: u32 = 11;
+const PLAYHEAD: u32 = 12;
+const RIBS: u32 = 16;
+const FLIP: u32 = 17;
+const SHED: u32 = 18;
 
 /// What a piece of `GLASS` looks through, in the mark's second byte.
 ///
@@ -52,10 +58,6 @@ const MISTED: u32 = 2;
 /// Whatever is drawn behind it, as it is and blurred.
 const DRAWN: u32 = 3;
 const FROSTED: u32 = 4;
-/// Whatever is drawn behind it, through the thick lens of `loupe`.
-const LOUPE: u32 = 5;
-/// The same through a thin one that lies on a word (`magnifier`).
-const LENS: u32 = 7;
 /// The window's background as it is, on a page that has it blurred (`crystal`), or nothing.
 const CRYSTAL: u32 = 8;
 /// The background half as blurred, for the pane that words are read on.
@@ -193,20 +195,6 @@ pub(crate) fn haze(veil: f32) -> El {
     el().fill(Color::srgb(packed(color)).alpha(1.0 - kept))
 }
 
-/// A thick clear lens for the one thing on a page worth looking at through
-/// glass: what passes under its round ends bends hard and splits into colours.
-/// The playhead's handle.
-pub fn loupe() -> El {
-    over(glass_slot(LOUPE, 0.0, 0.0, 0.0, 24.0))
-}
-
-/// A loupe laid on a word, which is larger in its middle and leans at its sides. Put it over
-/// what it shows. There is none where the system asks for less transparency, nor until the
-/// graphics chip is ready: the word is simply there.
-pub(crate) fn magnifier() -> Option<El> {
-    (!eyes().solid).then(|| over(effect(GLASS + (LENS << 8)).effect_bleed(4.0)))
-}
-
 /// A bar of clear glass on a page of words, for the one being read: it shows the window's background
 /// sharp where the page has it blurred, and bends it along its edge. `on` is what stands on the page.
 /// Where that is something soft already, there is nothing to look at, and it only catches the light.
@@ -221,16 +209,11 @@ pub(crate) fn crystal(on: On) -> El {
         .effect_fallback_border(1.0, Color::WHITE.alpha(0.08))
 }
 
-/// Glass whose edge only just catches the light: the small controls that stand
-/// next to each other in the window's frame, and those on a page. One bright rim among
-/// them (the surface switch) is where the eye goes; five are five silver outlines.
+/// Glass that bends what it stands on at its edge, which only just catches the light: the small
+/// controls that stand next to each other in the window's frame, and those on a page. Lit in
+/// full they were a row of silver outlines.
 pub fn quiet(on: On, veil: f32) -> El {
-    edged(on, 0.0, veil, 0.72, 24.0)
-}
-
-/// Glass with a lit edge, which bends what it stands on there.
-fn edged(on: On, blob: f32, veil: f32, dull: f32, bleed: f32) -> El {
-    let slot = glass_slot(on.looks, blob, both(on.veil, veil), dull, bleed);
+    let slot = glass_slot(on.looks, 0.0, both(on.veil, veil), 0.72, 24.0);
     if on.looks == DRAWN { over(slot) } else { slot }
 }
 
@@ -262,30 +245,25 @@ pub(crate) fn plate_color(veil: f32, stands_on_a_page: bool) -> u32 {
     between(if stands_on_a_page { 0x39414f } else { 0x262c37 }, VEIL, veil)
 }
 
-/// The window is drawn up to `slot` before it, which is what it sees. Two that lie apart, with
-/// nothing drawn in between where either looks, see the same copy: the second is as good as free.
+/// The window is drawn up to `slot` before it, which is what it sees.
 fn over(slot: El) -> El {
-    if eyes().solid { slot } else { slot.effect_backdrop(true).effect_backdrop_bounded(true).effect_backdrop_coalesce(true) }
+    if eyes().solid { slot } else { slot.effect_backdrop(true).effect_backdrop_bounded(true) }
 }
 
 /// Glass that merges, like two drops, with a second shape: the element keyed
 /// `blob-{blob}` anywhere in the window, wherever Rune presents it this frame.
 /// Move that element on a spring and the glass bulges round it and lets go. The
 /// keyed element paints nothing itself; give it a size and a place.
-/// `blob` is 1 to 255. Taken: 1 the toolbar's surface switch, 2 and 3 the pickers on Stats,
-/// 20 to 25 Settings and the popovers, 31 to 38 Mix.
-pub fn glass_blob(on: On, veil: f32, blob: u8) -> El {
-    edged(on, f32::from(blob), veil, 0.0, 48.0)
-}
-
-/// `glass_blob` for a switch among others, on a page or a plate: it darkens what it stands
-/// on, bends none of it, and its edge is all but unlit. Lit like the toolbar's they were
-/// silver outlines round every row of Settings.
+/// `blob` is 1 to 255. Taken: 2 and 3 the pickers on Stats, 20 to 27 Settings and the
+/// popovers, 41 and 42 an artist's releases.
+///
+/// It darkens what it stands on, bends none of it, and its edge is all but unlit: lit in
+/// full they were silver outlines round every row of Settings.
 pub fn film_blob(veil: f32, blob: u8) -> El {
     glass_slot(EDGED, f32::from(blob), veil, 0.9, 48.0)
 }
 
-/// The marker a `glass_blob` merges with. Lay it out and move it; it is invisible.
+/// The marker a `film_blob` merges with. Lay it out and move it; it is invisible.
 pub fn blob(id: u8) -> El {
     el().key(format!("blob-{id}"))
 }
@@ -342,11 +320,27 @@ pub(crate) fn band_of(colors: [u32; 4], seed: u8) -> El {
     effect(BAND + ((u32::from(seed) + 1) << 8)).effect_data(colors.map(|color| (color & 0xff_ffff) as f32))
 }
 
+/// The light of a cover, or of the gradient that what has no picture has, that comes out into its tile on Home while the
+/// pointer is there. The tile is as high as the cover is wide.
+pub(crate) fn ribs(of: band::Of) -> El {
+    match of {
+        band::Of::Cover([a, b]) => effect(RIBS).effect_data([a, b, 0.0, 0.0]),
+        band::Of::Mesh(colors, seed) => effect(RIBS + ((seed + 1) << 8)).effect_data(colors.map(|color| (color & 0xff_ffff) as f32)),
+    }
+}
+
 /// What the pointer's lamp (`library::gleam`) makes of the cover it is over, which this lies on: `cover`'s own colours
 /// brighter near the lamp, or those of the gradient that what has no picture has.
 pub(crate) fn gloss(cover: Option<&ArtId>) -> El {
     let [a, b] = cover.map_or([0.0; 2], band::number);
     effect(GLOSS + (u32::from(cover.is_none()) << 8)).effect_data([a, b, 0.0, 0.0])
+}
+
+/// The playhead's line on Now Playing with the caret on it, or the caret alone, or in Settings a sample of a design.
+/// The slot goes from where the song begins to where it ends, and is `playhead::TALL` points high.
+pub(crate) fn playhead(of: playhead::Of) -> El {
+    let share = if let playhead::Of::Sample(_, share) = of { share } else { 0.0 };
+    effect(PLAYHEAD + (of.number() << 8)).effect_data([share, 0.0, 0.0, 0.0]).effect_bleed(playhead::REACH)
 }
 
 /// A mesh gradient in four colours of your own (0xRRGGBB): a tile, a placeholder
@@ -379,6 +373,11 @@ pub fn aura(intensity: f32, radius: f32) -> El {
     effect(GLOW).effect_data([Glow::Aura as u32 as f32, -1.0, intensity, radius]).effect_bleed(radius * 4.5)
 }
 
+/// The playing disc while it turns over for another song (`playing::turn`), over that. At other times nothing.
+pub(crate) fn flip() -> El {
+    effect(FLIP).effect_bleed(24.0)
+}
+
 /// Rings that leave the slot's outline and fade, one every `period` seconds,
 /// travelling `reach` points: something is waiting or listening.
 pub fn radar(color: u32, reach: f32, period: f32) -> El {
@@ -391,6 +390,11 @@ pub fn radar(color: u32, reach: f32, period: f32) -> El {
 /// should bend what it crosses was a wide black ring.
 pub(crate) fn ripple_slot() -> El {
     effect(RIPPLE).effect_backdrop(true).transition(Transition::none())
+}
+
+/// The window-wide slot for the drops of saved songs (`library::shed`), which the root view adds while there are any.
+pub(crate) fn shed() -> El {
+    effect(SHED).transition(Transition::none())
 }
 
 /// `material` stretched under a box of any size, whose first child it must be
@@ -445,6 +449,14 @@ struct Scene {
     palette: [u32; 4],
 }
 
+impl Scene {
+    /// What goes round the playing cover: its colours at full strength. A dull cover still gets a lit rim.
+    fn rim(&self) -> [Rgb; 3] {
+        let [_, a, b, c] = self.palette;
+        [a, b, c].map(|color| rgb(vivid(color)))
+    }
+}
+
 /// The dark the glass is veiled with: the window's own, a little blue.
 const VEIL: u32 = 0x10131a;
 
@@ -495,21 +507,10 @@ fn layer(kind: u32, variant: u32, d: [f32; 4], shape: Shape, least: f32, second:
             }
             if d[1] > 0.0 { Fx::fill(metal.border(d[1])) } else { Fx::fill(metal) }
         }
-        // Glass that finds nothing behind itself (a page that fades is drawn apart from the
-        // window) must stay see-through there, which is what
-        // `preserve_backdrop_alpha` is: by default it closes over the hole in black.
-        GLASS if variant == LOUPE => Fx::lens(LensParams {
-            bevel: (least * 0.36).min(24.0),
-            depth: 20.0,
-            dispersion: 0.1,
-            magnification: 1.08,
-            rim: 1.2,
-            shadow: 0.4,
-            preserve_backdrop_alpha: true,
-            ..LensParams::default()
-        }),
         // Dull glass (1) only darkens what it is given to look through, blurred or not. The
-        // rest also bends it at a rim, which is lit by what is left.
+        // rest also bends it at a rim, which is lit by what is left. Where it finds nothing behind
+        // itself (a page that fades is drawn apart from the window) it must stay see-through, which
+        // is what `preserve_backdrop_alpha` is: by default it closes over the hole in black.
         GLASS => {
             let [_, veil, dull, _] = d;
             let flat = dull >= 1.0 || variant == EDGED;
@@ -534,25 +535,17 @@ fn layer(kind: u32, variant: u32, d: [f32; 4], shape: Shape, least: f32, second:
             })
         }
         FLUTED => Fx::fill(FlutedGlassParams { rib: d[0], frost: d[1], refraction: d[0] * 0.6, dispersion: 0.05, highlight: 0.14, ..FlutedGlassParams::reeded() }),
-        MESH => {
-            let colors = match d {
-                [own, ..] if own >= 0.0 => d.map(hex),
-                [_, shade, ..] if shade > 0.0 => scene.palette.map(|color| grounded(color, shade)),
-                _ => scene.palette,
-            };
-            return Some(gradient(colors, variant, scene.phase, shape));
-        }
+        MESH => return Some(gradient(flow_of(variant, d, scene), shape)),
         GLOW => {
             let style = match d[0] as u32 {
                 1 => GlowStyle::Neon,
                 2 => GlowStyle::Aura,
                 _ => GlowStyle::Soft,
             };
-            let glow = GlowParams { style, intensity: d[2], radius: d[3].max(1.0), aura_speed: 0.3, ..GlowParams::default() };
+            let glow = GlowParams { style, intensity: d[2], radius: d[3].max(1.0), aura_speed: halo::ROUNDS, ..GlowParams::default() };
             if d[1] < 0.0 {
-                // The cover's colours at full strength: a dull cover still gets a lit rim.
-                let [_, a, b, c] = scene.palette.map(vivid);
-                Fx::glow(GlowParams { color: rgb(a), core: rgb(b), third: rgb(c), ..glow })
+                let [color, core, third] = scene.rim();
+                Fx::glow(GlowParams { color, core, third, ..glow })
             } else {
                 Fx::glow(GlowParams { color: rgb(hex(d[1])), ..glow })
             }
@@ -576,8 +569,18 @@ fn layer(kind: u32, variant: u32, d: [f32; 4], shape: Shape, least: f32, second:
     Some(fx.on(shape).at(scene.phase))
 }
 
-/// A mesh gradient `phase` seconds into its flow, filling `shape`.
-pub(crate) fn gradient(colors: [u32; 4], seed: u32, phase: f32, shape: Shape) -> FxLayer {
+/// The gradient a slot asks for with `d`: in its own colours, or in those of the window.
+fn flow_of(variant: u32, d: [f32; 4], scene: &Scene) -> Flow {
+    let colors = match d {
+        [own, ..] if own >= 0.0 => d.map(hex),
+        [_, shade, ..] if shade > 0.0 => scene.palette.map(|color| grounded(color, shade)),
+        _ => scene.palette,
+    };
+    Flow { colors, seed: variant, phase: scene.phase }
+}
+
+/// The same as `rune-fx` draws it, filling `shape`.
+pub(crate) fn gradient(Flow { colors, seed, phase }: Flow, shape: Shape) -> FxLayer {
     let mesh = MeshGradientParams { colors: Stops::hex(&colors), speed: 0.12, drift: 0.16, ..MeshGradientParams::dusk() };
     Fx::fill(mesh).on(shape).at(phase).seed(seed + 1)
 }

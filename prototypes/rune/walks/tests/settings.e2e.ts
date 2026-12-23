@@ -1,0 +1,50 @@
+import { describe, test } from '@e2e-dev/desktop';
+import { expect } from 'e2e';
+
+describe('the settings', () => {
+  test.beforeEach(async ({ app }) => {
+    await app.open();
+  });
+
+  test('every page of them opens, and Close leaves', async ({ screen }) => {
+    await screen.getByRole('button', 'Settings').tap();
+    for (const page of ['Background', 'Playback', 'Equalizer', 'Appearance', 'Account', 'About', 'Visualizer']) {
+      await screen.getByRole('tab', page).tap();
+      await screen.getByTestId(`settings-page-${page.toLowerCase()}`).waitFor();
+    }
+    await screen.getByRole('button', 'Close').tap();
+    await expect(screen.getByRole('dialog', 'Settings')).toBeHidden();
+  });
+
+  test('Tab reaches them and Return opens them', async ({ desktop, screen }) => {
+    // Past Search, Visuals and Appearance, as they stand.
+    for (const key of ['Tab', 'Tab', 'Tab', 'Tab', 'Enter']) await desktop.keyboard.press(key);
+    await expect(screen.getByRole('dialog', 'Settings')).toBeVisible();
+  });
+
+  test('Tint speaks Ukrainian once asked to', async ({ screen }) => {
+    await screen.getByRole('button', 'Settings').tap();
+    await screen.getByRole('tab', 'Appearance').tap();
+    await screen.getByRole('switch', 'Українська').tap();
+    await screen.getByTestId('settings-close').tap();
+    await screen.getByTestId('bar-open').tap();
+    await expect(screen.getByRole('button', 'Назад: Головна')).toBeVisible();
+  });
+
+  test('another live background is picked', async ({ screen }) => {
+    await screen.getByRole('button', 'Visuals').tap();
+    await screen.getByTestId('pick-rain').tap();
+    await expect(screen.getByTestId('pick-rain')).toBeChecked();
+    await expect(screen.getByTestId('pick-mercury')).not.toBeChecked();
+  });
+
+  test('the bar opens with less motion too', async ({ desktop, screen }) => {
+    await screen.getByRole('button', 'Appearance').tap();
+    await screen.getByRole('switch', 'Reduce motion').tap();
+    await expect(screen.getByRole('switch', 'Reduce motion')).toBeChecked();
+    await desktop.keyboard.press('Escape');
+    await screen.getByTestId('bar-open').tap();
+    await expect(screen.getByRole('button', 'Back to Home')).toBeVisible();
+    await expect(screen.getByRole('heading', 'Slow Motion')).toBeVisible();
+  });
+});

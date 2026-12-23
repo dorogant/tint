@@ -245,7 +245,7 @@ fn a_sign_in_from_before_playlists_could_be_changed_is_told_what_to_do() {
     let list = Stored::of("Mine", &["One"]);
     let scope = "user-library-read user-library-modify user-read-playback-state user-modify-playback-state playlist-read-private";
     let nobody: Finder = Arc::new(|_, _, _| Err(Missing::Engine));
-    let mut host = Host::allowed(scope, Arc::default(), account(&[&list], |_| None), State::default(), nobody, Vault::default());
+    let mut host = Host::allowed(scope, account(&[&list], |_| None), State::default(), nobody, Vault::default());
     host.rest();
     let advice = "Tint needs your permission to change playlists. Connect Spotify again in Settings, under Account.";
     host.act(Action::Add { playlist: list.uri(), song: song_uri("Voyager") });

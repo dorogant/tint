@@ -7,14 +7,14 @@
 use crate::app::Tint;
 use crate::backdrop::Backdrop;
 use crate::controls::{Kit, PRESSED, Segment, chip, segmented, toggle};
-use crate::form::{dial, dimmed, line, named, push, segment, switch, trouble};
+use crate::form::{dial, dimmed, line, named, push, segment, switch, tiles, trouble};
 use crate::icons::{DROPS, LAMPS, PLATE, ROAD, SHADE, SLATS, SWELL, SWIRL};
 use crate::looks::Status;
 use crate::preferences::Section;
 use crate::settings::{Background, Preset, Tuning};
-use crate::theme::{INK, Scale, TERTIARY, WHITE, accent};
+use crate::theme::{Scale, TERTIARY, WHITE};
 use crate::words::t;
-use rune::{Align, Color, El, Icon, ScrollSpec, Side, Tx, col, el, icon, row, spacer};
+use rune::{Align, El, Icon, ScrollSpec, Side, Tx, col, el, row, spacer};
 
 /// The open popover. Drawn only while it is open.
 pub fn panel(app: &Tint) -> El {
@@ -66,42 +66,12 @@ pub(crate) const DEAF: &str = if cfg!(target_os = "macos") {
 
 /// Every kind on a tile of its own, so many `across` a line of `width`.
 pub(crate) fn kinds(app: &Tint, width: f32, across: usize) -> El {
-    let s = app.scale();
-    let gap = s.px(6.0);
-    let room = width - gap * (across - 1) as f32;
-    // In whole points, and what is over goes to the first of a line, a point each.
-    let side = (room / across as f32).floor();
-    let over = (room - side * across as f32) as usize;
-    let mut tiles = row().w(width).flex_wrap().gap(gap).role("radiogroup").label(t("Live background"));
-    for (at, kind) in Backdrop::ALL.into_iter().enumerate() {
-        tiles = tiles.child(tile(app, kind, if at % across < over { side + 1.0 } else { side }));
-    }
-    tiles
-}
-
-/// A mark over a name. The one that is on is lit in the accent, as a preset is.
-fn tile(app: &Tint, kind: Backdrop, width: f32) -> El {
-    let s = app.scale();
-    let on = app.settings.background.now.kind == kind;
-    let ink = if on { Color::srgb(INK) } else { WHITE.alpha(0.88) };
-    col()
-        .key(format!("pick-{}", kind.name().to_lowercase()))
-        .size(width, s.px(54.0))
-        .center()
-        .gap(s.px(4.0))
-        .radius(s.px(11.0))
-        .fill(if on { accent().alpha(0.9) } else { WHITE.alpha(0.055) })
-        .role("radio")
-        // What it looks like is for those who can't see it.
-        .label(format!("{}: {}", t(kind.name()), t(kind.about())))
-        .checked(on)
-        .focusable(true)
-        .hover_group_pointer()
-        .hover_fill(if on { accent() } else { WHITE.alpha(0.11) })
-        .press_scale(PRESSED)
-        .on_press(move |app: &mut Tint| app.look_by_hand(|background| background.show(kind)))
-        .child(icon(mark(kind), s.px(20.0)).color(ink))
-        .child(s.label(t(kind.name()), 11.5, 600.0, 1.0).color(ink))
+    let now = app.settings.background.now.kind;
+    let tile = |kind: Backdrop| {
+        let press = move |app: &mut Tint| app.look_by_hand(|background| background.show(kind));
+        (format!("pick-{}", kind.name().to_lowercase()), mark(kind), kind.name(), kind.about(), now == kind, press)
+    };
+    tiles(app, "Live background", width, across, Backdrop::ALL.into_iter().map(tile))
 }
 
 /// What stands for a kind: the thing it is made of, in a few lines.
@@ -189,7 +159,7 @@ fn plate(app: &Tint, look: &Background) -> [El; 2] {
     let s = app.scale();
     let ways = [(false, "plate-musical", "Musical"), (true, "plate-physical", "Physical")]
         .map(|(physical, key, name)| Segment::new(physical, key, t(name), segment(s, t(name))));
-    let way = segmented(Kit::of(app), 25, s.px(30.0), &ways, look.physical, None, |app: &mut Tint, physical, _: &mut Tx| {
+    let way = segmented(Kit::of(app), 25, s.px(30.0), &ways, look.physical, |app: &mut Tint, physical, _: &mut Tx| {
         app.settings.background.physical = physical;
     });
     let about = "Musical follows the melody and beat. Physical lets the sand settle where an aluminum plate vibrates least.";

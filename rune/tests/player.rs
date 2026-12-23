@@ -119,6 +119,13 @@ fn log(runtime: &mut Runtime<Tint>) -> Vec<Intent> {
     std::mem::take(&mut runtime.state.backend::<Recorder>().expect("the recorder").log)
 }
 
+/// How long the played part of the bar's playhead is drawn. The shape it is in goes all the way.
+fn played(runtime: &Runtime<Tint>) -> f32 {
+    let [left, top, width, height] = rect(runtime, "progress-fill");
+    let part = |[x, y, w, h]: &[f32; 4]| (x - left).abs() < 0.6 && (y - top).abs() < 0.6 && (h - height).abs() < 0.6 && *w < width - 1.0;
+    runtime.instances().iter().map(|instance| instance.rect).find(part).map_or(0.0, |[_, _, long, _]| long)
+}
+
 /// Everything sent except the page announcements every window makes.
 fn commands(runtime: &mut Runtime<Tint>) -> Vec<Intent> {
     log(runtime).into_iter().filter(|intent| !matches!(intent, Intent::Show { .. })).collect()
@@ -127,7 +134,7 @@ fn commands(runtime: &mut Runtime<Tint>) -> Vec<Intent> {
 #[test]
 fn plain_lyrics_scroll_without_seeking_and_a_new_song_starts_at_the_top() {
     let mut runtime = runtime(paused);
-    tap(&mut runtime, "lyrics");
+    tap(&mut runtime, "bar-lyrics");
     arrive(&mut runtime, |state| state.player.lyrics = Lyrics::Plain(vec!["One more line".into(); 80]));
     settle(&mut runtime);
     let [left, top, width, height] = rect(&runtime, "plain-lyrics-1");
@@ -146,7 +153,7 @@ fn plain_lyrics_scroll_without_seeking_and_a_new_song_starts_at_the_top() {
 fn a_playing_song_moves_the_bar_without_building_the_view() {
     let mut runtime = runtime(playing);
     let before = builds();
-    let narrow = rect(&runtime, "progress-fill")[2];
+    let narrow = played(&runtime);
     for _ in 0..240 {
         runtime.frame(FRAME);
     }
@@ -154,7 +161,7 @@ fn a_playing_song_moves_the_bar_without_building_the_view() {
     // the view was not built once.
     assert_eq!(builds(), before);
     let track = rect(&runtime, "progress")[2];
-    let fill = rect(&runtime, "progress-fill")[2];
+    let fill = played(&runtime);
     assert!(fill > narrow, "the fill stood still at {fill}");
     let expected = track * 4.0 / 200.0;
     assert!((fill - expected).abs() < track * 0.002, "fill {fill}, expected {expected}");
@@ -183,7 +190,7 @@ fn a_paused_song_and_a_hidden_window_ask_for_nothing() {
     for _ in 0..3 {
         runtime.frame(FRAME);
     }
-    let [track, fill] = ["progress", "progress-fill"].map(|key| rect(&runtime, key)[2]);
+    let (track, fill) = (rect(&runtime, "progress")[2], played(&runtime));
     let expected = track * (runtime.state.now as f32) / 200.0;
     assert!((fill - expected).abs() < track * 0.002, "fill {fill}, expected {expected}");
 }

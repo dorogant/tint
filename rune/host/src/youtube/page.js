@@ -1,6 +1,7 @@
 // The site's page as Tint hears it and presses it: the bridge in `YouTubePage.swift`,
 // with what two web views and a count of songs need. It runs before anything of the
-// page's own, in the main frame, on the site itself and nowhere else.
+// page's own, in the main frame, on the site itself and nowhere else. `look` is
+// `look.css`, which `youtube.rs` hands in with it.
 (() => {
     if (location.origin !== 'https://music.youtube.com' || window !== window.top) return;
     const mac = window.webkit?.messageHandlers?.tintMusic, out = mac || window.chrome?.webview;
@@ -39,6 +40,8 @@
         }
         if (event.type === 'playing') { active = media; waiting = false; }
         if (media !== active) return;
+        // Tint's bar stands in for the site's, whose buttons it presses. Without them nothing would stop the song.
+        if (wearing && !bar?.querySelector('.next-button')) strange();
         if (event.type === 'waiting') waiting = true;
         if (event.type === 'timeupdate' && performance.now() - last < 1000) return;
         last = performance.now();
@@ -57,7 +60,7 @@
         } else if (event.type === 'ended') over = true;
         known = {id, title, artist};
         const state = media.ended ? 'ended' : media.paused ? 'paused' : waiting ? 'waiting' : 'playing';
-        send({turn, state, id, art, title, artist, album: meta?.album || '',
+        send({turn, state, id, art, title, artist, album: meta?.album || '', advert: advert(),
               seconds: media.currentTime, length: Number.isFinite(media.duration) ? media.duration : 0,
               seeked: event.type === 'seeked', repeat: bar?.getAttribute('repeat-mode') || '',
               like: bar?.querySelector('#like-button-renderer')?.getAttribute('like-status') || '',
@@ -73,7 +76,52 @@
     }, true);
     // A page the web view had kept, shown again by Back. Tint forgot it when it went.
     addEventListener('pageshow', event => { if (event.persisted) { loaded = fresh(); active = null; } });
+    // Tint's look, for a listener who wants it. What it takes away has to be here to be pressed from
+    // Tint's window, and what it leaves has to be what it was written for: a site without all of these
+    // has changed, and is shown as it is. Its bar isn't among them: on a playlist's page there is none until
+    // something plays, and it is looked for then (`report`).
+    const parts = ['ytmusic-app-layout #content.ytmusic-app', 'ytmusic-nav-bar ytmusic-search-box input', '#guide ytmusic-guide-entry-renderer'];
+    const root = () => document.documentElement, places = ['/', '/explore', '/library'];
+    let sheet, wearing = false, looking, guide, there;
+    const place = () => location.pathname === '/' ? 0 : places.findIndex((path, at) => at > 0 && location.pathname.startsWith(path));
+    const placed = () => { if (wearing && place() !== there) { there = place(); send({look: true, place: there}); } };
+    const undress = () => { wearing = false; clearInterval(looking); looking = 0; there = undefined; root()?.removeAttribute('tint-look'); };
+    const strange = () => { undress(); send({look: false}); };
+    function dress(accent) {
+        if (!sheet) {
+            sheet = new CSSStyleSheet();
+            sheet.replaceSync(look);
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        }
+        root().style.setProperty('--tint-accent', '#' + accent.toString(16).padStart(6, '0'));
+        // Only the Mac's web view can be seen through.
+        root().setAttribute('tint-look', mac ? 'clear' : 'solid');
+        if (wearing || looking) return;
+        let left = 40;
+        looking = setInterval(() => {
+            if (parts.every(part => document.querySelector(part))) {
+                clearInterval(looking);
+                looking = 0;
+                wearing = true;
+                // The site marks the entry of the page it shows, and moves between pages without loading any.
+                if (guide !== document.querySelector('#guide')) {
+                    guide = document.querySelector('#guide');
+                    new MutationObserver(placed).observe(guide, {attributes: true, subtree: true, attributeFilter: ['active']});
+                }
+                placed();
+            } else if (document.readyState === 'complete' && --left < 0) {
+                strange();
+            }
+        }, 250);
+    }
+    // The site's own menu, pressed: its address changed by hand would load the page anew and stop the music.
+    const go = at => {
+        const entry = document.querySelectorAll('#guide ytmusic-guide-entry-renderer')[at];
+        (entry?.querySelector('tp-yt-paper-item, a') || entry)?.click();
+    };
     const control = (action, value, of) => {
+        if (action === 'look') { if (value < 0) undress(); else dress(value); return; }
+        if (action === 'go') { go(value); return; }
         if (action === 'yield') { yielded = true; active = null; player()?.pause(); return; }
         if (action === 'search') {
             document.querySelector('ytmusic-search-box input')?.focus(); return;
@@ -100,4 +148,5 @@
     // Windows' web view has one world only, so nothing is left lying in it.
     if (mac) window.tintControl = control;
     else out.addEventListener('message', event => control(...event.data));
+    send({begun: true});
 })();

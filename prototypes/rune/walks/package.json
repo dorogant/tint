@@ -1,0 +1,17 @@
+{
+  "//": "dependencies is all a walk needs, devDependencies what exploring adds. The override keeps out a second Claude Code of 324 MB: npm skips what is for another system, and scripts/walk-rune.sh names the one this Mac has.",
+  "name": "tint-walks",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@e2e-dev/desktop": "0.1.1",
+    "e2e": "0.26.1"
+  },
+  "devDependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.119.2",
+    "@e2e-dev/acp": "0.1.5"
+  },
+  "overrides": {
+    "@anthropic-ai/claude-agent-sdk-darwin-arm64": "npm:@anthropic-ai/claude-agent-sdk-linux-x64@0.3.355"
+  }
+}

@@ -9,8 +9,8 @@
 //! seconds. Everything that waits runs on another thread and comes back through
 //! `poll`.
 
+mod ahead;
 mod editing;
-mod mix;
 mod pages;
 mod releases;
 
@@ -22,9 +22,11 @@ use crate::history::Keeper;
 use crate::lyrics::{Source, Words};
 use crate::remote::{Control, Remote, Snapshot};
 use crate::search::Queries;
+use crate::shelf::{Answers, Song};
 use crate::vault::Vault;
+use ahead::Ahead;
+pub use ahead::Queued;
 use editing::{Edits, Made};
-use mix::Mixer;
 use pages::{Known, Listed, Version};
 use releases::{Front, Sight};
 use rune::Waker;
@@ -34,8 +36,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
-use tint_artwork::HttpFetcher;
-use tint_mix::{Catalog, ReccoBeats};
 use tint_player::PlayRequest;
 use tint_ui::app::{Backend, Intent, State};
 use tint_ui::model::{Account, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, ReleaseKind, Secret, Stage, Track};
@@ -43,12 +43,12 @@ use tint_ui::navigation::{Route, Service};
 use tint_ui::player::{Clock, Notice};
 use tint_ui::search::{History, Past};
 use tint_ui::settings::Range;
-use tint_ui::spotify::Spotify;
+use tint_ui::spotify::{Left, Spotify};
 use tint_ui::transport::{Command, Playback, Repeat, Transport};
 use tint_web::uri::{self, Kind};
 use tint_web::{
-    Album, AlbumPage, AlbumRef, ApiError, Client, LibraryChanges, LibraryLoaded, LibraryPrefs, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem,
-    PlaylistRef, PopularSongs, Recents, SavedAlbumsState, SavedTrack, TopRange, play_rows,
+    Album, AlbumPage, AlbumRef, ApiError, Client, LibraryChanges, LibraryLoaded, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem, PlaylistRef,
+    PopularSongs, SavedAlbumsState, SavedTrack, TopRange, play_rows,
 };
 
 #[path = "youtube/aside.rs"]
@@ -60,10 +60,6 @@ use aside::Aside;
 /// to twelve of them is far inside what it allows one listener.
 const PLAYING_EVERY: f64 = 5.0;
 const RESTING_EVERY: f64 = 10.0;
-
-/// The same with the window out of view, while a mix goes on that has to hear which of
-/// its songs is on. Spotify holds the next two, so it can be this late to hear of a skip.
-const UNSEEN_EVERY: f64 = 60.0;
 
 /// How long Spotify's own state takes to follow a command. A look sooner than
 /// this shows the song still playing after Pause, and the button flips back.
@@ -96,17 +92,20 @@ pub struct Setup {
     pub remote: Remote,
     pub lyrics: Source,
     pub finder: Finder,
-    /// What Tint remembers of the library by itself: hidden artists and pins.
-    pub prefs: LibraryPrefs,
-    /// And when each playlist was last used, which is their order.
-    pub recents: Recents,
+    /// With what Tint remembers of it by itself, the hidden artists, the pins and when each
+    /// playlist was last used, and with what Spotify said of it the last time.
+    pub library: tint_web::Library,
+    /// What it said then, of all there is to ask.
+    pub known: LibraryChanges,
+    /// Where its answers are kept. None where nothing is.
+    pub answers: Option<Arc<Answers>>,
+    /// The song that was on the bar when Tint was closed.
+    pub song: Option<Song>,
     /// What was searched for, the latest first.
     pub searches: Vec<Past>,
     pub vault: Vault,
-    /// What was listened to on this computer, for a mix to start from.
+    /// What was listened to on this computer.
     pub history: Keeper,
-    /// Who suggests songs for a mix. Only the IDs of songs are sent there.
-    pub neighbours: Arc<dyn Catalog>,
 }
 
 /// Where those are kept.
@@ -119,10 +118,19 @@ const DEVICE: &str = "device.json";
 impl Setup {
     /// Reads files, so not on the interface's thread.
     pub fn new(client: Client, vault: Vault, history: Keeper) -> Setup {
-        let (prefs, recents) = (vault.load(PREFS).unwrap_or_default(), vault.load(RECENTS).unwrap_or_default());
-        let (finder, searches) = (engine::soloist(vault.clone()), searches(&vault));
-        let neighbours = Arc::new(ReccoBeats::new());
-        Setup { client, remote: Remote::spotify(), lyrics: Source::lrclib(), finder, prefs, recents, searches, vault, history, neighbours }
+        let finder = engine::soloist(vault.clone());
+        Setup::among(client, Remote::spotify(), Source::lrclib(), finder, vault, history)
+    }
+
+    /// The same with others to ask.
+    pub fn among(client: Client, remote: Remote, lyrics: Source, finder: Finder, vault: Vault, history: Keeper) -> Setup {
+        let answers = Answers::of(&vault);
+        let client = answers.clone().map_or_else(|| client.clone(), |answers| client.keeping(answers));
+        let mut library = tint_web::Library::new(vault.load(PREFS).unwrap_or_default());
+        library.set_recents(vault.load(RECENTS).unwrap_or_default());
+        let known = client.recalling().map_or(LibraryChanges::NONE, |kept| library.recall(&kept));
+        let song = answers.as_ref().and_then(|answers| answers.song());
+        Setup { client, remote, lyrics, finder, library, known, answers, song, searches: searches(&vault), vault, history }
     }
 }
 
@@ -139,6 +147,21 @@ pub fn forget_searches(vault: &Vault) {
 
 /// The player this computer plays through.
 type Here = Spotify<Arc<dyn Process>>;
+
+/// A song that is on the bar before Spotify has named it.
+struct Picked {
+    /// Until when it stays there whatever Spotify says.
+    until: f64,
+    /// For one that nobody picked by its name, the songs that were on the bar before it. Spotify
+    /// may name those for a moment yet, and any other is the one that is on.
+    passed: Option<Vec<String>>,
+}
+
+impl Picked {
+    fn until(until: f64) -> Picked {
+        Picked { until, passed: None }
+    }
+}
 
 /// What a page asked for, as the engine takes it. The picked row's song goes
 /// along by name: should Spotify refuse the list, Soloist plays that song alone.
@@ -203,6 +226,23 @@ enum Loaded {
     Played(Box<Home>, Vec<Recent>),
     /// Spotify's top artists and songs of the listener.
     Ranking(Range, Result<(Vec<tint_web::Artist>, Vec<tint_web::Track>), ApiError>),
+    /// What was kept of an answer that Spotify is asked for as well, to be shown until it has come.
+    Kept(Box<Loaded>),
+    /// The first songs of a playlist as they were kept, and the version they are of.
+    KeptItems(String, u64, PageRequest, Option<(String, Paging<PlaylistItem>)>),
+    /// The first of Liked Songs as they were kept.
+    KeptSaved(u64, PageRequest, Option<Paging<SavedTrack>>),
+}
+
+impl Loaded {
+    /// All of it is there. Half a page isn't shown while a whole one is on its way.
+    fn is_whole(&self) -> bool {
+        match self {
+            Loaded::Artist(_, front) => front.as_ref().is_ok_and(|front| front.is_whole()),
+            Loaded::Ranking(_, ranking) => ranking.is_ok(),
+            _ => false,
+        }
+    }
 }
 
 fn top(range: Range) -> TopRange {
@@ -234,6 +274,12 @@ fn request(context: Option<String>, uris: Option<Vec<String>>, offset: Option<Of
 
 fn at(position: usize) -> Option<Offset> {
     Some(Offset { uri: None, position: Some(position) })
+}
+
+/// The song on the bar, to be shown as one that isn't playing.
+fn on_the_bar(state: &State) -> Option<Left> {
+    let player = &state.player;
+    player.track.clone().map(|track| Left { track, context: player.context.clone(), position_ms: player.position_ms(state.now) })
 }
 
 /// How the other device was when it was last heard of. The bar shows a command before its
@@ -270,6 +316,12 @@ fn face(state: &State) -> impl PartialEq + use<> {
     (player.generation, player.track.is_some(), player.transport, player.clock, player.volume.to_bits(), player.volume_available, player.context.clone())
 }
 
+/// What waits for the listener to say on which device.
+enum Undecided {
+    Start(Play),
+    Command(Control),
+}
+
 pub struct Session {
     client: Client,
     /// Who asks for the library's answers, one each, and who asks for what is searched for.
@@ -278,12 +330,25 @@ pub struct Session {
     /// For what `client` doesn't ask. The worker and the thread that makes changes have their own.
     remote: Remote,
     /// For what an artist put out, with a wait of its own.
-    discography: Remote,
+    discography: Client,
+    answers: Option<Arc<Answers>>,
     wake: Waker,
     worker: Worker,
     loads: Sender<Loaded>,
     loaded: Receiver<Loaded>,
     library: tint_web::Library,
+    /// The songs played last are those of the last run: Spotify hasn't said which they are now.
+    dusty: bool,
+    /// The song Tint was closed on. It is on the bar from the first picture on, and gives way to the
+    /// one that is on now, or to one that was played elsewhere since.
+    was: Option<Song>,
+    /// It is known what is on now, if anything is.
+    told: bool,
+    /// What was pressed before that. It is done as soon as it is known where.
+    early: Option<Command>,
+    /// What of the song on the bar was noted for the next start: which it is, whether it played,
+    /// and whether its colours were there.
+    noted: Option<(Track, bool, bool)>,
     queries: Queries,
     /// Which of the lists of what was searched for is kept, by `History::revision`.
     searches: u64,
@@ -303,6 +368,8 @@ pub struct Session {
     kept: Vec<String>,
     /// The collection the library is showing.
     showing: Option<String>,
+    /// The one that was asked for as the press that opens it began, and when, on the app clock.
+    expected: Option<(String, f64)>,
     edits: Edits,
     /// The song whose album was asked for, and the page it was asked on.
     asked_album: Option<(String, Route)>,
@@ -317,6 +384,11 @@ pub struct Session {
     asleep: bool,
     /// The device that was active last, in this run or the one before: the one to wake.
     last: Option<String>,
+    /// What the newest start on another device was for, until that is answered.
+    newest: Option<Play>,
+    /// What was asked for while none of several devices was the active one or the last. The list of
+    /// them is open for it, and one has to be chosen.
+    undecided: Option<Undecided>,
     /// Goes up with every command, so a look asked before it is dropped.
     ticket: u64,
     reading: bool,
@@ -327,8 +399,9 @@ pub struct Session {
     seen: Seen,
     next_read: f64,
     confirm: bool,
-    /// Until when the song just picked is shown whatever Spotify says.
-    picked: Option<f64>,
+    /// The song on the bar was picked, and Spotify hasn't named it yet.
+    picked: Option<Picked>,
+    ahead: Ahead,
     /// Until when a song that was stopped while it loaded is stopped again should it play.
     hushed: Option<f64>,
     /// A volume request is on its way, and the level to send when it is back:
@@ -365,7 +438,6 @@ pub struct Session {
     waiting: Option<(Play, f64)>,
     /// Another service has the sound, and the bar with it.
     aside: Option<Aside>,
-    mixer: Mixer,
     /// Loads begun, and answers taken in from them. An answer that is dropped
     /// leaves no other trace for a test to wait on.
     #[cfg(test)]
@@ -377,18 +449,24 @@ pub struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.silence();
+        self.close();
     }
 }
 
 impl Session {
-    pub fn start(setup: Setup, state: &mut State, wake: Waker) -> Session {
-        let covers = Covers::new(HttpFetcher::new, wake.clone());
-        Session::open(setup, covers, state, wake)
-    }
-
     pub fn open(setup: Setup, covers: Covers, state: &mut State, wake: Waker) -> Session {
-        let Setup { client, remote, lyrics, finder, prefs, recents, searches, vault, history, neighbours } = setup;
+        let Setup { client, remote, lyrics, finder, library, known, answers, song, searches, vault, history } = setup;
         state.search.history = History::of(searches);
+        let was = song.filter(|_| state.player.service == Service::Spotify && state.player.track.is_none());
+        if let Some(Song { left, palette, shuffle, repeat, volume, .. }) = &was {
+            if let Some((cover, palette)) = left.track.art.clone().zip(*palette) {
+                state.art.set_palette(cover, palette);
+            }
+            Session::lay(state, left.clone());
+            let player = &mut state.player;
+            player.transport = Transport { playback: Playback::Paused, shuffle: *shuffle, repeat: *repeat };
+            (player.volume, player.volume_available) = (volume.unwrap_or(player.volume), volume.is_some());
+        }
         let expired = Arc::new(AtomicBool::new(false));
         let (flag, heard) = (expired.clone(), wake.clone());
         client.tokens().on_authorization_expired(move || {
@@ -397,23 +475,26 @@ impl Session {
         });
         let last = vault.load(DEVICE);
         let (loads, loaded) = mpsc::channel();
-        let mut library = tint_web::Library::new(prefs);
-        library.set_recents(recents);
         let mut session = Session {
             worker: Worker::new(client.clone(), remote.clone(), wake.clone()),
             edits: Edits::new(apart(&client), remote.clone(), loads.clone(), wake.clone()),
             words: Words::new(lyrics, wake.clone()),
-            mixer: Mixer::new(apart(&client), history.clone(), neighbours, wake.clone()),
             history,
             askers: Vec::new(),
             seeker: apart(&client),
+            discography: apart(&client),
             client,
-            discography: remote.apart(),
+            answers,
             remote,
             wake,
             loads,
             loaded,
             library,
+            dusty: known.intersects(LibraryChanges::RECENT),
+            was,
+            told: false,
+            early: None,
+            noted: None,
             queries: Queries::new(),
             searches: state.search.history.revision(),
             parts: 0,
@@ -425,6 +506,7 @@ impl Session {
             serial: 0,
             kept: Vec::new(),
             showing: None,
+            expected: None,
             asked_album: None,
             panel: Panel::default(),
             covers,
@@ -440,6 +522,7 @@ impl Session {
             next_read: state.now,
             confirm: false,
             picked: None,
+            ahead: Ahead::default(),
             hushed: None,
             volume_busy: false,
             volume_next: None,
@@ -455,6 +538,8 @@ impl Session {
             here: None,
             playing_here: false,
             held: None,
+            newest: None,
+            undecided: None,
             asked_left: false,
             waiting: None,
             aside: (state.player.service != Service::Spotify).then(|| Aside::since(state.now)),
@@ -474,6 +559,7 @@ impl Session {
         };
         state.connect = Connect { available: true, remote: true, ..Connect::default() };
         state.hour = hour();
+        session.recollect(state, known);
         let parts = session.library.start(true);
         session.load(parts, state.now);
         state.engine.stage = Stage::Off;
@@ -496,6 +582,31 @@ impl Session {
     /// Forgets the sign-in. Requests still on their way answer "not authorized".
     pub fn sign_out(&self) {
         self.client.tokens().sign_out();
+        self.close();
+    }
+
+    /// Nothing that is still on its way is kept.
+    fn close(&self) {
+        if let Some(answers) = &self.answers {
+            answers.close();
+        }
+    }
+
+    /// When Spotify is asked what comes after the song that is on.
+    #[cfg(test)]
+    pub fn asks_at(&self) -> Option<f64> {
+        self.ahead.due
+    }
+
+    /// Whether a look at the player is on its way.
+    #[cfg(test)]
+    pub fn is_reading(&self) -> bool {
+        self.reading
+    }
+
+    #[cfg(test)]
+    pub fn covers_waiting(&self) -> usize {
+        self.covers.waiting()
     }
 
     #[cfg(test)]
@@ -514,10 +625,10 @@ impl Session {
         self.expired.load(Ordering::Acquire)
     }
 
-    /// Another device is looked at once `next_read` comes: somebody sees what it plays,
-    /// or a mix waits to hear of its next song. Not while a look or a command is on its way.
+    /// Another device is looked at once `next_read` comes, while the window is visible
+    /// and no look or command is on its way.
     fn looks(&self) -> bool {
-        (self.visible || self.mixer.on) && !self.reading && self.commands == 0 && self.steers()
+        self.visible && !self.reading && self.commands == 0 && self.steers()
     }
 
     /// When the next look at the player is due, or something else that has to be asked.
@@ -527,7 +638,7 @@ impl Session {
         let look = self.looks().then_some(self.next_read);
         let search = self.queries.deadline().filter(|_| self.visible);
         let waits = self.waiting.as_ref().map(|(_, until)| *until);
-        [here, look, search, self.liked_due, self.sight.due, waits].into_iter().flatten().reduce(f64::min)
+        [here, look, search, self.liked_due, self.sight.due, waits, self.ahead.due, self.covers.wake_at()].into_iter().flatten().reduce(f64::min)
     }
 
     fn search(&self, request: tint_web::SearchRequest) {
@@ -547,6 +658,31 @@ impl Session {
                 wake();
             }
         });
+    }
+
+    /// Does `work` with what was kept, which takes a few milliseconds, and then with Spotify. It is
+    /// handed two clients, one of them for what an artist put out: the waits they have to keep to
+    /// are each their own.
+    fn run_both(&self, work: impl Fn(&Client, &Client) -> Loaded + Send + 'static) {
+        let (discography, loads, wake) = (self.discography.clone(), self.loads.clone(), self.wake.clone());
+        self.run(move |client| {
+            if let Some((client, discography)) = client.recalling().zip(discography.recalling()) {
+                let kept = work(&client, &discography);
+                if kept.is_whole() && loads.send(Loaded::Kept(Box::new(kept))).is_ok() {
+                    wake();
+                }
+            }
+            work(client, &discography)
+        });
+    }
+
+    /// Shows what was kept of the library, before Spotify is asked for it.
+    fn recollect(&mut self, state: &mut State, known: LibraryChanges) {
+        const HOME: [LibraryChanges; 5] =
+            [LibraryChanges::PROFILE, LibraryChanges::PLAYLISTS, LibraryChanges::RECENT, LibraryChanges::TOP_ARTISTS, LibraryChanges::SAVED_ALBUMS];
+        // Home comes whole or not at all, see `publish`.
+        self.parts = usize::from(!HOME.into_iter().all(|part| known.intersects(part)));
+        self.publish(state, known);
     }
 
     fn load(&mut self, parts: Vec<tint_web::LibraryLoad>, now: f64) {
@@ -596,6 +732,7 @@ impl Session {
     pub fn send(&mut self, state: &mut State, intent: Intent) {
         match intent {
             Intent::Show { service: Service::Spotify, route } => self.show(state, &route),
+            Intent::Expect(route) => self.expect(state, &route),
             Intent::Show { .. } => {
                 self.showing = None;
                 self.look_away(None);
@@ -611,8 +748,10 @@ impl Session {
                 if !matches!(intent, Intent::Volume(_)) {
                     self.go_ahead(state);
                 }
+                let early = !self.told && self.is_as_it_was(state);
                 match &mut self.here {
                     Some(here) if self.playing_here => here.send(state, intent),
+                    _ if early => self.hasten(state, &intent),
                     _ => self.control(state, &intent),
                 }
             }
@@ -627,7 +766,11 @@ impl Session {
             }
             Intent::RefreshConnect(_) => self.panel.refresh(state, &self.worker),
             Intent::Transfer { device } => {
-                if self.panel.transfer(state, &self.worker, device) {
+                if let Some(undecided) = self.undecided.take() {
+                    self.remember(&device);
+                    state.toolbar.open = None;
+                    self.decided(state, undecided);
+                } else if self.panel.transfer(state, &self.worker, device) {
                     self.commanded();
                 }
             }
@@ -635,6 +778,7 @@ impl Session {
                 Some(here) if self.playing_here => {
                     if let Some(start) = self.panel.start(state, position) {
                         self.waiting = None;
+                        self.ahead.forget(state.now);
                         let picked = state.connect.queue[position].clone();
                         here.start(state, request_here(start, Some(&picked)), Some(&picked), None);
                     }
@@ -642,6 +786,7 @@ impl Session {
                 _ => {
                     if self.panel.play(state, &self.worker, position, self.last.clone()) {
                         self.waiting = None;
+                        self.ahead.forget(state.now);
                         self.hushed = None;
                         self.commanded();
                     }
@@ -654,6 +799,17 @@ impl Session {
             Intent::PlayHere(true) => {
                 state.settings.plays_here = true;
                 self.find(state);
+                // This computer can be the answer as well. The list says how far it is.
+                if let Some(undecided) = self.undecided.take() {
+                    let play = match undecided {
+                        Undecided::Start(play) => Some(play),
+                        Undecided::Command(_) => self.shown(state),
+                    };
+                    state.connect.choosing = false;
+                    if let Some(play) = play {
+                        self.play(state, play);
+                    }
+                }
             }
             Intent::PlayHere(false) => {
                 state.settings.plays_here = false;
@@ -676,7 +832,6 @@ impl Session {
             }
             Intent::LoadLibrary => self.reload(state),
             Intent::LoadRanking => self.rank(state),
-            Intent::Mix(action) => self.mix(state, action),
             Intent::FindLyrics => self.words.again(&mut state.player),
             // What is on screen is from before the computer slept.
             Intent::Sleep(false) => {
@@ -804,19 +959,24 @@ impl Session {
             here.stand_back();
             if self.held.is_none() {
                 // The last song played is for when none is on, which is asked first: it would
-                // stand on the bar for a moment, and then the one that is.
+                // stand on the bar for a moment, and then the one that is. What stands there
+                // already stays meanwhile.
                 self.asked_left = true;
-                here.offer(None);
+                here.offer(on_the_bar(state));
                 self.worker.send(Job::Left);
             }
             here.show(state);
+            self.catch_up(state);
             changed = true;
         } else if self.playing_here && news && self.waiting.is_none() {
             // While a picked song waits, this would be about the one before it.
             here.show(state);
+            if state.player.clock.running {
+                self.was = None;
+            }
             changed = true;
         }
-        if let Some(volume) = here.moved_volume().filter(|_| self.playing_here) {
+        if let Some(volume) = self.here.as_mut().and_then(Spotify::moved_volume).filter(|_| self.playing_here) {
             state.settings.volume = volume;
         }
         if self.held.is_some() && !self.starting() {
@@ -877,6 +1037,7 @@ impl Session {
 
     /// A command is on its way: a look asked before it would show what it is about to change.
     fn commanded(&mut self) {
+        (self.was, self.early) = (None, None);
         self.commands += 1;
         self.ticket += 1;
     }
@@ -889,12 +1050,39 @@ impl Session {
         self.confirm = true;
     }
 
+    /// A press on the song Tint was closed on, while it isn't known yet which device plays: it waits
+    /// for that. Play pressed once more is taken back.
+    fn hasten(&mut self, state: &mut State, intent: &Intent) {
+        let Intent::Transport(command) = intent else { return };
+        let plays = |command: Command| matches!(command, Command::TogglePlayPause | Command::Resume);
+        let back = plays(*command) && self.early.is_some_and(plays);
+        self.early = (!back).then_some(*command);
+        let turns = matches!(command, Command::Shuffle | Command::CycleRepeat);
+        state.player.transport.playback = if back || turns { Playback::Paused } else { Playback::Loading };
+        // Spotify may have failed to answer, and would be asked again only in a while.
+        self.next_read = state.now;
+    }
+
+    /// It is known where: what was pressed meanwhile is done.
+    fn catch_up(&mut self, state: &mut State) {
+        let Some(command) = self.early.take() else { return };
+        // It was for a song that didn't play, and one may.
+        let resumes = matches!(command, Command::TogglePlayPause | Command::Resume);
+        if resumes && state.player.transport.playback == Playback::Playing {
+            return;
+        }
+        self.send(state, Intent::Transport(if resumes { Command::Resume } else { command }));
+    }
+
     fn control(&mut self, state: &mut State, intent: &Intent) {
         let Some(control) = Control::for_intent(state, intent) else { return };
         if self.device.is_none() && !self.asleep {
             return;
         }
         let now = state.now;
+        if self.device.is_some() && matches!(control, Control::Next | Control::Previous) {
+            self.turn(state, control == Control::Next);
+        }
         let player = &mut state.player;
         let position = player.position_ms(now);
         match control {
@@ -925,11 +1113,6 @@ impl Session {
             Control::Next | Control::Previous | Control::Queue(_) => {}
         }
         let Some(device) = self.device.clone() else {
-            if matches!(control, Control::Play | Control::Next | Control::Previous) {
-                // It takes a moment to wake.
-                player.clock.running = false;
-                player.transport.playback = Playback::Loading;
-            }
             self.wake_for(state, control);
             return;
         };
@@ -964,15 +1147,14 @@ impl Session {
 
     /// Sends a command with no device active: to the one that was last, which is made the
     /// active one for it.
-    fn wake_for(&mut self, state: &State, control: Control) {
-        let shown = state.player.track.clone().filter(|_| control == Control::Play).and_then(|track| {
-            let play = match state.player.context.clone() {
-                Some(context) if self.liked_context().as_ref() == Some(&context) => {
-                    Play::InContext { context: Shown::SONGS.into(), track: track.clone(), index: None }
-                }
-                Some(context) => Play::InContext { context, track: track.clone(), index: None },
-                None => Play::Track(track.clone()),
-            };
+    fn wake_for(&mut self, state: &mut State, control: Control) {
+        if matches!(control, Control::Play | Control::Next | Control::Previous) {
+            // It takes a moment to wake.
+            state.player.clock.running = false;
+            state.player.transport.playback = Playback::Loading;
+        }
+        let shown = self.shown(state).filter(|_| control == Control::Play).and_then(|play| {
+            let track = play.song()?.clone();
             let mut start = self.resolve(state, play)?.start;
             start.position_ms = Some(state.player.position_ms(state.now) as u32).filter(|position| *position > 0);
             Some((track, start))
@@ -981,12 +1163,59 @@ impl Session {
         self.worker.send(Job::Wake { device: self.last.clone(), control, shown });
     }
 
+    /// The song on the bar, as it would be picked on the page it plays from.
+    fn shown(&self, state: &State) -> Option<Play> {
+        let track = state.player.track.clone()?;
+        Some(match state.player.context.clone() {
+            Some(context) if self.liked_context().as_ref() == Some(&context) => Play::InContext { context: Shown::SONGS.into(), track, index: None },
+            Some(context) => Play::InContext { context, track, index: None },
+            None => Play::Track(track),
+        })
+    }
+
+    /// Several devices are there, and nothing says which of them `command` is for, or the newest
+    /// start. The list of them opens, and until one is chosen the bar shows what it did before.
+    fn ask_where(&mut self, state: &mut State, command: Option<Control>) -> bool {
+        let undecided = command.map(Undecided::Command).or_else(|| self.newest.take().map(Undecided::Start));
+        let opens = state.can_connect() && !state.away();
+        let Some(undecided) = undecided.filter(|_| opens) else {
+            return self.settled(state, Err(ApiError::Http { status: 404, message: String::new() }));
+        };
+        self.picked = None;
+        if self.commands == 0 && !self.playing_here && self.aside.is_none() {
+            self.seen.show(state);
+        }
+        state.toolbar.open = Some(ConnectSection::Devices);
+        state.connect.choosing = true;
+        self.undecided = Some(undecided);
+        true
+    }
+
+    /// The device that was chosen is the last one now, which is where this goes.
+    fn decided(&mut self, state: &mut State, undecided: Undecided) {
+        state.connect.choosing = false;
+        match undecided {
+            Undecided::Start(play) => self.play(state, play),
+            Undecided::Command(control) => self.wake_for(state, control),
+        }
+    }
+
+    /// `device` is where the next start goes when none is active.
+    fn remember(&mut self, device: &str) {
+        if self.last.as_deref() != Some(device) {
+            self.last = Some(device.to_owned());
+            self.vault.save_later(DEVICE, &self.last);
+        }
+    }
+
     // MARK: Starting something
 
     fn play(&mut self, state: &mut State, play: Play) {
         self.take_back(state);
-        self.waiting = None;
+        (self.waiting, self.early) = (None, None);
+        (self.undecided, state.connect.choosing) = (None, false);
         self.hushed = None;
+        self.ahead.forget(state.now);
         let picked = play.song().cloned();
         if self.starting() {
             self.held = Some(play);
@@ -1013,7 +1242,7 @@ impl Session {
     /// `patience` seconds with what is here.
     fn put_off(&mut self, state: &mut State, play: Play, patience: f64) {
         let picked = play.song().cloned();
-        self.picked = picked.as_ref().map(|_| state.now + PICK_PATIENCE);
+        self.picked = picked.as_ref().map(|_| Picked::until(state.now + PICK_PATIENCE));
         if let (Some(here), Some(song)) = (self.here.as_mut().filter(|_| self.playing_here), &picked) {
             here.expect(song);
         }
@@ -1036,6 +1265,7 @@ impl Session {
 
     fn begin(&mut self, state: &mut State, play: Play) {
         let picked = play.song().cloned();
+        let newest = (!self.playing_here).then(|| play.clone());
         let Some(Start { start, fallback, shuffle }) = self.resolve(state, play) else {
             // It may have been shown already, while the engine started.
             match &mut self.here {
@@ -1049,26 +1279,16 @@ impl Session {
             here.start(state, request_here(start, picked.as_ref()), picked.as_ref(), shuffle);
             return;
         }
-        self.picked = picked.as_ref().map(|_| state.now + PICK_PATIENCE);
+        self.picked = picked.as_ref().map(|_| Picked::until(state.now + PICK_PATIENCE));
+        let there = self.device.is_some().then_some(state.player.transport);
         Session::pick(state, picked);
+        if let (Some(shuffle), Some(shown)) = (shuffle, &mut state.player.transport.shuffle) {
+            *shown = shuffle;
+        }
         self.commanded();
         self.starts += 1;
-        self.worker.send(Job::Play { start, fallback, shuffle, last: self.last.clone() });
-    }
-
-    /// Adds a song to what plays next, wherever that is. False when nothing there can take it.
-    fn queue(&mut self, state: &mut State, uri: String) -> bool {
-        // What plays next then is the other service's, and so is the bar.
-        if self.aside.is_some() {
-            return false;
-        }
-        if let Some(here) = self.here.as_mut().filter(|_| self.playing_here) {
-            return here.queue(state, &uri);
-        }
-        let Some(device) = self.device.clone() else { return false };
-        self.commanded();
-        self.worker.send(Job::HandOver(device, uri));
-        true
+        self.newest = newest;
+        self.worker.send(Job::Play { start, fallback, shuffle, there, last: self.last.clone() });
     }
 
     /// The picked song is shown at once, loading, until whatever plays it reports it.
@@ -1210,7 +1430,9 @@ impl Session {
 
     /// A song has started. It has no company to wait for: whether it is liked is asked at once.
     fn follow(&mut self, state: &State) {
-        if self.followed == Some(state.player.generation) {
+        // The one Tint was closed on waits until it is known what is on now: that is asked first, and
+        // one question waits for the other.
+        if self.followed == Some(state.player.generation) || self.was.is_some() && !self.told {
             return;
         }
         self.followed = Some(state.player.generation);
@@ -1239,6 +1461,7 @@ impl Session {
             Loaded::Part(part) => {
                 let changes = self.library.apply(part);
                 self.parts = self.parts.saturating_sub(1);
+                self.dusty &= !changes.intersects(LibraryChanges::RECENT);
                 self.publish(state, changes);
                 if changes.intersects(LibraryChanges::RECENT) {
                     self.offer(state);
@@ -1258,8 +1481,10 @@ impl Session {
             Loaded::Saved(serial, request, page) => {
                 let Some(listed) = self.awaited(Shown::SONGS, serial) else { return false };
                 let added = listed.list.finish_saved(request, page);
-                self.landed(state, Shown::SONGS, added);
+                self.liked_more(state, added);
             }
+            Loaded::KeptItems(key, serial, request, songs) => return self.recalled_items(state, key, serial, request, songs),
+            Loaded::KeptSaved(serial, request, songs) => return self.recalled_songs(state, serial, request, songs),
             Loaded::Version(asked, answer) => return self.versioned(state, asked, answer),
             Loaded::Newest(serial, reopened, page) => return self.renewed(state, serial, reopened, page),
             Loaded::LikedCount(count) => {
@@ -1271,6 +1496,7 @@ impl Session {
             Loaded::Made(made, said, together) => self.made(state, *made, said, &together),
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
             Loaded::Artist(key, page) => return self.artist(state, key, page),
+            Loaded::Kept(kept) => return self.recalled(state, *kept),
             Loaded::Releases(artist, kind, from, answer) => return self.released(state, &artist, kind, from, answer),
             Loaded::Release(artist, release, page) => return self.sung(state, &artist, release, page),
             Loaded::Popular(key, found) => return self.popular(state, &key, found),
@@ -1336,7 +1562,14 @@ impl Session {
             shown.profile = self.library.profile().map(catalog::profile);
         }
         if changes.intersects(LibraryChanges::PLAYLISTS) {
-            shown.playlists = Loadable::Ready(catalog::playlists(&self.library));
+            let playlists = catalog::playlists(&self.library);
+            let before: HashMap<_, _> = shown.playlists.ready().into_iter().flatten().map(|card| (&card.uri, &card.art)).collect();
+            for card in &playlists {
+                if let (Some(Some(before)), Some(art)) = (before.get(&card.uri), &card.art) {
+                    state.art.stand_in(before, art);
+                }
+            }
+            shown.playlists = Loadable::Ready(playlists);
         }
         // Whose playlist it is says whether it can be changed, so both answers bear on it.
         if changes.intersects(LibraryChanges::PLAYLISTS | LibraryChanges::PROFILE) {
@@ -1392,10 +1625,6 @@ impl Session {
     pub fn poll(&mut self, state: &mut State) -> bool {
         let back = state.visible && !self.visible;
         self.visible = state.visible;
-        if back && self.mixer.on {
-            // The next look was put off for as long as nobody saw what it shows.
-            self.next_read = state.now;
-        }
         // Home may have been left open for days.
         let mut changed = back && state.nav.current() == &Route::Home;
         if changed {
@@ -1406,7 +1635,7 @@ impl Session {
         }
         while let Ok(loaded) = self.loaded.try_recv() {
             #[cfg(test)]
-            if !matches!(loaded, Loaded::Made(..)) {
+            if !matches!(loaded, Loaded::Made(..) | Loaded::Kept(..)) {
                 self.taken += 1;
             }
             changed |= self.arrived(state, loaded);
@@ -1422,19 +1651,51 @@ impl Session {
             self.sing(state);
         }
         changed |= self.follow_engine(state);
-        changed |= self.follow_mix(state);
         self.follow(state);
         self.date(state);
         changed |= self.tell_saved(state);
+        // The words of a song that has just come may be on their way as those of the next one:
+        // they are taken over before the next one is another.
         changed |= self.words.poll(&mut state.player);
+        self.look_ahead(state);
+        if self.undecided.is_some() && state.toolbar.open != Some(ConnectSection::Devices) {
+            // The list was closed again without an answer.
+            (self.undecided, state.connect.choosing) = (None, false);
+        }
         changed |= self.panel.sync(state, &self.worker);
         changed |= self.covers.poll(state);
+        if let Some((covers, answers)) = self.covers.first_page(state).zip(self.answers.as_ref()) {
+            answers.set_first_page(covers);
+        }
         if self.looks() && state.now >= self.next_read {
             self.reading = true;
             self.worker.send(Job::Read(self.ticket));
         }
         self.keep_searches(state);
+        self.keep_song(state, false);
         changed
+    }
+
+    /// Notes the song on the bar, for the next start to begin with: as another comes on, as it starts
+    /// and stops, and as Tint is `closing`, since where it was is noted with it.
+    pub fn keep_song(&mut self, state: &State, closing: bool) {
+        let player = &state.player;
+        let Some((answers, track)) = self.answers.as_ref().zip(player.track.as_ref()) else { return };
+        // It is another service's, or the one that is noted already.
+        if self.aside.is_some() || self.is_as_it_was(state) {
+            return;
+        }
+        let cover = track.art.as_ref();
+        let (running, palette) = (player.clock.running, cover.and_then(|cover| state.art.palette(cover)).copied());
+        if !closing && self.noted.as_ref().is_some_and(|(noted, ran, coloured)| (*ran, *coloured) == (running, palette.is_some()) && noted == track) {
+            return;
+        }
+        self.noted = Some((track.clone(), running, palette.is_some()));
+        let side = cover.and_then(|cover| state.art.side(cover));
+        if let Some(left) = on_the_bar(state) {
+            let (Transport { shuffle, repeat, .. }, volume) = (player.transport, player.volume_available.then_some(player.volume));
+            answers.set_song(&Song { left, at: tint_history::now() as i64, side, palette, shuffle, repeat, volume });
+        }
     }
 
     /// Keeps what was searched for when it is another list than the one that was kept last.
@@ -1453,11 +1714,32 @@ impl Session {
                 if let Err(error) = &result {
                     self.heard(error);
                 }
+                state.connect.chosen.clone_from(&self.last);
                 self.panel.receive(state, ticket, result)
             }
-            Reply::Transferred(ticket, result) | Reply::Queued(ticket, result) => {
+            Reply::Transferred(ticket, device, result) => {
+                self.answered(now);
+                if result.is_ok() {
+                    // With nothing playing, Spotify doesn't call it the active one after that.
+                    self.remember(&device);
+                    state.connect.chosen = Some(device);
+                }
+                self.panel.finish(state, &self.worker, ticket, result)
+            }
+            Reply::Queued(ticket, result) => {
                 self.answered(now);
                 self.panel.finish(state, &self.worker, ticket, result)
+            }
+            Reply::Several(command) => {
+                self.answered(now);
+                if command.is_none() {
+                    self.starts -= 1;
+                    if self.starts > 0 {
+                        // Something else was picked since, which has an answer of its own.
+                        return false;
+                    }
+                }
+                self.ask_where(state, command)
             }
             Reply::Played(result) => {
                 self.answered(now);
@@ -1469,18 +1751,12 @@ impl Session {
                     }
                     return false;
                 }
-                if result.is_err() {
-                    self.mix_refused(state);
-                }
+                self.newest = None;
                 self.settled(state, result)
             }
             Reply::Controlled(result) => {
                 self.answered(now);
                 self.settled(state, result)
-            }
-            Reply::HandedOver(song, result) => {
-                self.answered(now);
-                self.handed_over(state, song, result)
             }
             Reply::Volume(result) => {
                 self.answered(now);
@@ -1512,10 +1788,13 @@ impl Session {
                     }
                 };
                 self.asked_left = false;
+                self.told = true;
+                let left = snapshot.and_then(|snapshot| snapshot.left());
                 let last = self.last_played(state);
+                self.was.take_if(|_| left.is_some() || !self.dusty);
                 let Some(here) = &mut self.here else { return false };
                 here.offer(last);
-                if let Some(left) = snapshot.and_then(|snapshot| snapshot.left()) {
+                if let Some(left) = left {
                     here.resume(left);
                 }
                 let shows = self.playing_here && self.aside.is_none();
@@ -1524,8 +1803,16 @@ impl Session {
                 }
                 shows
             }
+            Reply::Ahead(song, result) => {
+                if let Err(error) = &result {
+                    self.heard(error);
+                }
+                self.ahead.answered(now, &song, result);
+                false
+            }
             Reply::LinedUp(result) => {
                 self.answered(now);
+                self.ahead.grown(now);
                 if let Err(error) = &result {
                     self.heard(error);
                 }
@@ -1577,23 +1864,38 @@ impl Session {
         true
     }
 
-    /// The last song the account played, and what from. Where Spotify won't name it, it is the
-    /// last one this computer remembers, as on Home.
-    fn last_played(&self, state: &State) -> Option<(Track, Option<String>)> {
-        if let Some(last) = self.library.recent().first() {
-            return Some((catalog::track(&last.track), last.context.as_ref().map(|context| context.uri.clone())));
+    /// The last song the account played, what from, and how far it was. Where Spotify won't name it,
+    /// it is the last one this computer remembers, as on Home.
+    fn last_played(&self, state: &State) -> Option<Left> {
+        let was = self.was.as_ref();
+        // Another may have been played on a phone since the last run, and the first song that is
+        // offered stays on the bar.
+        if self.dusty {
+            return was.map(|was| was.left.clone());
+        }
+        let recent = self.library.recent().first();
+        // Spotify counts a song as played some time after it has begun: the one Tint was closed on
+        // may be missing there.
+        if let Some(was) = was.filter(|was| recent.and_then(|last| last.played_at).is_none_or(|at| at.unix_seconds() <= was.at)) {
+            return Some(was.left.clone());
+        }
+        if let Some(last) = recent {
+            let context = last.context.as_ref().map(|context| context.uri.clone());
+            return Some(Left { track: catalog::track(&last.track), context, position_ms: 0.0 });
         }
         let last = state.library.home.ready()?.recent.first()?;
-        Some((last.track.clone(), last.context.clone()))
+        Some(Left { track: last.track.clone(), context: last.context.clone(), position_ms: 0.0 })
     }
 
-    /// It has just become known. A player with no song shows it.
+    /// It has just become known. A player with no song shows it, and so does one with the song Tint
+    /// was closed on, if that isn't it.
     fn offer(&mut self, state: &mut State) {
-        let (last, empty) = (self.last_played(state), state.player.track.is_none() && self.aside.is_none());
+        let (last, empty) = (self.last_played(state), (state.player.track.is_none() || self.is_as_it_was(state)) && self.aside.is_none());
         if let Some(here) = self.here.as_mut().filter(|_| !self.asked_left) {
             here.offer(last);
             if self.playing_here && empty {
                 here.show(state);
+                self.was.take_if(|_| !self.dusty);
             }
         }
         if empty && self.asleep && self.steers() {
@@ -1601,25 +1903,43 @@ impl Session {
         }
     }
 
+    /// The song on the bar is the one Tint was closed on, and may have to give way yet.
+    fn is_as_it_was(&self, state: &State) -> bool {
+        let on = state.player.track.as_ref().map(|track| &track.uri);
+        self.was.as_ref().is_some_and(|was| on == Some(&was.left.track.uri))
+    }
+
+    /// Puts a song on the bar that isn't playing.
+    fn lay(state: &mut State, song: Left) {
+        let player = &mut state.player;
+        player.generation += 1;
+        player.lyrics = Lyrics::None;
+        player.clock = Clock { position_ms: song.position_ms, at: state.now, running: false };
+        (player.track, player.context) = (Some(song.track), song.context);
+    }
+
     /// No device is active. The song that was on stays on the bar, paused, and Play goes on
     /// with it. Where there is none, as when Tint has just been opened, it is the last one
     /// the account played.
     fn rest(&mut self, state: &mut State) {
         let now = state.now;
-        let last = if state.player.track.is_none() { self.last_played(state) } else { None };
-        let player = &mut state.player;
-        player.volume_available = false;
-        if player.track.is_none() {
-            player.clock = Clock::STOPPED;
-            let Some((track, context)) = last else {
-                player.context = None;
-                player.transport.playback = Playback::Unavailable;
-                return;
-            };
-            player.generation += 1;
-            player.lyrics = Lyrics::None;
-            (player.track, player.context) = (Some(track), context);
+        state.player.volume_available = false;
+        let on = |state: &State| state.player.track.as_ref().map(|track| track.uri.clone());
+        if state.player.track.is_none() || self.is_as_it_was(state) {
+            let last = self.last_played(state);
+            self.was.take_if(|_| !self.dusty);
+            match last {
+                Some(last) if on(state).as_ref() != Some(&last.track.uri) => Session::lay(state, last),
+                None if state.player.track.is_none() => {
+                    state.player.clock = Clock::STOPPED;
+                    state.player.context = None;
+                    state.player.transport.playback = Playback::Unavailable;
+                    return;
+                }
+                _ => {}
+            }
         }
+        let player = &mut state.player;
         if player.clock.running {
             player.clock = Clock { position_ms: player.position_ms(now), at: now, running: false };
         }
@@ -1629,28 +1949,36 @@ impl Session {
 
     fn look(&mut self, state: &mut State, result: Result<Option<Box<Snapshot>>, ApiError>) -> bool {
         let now = state.now;
-        let resting = if self.visible { RESTING_EVERY } else { UNSEEN_EVERY };
         let snapshot = match result {
             Ok(snapshot) => snapshot.map(|snapshot| *snapshot),
             // What is shown stays: a network that dropped one answer hasn't stopped the music.
             Err(error) => {
                 self.heard(&error);
+                let pressed = self.early.take().is_some();
+                if pressed {
+                    state.player.transport.playback = Playback::Paused;
+                    Session::say(state, connect::player_message(&error));
+                }
                 let wait = match error {
                     ApiError::RateLimited { retry_after } => retry_after + 1.0,
                     _ => 0.0,
                 };
-                self.next_read = now + wait.max(resting);
-                return false;
+                self.next_read = now + wait.max(RESTING_EVERY);
+                self.ahead.rest(now + wait);
+                return pressed;
             }
         };
+        self.told = true;
         let mut taken = false;
-        if let Some(until) = self.picked {
+        if let Some(Picked { until, passed }) = &self.picked {
             if let (Some(snapshot), Some(picked)) = (&snapshot, &mut state.player.track) && let Some(address) = snapshot.address_of(picked) {
                 picked.uri = address.to_owned();
                 taken = true;
             }
+            let on = snapshot.as_ref().and_then(Snapshot::song);
+            let other = on.zip(passed.as_ref()).is_some_and(|(on, passed)| !passed.iter().any(|song| song == on));
             // Spotify still has the song before the one just picked.
-            if now < until && !taken {
+            if now < *until && !taken && !other {
                 self.next_read = now + SETTLE;
                 return false;
             }
@@ -1660,16 +1988,19 @@ impl Session {
         // That none is active Spotify says with nothing at all, or with one that isn't.
         self.asleep = snapshot.as_ref().is_none_or(Snapshot::is_asleep);
         // One that sleeps and names no song says nothing of the one that was on.
-        let device = snapshot.filter(|snapshot| !self.asleep || snapshot.has_song()).and_then(|snapshot| snapshot.publish(state));
+        let says = snapshot.filter(|snapshot| !self.asleep || snapshot.song().is_some());
+        if says.is_some() {
+            self.was = None;
+        }
+        let device = says.and_then(|snapshot| snapshot.publish(state));
         if self.asleep {
             self.rest(state);
         }
         self.seen = Seen::of(state);
         let moved = device != self.device;
         self.device = device;
-        if self.device.is_some() && self.device != self.last {
-            self.last.clone_from(&self.device);
-            self.vault.save_later(DEVICE, &self.last);
+        if let Some(device) = self.device.clone() {
+            self.remember(&device);
         }
         self.hush(state);
         // What an open panel was told right behind the press was still from before it.
@@ -1684,7 +2015,7 @@ impl Session {
         let player = &state.player;
         // An advert or a podcast comes without a name and has no clock. A song follows it all the same.
         let playing = player.clock.running || player.transport.playback == Playback::Playing;
-        let mut wait = if self.visible && playing { PLAYING_EVERY } else { resting };
+        let mut wait = if playing { PLAYING_EVERY } else { RESTING_EVERY };
         if player.clock.running && player.duration_ms() > 0.0 {
             // The song's end is a look of its own: the next one has started by then.
             let left = (player.duration_ms() - player.position_ms(now)) / 1000.0;
@@ -1694,7 +2025,7 @@ impl Session {
             wait = wait.min(CONFIRM);
         }
         self.next_read = now + wait;
-        self.mixer.answers = true;
+        self.catch_up(state);
         late || before != face(state)
     }
 }

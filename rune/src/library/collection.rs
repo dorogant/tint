@@ -8,8 +8,8 @@
 
 use super::gleam;
 use super::order::{Look, Sort};
-use super::song::{At, Carried, credits, dots, keep, slip};
-use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, name, picture, pressed, releases, remark, song, waiting};
+use super::song::{At, Carried, credits, dots, keep, slip, way};
+use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, leads, picture, pressed, releases, remark, song, title, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::backdrop::band::RIB;
 use crate::components::{coin, cover, swapped, waits};
@@ -22,7 +22,7 @@ use crate::navigation::Route;
 use crate::theme::{BLACK, WHITE, accent, duration, selection};
 use crate::transport::{Command, Playback};
 use crate::words::{self, fill, t};
-use rune::{Align, Color, El, GrowthSpec, Link, LinkPaint, PopupMenu, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
+use rune::{Align, Color, El, GrowthSpec, PopupMenu, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
 use std::rc::Rc;
 
 /// A row's height in Compact points, and an album's: its songs have no covers.
@@ -31,12 +31,19 @@ pub(super) const ALBUM_ROW: f32 = 48.0;
 
 /// The air between a song and the album beside it, however long its title is.
 const BETWEEN: f32 = 16.0;
+/// The sign in a row that keeps its song.
+const KEEP: f32 = 15.0;
 
 /// How many of an artist's popular songs the page opens with.
 const POPULAR: usize = 5;
 
 /// How far from the end of what has loaded the next songs are asked for, in rows.
 const AHEAD: usize = 20;
+
+/// How far past the rows that are built the covers and the ticks are had ready. For each that came after its
+/// row was built the whole page was built again: the middle picture of a playlist scrolled by 30 points each
+/// took an M3 2.8 ms, and takes it 1.5.
+const NEXT: usize = 10;
 
 /// The field that finds a song in the list, in Compact points across.
 const FIND: f32 = 240.0;
@@ -80,7 +87,7 @@ pub fn collection(app: &Tint, uri: &str, width: f32, tall: f32) -> El {
         page = page.child(band.h(art + s.px(BAND)));
     }
     let page = page.child(heading(app, uri, data, width, art).key("collection-heading")).child(songs);
-    gleam::lit(app, page, art + s.px(BAND))
+    gleam::lit(app, page, gleam::Over::Heading, art + s.px(BAND))
 }
 
 /// The picture of the thing at `uri`: Some(None) for one that has no picture,
@@ -97,8 +104,9 @@ fn band(app: &Tint, uri: &str) -> Option<El> {
     let s = app.scale();
     let light = match art(app, uri)? {
         Some(art) => {
-            // Behind frosted glass it needs no more pixels than the tile that opened the page has.
-            app.art.get(art, s.px(96.0))?;
+            // Behind frosted glass it needs no more pixels than the tile that opened the page has. Where it is seen
+            // as it is, it is as wide as the page.
+            app.art.get(art, s.px(if app.settings.heading.behind.uncovers() { 320.0 } else { 96.0 }))?;
             fx::band(art)
         }
         None => {
@@ -107,7 +115,7 @@ fn band(app: &Tint, uri: &str) -> Option<El> {
         }
     };
     // A rib past the page on either side, so the ends of the glass are never seen.
-    let rib = s.px(RIB);
+    let rib = s.px(RIB * app.settings.heading.ribs);
     Some(light.key("collection-band").pin(Some(-rib), Some(0.0), Some(-rib), None).a11y_hidden().transition(Transition::opacity()))
 }
 
@@ -232,9 +240,6 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     let loaded = data.ready();
     let card = known(app, uri);
     let kind = loaded.map_or_else(|| kind_of(uri), |collection| collection.kind);
-    let title = loaded.map(|collection| collection.title.as_str()).or(card.map(|card| card.title.as_str()));
-    // A playlist of Spotify's own comes without its name.
-    let title = title.map(|title| if title.is_empty() { t("Playlist") } else { title }).or((kind == CollectionKind::Songs).then_some("Liked Songs"));
     let shown = self::art(app, uri);
     let picture_of = shown.flatten();
     let radius = if kind == CollectionKind::Artist { art / 2.0 } else { s.px(12.0) };
@@ -263,8 +268,8 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
         text(chip.to_uppercase()).font(TextStyle::new(s.type_size(10.0), 700.0).tracking(0.8)).color(WHITE.alpha(0.72)),
     );
     let room = width - art - s.px(24.0);
-    let title = match title {
-        Some(title) => s.headline(name(uri, title), room, 0.87).mt(s.px(9.0)),
+    let title = match title(app, uri) {
+        Some(title) => s.headline(title, room, 0.87).mt(s.px(9.0)),
         None => ghost(s.px(280.0), s.px(34.0), s.px(10.0)).mt(s.px(15.0)),
     };
     // Its foot is the cover's, unless a long name needs more room than that.
@@ -273,14 +278,13 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     let written = loaded.map(|collection| collection.about.as_str()).filter(|written| !written.is_empty());
     let lines = ((art - s.px(BESIDE)) / s.px(WRITTEN)).floor().clamp(0.0, 2.0) as usize;
     if let Some(written) = written.filter(|_| lines > 0) {
-        let written = s.label(written, 12.5, 400.0, 0.62).key("collection-about").mt(s.px(5.0)).w_full().max_lines(lines).help_when_truncated(written);
-        words = words.child(written);
+        words = words.child(s.lines(written, 12.5, 400.0, 0.62, room, lines).key("collection-about").mt(s.px(5.0)).w_full());
     }
     let about = match loaded {
-        Some(collection) => about(app, collection),
+        Some(collection) => about(app, collection, room),
         // Nothing is on its way to a page that failed: only the artists a card names.
         None if matches!(data, Loadable::Failed(_)) => {
-            s.label(card.and_then(|card| card.subtitle.as_deref()).unwrap_or_default(), 12.5, 500.0, ABOUT).truncate()
+            s.line(card.and_then(|card| card.subtitle.as_deref()).unwrap_or_default(), 12.5, 500.0, ABOUT, room)
         }
         None => ghost(s.px(170.0), s.px(10.0), s.px(5.0)).mt(s.px(6.0)),
     };
@@ -292,10 +296,10 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     row().gap(s.px(24.0)).child(cover).child(words)
 }
 
-/// Whose it is, and how much of it there is.
-fn about(app: &Tint, collection: &Collection) -> El {
+/// Whose it is, and how much of it there is, on a line of `width` points.
+fn about(app: &Tint, collection: &Collection, width: f32) -> El {
     let s = app.scale();
-    let line = |words: String| s.label(words, 12.5, 500.0, ABOUT);
+    let line = |words: &str| s.line(words, 12.5, 500.0, ABOUT, width);
     let count = collection.count();
     let mut parts: Vec<String> = Vec::new();
     match collection.kind {
@@ -305,7 +309,7 @@ fn about(app: &Tint, collection: &Collection) -> El {
                 let mut letters = genre.chars();
                 letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
             });
-            return line(genres.collect::<Vec<_>>().join(" · ")).shrink().truncate();
+            return line(&genres.collect::<Vec<_>>().join(" · ")).shrink();
         }
         CollectionKind::Playlist => parts.push(collection.byline.clone()),
         CollectionKind::Album => parts.extend(collection.year.clone()),
@@ -319,13 +323,15 @@ fn about(app: &Tint, collection: &Collection) -> El {
         parts.push(words::length((collection.total_ms() / 1000.0) as i64));
     }
     parts.retain(|part| !part.is_empty());
-    let rest = line(parts.join(" · "));
+    let rest = parts.join(" · ");
     if collection.artists.is_empty() {
-        return rest.shrink().truncate();
+        return line(&rest).shrink();
     }
     // The names are links, and give way to the figures.
-    let names = credits(&collection.artists, |names| s.label(names, 12.5, 600.0, 0.9)).shrink().min_w(0.0).truncate();
-    row().w_full().center_y().child(names).child(line(" · ".to_owned())).child(rest)
+    let dot = " · ";
+    let room = width - s.wide(dot, 12.5, 500.0) - s.wide(&rest, 12.5, 500.0);
+    let names = credits(s, &collection.artists, 600.0, 0.9, room.max(0.0)).shrink().min_w(0.0);
+    row().w_full().center_y().child(names).child(line(dot)).child(line(&rest))
 }
 
 /// Play, Shuffle and, for a playlist, a place of its own in the sidebar.
@@ -353,16 +359,31 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
             app.send(tx, Intent::Play(Play::Context { uri: uri.clone(), shuffled }));
         })
     };
-    // Play is the one thing to press here: a coin of the trim metal.
-    let play = coin(app, &PLAY, s.px(48.0), s.px(22.0));
+    // Play is the one thing to press here: a coin of the trim metal. While this is what plays it is the player's own
+    // button, as on Spotify: it pauses, and goes on from there.
+    let here = app.player.context.as_deref() == Some(uri) && app.player.transport.playback != Playback::Unavailable;
+    let plays = here && app.player.transport.playback == Playback::Playing;
+    let play = coin(app, if plays { &PAUSE } else { &PLAY }, s.px(48.0), s.px(22.0));
     let play = if app.still.get() { play } else { play.hover_scale(1.05) };
+    let play = if here {
+        let name = t(if plays { "Pause" } else { "Play" });
+        let body = play.key("collection-play").role("button").label(name).help(name).focusable(true);
+        pressed(app, body, 0.93).on_press(|app: &mut Tint, tx: &mut Tx| {
+            if app.player.transport.playback != Playback::Playing {
+                app.ripple(tx, "collection-play");
+            }
+            app.send(tx, Intent::Transport(Command::TogglePlayPause));
+        })
+    } else {
+        start("collection-play", "Play", false, play)
+    };
     let round = || el().size(s.px(36.0), s.px(36.0)).center().radius(s.px(18.0)).hover_fill(WHITE.alpha(0.09));
     let shuffle = round().child(answers(app, "collection-shuffle", KICK, s.symbol(&SHUFFLE, 18.0, 0.78)));
     let mut buttons = row()
         .mt(s.px(16.0))
         .gap(s.px(8.0))
         .center_y()
-        .child(start("collection-play", "Play", false, play))
+        .child(play)
         .child(start("collection-shuffle", "Shuffle", true, shuffle).ml(s.px(4.0)));
     if let Some(pinned) = super::pinned(app, uri).filter(|_| kind == CollectionKind::Playlist) {
         let name = t(if pinned { "Unpin" } else { "Pin to Sidebar" });
@@ -491,6 +512,18 @@ fn listing(app: &Tint, uri: &str, width: f32, count: usize, order: Order) -> El 
     let (keys, rows, order_of_rows) = (uri.to_owned(), uri.to_owned(), order.clone());
     let version = app.library.collection(uri).ready().map(|collection| (collection.revision, order.clone()));
     let at = |order: &Order, index: usize| order.as_ref().map_or(Some(index), |order| order.get(index).copied());
+    // Past the ones that are built, whichever way the list is scrolled.
+    let next = move |app: &Tint, order: &Order, uri: &str, index: usize| {
+        for near in [index.checked_sub(NEXT), Some(index + NEXT)].into_iter().flatten().filter(|near| *near < count) {
+            let Some(entry) = at(order, near).and_then(|at| app.entries(uri)?.get(at)) else { continue };
+            if let Some(art) = entry.track.art.as_ref().filter(|_| !album) {
+                app.art.ready(art, app.scale().px(home::SONG));
+            }
+            if song::is_listed(&entry.track) {
+                app.saved.ready(&entry.track.uri);
+            }
+        }
+    };
     // A growth stack: a row that joins or leaves while the page is open opens or
     // closes its place instead of the list jumping.
     let list = col().key("tracks").w(width).mt(scale.px(4.0)).growth(GrowthSpec::default()).virtual_rows(
@@ -504,6 +537,7 @@ fn listing(app: &Tint, uri: &str, width: f32, count: usize, order: Order) -> El 
             let at = at(&order_of_rows, index).unwrap_or(usize::MAX);
             let key = app.entries(&rows).and_then(|entries| entries.get(at)).map_or_else(String::new, |entry| format!("row-{}", entry.id));
             let row = track_row(app, key, &rows, at, index, width);
+            next(app, &order_of_rows, &rows, index);
             // The rest of what an artist is known for comes up as the shelf below makes room for it.
             if artist && index >= POPULAR { swapped(app, row) } else { row }
         },
@@ -607,6 +641,7 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
     };
     let from = if album { format!("{key}-number") } else { cover_key };
     let place = ordinal(app, track.playable, number, current).key(format!("{key}-number"));
+    let (clear, tail, long) = (s.px(12.0), s.px(34.0), s.px(48.0));
     let mut line = row()
         .key(key.clone())
         .size(width, height)
@@ -618,18 +653,18 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
         .child(place)
         .child(names.key(format!("{key}-song")));
     if !album {
-        line = line.child(album_of(app, entry).key(format!("{key}-album")).ml(s.px(BETWEEN)));
+        let room = width - s.px(10.0) - s.px(30.0) - title_width - clear - s.px(KEEP + 7.0) - long - tail;
+        line = line.child(album_of(app, entry, room.max(0.0)).key(format!("{key}-album")).ml(s.px(BETWEEN)));
     }
     let kept = format!("{key}-keep");
-    let tail = s.px(34.0);
     let more = {
         let (list, near) = (uri.to_owned(), kept.clone());
         dots(app, format!("{key}-more"), move |app: &mut Tint, tx: &mut Tx, own: &str| options(app, tx, &list, id, &near, At::Element(own)))
     };
     line = line
-        .child(spacer().min_w(s.px(12.0)))
-        .child(keep(app, kept.clone(), track, 15.0, false))
-        .child(s.digits(duration(track.duration_ms), 12.0, 500.0, 0.65).w(s.px(48.0)).align(Align::End))
+        .child(spacer().min_w(clear))
+        .child(keep(app, kept.clone(), track, KEEP, false))
+        .child(s.digits(duration(track.duration_ms), 12.0, 500.0, 0.65).w(long).align(Align::End))
         .child(row().w(tail).justify_center().child(more));
     if current {
         line = line.fill(selection());
@@ -664,7 +699,7 @@ fn ordinal(app: &Tint, playable: bool, number: usize, current: bool) -> El {
     let rest = if waiting {
         waits(app).ml(s.px(3.0))
     } else if sounding {
-        icon(&WAVES, s.px(14.0)).color(accent())
+        icon(&WAVES, s.px(14.0)).color(accent()).role("img").label(t("Playing"))
     } else if current {
         s.digits(number.to_string(), 12.0, 600.0, 1.0).color(accent())
     } else {
@@ -680,14 +715,15 @@ fn ordinal(app: &Tint, playable: bool, number: usize, current: bool) -> El {
     place.child(if gives_way { rest.group_opacity(1.0, 0.0) } else { rest })
 }
 
-/// The album a song is on, which leads to it.
-fn album_of(app: &Tint, entry: &Entry) -> El {
+/// The album a song is on, which leads to it, on a line of `width` points.
+fn album_of(app: &Tint, entry: &Entry, width: f32) -> El {
     let s = app.scale();
     let Some(album) = &entry.track.album else { return el() };
-    let line = s.label(&album.name, 12.5, 400.0, 0.65).shrink().min_w(0.0).truncate();
+    let (size, weight) = (12.5, 400.0);
+    let line = s.line(&album.name, size, weight, 0.65, width).shrink().min_w(0.0);
     let Some(uri) = &album.uri else { return line };
-    let under = LinkPaint::new().color(WHITE).underline(WHITE.alpha(0.7));
-    line.focusable(false).link(Link::new(0..album.name.len(), uri.clone()).hover(under)).link_menu(false).on_link(|app: &mut Tint, uri: &str, _: &mut Tx| {
+    let link = way(&album.name, uri, 0, s.end(&album.name, size, weight, width));
+    leads(line, uri).focusable(false).link(link).link_menu(false).on_link(|app: &mut Tint, uri: &str, _: &mut Tx| {
         app.nav.open(uri);
     })
 }

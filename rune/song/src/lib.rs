@@ -10,6 +10,8 @@
 //!
 //! Nothing here plays, records or draws: the host brings the sound, and the passes that run
 //! the shaders are the views' (rune/src/backdrop).
+//!
+//! `relief` is this app's own: how loud each part of a song was, for the playhead.
 
 // `x.max(0.0).min(1.0)` is Swift's `min(1, max(0, x))`, which takes what isn't a number to
 // 0. `clamp` hands it on, and from there it would reach the shader.
@@ -23,6 +25,7 @@ mod frame;
 mod memory;
 mod pitch;
 pub mod rain;
+pub mod relief;
 pub mod shader;
 
 pub use analyzer::Analyzer;

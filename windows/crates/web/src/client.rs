@@ -140,12 +140,27 @@ const ITEMS_AT_ONCE: usize = 100;
 /// A wait Spotify asks for is sat through when it is this short.
 const LONGEST_WAIT: f64 = 15.0;
 
+/// Spotify's answers as they came, for an app that shows a page before Spotify has said a word
+/// of it. What is kept, where and for how long is the app's own. An address is all of what was
+/// asked, search words and playlist IDs with it, and never holds a token.
+pub trait Shelf: Send + Sync {
+    /// What Spotify last answered at `address`, however long ago.
+    fn last(&self, address: &str) -> Option<Vec<u8>>;
+    /// The same if it is as good as a new answer. Spotify isn't asked then.
+    fn good(&self, address: &str) -> Option<Vec<u8>>;
+    /// Called on the thread that asked, before it has its answer.
+    fn keep(&self, address: &str, answer: Vec<u8>);
+}
+
 struct Inner {
     tokens: Tokens,
     base: Url,
     /// Spotify asked for a wait too long to sit through; nothing is sent until then.
     paused_until: Mutex<Option<Instant>>,
-    sleep: Box<dyn Fn(Duration) + Send + Sync>,
+    sleep: Arc<dyn Fn(Duration) + Send + Sync>,
+    shelf: Option<Arc<dyn Shelf>>,
+    /// It answers from the shelf alone.
+    recalls: bool,
 }
 
 /// Spotify's Web API, authorised by a `Tokens`.
@@ -163,7 +178,38 @@ impl Client {
     /// `sleep`: a test passes one that returns at once, an app may pass one
     /// that gives up when the app is closing.
     pub fn with_sleep(tokens: &Tokens, sleep: impl Fn(Duration) + Send + Sync + 'static) -> Client {
-        Client { inner: Arc::new(Inner { tokens: tokens.clone(), base: tokens.endpoints().api.clone(), paused_until: Mutex::new(None), sleep: Box::new(sleep) }) }
+        Client {
+            inner: Arc::new(Inner {
+                tokens: tokens.clone(),
+                base: tokens.endpoints().api.clone(),
+                paused_until: Mutex::new(None),
+                sleep: Arc::new(sleep),
+                shelf: None,
+                recalls: false,
+            }),
+        }
+    }
+
+    fn beside(&self, shelf: Option<Arc<dyn Shelf>>, recalls: bool) -> Client {
+        let Inner { tokens, base, sleep, .. } = &*self.inner;
+        Client { inner: Arc::new(Inner { tokens: tokens.clone(), base: base.clone(), paused_until: Mutex::new(None), sleep: sleep.clone(), shelf, recalls }) }
+    }
+
+    /// The same with what Spotify answers put on `shelf`, and taken from there where that will do.
+    pub fn keeping(&self, shelf: Arc<dyn Shelf>) -> Client {
+        self.beside(Some(shelf), false)
+    }
+
+    /// Another client on this sign-in and this shelf, with a wait of its own. One that Spotify
+    /// has told to wait sends nothing until then, whatever it is asked.
+    pub fn apart(&self) -> Client {
+        self.beside(self.inner.shelf.clone(), self.inner.recalls)
+    }
+
+    /// One that knows what is on the shelf and nothing else: it sends nothing, and what isn't
+    /// there fails. For something to show until Spotify has answered. None without a shelf.
+    pub fn recalling(&self) -> Option<Client> {
+        self.inner.shelf.clone().map(|shelf| self.beside(Some(shelf), true))
     }
 
     /// The sign-in this client uses.
@@ -205,8 +251,23 @@ impl Client {
     }
 
     fn get_url<T: DeserializeOwned>(&self, url: &Url) -> Result<T, ApiError> {
+        let Inner { shelf, recalls, .. } = &*self.inner;
+        if let Some(shelf) = shelf {
+            let kept = if *recalls { shelf.last(url.as_str()) } else { shelf.good(url.as_str()) };
+            // One that can't be read, as another version may have kept it, counts as none.
+            if let Some(answer) = kept.and_then(|kept| serde_json::from_slice(&kept).ok()) {
+                return Ok(answer);
+            }
+        }
+        if *recalls {
+            return Err(ApiError::Network("nothing kept".into()));
+        }
         let bytes = self.send(Method::Get, url, None)?;
-        serde_json::from_slice(&bytes).map_err(|error| ApiError::Decode(error.to_string()))
+        let answer = serde_json::from_slice(&bytes).map_err(|error| ApiError::Decode(error.to_string()))?;
+        if let Some(shelf) = shelf {
+            shelf.keep(url.as_str(), bytes);
+        }
+        Ok(answer)
     }
 
     /// One request, authorised, tried again where trying again helps:
@@ -462,6 +523,14 @@ impl Client {
     /// ten a request. `GET artists/{id}/albums?include_groups=album,single&limit=10`, three pages
     pub fn artist_albums(&self, id: &str) -> Result<Vec<AlbumRef>, ApiError> {
         self.all(&["artists", id, "albums"], &[("include_groups", "album,single"), ("limit", "10")], 30)
+    }
+
+    /// Ten releases of one kind that an artist put out, the newest first, from the place
+    /// `offset` on. `group` is Spotify's `album`, `single` or `compilation`: asked for together,
+    /// every album comes before the first single.
+    /// `GET artists/{id}/albums?include_groups=…&limit=10&offset=…`
+    pub fn artist_releases(&self, id: &str, group: &str, offset: usize) -> Result<Paging<AlbumRef>, ApiError> {
+        self.get(&["artists", id, "albums"], &[("include_groups", group), ("limit", "10"), ("offset", &offset.to_string())])
     }
 
     /// Which of these URIs are in the library, in the order asked.

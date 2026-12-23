@@ -4,13 +4,16 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
 use common::{Meter, PLAYBACK_SCOPE, LIBRARY_SCOPE, CLIENT_ID, REFRESH_TOKEN, Reply, Request, Server, album, album_track, artist, id, page, playlist, profile, slice, spotify, track};
-use tint_web::{ApiError, Artist, Client, Grant, MemoryGrantStore, PlaybackStart, PlaybackStarter, PopularSongs, StartError, Tokens, TopRange};
+use tint_web::{
+    ApiError, Artist, Client, Grant, Library, LibraryChanges, LibraryPrefs, MemoryGrantStore, PlaybackStart, PlaybackStarter, PopularSongs, SavedAlbumsState, Shelf, StartError, Tokens, TopRange,
+};
 
 /// Something valid for every endpoint, so a test of the asking has an answer.
 fn anything(request: &Request) -> Reply {
@@ -59,6 +62,7 @@ fn every_call_asks_what_the_mac_asks() {
     client.artist("ARTIST").unwrap();
     client.songs_by(&an_artist("Daft Punk"), 20).unwrap();
     client.artist_albums("ARTIST").unwrap();
+    client.artist_releases("ARTIST", "single", 20).unwrap();
     client.library_contains(&uris).unwrap();
     client.save_to_library(&uris).unwrap();
     client.remove_from_library(&uris[..1]).unwrap();
@@ -86,6 +90,7 @@ fn every_call_asks_what_the_mac_asks() {
         "GET /v1/artists/ARTIST",
         "GET /v1/search?limit=10&offset=20&q=artist:\"Daft Punk\"&type=track",
         "GET /v1/artists/ARTIST/albums?include_groups=album,single&limit=10",
+        "GET /v1/artists/ARTIST/albums?include_groups=single&limit=10&offset=20",
         "GET /v1/me/library/contains?uris=spotify:track:a,spotify:track:b",
         "PUT /v1/me/library?uris=spotify:track:a,spotify:track:b",
         "DELETE /v1/me/library?uris=spotify:track:a",
@@ -690,6 +695,120 @@ fn a_playlist_spotify_made_answers_404_and_nothing_else_is_asked() {
     let header = client.playlist("MINE").unwrap();
     assert_eq!((header.name.as_str(), header.item_count), ("Mix", Some(3)));
     assert!(server.to("/v1/playlists/MINE")[0].param("fields").unwrap().contains("items(total),tracks(total)"), "both names for the count are asked for");
+}
+
+// MARK: What is kept
+
+/// Keeps every answer, by the address without the server in front of it.
+#[derive(Default)]
+struct Kept {
+    answers: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// They are as good as new ones.
+    good: AtomicBool,
+}
+
+impl Kept {
+    fn path(address: &str) -> String {
+        address.split_once("/v1/").expect("every call is under /v1/").1.to_owned()
+    }
+
+    fn paths(&self) -> Vec<String> {
+        self.answers.lock().unwrap().keys().cloned().collect()
+    }
+}
+
+impl Shelf for Kept {
+    fn last(&self, address: &str) -> Option<Vec<u8>> {
+        self.answers.lock().unwrap().get(&Kept::path(address)).cloned()
+    }
+
+    fn good(&self, address: &str) -> Option<Vec<u8>> {
+        self.last(address).filter(|_| self.good.load(Ordering::SeqCst))
+    }
+
+    fn keep(&self, address: &str, answer: Vec<u8>) {
+        self.answers.lock().unwrap().insert(Kept::path(address), answer);
+    }
+}
+
+#[test]
+fn what_spotify_answered_is_kept_and_told_again_without_asking() {
+    let (server, _) = spotify(|request| if request.path == "/v1/albums/GONE" { Reply::error(404, "Resource not found") } else { anything(request) });
+    let (plain, _, _) = common::client(&server);
+    assert!(plain.recalling().is_none(), "there is nothing to tell from");
+    let shelf = Arc::new(Kept::default());
+    let client = plain.keeping(shelf.clone());
+    let recalling = client.recalling().unwrap();
+
+    assert!(recalling.me().is_err());
+    assert!(server.requests().is_empty(), "one that recalls sends nothing, not even for a token");
+    client.me().unwrap();
+    client.saved_tracks(50).unwrap();
+    client.save_to_library(&["spotify:track:a".to_owned()]).unwrap();
+    assert!(client.album("GONE").is_err());
+    assert_eq!(shelf.paths(), ["me", "me/tracks?limit=50&offset=50"], "a refusal isn't an answer, and a change has none to keep");
+
+    server.forget();
+    assert_eq!(recalling.me().unwrap().id, "fake-user");
+    assert!(recalling.saved_tracks(50).is_ok());
+    assert!(recalling.saved_tracks(0).is_err(), "another page is another question");
+    assert!(server.requests().is_empty());
+
+    // Spotify is asked all the same, but for what the app finds as good as new.
+    client.me().unwrap();
+    assert_eq!(server.lines(), ["GET /v1/me"]);
+    server.forget();
+    shelf.good.store(true, Ordering::SeqCst);
+    assert_eq!(client.apart().me().unwrap().id, "fake-user");
+    assert!(server.requests().is_empty());
+
+    // One that can't be read is asked for, and is whole again then.
+    shelf.keep("https://api.spotify.com/v1/me", b"{\"id\":".to_vec());
+    assert!(recalling.me().is_err());
+    assert_eq!(client.me().unwrap().id, "fake-user");
+    assert_eq!(server.lines(), ["GET /v1/me"]);
+    assert_eq!(recalling.me().unwrap().id, "fake-user");
+}
+
+#[test]
+fn a_library_is_filled_in_from_what_was_kept_and_an_answer_that_fails_takes_nothing_of_it_away() {
+    let refuses = Arc::new(AtomicBool::new(false));
+    let silent = refuses.clone();
+    let (server, _) = spotify(move |request| match request.path.as_str() {
+        _ if silent.load(Ordering::SeqCst) => Reply::error(500, "down"),
+        "/v1/me/playlists" => Reply::json(page(&[playlist("Mix", "fake-user", 3)], 1, 0, false)),
+        "/v1/me/top/artists" => Reply::json(page(&[artist("Artist")], 1, 0, false)),
+        "/v1/me/albums" => Reply::json(page(&[format!(r#"{{"added_at":"2026-01-01T00:00:00Z","album":{}}}"#, album("Album", "Artist", &[], 0, false))], 1, 0, false)),
+        _ => anything(request),
+    });
+    let (plain, _, _) = common::client(&server);
+    let client = plain.keeping(Arc::new(Kept::default()));
+
+    let mut library = Library::new(LibraryPrefs::default());
+    assert_eq!(library.recall(&client.recalling().unwrap()), LibraryChanges::NONE);
+    assert_eq!((library.profile(), library.load_error(), library.saved_albums_state()), (None, None, SavedAlbumsState::Loading), "nothing kept isn't a failure");
+    for load in library.start(true) {
+        library.apply(load.run(&client));
+    }
+
+    // The next start, before Spotify has said a word.
+    let mut library = Library::new(LibraryPrefs::default());
+    let all = LibraryChanges::PROFILE | LibraryChanges::PLAYLISTS | LibraryChanges::RECENT | LibraryChanges::TOP_ARTISTS | LibraryChanges::SAVED_ALBUMS;
+    server.forget();
+    assert_eq!(library.recall(&client.recalling().unwrap()), all);
+    assert!(server.requests().is_empty());
+    let here = |library: &Library| (library.profile().unwrap().id.clone(), library.playlists().len(), library.top_artists().len(), library.saved_albums().len(), library.saved_albums_state());
+    let kept = ("fake-user".to_owned(), 1, 1, 1, SavedAlbumsState::Loaded);
+    assert_eq!(here(&library), kept);
+
+    refuses.store(true, Ordering::SeqCst);
+    let loads = library.start(true);
+    assert_eq!(loads.len(), 4, "Spotify is still asked for all of it");
+    for load in loads {
+        library.apply(load.run(&client));
+    }
+    assert_eq!(here(&library), kept);
+    assert_eq!(library.load_error().and_then(ApiError::status), Some(500));
 }
 
 // MARK: Starting playback

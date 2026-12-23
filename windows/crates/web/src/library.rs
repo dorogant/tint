@@ -179,6 +179,18 @@ impl LibraryLoad {
     }
 }
 
+impl LibraryLoaded {
+    /// Whether Spotify answered all of it.
+    pub fn is_whole(&self) -> bool {
+        match &self.answer {
+            Answer::Account { profile, playlists } => profile.is_ok() && playlists.is_ok(),
+            Answer::Recent(recent) => recent.is_ok(),
+            Answer::TopArtists(artists) => artists.is_ok(),
+            Answer::SavedAlbums(albums) => albums.is_ok(),
+        }
+    }
+}
+
 /// A batch of songs to ask the liked state of. Made by `Library::next_liked_check`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LikedCheck {
@@ -419,6 +431,19 @@ impl Library {
         [Part::Account, Part::Recent, Part::TopArtists, Part::SavedAlbums].into_iter().map(|part| LibraryLoad { part, epoch: self.epoch }).collect()
     }
 
+    /// Fills in what was kept of an earlier run, to be shown until Spotify has answered.
+    /// `kept` is `Client::recalling`. It reads files: not for the interface's thread. Returns
+    /// what there was. The library's connection and its error are left to Spotify's own answers.
+    pub fn recall(&mut self, kept: &Client) -> LibraryChanges {
+        let loads = self.refresh();
+        let loaded = std::thread::scope(|scope| {
+            // A part whose thread can't be had comes from Spotify like the ones that weren't kept.
+            let asked: Vec<_> = loads.iter().filter_map(|load| std::thread::Builder::new().spawn_scoped(scope, move || load.run(kept)).ok()).collect();
+            asked.into_iter().filter_map(|asked| asked.join().ok()).filter(LibraryLoaded::is_whole).collect::<Vec<_>>()
+        });
+        loaded.into_iter().fold(LibraryChanges::NONE, |changes, loaded| changes | self.apply(loaded))
+    }
+
     /// Takes in what a load brought. An answer for an account that has since
     /// been disconnected changes nothing.
     pub fn apply(&mut self, loaded: LibraryLoaded) -> LibraryChanges {
@@ -468,7 +493,10 @@ impl Library {
                 LibraryChanges::RECENT
             }
             Answer::TopArtists(artists) => {
-                self.top_artists = artists.unwrap_or_default();
+                // Those that are shown stay, as the albums do: the ranking is about the same.
+                if let Ok(artists) = artists {
+                    self.top_artists = artists;
+                }
                 LibraryChanges::TOP_ARTISTS
             }
             Answer::SavedAlbums(Ok(albums)) => {

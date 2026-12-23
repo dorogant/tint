@@ -778,6 +778,10 @@ fn a_library_is_filled_in_from_what_was_kept_and_an_answer_that_fails_takes_noth
         _ if silent.load(Ordering::SeqCst) => Reply::error(500, "down"),
         "/v1/me/playlists" => Reply::json(page(&[playlist("Mix", "fake-user", 3)], 1, 0, false)),
         "/v1/me/top/artists" => Reply::json(page(&[artist("Artist")], 1, 0, false)),
+        "/v1/me/player/recently-played" => {
+            let song = track("Song", "Artist", "Album");
+            Reply::json(page(&[format!(r#"{{"track":{song},"played_at":"2026-01-01T00:00:00Z","context":null}}"#)], 1, 0, false))
+        }
         "/v1/me/albums" => Reply::json(page(&[format!(r#"{{"added_at":"2026-01-01T00:00:00Z","album":{}}}"#, album("Album", "Artist", &[], 0, false))], 1, 0, false)),
         _ => anything(request),
     });
@@ -797,8 +801,11 @@ fn a_library_is_filled_in_from_what_was_kept_and_an_answer_that_fails_takes_noth
     server.forget();
     assert_eq!(library.recall(&client.recalling().unwrap()), all);
     assert!(server.requests().is_empty());
-    let here = |library: &Library| (library.profile().unwrap().id.clone(), library.playlists().len(), library.top_artists().len(), library.saved_albums().len(), library.saved_albums_state());
-    let kept = ("fake-user".to_owned(), 1, 1, 1, SavedAlbumsState::Loaded);
+    let here = |library: &Library| {
+        let shelves = [library.playlists().len(), library.recent().len(), library.top_artists().len(), library.saved_albums().len()];
+        (library.profile().unwrap().id.clone(), shelves, library.saved_albums_state())
+    };
+    let kept = ("fake-user".to_owned(), [1; 4], SavedAlbumsState::Loaded);
     assert_eq!(here(&library), kept);
 
     refuses.store(true, Ordering::SeqCst);

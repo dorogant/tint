@@ -483,9 +483,11 @@ impl Library {
                 }
                 changes
             }
-            // Home's shelves are optional: show what loads.
+            // Home's shelves are optional: show what loads, and what loaded before.
             Answer::Recent(recent) => {
-                self.recent = recent.unwrap_or_default();
+                if let Ok(recent) = recent {
+                    self.recent = recent;
+                }
                 // Where the listener played from elsewhere counts toward the order too.
                 if self.recents.note_history(&self.recent) && self.recents.sort(&mut self.playlists) {
                     return LibraryChanges::RECENT | LibraryChanges::PLAYLISTS;

@@ -7,6 +7,14 @@
     {
       "browser_download_url": "https://github.com/dorogant/tint/releases/download/v0.5.14/Tint-Rune.zip.sig",
       "name": "Tint.zip.sig"
+    },
+    {
+      "browser_download_url": "https://github.com/dorogant/tint/releases/download/v0.5.14/Tint-Windows.zip",
+      "name": "Tint-Windows.zip"
+    },
+    {
+      "browser_download_url": "https://github.com/dorogant/tint/releases/download/v0.5.14/Tint-Windows.zip.sig",
+      "name": "Tint-Windows.zip.sig"
     }
   ],
   "html_url": "https://github.com/dorogant/tint/releases/tag/v0.5.14",

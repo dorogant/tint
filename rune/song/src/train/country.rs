@@ -12,7 +12,7 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 
 use super::dice::{Dice, chance, wander};
-use super::town::{self, FAR, LAMPS, LOT, Lamp, Lot, Plan, QUAY, SHORE, Thing, VILLAGE, kind};
+use super::town::{self, CHURCHES, FAR, HAMLETS, HOMES, INN_LOT, LAMPS, LOT, Lamp, Lot, MILL, Plan, QUAY, SHORE, Thing, VILLAGE, kind};
 use super::trees::{SHEET, Tree};
 
 /// How many cells are laid out behind us and ahead. In a window 2.4 times as wide as it is high one
@@ -32,8 +32,8 @@ pub(crate) enum Land {
 }
 
 impl Land {
-    /// How many cells it goes on for, and up to how many more. A place with houses has no more
-    /// lots than there are of its kind, so that none comes twice.
+    /// How many cells it goes on for, and up to how many more. The town has no more lots than there
+    /// are of its kind, so that none comes twice in it.
     fn long(self) -> [i64; 2] {
         match self {
             Land::Wood => [5, 3],
@@ -472,7 +472,10 @@ impl Cell {
         // A few houses on the other shore, each with its own light on the water, and none in the castle's hill.
         let from_far = stretch.far.map_or(i64::MAX, |(_, cell)| (cell - self.number).abs());
         if self.chance(7) > 0.42 && from_far > 2 {
-            self.build(one(&SHORE, self.chance(8)), 178.0, &[]);
+            // One church for all of them, unless there is one in the hamlet behind.
+            let church = stretch.far.is_none_or(|(which, _)| !HAMLETS.contains(&which)) && self.number == stretch.first + 3;
+            let plan = if church { VILLAGE[CHURCHES[stretch.nth % CHURCHES.len()]] } else { one(&SHORE, self.chance(8)) };
+            self.build(plan, 178.0, &[]);
         }
     }
 
@@ -584,6 +587,31 @@ struct LampRow {
 const STREET_LAMPS: LampRow = LampRow { x: -21.0, y: 7.0, each: 28.0 };
 const QUAY_LAMPS: LampRow = LampRow { x: -79.5, y: 4.6, each: 20.0 };
 
+fn shuffle<T>(list: &mut [T], dice: &mut Dice) {
+    for i in (1..list.len()).rev() {
+        list.swap(i, (dice.next() * (i + 1) as f64) as usize);
+    }
+}
+
+/// The lots of a village: one church, one inn, a mill in half of them, and for the rest what there is more
+/// of, no two alike side by side. Dealt from one pack for all villages, one of them had four churches.
+fn village(nth: usize, many: usize, dice: &mut Dice) -> Vec<usize> {
+    let mut lots = vec![CHURCHES[nth % CHURCHES.len()], INN_LOT];
+    if nth % 4 < 2 {
+        lots.push(MILL);
+    }
+    let mut homes = Deck::default();
+    while lots.len() < many {
+        lots.push(HOMES[homes.deal(HOMES.len(), dice)]);
+    }
+    loop {
+        shuffle(&mut lots, dice);
+        if lots.windows(2).all(|pair| pair[0] != pair[1]) {
+            return lots;
+        }
+    }
+}
+
 /// Dealt like cards: each once before any comes again, and never the same twice running.
 #[derive(Debug, Default)]
 struct Deck {
@@ -595,9 +623,7 @@ impl Deck {
     fn deal(&mut self, many: usize, dice: &mut Dice) -> usize {
         if self.left.is_empty() {
             self.left = (0..many).collect();
-            for i in (1..many).rev() {
-                self.left.swap(i, (dice.next() * (i + 1) as f64) as usize);
-            }
+            shuffle(&mut self.left, dice);
             if self.left.last() == self.last.as_ref() && many > 1 {
                 self.left.swap(0, many - 1);
             }
@@ -618,9 +644,9 @@ pub(crate) struct Country {
     dice: Dice,
     calm: Deck,
     open: Deck,
-    village: Deck,
-    quay: Deck,
     far: Deck,
+    /// What is still to be laid out of the village or the town that comes, the last of it first.
+    lots: Vec<usize>,
     /// How many stretches of each land there were.
     seen: [usize; 5],
 }
@@ -642,9 +668,8 @@ impl Country {
             dice: Dice::new(8),
             calm: Deck::default(),
             open: Deck::default(),
-            village: Deck::default(),
-            quay: Deck::default(),
             far: Deck { left: vec![2, 3], last: None },
+            lots: Vec::new(),
             seen: [0; 5],
         };
         for stretch in OPENING {
@@ -675,12 +700,15 @@ impl Country {
             }
             let stretch = *self.stretches.iter().find(|stretch| next < stretch.end).expect("a stretch for every cell");
             let bend = stretch.land.bend();
+            if bend > 0 && next == stretch.first + bend {
+                let many = (stretch.end - stretch.first - 2 * bend) as usize;
+                self.lots = if stretch.land == Land::Village { village(stretch.nth, many, &mut self.dice) } else { (0..QUAY.len()).collect() };
+                if stretch.land == Land::Quay {
+                    shuffle(&mut self.lots, &mut self.dice);
+                }
+            }
             let inside = next >= stretch.first + bend && next < stretch.end - bend;
-            let lot = match stretch.land {
-                Land::Village if inside => Some(self.village.deal(VILLAGE.len(), &mut self.dice)),
-                Land::Quay if inside => Some(self.quay.deal(QUAY.len(), &mut self.dice)),
-                _ => None,
-            };
+            let lot = if inside { self.lots.pop() } else { None };
             self.cells.push_back(Cell::lay(next, &stretch, lot));
             next += 1;
         }
@@ -1010,6 +1038,24 @@ mod tests {
         });
         assert!(looked > 100_000 && cars > 300, "{looked} things and {cars} cars");
         assert!(wet.is_empty(), "{} stand in water: {:?}", wet.len(), &wet[..wet.len().min(12)]);
+    }
+
+    #[test]
+    fn a_village_has_one_church_and_no_two_lots_alike_side_by_side() {
+        let mut dice = Dice::new(8);
+        let [least, more] = Land::Village.long();
+        for nth in 0..200 {
+            let many = (least + nth as i64 % more) as usize;
+            let lots = village(nth, many, &mut dice);
+            assert_eq!(lots.len(), many);
+            let count = |of: &[usize]| lots.iter().filter(|lot| of.contains(lot)).count();
+            assert_eq!([count(&CHURCHES), count(&[INN_LOT])], [1, 1], "{lots:?}");
+            assert!(count(&[MILL]) < 2 && count(&HOMES) > 2 && lots.windows(2).all(|pair| pair[0] != pair[1]), "{lots:?}");
+        }
+        // The lots are told by their number, so the lists have to go together.
+        let all = [CHURCHES.as_slice(), &[INN_LOT, MILL], &HOMES].concat();
+        assert!((0..VILLAGE.len()).all(|lot| all.contains(&lot)) && all.len() == VILLAGE.len());
+        assert!(Land::Quay.long().iter().sum::<i64>() as usize <= QUAY.len() + 1);
     }
 
     #[test]

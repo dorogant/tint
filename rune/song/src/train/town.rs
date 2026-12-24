@@ -748,12 +748,18 @@ const GARDEN: [Tree; 6] = [Tree::Maple, Tree::Birch3, Tree::Bush3, Tree::Oak2, T
 pub(crate) type Plan = fn(&mut Lot);
 
 pub(crate) const VILLAGE: [Plan; 8] = [village::church, village::terrace, village::villas, village::cottages, village::inn, village::domes, village::windmill, village::farm];
-/// What there is of a village on the other shore of a lake.
-pub(crate) const SHORE: [Plan; 7] =
-    [village::cottages, village::inn, village::villas, village::farm, village::church, village::cottages, village::domes];
+/// Which of them a village has one of and no more: a church of either kind, an inn, a mill. And what it has more of.
+pub(crate) const CHURCHES: [usize; 2] = [0, 5];
+pub(crate) const INN_LOT: usize = 4;
+pub(crate) const MILL: usize = 6;
+pub(crate) const HOMES: [usize; 4] = [1, 2, 3, 7];
+/// What there is of a village on the other shore of a lake, beside its church.
+pub(crate) const SHORE: [Plan; 5] = [village::cottages, village::inn, village::villas, village::farm, village::cottages];
 pub(crate) const QUAY: [Plan; 7] = [quay::gables, quay::palace, quay::domes, quay::bridge, quay::wharf, quay::cathedral, quay::row];
 /// What stands far off over the fields, and how far.
 pub(crate) const FAR: [(Plan, f64); 4] = [(far::castle, 190.0), (far::hamlet, 170.0), (far::masts, 150.0), (far::hamlet, 170.0)];
+/// Which of those have a church.
+pub(crate) const HAMLETS: [usize; 2] = [1, 3];
 
 mod village {
     use super::*;

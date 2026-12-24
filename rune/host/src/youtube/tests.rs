@@ -1029,6 +1029,12 @@ fn a_site_that_has_changed_gets_its_own_look_and_its_own_bar_back() {
     assert!(bench.poll());
     assert!(bench.state.youtube.strange && !tint_ui::youtube::dressed(&bench.state));
     assert_eq!(looks(&bench.told()), ["see through false"]);
+    bench.says(Event::Said(json!({"document": "a1", "look": true, "place": 1}).to_string()));
+    assert!(bench.poll());
+    assert!(tint_ui::youtube::dressed(&bench.state));
+    assert_eq!(looks(&bench.told()), ["see through true"]);
+    bench.says(Event::Said(json!({"document": "a1", "look": false}).to_string()));
+    assert!(bench.poll());
     // The next loading of it may be the site as it was.
     bench.says(Event::Arrived("music.youtube.com".into()));
     bench.poll();

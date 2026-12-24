@@ -39,17 +39,18 @@
             if (!media.paused) media.pause();
             return;
         }
+        const samePlayer = media === active;
         if (event.type === 'playing') { active = media; waiting = false; }
         if (media !== active) return;
-        // Tint's bar stands in for the site's, whose buttons it presses. Without them nothing would stop the song.
-        if (wearing && !bar?.querySelector('.next-button')) strange();
         if (event.type === 'waiting') waiting = true;
         if (event.type === 'timeupdate' && performance.now() - told < 1000) return;
+        if (wearing) matchBar(bar);
         told = performance.now();
         const meta = navigator.mediaSession?.metadata;
-        const art = meta?.artwork?.at(-1)?.src || bar?.querySelector('img')?.src || '';
-        const title = meta?.title || bar?.querySelector('.title')?.textContent || '';
-        const artist = meta?.artist || bar?.querySelector('.byline a')?.textContent || '';
+        const previous = !bar && !meta?.title && samePlayer ? known : {};
+        const art = meta?.artwork?.at(-1)?.src || bar?.querySelector('img')?.src || previous.art || '';
+        const title = meta?.title || bar?.querySelector('.title')?.textContent || previous.title || '';
+        const artist = meta?.artist || bar?.querySelector('.byline a')?.textContent || previous.artist || '';
         const link = bar?.querySelector('a[href*="watch?v="]')?.href;
         const same = title === known.title && artist === known.artist, last = same ? known.last : known.id;
         // Few covers say which song it is, and the page's address does only on the song's own page. The player has it on a
@@ -65,7 +66,7 @@
             turn += 1;
             over = false;
         } else if (event.type === 'ended') over = true;
-        known = {id, title, artist, last};
+        known = {id, title, artist, art, last};
         const state = media.ended ? 'ended' : media.paused ? 'paused' : waiting ? 'waiting' : 'playing';
         send({turn, state, id, art, title, artist, album: meta?.album || '', advert: advert(),
               seconds: media.currentTime, length: Number.isFinite(media.duration) ? media.duration : 0,
@@ -128,11 +129,30 @@
     // something plays, and it is looked for then (`report`).
     const parts = ['ytmusic-app-layout #content.ytmusic-app', 'ytmusic-nav-bar ytmusic-search-box input', '#guide ytmusic-guide-entry-renderer'];
     const root = () => document.documentElement, places = ['/', '/explore', '/library'];
-    let sheet, wearing = false, looking, guide, there;
+    let sheet, wearing = false, looking, guide, there, siteBar = null;
     const place = () => location.pathname === '/' ? 0 : places.findIndex((path, at) => at > 0 && location.pathname.startsWith(path));
-    const placed = () => { if (wearing && place() !== there) { there = place(); send({look: true, place: there}); } };
-    const undress = () => { wearing = false; clearInterval(looking); looking = 0; there = undefined; root()?.removeAttribute('tint-look'); };
-    const strange = () => { undress(); send({look: false}); };
+    const placed = () => { if (wearing && place() !== there) { there = place(); send({look: true, place: there, site_bar: !!siteBar}); } };
+    const buttons = new MutationObserver(() => matchBar(controls()));
+    function matchBar(bar) {
+        const keep = active && bar && !bar.hasAttribute('is-advertisement') && !bar.querySelector('.next-button') ? bar : null;
+        if (keep === siteBar) return;
+        siteBar = keep;
+        buttons.disconnect();
+        if (keep) buttons.observe(bar, {childList: true, subtree: true, attributeFilter: ['class', 'is-advertisement']});
+        root().toggleAttribute('tint-site-bar', !!keep);
+        there = undefined;
+        placed();
+    }
+    const undress = () => {
+        wearing = false;
+        siteBar = null;
+        buttons.disconnect();
+        clearInterval(looking);
+        looking = 0;
+        there = undefined;
+        root()?.removeAttribute('tint-site-bar');
+        root()?.removeAttribute('tint-look');
+    };
     function dress(accent) {
         if (!sheet) {
             sheet = new CSSStyleSheet();
@@ -140,8 +160,6 @@
             document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
         }
         root().style.setProperty('--tint-accent', '#' + accent.toString(16).padStart(6, '0'));
-        // Only the Mac's web view can be seen through.
-        root().setAttribute('tint-look', mac ? 'clear' : 'solid');
         if (wearing || looking) return;
         let left = 40;
         looking = setInterval(() => {
@@ -149,14 +167,16 @@
                 clearInterval(looking);
                 looking = 0;
                 wearing = true;
-                // The site marks the entry of the page it shows, and moves between pages without loading any.
+                root().setAttribute('tint-look', mac ? 'clear' : 'solid');
                 if (guide !== document.querySelector('#guide')) {
                     guide = document.querySelector('#guide');
                     new MutationObserver(placed).observe(guide, {attributes: true, subtree: true, attributeFilter: ['active']});
                 }
+                matchBar(controls());
                 placed();
             } else if (document.readyState === 'complete' && --left < 0) {
-                strange();
+                undress();
+                send({look: false});
             }
         }, 250);
     }

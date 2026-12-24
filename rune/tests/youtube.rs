@@ -440,13 +440,33 @@ fn who_is_sent_to_googles_page_types_there_at_once() {
     assert!(theirs(&mut runtime));
 }
 
+#[test]
+fn a_song_with_its_own_controls_keeps_tints_sidebar_and_player() {
+    let mut runtime = runtime(opened);
+    arrive(&mut runtime, |state| {
+        song(Service::YouTubeMusic)(state);
+        state.settings.youtube_original = false;
+        state.youtube.site_bar = true;
+    });
+    in_one_step(&mut runtime);
+    assert!(shows(&runtime, "youtube-home") && !shows(&runtime, "bar") && !shows(&runtime, "youtube-said"));
+    tap(&mut runtime, "youtube-player");
+    assert_eq!(runtime.state.nav.surface(), Surface::NowPlaying);
+    arrive(&mut runtime, |state| {
+        state.nav.show(Surface::Library);
+        state.youtube.site_bar = false;
+    });
+    in_one_step(&mut runtime);
+    assert!(shows(&runtime, "bar") && !shows(&runtime, "youtube-player"));
+}
+
 /// The press on "Redraw it" had nothing to show for it where the site isn't what the look was made for.
 #[test]
 fn a_site_that_cant_be_redrawn_says_so_and_no_other_does() {
     let mut runtime = runtime(opened);
     assert!(!shows(&runtime, "youtube-said"));
     arrive(&mut runtime, |state| (state.settings.youtube_original, state.youtube.strange) = (false, true));
-    assert_eq!(reads(&runtime, "youtube-said"), "YouTube Music has changed. Tint can’t redraw it for now.");
+    assert_eq!(reads(&runtime, "youtube-said"), "Using YouTube Music’s original look for now.");
     assert!(shows(&runtime, "youtube-back") && !shows(&runtime, "service-spotify"), "as it stands by itself");
     // Who has the site's own look misses nothing.
     arrive(&mut runtime, |state| state.settings.youtube_original = true);

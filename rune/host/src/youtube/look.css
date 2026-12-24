@@ -44,8 +44,8 @@ html[tint-look] :is(body, button, input, yt-formatted-string, .title, .subtitle,
 
 /* What Tint's window has instead. The site's name, its search and the way to sign in stay. While an
    advertisement plays its own bar does too, with whatever the advertisement has on it. */
-html[tint-look] :is(#nav-bar-background, #nav-bar-divider, #guide, #mini-guide, #mini-guide-background, #guide-button,
-    ytmusic-player-bar:not([is-advertisement]), ytmusic-app-layout:not(:has(ytmusic-player-bar[is-advertisement])) #player-bar-background) {
+html[tint-look] :is(#nav-bar-background, #nav-bar-divider, #guide, #mini-guide, #mini-guide-background, #guide-button),
+html[tint-look]:not([tint-site-bar]) :is(ytmusic-player-bar:not([is-advertisement]), ytmusic-app-layout:not(:has(ytmusic-player-bar[is-advertisement])) #player-bar-background) {
     display: none !important;
 }
 html[tint-look] ytmusic-nav-bar { position: absolute !important; left: 0 !important; width: 100% !important; height: 56px !important; padding: 0 !important; background: transparent !important; }
@@ -67,8 +67,8 @@ html[tint-look] ytmusic-browse-response :is(#content-wrapper, #alert-banner) { m
 /* The song's page covers the others, which would show through it. It reaches down to where the site's bar was. */
 html[tint-look] #player-page { left: 0 !important; width: 100% !important; background: transparent !important; }
 html[tint-look] ytmusic-app-layout[player-ui-state="PLAYER_PAGE_OPEN"] > #content { visibility: hidden !important; }
-html[tint-look]:not(:has(ytmusic-player-bar[is-advertisement])) :is(ytmusic-app, ytmusic-app-layout, #player-page, tp-yt-paper-toast) { --ytmusic-player-bar-height: 0px !important; }
-html[tint-look]:not(:has(ytmusic-player-bar[is-advertisement])) #player-page { height: calc(100vh - 56px) !important; }
+html[tint-look]:not([tint-site-bar]):not(:has(ytmusic-player-bar[is-advertisement])) :is(ytmusic-app, ytmusic-app-layout, #player-page, tp-yt-paper-toast) { --ytmusic-player-bar-height: 0px !important; }
+html[tint-look]:not([tint-site-bar]):not(:has(ytmusic-player-bar[is-advertisement])) #player-page { height: calc(100vh - 56px) !important; }
 
 /* The picture behind a list's page: the live background is there already. The box has the page in it. */
 html[tint-look] ytmusic-browse-response > #background { display: none !important; }

@@ -37,7 +37,7 @@ pub enum Said {
     Begun,
     /// Tint's look is on the page, which shows this one of the site's places. None: the site isn't as the
     /// look knows it, and stands as it is.
-    Look { document: String, on: Option<Option<Place>> },
+    Look { document: String, on: Option<Option<Place>>, site_bar: bool },
     /// All that plays in the page is turned down, as the question with this number wanted to know. It had
     /// to be a moment ago when `turned`.
     Hushed { document: String, question: u32, turned: bool },
@@ -79,6 +79,7 @@ struct Fields {
     ready: bool,
     begun: bool,
     look: Option<bool>,
+    site_bar: bool,
     hushed: Option<u32>,
     turned: bool,
     key: String,
@@ -109,6 +110,7 @@ impl Default for Fields {
             ready: false,
             begun: false,
             look: None,
+            site_bar: false,
             hushed: None,
             turned: false,
             key: String::new(),
@@ -161,7 +163,7 @@ pub fn read(text: &str) -> Option<Said> {
     }
     if let Some(on) = fields.look {
         let place = usize::try_from(fields.place).ok().and_then(|at| Place::ALL.get(at).copied());
-        return Some(Said::Look { document, on: on.then_some(place) });
+        return Some(Said::Look { document, on: on.then_some(place), site_bar: fields.site_bar });
     }
     if let Some(question) = fields.hushed {
         return Some(Said::Hushed { document, question, turned: fields.turned });

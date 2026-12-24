@@ -552,6 +552,7 @@ impl YouTube {
                 // A sign-in is Google's own page, and black on nothing can't be read.
                 site.see_through(!state.settings.youtube_original && host == address::PLAYER);
                 (shown.strange, shown.place, shown.advert, shown.signed_in) = (false, None, false, None);
+                shown.site_bar = false;
                 shown.host = Some(host);
                 shown.stage = Stage::Ready;
             }
@@ -658,14 +659,12 @@ impl YouTube {
                 }
                 return false;
             }
-            Some(Said::Look { document, on }) => {
+            Some(Said::Look { document, on, site_bar }) => {
                 if site.past.contains(&document) || state.settings.youtube_original {
                     return false;
                 }
-                if on.is_none() {
-                    site.see_through(false);
-                }
-                return put(&mut state.youtube.strange, on.is_none()) | put(&mut state.youtube.place, on.flatten());
+                site.see_through(on.is_some() && state.youtube.host.as_deref() == Some(address::PLAYER));
+                return put(&mut state.youtube.strange, on.is_none()) | put(&mut state.youtube.place, on.flatten()) | put(&mut state.youtube.site_bar, site_bar);
             }
             None => return false,
         };

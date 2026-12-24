@@ -331,14 +331,21 @@ mod mac {
             bench.until("the site's own menu", |bench| bench.state.youtube.place == Some(place));
         }
         assert_eq!(bench.script(shown), "true,false", "Tint's bar is there instead");
-        bench.script("bar.setAttribute('is-advertisement', ''); ''");
+        assert_eq!(bench.script("const next = bar.querySelector('.next-button'); bar.setAttribute('is-advertisement', ''); next.remove(); fire('durationchange'); ''"), "");
+        bench.until("an advertisement without Next", |bench| bench.youtube.advert());
         assert_eq!(bench.script(shown), "true,true", "an advertisement keeps the bar it comes with");
-        bench.script("bar.removeAttribute('is-advertisement'); ''");
+        assert_eq!(bench.script("bar.removeAttribute('is-advertisement'); bar.remove(); fire('playing'); ''"), "");
+        bench.until("the song before its controls", |bench| !bench.youtube.advert());
+        assert!(!bench.state.youtube.strange && !bench.state.youtube.site_bar);
+        assert_eq!(bench.script("document.body.append(bar); fire('playing'); ''"), "");
+        bench.until("the site's bar without Next", |bench| bench.state.youtube.site_bar);
+        assert_eq!(bench.script(shown), "true,true", "the player alone uses the site's controls");
+        assert!(!bench.state.youtube.strange && bench.state.youtube.place == Some(Place::Home));
+        assert_eq!(bench.script("bar.append(next); ''"), "");
+        bench.until("Tint's bar without a reload", |bench| !bench.state.youtube.site_bar);
+        assert_eq!(bench.script(shown), "true,false");
         assert_eq!(bench.playback(), Playback::Playing, "none of it stopped the music");
-        bench.script("const next = bar.querySelector('.next-button'); next.remove(); fire('playing'); ''");
-        bench.until("a site whose bar can't be pressed", |bench| bench.state.youtube.strange);
-        assert_eq!(bench.script(shown), "false,true", "stands as it is, with its own bar");
-        bench.script("bar.append(next); ''");
+        assert_eq!(bench.state.player.generation, first);
         bench.state.settings.youtube_original = true;
         bench.rest();
         assert_eq!(bench.script(shown), "false,true");
@@ -483,6 +490,23 @@ mod mac {
         bench.script("dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})); video.play(); ''");
         bench.until("the kept page's song", |bench| bench.state.player.generation == again + 1);
         println!("ok: a page loaded again, and one brought back, are heard as new");
+
+        bench.load("https://music.youtube.com/");
+        assert_eq!(bench.script(PLAYER), "function");
+        bench.state.settings.youtube_original = false;
+        bench.until("Home before the first song", |bench| bench.state.youtube.place == Some(Place::Home));
+        assert_eq!(bench.script("const next = bar.querySelector('.next-button'); next.remove(); video.play(); ''"), "");
+        bench.until("the first song with the site's controls", |bench| bench.youtube.sounds() && bench.state.youtube.site_bar);
+        assert_eq!(bench.script(shown), "true,true");
+        assert!(!bench.state.youtube.strange && bench.state.youtube.place == Some(Place::Home));
+        assert_eq!(bench.script("bar.append(next); ''"), "");
+        bench.until("Tint's controls on Home", |bench| !bench.state.youtube.site_bar);
+        bench.press(Command::Next);
+        assert_eq!(bench.script("document.title"), "next");
+        assert_eq!(bench.script(shown), "true,false");
+        bench.state.settings.youtube_original = true;
+        bench.rest();
+        println!("ok: starting a song on Home before Next arrives keeps Tint's look");
 
         // Windows' web view has one world, and `chrome.webview` for words both ways. A
         // stand-in for that in the page's own world has the script take the way it takes there.

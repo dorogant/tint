@@ -29,6 +29,18 @@ describe('the first run', () => {
     await expect(screen.getByTestId('youtube-host')).toContainText('accounts.google.com');
   });
 
+  test('YouTube Music keeps the sidebar when a song needs the site’s controls', async ({ screen }) => {
+    await screen.getByTestId('welcome-youtube').tap();
+    await screen.getByTestId('youtube-signin-back').tap();
+    await screen.getByTestId('youtube-open').tap();
+    await screen.getByTestId('youtube-redraw').tap();
+    await screen.getByTestId('youtube-explore').tap();
+    await expect(screen.getByTestId('bar')).toBeHidden();
+    await expect(screen.getByTestId('youtube-home')).toBeVisible();
+    await screen.getByTestId('youtube-player').tap();
+    await expect(screen.getByRole('heading', 'Slow Motion')).toBeVisible();
+  });
+
   test('making an app goes one thing at a time, and each has a way back', async ({ screen }) => {
     await screen.getByTestId('welcome-own-app').tap();
     await expect(screen.getByTestId('welcome-part')).toContainText('1 of 3');

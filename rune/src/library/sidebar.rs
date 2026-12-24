@@ -148,6 +148,10 @@ pub(super) fn sidebar(app: &Tint, height: f32, under: f32) -> El {
             let item = item.on_press(move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::YouTube(youtube::Action::Go(place))));
             stack.push(pressed(app, item, 0.98), section_height, selected);
         }
+        if youtube::has_the_bar(app) {
+            let item = link("youtube-player", "Now Playing", &PLAY, false, false).on_press(|app: &mut Tint, tx: &mut Tx| app.open_player(tx));
+            stack.push(pressed(app, item, 0.98), section_height, false);
+        }
     }
     for (key, name, glyph, route) in sections.into_iter().filter(|_| !site) {
         let selected = spotify && app.nav.section() == &route;

@@ -510,6 +510,12 @@ fn site(state: &mut State, action: youtube::Action) {
     match action {
         youtube::Action::SignIn => state.youtube = YouTube { signing_in: true, ..there("accounts.google.com") },
         youtube::Action::Open => state.youtube = YouTube { signed_in: Some(false), ..there("music.youtube.com") },
+        youtube::Action::Go(youtube::Place::Explore) if state.player.track.is_none() => {
+            state.player.track = Some(Track { uri: "ytmusic:track:made-up-one".into(), album: None, ..track(0) });
+            state.player.service = Service::YouTubeMusic;
+            state.player.transport.playback = Playback::Playing;
+            state.youtube.site_bar = true;
+        }
         youtube::Action::Leave | youtube::Action::SignOut => state.youtube = YouTube::default(),
         _ => {}
     }

@@ -100,6 +100,7 @@ pub struct YouTube {
     pub place: Option<Place>,
     /// An advertisement sounds. The site's own bar has what belongs to it.
     pub advert: bool,
+    pub site_bar: bool,
     /// Google's page was given the keyboard when it came (`hand_over`).
     pub handed: bool,
 }
@@ -172,7 +173,7 @@ fn step(state: &State) -> Option<Step> {
 /// Spotify song, which the site's bar can't control. In Tint's look it is the other way round, but for
 /// an advertisement, whose links and marks are on the site's bar.
 pub(crate) fn has_the_bar(state: &State) -> bool {
-    in_view(state) && (!dressed(state) || state.youtube.advert) && (state.player.track.is_none() || state.player.service != Service::Spotify)
+    in_view(state) && (!dressed(state) || state.youtube.advert || state.youtube.site_bar) && (state.player.track.is_none() || state.player.service != Service::Spotify)
 }
 
 /// The site has been opened, and its side of the window is the one chosen.
@@ -386,7 +387,7 @@ fn header(app: &Tint, width: f32, height: f32) -> El {
         Stage::Loading if site.host.is_some() => Some(s.label(t("Loading…"), 12.0, 400.0, SECONDARY)),
         // Or it looks as if nothing had come of the press on "Redraw it".
         Stage::Ready if site.strange && !app.settings.youtube_original => {
-            Some(s.label(t("YouTube Music has changed. Tint can’t redraw it for now."), 12.0, 500.0, 0.8).shrink().truncate())
+            Some(s.label(t("Using YouTube Music’s original look for now."), 12.0, 500.0, 0.8).shrink().truncate())
         }
         _ => None,
     };

@@ -814,8 +814,9 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   gets a dark ground. **YouTube's terms** forbid altering "any part of the Service", so this is a grey area and each
   listener's own choice. Its limits: advertisements, their links and the bar they come with stay (`advert`), as do the
   site's name, its search and its sign-in; nothing is read off the pages but the song that plays; nothing is pressed that
-  the listener didn't press. A site that lacks what the look was made for, or a song without a bar to press, gets its own
-  look back (`strange`). A sheet for a new part of the site is tried on the real one signed out, muted, in a web view that
+  the listener didn't press. A missing menu, search field or content area gives the site its own look back (`strange`).
+  Playback never changes the look: a bar without Next stays visible until its controls arrive (`site_bar`), with Now Playing
+  in the sidebar. A sheet for a new part of the site is tried on the real one signed out, muted, in a web view that
   keeps nothing: on a playlist's page there is no player bar until something plays, which no made-up page had shown.
   **Signing in** is one press: `Action::SignIn` goes to Google's own page (`address::sign_in`), which leads on to the site.
   A strip above the page asks for one thing at a time (`step`): to sign in, and then, once, whether Tint shall redraw the

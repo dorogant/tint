@@ -312,9 +312,8 @@ const SCENES: &[app::Scene] = &[
     }),
     ("playlist-loading", |app| waiting(app, Loadable::Loading)),
     ("playlist-failed", |app| waiting(app, Loadable::Failed("Couldn't reach Spotify. Check the connection and try again.".into()))),
-    // One Spotify lists to nobody but its owner, one that stopped partway, and one with nothing in it.
     ("playlist-closed", |app| {
-        let words = "Spotify only lets developer apps list the songs of playlists you own or collaborate on. Play still works.";
+        let words = "Spotify doesn't share this playlist with developer apps, but you can play it.";
         waiting(app, Loadable::Ready(Collection { entries: Vec::new(), note: Some(words.into()), ..fixture::playlist(1) }));
     }),
     ("playlist-partial", |app| {
@@ -324,7 +323,7 @@ const SCENES: &[app::Scene] = &[
     ("playlist-empty", |app| waiting(app, Loadable::Ready(Collection { entries: Vec::new(), ..fixture::playlist(1) }))),
     // One Spotify won't even name, and an artist whose songs didn't come.
     ("playlist-nameless", |app| {
-        let words = "Spotify only lets developer apps list the songs of playlists you own or collaborate on. Play still works.";
+        let words = "Spotify doesn't share this playlist with developer apps, but you can play it.";
         let nameless = Collection::new("spotify:playlist:unlisted", CollectionKind::Playlist, "");
         app.library.collections.insert(nameless.uri.clone(), Loadable::Ready(Collection { note: Some(words.into()), ..nameless }));
         app.nav.select(Route::Playlist("unlisted".into()));

@@ -787,13 +787,17 @@ fn a_playlist_loads_page_after_page_and_its_second_copy_of_a_song_starts_where_i
 
 #[test]
 fn a_playlist_spotify_wont_list_says_so_and_still_plays() {
-    let mut host = Host::start(|request| if request.path == "/v1/me/player/devices" { devices(&[device("desk", true, false)]) } else { None });
+    let mut host = Host::start(|request| match request.path.as_str() {
+        "/v1/me/player/devices" => devices(&[device("desk", true, false)]),
+        path if path == format!("/v1/playlists/{}/items", id("Radar")) => Reply::status(404),
+        _ => None,
+    });
     host.until("the library", |host| host.state.library.home.ready().is_some());
     let uri = format!("spotify:playlist:{}", id("Radar"));
     host.show(Route::Playlist(id("Radar")));
 
-    // Known without asking: Development Mode lists songs only for the owner.
-    let page = host.collection(&uri).expect("a page at once");
+    host.rest();
+    let page = host.collection(&uri).expect("a page after Spotify refuses the tracks");
     assert!(page.entries.is_empty());
     assert_eq!(page.note.as_deref(), Some(catalog::UNLISTED));
     assert_eq!(page.byline, "spotify");
@@ -801,7 +805,7 @@ fn a_playlist_spotify_wont_list_says_so_and_still_plays() {
     host.send(Intent::Play(Play::Context { uri: uri.clone(), shuffled: true }));
     host.until("the start is sent", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
     let lines = host.lines();
-    assert!(!lines.iter().any(|line| line.contains("/items")), "{lines:#?}");
+    assert_eq!(host.to("GET", &format!("/v1/playlists/{}/items", id("Radar"))).len(), 1);
     // Shuffle is set on the device before the list starts.
     let shuffle = lines.iter().position(|line| line == &format!("PUT /v1/me/player/shuffle?{DESK}&state=true")).expect("shuffle");
     let play = lines.iter().position(|line| line == &format!("PUT /v1/me/player/play?{DESK}")).expect("play");

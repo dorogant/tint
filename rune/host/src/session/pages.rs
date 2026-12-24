@@ -385,7 +385,7 @@ impl Session {
         }
         state.library.collections.insert(key.clone(), Loadable::Loading);
         match self.library.playlist(id).cloned() {
-            Some(playlist) => self.open_listing(state, &key, playlist),
+            Some(playlist) => self.open_listing(&key, playlist),
             None => {
                 let id = id.to_owned();
                 self.run(move |client| Loaded::Playlist(key, client.playlist(&id)));
@@ -393,17 +393,8 @@ impl Session {
         }
     }
 
-    fn open_listing(&mut self, state: &mut State, key: &str, playlist: PlaylistRef) {
-        let mut list = TrackList::playlist();
-        // Until the account has said who it is, its own playlists look like anyone's.
-        let closed = self.library.profile().is_some() && !self.library.can_list_items(&playlist);
-        if closed {
-            list.close();
-        }
-        self.list(key, Some(playlist), list);
-        if closed {
-            return self.show_list(state, key);
-        }
+    fn open_listing(&mut self, key: &str, playlist: PlaylistRef) {
+        self.list(key, Some(playlist), TrackList::playlist());
         self.begin_list(key);
     }
 
@@ -503,7 +494,7 @@ impl Session {
             return false;
         }
         match playlist {
-            Ok(playlist) => self.open_listing(state, &key, playlist),
+            Ok(playlist) => self.open_listing(&key, playlist),
             // Spotify's own playlists aren't told of at all. They play all the same.
             Err(error) if error.status() == Some(404) => {
                 let nameless = Collection::new(key.clone(), CollectionKind::Playlist, "");
@@ -572,7 +563,7 @@ impl Session {
     /// version its songs were read at, and moves another song in any other.
     fn ask_version(&mut self, key: &str, again: bool) {
         let Some(listed) = self.lists.get_mut(key) else { return };
-        let Some(playlist) = listed.playlist.as_ref().filter(|playlist| self.library.can_list_items(playlist)) else { return };
+        let Some(playlist) = &listed.playlist else { return };
         listed.asking = true;
         let asked = Version { key: key.to_owned(), playlist: playlist.id.clone(), serial: listed.serial, again };
         let mut remote = self.remote.clone();
@@ -669,17 +660,6 @@ impl Session {
         let again = listed.refill.take().is_some();
         let rows = listed.list.entries();
         match (listed.list.error(), state.library.collections.get_mut(key)) {
-            (Some(error), _) if rows.is_empty() => {
-                // Whose playlist it is wasn't known when it was asked for, or the library is behind.
-                let unlisted = matches!(error.status(), Some(403 | 404)) && listed.playlist.as_ref().is_some_and(|playlist| !self.library.can_list_items(playlist));
-                if unlisted {
-                    listed.list.reset();
-                    listed.list.close();
-                    self.show_list(state, key);
-                } else {
-                    state.library.collections.insert(key.to_owned(), Loadable::Failed(connect::message(error)));
-                }
-            }
             // The songs are added to the ones showing: a long list isn't built again for every page.
             (None, Some(Loadable::Ready(page))) if !again => {
                 page.entries.extend(rows[rows.len() - added..].iter().map(catalog::entry));
@@ -734,15 +714,19 @@ impl Session {
     pub(super) fn show_list(&self, state: &mut State, key: &str) {
         let Some(listed) = self.lists.get(key) else { return };
         let rows = listed.list.entries();
-        let mut note = listed.list.error().map(|error| format!("{SHORT} {}", connect::message(error)));
-        let mut page = match &listed.playlist {
-            Some(playlist) => {
-                let editable = self.library.can_list_items(playlist);
-                if !editable && rows.is_empty() && !listed.list.has_more() {
-                    note = Some(catalog::UNLISTED.into());
-                }
-                catalog::playlist(playlist, rows, editable, note)
+        let note = match listed.list.error() {
+            None => None,
+            Some(error) if !rows.is_empty() => Some(format!("{SHORT} {}", connect::message(error))),
+            Some(error) if matches!(error.status(), Some(403 | 404)) && listed.playlist.as_ref().is_some_and(|playlist| !self.library.can_list_items(playlist)) => {
+                Some(catalog::UNLISTED.into())
             }
+            Some(error) => {
+                state.library.collections.insert(key.to_owned(), Loadable::Failed(connect::message(error)));
+                return;
+            }
+        };
+        let mut page = match &listed.playlist {
+            Some(playlist) => catalog::playlist(playlist, rows, self.library.can_list_items(playlist), note),
             None => {
                 let owner = self.library.profile().map(|profile| catalog::profile(profile).name);
                 catalog::liked_songs(&owner.unwrap_or_default(), rows, note)

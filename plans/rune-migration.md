@@ -754,7 +754,8 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   show at once and are put back if refused. A playlist somebody else changed is read again before anything is moved in it.
 - **Where a row starts:** a playlist at Spotify's own position, since songs it can't play are left out here. Liked Songs and
   an artist's songs have no list to start in, so the rows round the pressed one are sent. A playlist Spotify won't list for
-  a developer app has its heading, a note why, and a Play that works.
+  a developer app has its heading, a note why, and a Play that works. Ask for the songs even when the playlist belongs
+  to someone else: since December 2026 ownership and collaboration govern editing, not whether Spotify lists the songs.
 - **After an artist's songs** come more of theirs. The page has about ten at first, and Spotify stops after the last of a
   list or begins it again. A song pressed there with fewer than twenty after it is shown at once and waits for one round
   of questions, two pages of search and two albums side by side, at most two seconds: then the list has the next popular

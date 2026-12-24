@@ -914,6 +914,45 @@ fn a_press_that_ends_elsewhere_leaves_the_open_page_alone() {
 // MARK: Whose it is
 
 #[test]
+fn a_followed_playlist_loads_every_page_without_becoming_editable() {
+    let list = Stored::long("Theirs", 168);
+    let mut host = Host::start(account(&[&list], |request| {
+        if request.path == "/v1/me/playlists" {
+            return Reply::json(page(&[playlist("Theirs", "friend")], 1, 0, false));
+        }
+        None
+    }));
+    host.rest();
+    host.show(Route::Playlist(id("Theirs")));
+    host.rest();
+    assert_eq!(offsets(&host, &list.items()), [0]);
+    more(&mut host, &list.uri(), true);
+    host.rest();
+    assert_eq!(offsets(&host, &list.items()), [0, 100]);
+    assert_eq!(rows(&host, &list.uri()), list.songs());
+    let shown = host.collection(&list.uri()).unwrap();
+    assert!(!shown.editable && shown.note.is_none());
+    host.show(Route::Home);
+    list.change(|songs| songs.clear());
+    host.show(Route::Playlist(id("Theirs")));
+    host.rest();
+    let empty = host.collection(&list.uri()).unwrap();
+    assert!(empty.entries.is_empty() && empty.note.is_none() && !empty.editable);
+}
+
+#[test]
+fn saved_albums_and_their_tracks_open_without_a_player() {
+    let mut host = Host::start(one_song);
+    host.rest();
+    host.show(Route::Albums);
+    assert_eq!(titles(host.state.library.albums.ready().unwrap()), ["Discovery", "Homework"]);
+    host.show(Route::Album(id("Homework")));
+    host.rest();
+    assert_eq!(rows(&host, &format!("spotify:album:{}", id("Homework"))), ["Only"]);
+    assert!(host.to("PUT", "/v1/me/player/play").is_empty());
+}
+
+#[test]
 fn a_playlist_opened_before_the_account_is_known_is_asked_for_before_it_is_called_closed() {
     let (gate, list) = (Gate::default(), Stored::of("Mine", &["One", "Two"]));
     let held = gate.clone();

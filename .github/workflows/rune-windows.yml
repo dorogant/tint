@@ -147,6 +147,7 @@ jobs:
       # This machine is a virtual one with no graphics card, so a failure here is a hint and
       # not a verdict.
       - name: Open its window
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         timeout-minutes: 5
         shell: pwsh
@@ -174,7 +175,7 @@ jobs:
           retention-days: 14
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         with:
           name: Tint-Rune-Windows-pictures
           path: build/pictures/

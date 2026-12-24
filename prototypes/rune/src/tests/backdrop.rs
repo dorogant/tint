@@ -27,7 +27,7 @@ const LIVE: [Backdrop; 7] = [
     Backdrop::Fluid,
     Backdrop::Beams,
     Backdrop::Rain,
-    Backdrop::Highway,
+    Backdrop::Train,
     Backdrop::Chladni,
 ];
 
@@ -284,7 +284,7 @@ fn a_background_moves_with_the_song_rests_when_it_is_paused_and_moves_again() {
 #[test]
 fn a_phrase_that_comes_back_shows_in_the_picture_and_no_part_of_a_song_flashes_or_dazzles() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for kind in [Backdrop::Prism, Backdrop::Fluid, Backdrop::Beams, Backdrop::Rain, Backdrop::Highway, Backdrop::Chladni] {
+    for kind in [Backdrop::Prism, Backdrop::Fluid, Backdrop::Beams, Backdrop::Rain, Backdrop::Train, Backdrop::Chladni] {
         let name = kind.name();
         // Three seconds as the chorus comes in, and as many of the verse as it is known again.
         let play = |known: bool| {
@@ -397,7 +397,7 @@ fn with_motion_off_a_background_is_one_still_picture() {
 #[test]
 fn a_raindrop_in_a_small_picture_is_no_mosaic() {
     let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
-    let Some(mut screen) = Screen::alone(&behind(Backdrop::Highway), (480.0, 300.0), 1.0) else { return };
+    let Some(mut screen) = Screen::alone(&behind(Backdrop::Train), (480.0, 300.0), 1.0) else { return };
     screen.run(4.0);
     let shown = screen.draw(FRAME);
     let light = |at: usize| {
@@ -715,7 +715,7 @@ fn the_samples_of_the_playheads_designs_move_with_the_music() {
 #[test]
 fn the_glass_round_the_sung_line_stays_as_it_is_when_the_controls_go_and_come() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (kind, page) in [(Backdrop::Fluid, "open-player"), (Backdrop::Highway, "bar-lyrics"), (Backdrop::Gradient, "open-player")] {
+    for (kind, page) in [(Backdrop::Fluid, "open-player"), (Backdrop::Train, "bar-lyrics"), (Backdrop::Gradient, "open-player")] {
         let mut runtime = open(SIZE, 1.0);
         runtime.update(|app, _| app.settings.background = behind(kind));
         turn(&mut runtime, page);

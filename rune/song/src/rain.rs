@@ -1,13 +1,12 @@
-//! `RainMotion` and `HighwayMotion` of the Mac's
-//! Sources/Floe/Visualization/BackgroundMotion.swift, name for name and in
-//! their order of arithmetic, with the uniform blocks their shaders read.
+//! `RainMotion` of the Mac's Sources/Floe/Visualization/BackgroundMotion.swift,
+//! name for name and in its order of arithmetic, with the uniform blocks its shader reads.
 
 use bytemuck::{Pod, Zeroable};
 
 use crate::animator::{BackgroundConfiguration, PALETTE_SIZE};
 use crate::beat::{BeatDetector, Pulse, Spring};
 
-/// The wet pane shared by Rain and Highway; matches `RainPaneUniforms` in shaders/pane.wgsl.
+/// The wet pane; matches `RainPaneUniforms` in shaders/pane.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct RainPaneUniforms {
@@ -35,57 +34,6 @@ pub struct RainUniforms {
     pub lamps: [[f32; 4]; RainMotion::LAMPS],
     /// Per lamp: its light, already scaled by the music and the glow setting.
     pub tints: [[f32; 4]; RainMotion::LAMPS],
-}
-
-/// Matches `HighwayUniforms` in shaders/highway.wgsl: the street beyond the pane.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct HighwayUniforms {
-    /// Head lamps, tail lamps, the road's lamps, indicators, the hoarding's two colours, all as linear light.
-    pub colors: [[f32; 4]; 6],
-    /// The clock, the lamps' level, the tail lamps' flare (1 at rest), the beacons.
-    pub motion: [f32; 4],
-    /// The picture's width and height, the glow setting, a spare.
-    pub size: [f32; 4],
-    /// Per car: x (aspect-scaled), lane (0 nearest), kind (0 saloon, 1 estate, 2 van, 3 lorry), seed.
-    pub cars: [[f32; 4]; HighwayMotion::CARS],
-}
-
-/// Matches `DefocusUniforms` in shaders/highway.wgsl.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct DefocusUniforms {
-    /// The disc's radius as a share of the height, the aspect, how many taps,
-    /// which size of the picture to read (0 the full one).
-    pub spread: [f32; 4],
-    /// 1 for a spread that fades out toward its rim, 0 for a lens's even disc; spares.
-    pub shape: [f32; 4],
-}
-
-/// Everything Highway's four passes are drawn from, for a drawable of one size:
-/// what `encodeHighway` and `encodeStreet` in Views/ReactiveBackground.swift
-/// put together on the Mac. The street is drawn at half the drawable's size.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct HighwayScene {
-    pub street: HighwayUniforms,
-    pub pane: RainPaneUniforms,
-    /// A little out of focus, so a car is still a car: 32 taps of the sharp street.
-    pub near: DefocusUniforms,
-    /// Far out of focus, for the glow wet glass spreads: 64 taps of the soft one.
-    pub far: DefocusUniforms,
-}
-
-impl HighwayScene {
-    /// The street's and the near blur's pictures, for a drawable of this size.
-    pub fn street_size(width: u32, height: u32) -> (u32, u32) {
-        ((width / 2).max(1), (height / 2).max(1))
-    }
-
-    /// The far blur's picture.
-    pub fn bloom_size(width: u32, height: u32) -> (u32, u32) {
-        ((width / 4).max(1), (height / 4).max(1))
-    }
 }
 
 /// Where a lamp beyond Rain's glass stands (as a share of the street, and of the
@@ -314,126 +262,5 @@ impl RainMotion {
         self.kicks[0][0] += dt;
         self.kicks[1][0] += dt;
         self.kicks[2][0] += dt;
-    }
-}
-
-/// Highway: the road beyond Rain's pane. Four lanes of traffic that thickens
-/// and speeds up with the song's loudness; every tail lamp flares on a kick,
-/// as a queue brakes together; the road's lamps rise a little with the voice;
-/// and the red lamps on the masts behind keep the beat. The pane itself is
-/// `RainMotion`, unchanged.
-#[derive(Clone, Debug)]
-pub struct HighwayMotion {
-    /// Per car: x along the road in picture heights (0 is the window's left
-    /// edge), lane (0 nearest), kind (0 saloon, 1 estate, 2 van, 3 lorry), seed.
-    /// Far lanes first, which is the order they are drawn in.
-    cars: [[f32; 4]; Self::CARS],
-    /// 1 at rest, up to 2.2 on a full kick with the punch setting at 1.
-    brake: f32,
-    level: f32,
-    beacon: f32,
-    struck: f32,
-    flare: f32,
-    pace: f32,
-    state: u32,
-}
-
-impl Default for HighwayMotion {
-    fn default() -> Self {
-        const LANES: [f32; HighwayMotion::CARS] = [3.0, 3.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0];
-        let mut cars = [[0.0; 4]; Self::CARS];
-        let mut in_lane: [Option<f32>; 4] = [None; 4];
-        let mut state: u32 = 0x1234_5678;
-        for (i, lane) in LANES.into_iter().enumerate() {
-            // Spread along the road, a headway and more apart; a lorry in each slow lane.
-            // Each chance is drawn in Swift's order: the lane's first place, then the gap.
-            let from = match in_lane[lane as usize] {
-                Some(x) => x,
-                None => -Self::MARGIN + xorshift(&mut state),
-            };
-            let x = from + Self::HEADWAY + xorshift(&mut state) * 0.9;
-            in_lane[lane as usize] = Some(x);
-            let kind = if i == 1 || i == 8 { 3.0 } else { (xorshift(&mut state) * 3.0) as i32 as f32 };
-            cars[i] = [x, lane, kind, xorshift(&mut state)];
-        }
-        HighwayMotion { cars, brake: 1.0, level: 0.8, beacon: 0.0, struck: 0.0, flare: 0.0, pace: 0.0, state: 0x9E37_79B9 }
-    }
-}
-
-impl HighwayMotion {
-    pub const CARS: usize = 10;
-    /// The stretch the cars travel before they come round again: wider than any window.
-    pub const SPAN: f32 = 2.6;
-    pub const MARGIN: f32 = 0.5;
-    /// Lanes 0 and 1 run right, 2 and 3 left. The far ones look slower because
-    /// they are smaller; the two by the median are the fast lanes. One pace to
-    /// a lane, so nobody drives through the car in front.
-    pub const LANE_PACE: [f32; 4] = [0.9, 1.2 * 0.92, 1.15 * 0.8, 0.9 * 0.74];
-    /// The least room between two cars in a lane, nose to nose.
-    pub const HEADWAY: f32 = 0.45;
-
-    pub fn cars(&self) -> &[[f32; 4]; Self::CARS] {
-        &self.cars
-    }
-
-    pub fn brake(&self) -> f32 {
-        self.brake
-    }
-
-    pub fn level(&self) -> f32 {
-        self.level
-    }
-
-    pub fn beacon(&self) -> f32 {
-        self.beacon
-    }
-
-    pub fn receive(&mut self, pulse: &Pulse, configuration: &BackgroundConfiguration) {
-        if pulse.kick > 0.0 {
-            self.struck = self.struck.max((pulse.kick * configuration.reactivity).min(1.2) * configuration.punch);
-        }
-    }
-
-    pub fn step(&mut self, dt: f32, pulse: &Pulse, configuration: &BackgroundConfiguration, clock: f32, momentum: f32) {
-        let react = configuration.reactivity;
-        // A busy groove carries traffic even between kicks. All cars in
-        // each lane still travel at one pace, so spacing stays intact.
-        let rhythm = pulse.groove * (pulse.energy * 2.5).min(1.0);
-        self.pace += ((pulse.energy * 0.92 + 0.23 * rhythm).min(1.0) - self.pace) * BeatDetector::rate(dt, 1.5);
-        let loud = (self.pace * react).min(1.0);
-        let speed = momentum * configuration.speed * (0.1 + 0.22 * loud);
-        for i in 0..Self::CARS {
-            let lane = self.cars[i][1] as usize;
-            let ahead: f32 = if lane < 2 { 1.0 } else { -1.0 };
-            self.cars[i][0] += ahead * speed * Self::LANE_PACE[lane] * dt;
-            // Off the far end: round again, behind whoever is already waiting to come on in
-            // that lane, and further back the quieter the song is, so a quiet road is an empty one.
-            let gone = if ahead > 0.0 { self.cars[i][0] > Self::SPAN + Self::MARGIN } else { self.cars[i][0] < -Self::MARGIN };
-            if !gone {
-                continue;
-            }
-            let mut entry: f32 = if ahead > 0.0 { -Self::MARGIN } else { Self::SPAN + Self::MARGIN };
-            for j in 0..Self::CARS {
-                if j != i && self.cars[j][1] as usize == lane {
-                    let there = self.cars[j][0];
-                    entry = if ahead > 0.0 { entry.min(there - Self::HEADWAY) } else { entry.max(there + Self::HEADWAY) };
-                }
-            }
-            self.cars[i][0] = entry - ahead * xorshift(&mut self.state) * (0.2 + 1.4 * (1.0 - loud));
-            self.cars[i][3] = xorshift(&mut self.state);
-            if self.cars[i][2] < 2.5 {
-                self.cars[i][2] = (xorshift(&mut self.state) * 3.0) as i32 as f32;
-            }
-        }
-        // The flare swells in over a few frames, as Rain's lamps do, so a kick never steps the frame's light.
-        self.struck *= (-dt / 0.15).exp();
-        self.flare += (self.struck - self.flare) * BeatDetector::rate(dt, if self.struck > self.flare { 0.05 } else { 0.12 });
-        self.brake = 1.0 + self.flare;
-        let lights = ((pulse.lead + 0.42 * pulse.harmony) * react).min(1.0);
-        self.level += (0.8 + 0.3 * lights - self.level) * BeatDetector::rate(dt, 0.25);
-        // A beacon is lit for a quarter of every other beat; with no tempo found, about once in two seconds.
-        let turn = if pulse.tempo > 0.0 { pulse.beats / 2.0 } else { clock * 0.55 };
-        let phase = turn - turn.floor();
-        self.beacon = BeatDetector::smoothstep(0.0, 0.04, phase) * (1.0 - BeatDetector::smoothstep(0.2, 0.28, phase));
     }
 }

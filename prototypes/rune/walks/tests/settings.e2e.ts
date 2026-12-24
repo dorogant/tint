@@ -33,9 +33,11 @@ describe('the settings', () => {
 
   test('another live background is picked', async ({ screen }) => {
     await screen.getByRole('button', 'Visuals').tap();
-    await screen.getByTestId('pick-rain').tap();
-    await expect(screen.getByTestId('pick-rain')).toBeChecked();
-    await expect(screen.getByTestId('pick-mercury')).not.toBeChecked();
+    for (const [kind, before] of [['rain', 'mercury'], ['train', 'rain']]) {
+      await screen.getByTestId(`pick-${kind}`).tap();
+      await expect(screen.getByTestId(`pick-${kind}`)).toBeChecked();
+      await expect(screen.getByTestId(`pick-${before}`)).not.toBeChecked();
+    }
   });
 
   test('the bar opens with less motion too', async ({ desktop, screen }) => {

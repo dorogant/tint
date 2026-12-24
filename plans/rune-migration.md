@@ -583,12 +583,12 @@ into the next. A frame with `cut` is the first after a pause, a jump or a change
 the first of those. A song that nobody here can hear, on a phone or in a player the system won't let Tint listen to, moves them
 in a time of their own (`murmur.rs`). The study makes up a groove of 120 beats a minute, with a verse and a chorus that come back.
 
-| Alone, in the same window | Mercury | Prism | Fluid | Beams | Rain | Highway | Chladni | Gradient |
+| Alone, in the same window | Mercury | Prism | Fluid | Beams | Rain | Train | Chladni | Gradient |
 |---|---|---|---|---|---|---|---|---|
-| Intel UHD, ms a picture | 2.0 | 2.4 | 2.6 | 2.8 | 2.8 | 3.2 | 6.2 | 1.1 |
-| M3, ms a picture | 0.44 | 0.48 | 0.30 | 1.24 | 0.78 | 0.76 | 0.97 | 0.14 |
+| Intel UHD, ms a picture | 2.0 | 2.4 | 2.6 | 2.8 | 2.8 | not yet | 6.2 | 1.1 |
+| M3, ms a picture | 0.44 | 0.48 | 0.30 | 1.24 | 0.78 | 1.58 | 0.97 | 0.14 |
 | Pictures a second | 60 | 60 | 30 | 60 | 60 | 60 | 60 | every frame |
-| Million pixels at most | 1.6 | 1.0 | 0.6 | 1.6 | 1.0 | 0.75 | 1.5 | the window's |
+| Million pixels at most | 1.6 | 1.0 | 0.6 | 1.6 | 1.0 | 1.2 | 1.5 | the window's |
 
 - **Mercury** (new, the default) is a tray of liquid metal with a wave equation on it. Once in a bar or two, on a beat, a
   broad low wave runs out from the cover, and is seen by how it bends the lights it passes under (`apart`, `WIDE`). Thrown
@@ -623,17 +623,30 @@ in a time of their own (`murmur.rs`). The study makes up a groove of 120 beats a
   - It draws a million pixels at most: under the grain nobody can tell. The table has the figures of the glass before this one.
     Taken in turns on a busy M3 the two cost the same, 0.96 and 0.97 ms, before the crests and
     seams had their last bit of light; on the Intel chip the new one is still to be measured.
-- **The Mac's five** move by the melody, the chords, the instruments and the phrases that come back, as they do there. All
+- **Train** (new, in the place of the Mac's Highway since 2026-12-24) is the window of a compartment, an hour after sunset. The
+  owner chose it from eight sketches ("evening train is great") and turned its night down: cars drove into a river and were
+  gone, and houses were boxes. So nothing here stands in water, no car comes within 12 m of it (a test rides 60 km to see
+  that), and every road and river comes out of the woods at the end of the land and goes back there.
+  - `tint_song::train` is the ride: which land comes next (`country.rs`: calm songs get woods, fields and lakes, loud ones
+    villages and a town at the water), what stands on it (`town.rs`), the trees, each grown limb by limb and then kept as a
+    picture (`trees.rs`), the masts, which go by on the beat (`masts.rs`), and the water on the pane, a simulation (`water.rs`).
+    None of it needs a graphics chip, and so its tests don't. `backdrop/train.rs` draws it.
+  - The land is drawn three times a picture: as the glass shows it, wide for the drops, each of which holds all of it upside
+    down, and as still water has it. What never changes is drawn once and kept: the trees, the clouds, the marks and the
+    breath's grain on the glass. With clouds and grain worked out anew for every picture it took the M3 a fifth longer, and
+    the two were 0.1 of 255 apart on average. The compartment's reflection was traced once, on a Mac (`compartment.png`).
+  - All covers come to between 0.15 and 0.21 bright: the brighter their hues, the later the evening (`DUSK`).
+  - What never changes takes 24 MB, and a picture in the usual window 35 more on its way. Those go as soon as nothing shows
+    it, and the 24 once another background has been there for 25 seconds (`FORGOTTEN`).
+  - No frame of a window is drawn round it, as the sketch had one: the app's own panels lie there.
+- **The Mac's other four** move by the melody, the chords, the instruments and the phrases that come back, as they do there. All
   of that is `tint-song`: `tests/swift.rs` compiles the Mac's own files and holds each number to theirs, so change the two
-  together. **Fluid, Beams and Rain** are drawn by `ported.rs`, **Highway** in passes of its own, and **Chladni** has its
-  plates' motion and shaders in its folder. What the Mac does and this doesn't: it folds up to four unread frames into one,
-  and each is heard here, up to six.
-- **No lightning**, by the owner's rule: Rain and Highway are never told of `settings.background.strobe`, which is Beams' alone.
+  together. **Fluid, Beams and Rain** are drawn by `ported.rs`, and **Chladni** has its plates' motion and shaders in its
+  folder. What the Mac does and this doesn't: it folds up to four unread frames into one, and each is heard here, up to six.
+- **No lightning**, by the owner's rule: Rain is never told of `settings.background.strobe`, which is Beams' alone.
 - **What was mended in the Mac's shaders.** Fluid's noise is worked out in whole numbers (with `fract(sin(…))` its cells had
   straight, hard edges), and a raindrop reads the night as softly as it packs it: a small one was a mosaic. How much it
-  packs is worked out with the drop (`drop_packs`), and its rim is a pixel wide at the least. On Highway a lamp is a thousand
-  times its wall, and the plain mean of the two is still a lamp: each pixel of a drop looks at four places and weighs them by
-  what the eye makes of them (`dulled`), or the lamps in it have stairs for edges wherever the picture is a small one.
+  packs is worked out with the drop (`drop_packs`), and its rim is a pixel wide at the least.
 
 `prototypes/rune/src/tests/backdrop.rs` draws them on this computer's GPU, in a window that is never shown, and holds the
 rules: they move only while a song plays in a window that is seen with motion allowed, and are one still picture under

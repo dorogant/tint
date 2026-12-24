@@ -26,7 +26,6 @@ pub(crate) mod frost;
 pub(crate) mod gloss;
 pub(crate) mod gpu;
 pub(crate) mod halo;
-mod highway;
 pub(crate) mod making;
 mod mercury;
 pub(crate) mod mesh;
@@ -38,6 +37,7 @@ mod prism;
 mod rough;
 pub(crate) mod shed;
 pub(crate) mod tiles;
+mod train;
 
 use crate::app::Tint;
 use crate::looks::sound::{Features, Listener};
@@ -71,7 +71,9 @@ pub enum Backdrop {
     Fluid,
     Beams,
     Rain,
-    Highway,
+    /// It took the place of the Mac's Highway, and whoever had chosen that has this now.
+    #[serde(alias = "highway")]
+    Train,
     Chladni,
     /// New with this build as well.
     Prism,
@@ -85,7 +87,7 @@ impl Backdrop {
         Backdrop::Fluid,
         Backdrop::Beams,
         Backdrop::Rain,
-        Backdrop::Highway,
+        Backdrop::Train,
         Backdrop::Chladni,
         Backdrop::Gradient,
     ];
@@ -97,7 +99,7 @@ impl Backdrop {
             Backdrop::Fluid => "Fluid",
             Backdrop::Beams => "Beams",
             Backdrop::Rain => "Rain",
-            Backdrop::Highway => "Highway",
+            Backdrop::Train => "Train",
             Backdrop::Chladni => "Chladni",
             Backdrop::Prism => "Prism",
         }
@@ -111,7 +113,7 @@ impl Backdrop {
             Backdrop::Fluid => "Ink swirling in water",
             Backdrop::Beams => "Stage lights in haze",
             Backdrop::Rain => "Drops on a night window",
-            Backdrop::Highway => "Traffic on a wet road",
+            Backdrop::Train => "Evening fields from a train",
             Backdrop::Chladni => "Sand dancing on a plate",
             Backdrop::Prism => "A lamp behind glass slats",
         }
@@ -130,7 +132,7 @@ impl Backdrop {
             Backdrop::Fluid => Some(1),
             Backdrop::Beams => Some(2),
             Backdrop::Rain => Some(3),
-            Backdrop::Highway => Some(4),
+            Backdrop::Train => Some(4),
             Backdrop::Chladni => Some(5),
             Backdrop::Prism => Some(6),
         }
@@ -142,7 +144,7 @@ impl Backdrop {
             2 => Backdrop::Fluid,
             3 => Backdrop::Beams,
             4 => Backdrop::Rain,
-            5 => Backdrop::Highway,
+            5 => Backdrop::Train,
             6 => Backdrop::Chladni,
             7 => Backdrop::Prism,
             _ => Backdrop::Gradient,
@@ -156,7 +158,7 @@ impl Backdrop {
             Backdrop::Fluid => 2.0,
             Backdrop::Beams => 3.0,
             Backdrop::Rain => 4.0,
-            Backdrop::Highway => 5.0,
+            Backdrop::Train => 5.0,
             Backdrop::Chladni => 6.0,
             Backdrop::Prism => 7.0,
         }
@@ -170,7 +172,7 @@ const PORTED: [BackgroundKind; LIVE - 1] = [
     BackgroundKind::Fluid,
     BackgroundKind::Beams,
     BackgroundKind::Rain,
-    BackgroundKind::Highway,
+    BackgroundKind::Train,
     BackgroundKind::Chladni,
     BackgroundKind::Prism,
 ];
@@ -190,6 +192,10 @@ fn pixel_budget(kind: usize) -> f64 {
 /// pixels. A page that comes in shows its background on the way, through panes that are
 /// still clear.
 const LANDED: f32 = 0.6;
+
+/// Seconds after which a large painter whose kind is out of sight goes as a whole, shaders and all. Whoever looks
+/// through the picker comes back to it sooner than that.
+const FORGOTTEN: f32 = 25.0;
 
 /// The pixels a kind's picture gets at the most, and how often in a second it is drawn.
 ///
@@ -588,6 +594,8 @@ pub(crate) struct Stage {
     /// Seconds panes have lain over it.
     covered: f32,
     fades: [Option<Fade>; LIVE],
+    /// Seconds each kind has been out of sight in a window that showed something else.
+    away: [f32; LIVE],
     pool: mercury::Pool,
     dent: Dent,
     motions: [ported::Motion; LIVE - 1],
@@ -614,6 +622,7 @@ impl Default for Stage {
             behind: None,
             covered: 0.0,
             fades: [None; LIVE],
+            away: [0.0; LIVE],
             pool: mercury::Pool::default(),
             dent: Dent::default(),
             motions: PORTED.map(ported::Motion::new),
@@ -847,9 +856,14 @@ impl Stage {
                 if gpu.pictures[kind].take().is_some() && let Made::Ready(Painter::Ported(painter)) = &mut gpu.painters[kind] {
                     painter.release();
                 }
+                self.away[kind] += feed.dt;
+                if self.away[kind] > FORGOTTEN && matches!(&gpu.painters[kind], Made::Ready(Painter::Ported(painter)) if painter.is_large()) {
+                    gpu.painters[kind] = Made::NotYet;
+                }
                 (self.drawn[kind], self.fades[kind]) = (None, None);
                 continue;
             };
+            self.away[kind] = 0.0;
             let points = largest.map(|side| side / feed.scale);
             let fills = largest.iter().zip(&feed.window).all(|(side, whole)| side + 1.0 >= *whole);
             let (budget, rate) = allowance(kind, fills && self.covered > LANDED, feed.clear, feed.slow);
@@ -1178,6 +1192,25 @@ mod tests {
     }
 
     #[test]
+    fn a_large_kind_goes_as_a_whole_once_the_window_has_had_another_for_a_while_and_comes_back() {
+        let Some(mut rig) = Rig::new(making::painter) else { return };
+        let [train, beams] = [Backdrop::Train, Backdrop::Beams].map(|kind| kind.live().expect("both are live"));
+        let is_there = |rig: &Rig, kind: usize| rig.stage.gpu.as_ref().is_some_and(|gpu| gpu.can_draw(kind));
+        rig.until(Backdrop::Beams);
+        rig.until(Backdrop::Train);
+        rig.until(Backdrop::Fluid);
+        rig.stage.away.iter_mut().for_each(|away| *away += FORGOTTEN - 1.0);
+        rig.frame(Backdrop::Fluid);
+        assert!(is_there(&rig, train), "it went before anybody could have come back to it");
+        for _ in 0..70 {
+            rig.frame(Backdrop::Fluid);
+        }
+        assert!(!is_there(&rig, train), "its trees are kept for nobody");
+        assert!(is_there(&rig, beams), "a small one was thrown away and has to be made again");
+        rig.until(Backdrop::Train);
+    }
+
+    #[test]
     fn a_kind_that_cannot_be_drawn_is_waited_for_once_and_leaves_the_window_what_it_had() {
         fn broken(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
             // One that is told of, and one that takes its thread with it.
@@ -1381,7 +1414,7 @@ mod tests {
         assert_eq!((frame_rate(1), pixel_budget(1)), (30.0, 600_000.0));
         assert_eq!((frame_rate(2), pixel_budget(2)), (60.0, 1_600_000.0));
         assert_eq!((frame_rate(3), pixel_budget(3)), (60.0, 1_000_000.0));
-        assert_eq!((frame_rate(4), pixel_budget(4)), (60.0, 750_000.0));
+        assert_eq!((frame_rate(4), pixel_budget(4)), (60.0, 1_200_000.0));
         assert_eq!((frame_rate(5), pixel_budget(5)), (60.0, 1_500_000.0));
     }
 

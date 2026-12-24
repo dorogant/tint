@@ -6,7 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::beams::{BeamRig, BeamUniforms};
 use crate::beat::{BeatDetector, Pulse, SWIFT_PI, Spring};
 use crate::frame::{MusicalTheme, Section, SpectrumFrame};
-use crate::rain::{DefocusUniforms, HighwayMotion, HighwayScene, HighwayUniforms, LAMPS, RainMotion, RainPaneUniforms, RainUniforms};
+use crate::rain::{LAMPS, RainMotion, RainPaneUniforms, RainUniforms};
 
 /// How many colours a live background plays with (`CoverColorExtractor.paletteSize`).
 pub const PALETTE_SIZE: usize = 5;
@@ -24,9 +24,9 @@ pub const FALLBACK_SHADES: [Rgb; PALETTE_SIZE] = [
     [0.7241442, 0.8660436, 1.0],
 ];
 
-/// The backgrounds that came from the Mac, and Prism. Of that one and of Chladni only the clock, the
-/// colours and the beat are kept here; the glass and the plate are with the passes that draw them
-/// (rune/src/backdrop).
+/// The backgrounds that came from the Mac, and two of Tint's own, Prism and Train. Of those two and of
+/// Chladni only the clock, the colours and the beat are kept here: the glass and the plate are with the
+/// passes that draw them (rune/src/backdrop), and the ride is a `train::Ride`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BackgroundKind {
     #[default]
@@ -34,7 +34,7 @@ pub enum BackgroundKind {
     Chladni,
     Beams,
     Rain,
-    Highway,
+    Train,
     Prism,
 }
 
@@ -43,8 +43,7 @@ impl BackgroundKind {
     /// wobbles need every refresh up to 60 Hz; Fluid only drifts and swells, so
     /// half that looks the same at half the cost. A drop running down Rain's
     /// pane covers a cell (0.45 of the height) in as little as half a second:
-    /// 28 points a frame at 30 Hz in a 950-point window. Highway's pane is
-    /// Rain's; its street is drawn at every other frame.
+    /// 28 points a frame at 30 Hz in a 950-point window.
     pub fn frame_rate(self) -> f32 {
         if self == BackgroundKind::Fluid { 30.0 } else { 60.0 }
     }
@@ -61,7 +60,8 @@ impl BackgroundKind {
             BackgroundKind::Chladni => 1_500_000.0,
             BackgroundKind::Beams => 1_600_000.0,
             BackgroundKind::Rain => 1_000_000.0,
-            BackgroundKind::Highway => 750_000.0,
+            // The land is soft with haze and with the ride, and the drops on the pane were no sharper to the eye with 1.4 million.
+            BackgroundKind::Train => 1_200_000.0,
             // Enough under its rough glass: with 1.3 million its seams were no sharper and it took a third longer.
             BackgroundKind::Prism => 1_000_000.0,
         }
@@ -81,13 +81,13 @@ pub struct BackgroundConfiguration {
     pub speed: f32,
     pub glow: f32,
     /// How hard kicks move things: Beams' outer beams, Fluid's breath, Rain's
-    /// heavy drops and the pane's shiver, Highway's tail lamps.
+    /// heavy drops and the pane's shiver, the drops on the Train's window.
     pub punch: f32,
     pub vividness: f32,
     /// Heads on Beams' truss, 4 to 8 in the Mac's settings; 1 to 8 are drawn.
     pub beam_count: usize,
     /// Opt-in: Beams' beat-synced flashes, never more than three a second; for
-    /// Rain and Highway, lightning, which strikes far less often.
+    /// Rain, lightning, which strikes far less often.
     pub strobe: bool,
     /// How soft the light is: 1 as designed, 0 the clearest, 2 a smooth wash.
     pub blur: f32,
@@ -157,9 +157,7 @@ pub struct BackgroundAnimator {
     fluid: FluidMotion,
     beams: BeamRig,
     rain: RainMotion,
-    highway: HighwayMotion,
-    /// Unscaled display time. f64 keeps the street's 25 ms reuse window
-    /// accurate after hours of playback.
+    /// Unscaled display time, which goes on for hours.
     elapsed: f64,
     momentum: f32,
     /// Seconds into coasting to rest, and the momentum it began with.
@@ -183,7 +181,6 @@ impl Default for BackgroundAnimator {
             fluid: FluidMotion::default(),
             beams: BeamRig::default(),
             rain: RainMotion::default(),
-            highway: HighwayMotion::default(),
             elapsed: 0.0,
             momentum: 1.0,
             coasted: None,
@@ -238,13 +235,8 @@ impl BackgroundAnimator {
         &self.beams
     }
 
-    /// Rain's pane, which Highway has too.
     pub fn rain(&self) -> &RainMotion {
         &self.rain
-    }
-
-    pub fn highway(&self) -> &HighwayMotion {
-        &self.highway
     }
 
     pub fn elapsed(&self) -> f64 {
@@ -322,12 +314,7 @@ impl BackgroundAnimator {
             BackgroundKind::Fluid => self.fluid.receive(&self.pulse, &self.configuration),
             BackgroundKind::Beams => self.beams.receive(&self.pulse, &self.configuration),
             BackgroundKind::Rain => self.rain.receive(&self.pulse, &self.configuration),
-            BackgroundKind::Highway => {
-                // The same pane as Rain, with a road beyond it.
-                self.rain.receive(&self.pulse, &self.configuration);
-                self.highway.receive(&self.pulse, &self.configuration);
-            }
-            BackgroundKind::Chladni | BackgroundKind::Prism => {}
+            BackgroundKind::Chladni | BackgroundKind::Train | BackgroundKind::Prism => {}
         }
     }
 
@@ -348,7 +335,7 @@ impl BackgroundAnimator {
     /// Moves everything on by `dt` seconds after the song was paused. Stopping
     /// the clock where it stood froze the picture in the middle of a movement.
     /// Now it keeps the light the song had given it and loses its pace with
-    /// `momentum`: the ink, the rain and the traffic glide to a stop, the beams'
+    /// `momentum`: the ink, the rain and the train glide to a stop, the beams'
     /// clock runs out and their heads swing in on their springs. What a hit had
     /// started (a flash, a kick's glow, the pane shaking) dies away in its own
     /// time, and no new one starts. `is_at_rest` says when it is over.
@@ -377,13 +364,9 @@ impl BackgroundAnimator {
         }
         match self.configuration.kind {
             BackgroundKind::Fluid => self.fluid.step(dt, &self.pulse, &self.configuration, self.momentum),
-            BackgroundKind::Chladni | BackgroundKind::Prism => {}
+            BackgroundKind::Chladni | BackgroundKind::Train | BackgroundKind::Prism => {}
             BackgroundKind::Beams => self.beams.step(dt, &self.configuration, self.momentum, self.motif),
             BackgroundKind::Rain => self.rain.step(dt, &self.pulse, &self.configuration, self.momentum),
-            BackgroundKind::Highway => {
-                self.rain.step(dt, &self.pulse, &self.configuration, self.momentum);
-                self.highway.step(dt, &self.pulse, &self.configuration, self.rain.clock(), self.momentum);
-            }
         }
     }
 
@@ -485,7 +468,7 @@ impl BackgroundAnimator {
         }
     }
 
-    pub fn rain_pane_uniforms(&self, width: f32, height: f32) -> RainPaneUniforms {
+    fn rain_pane_uniforms(&self, width: f32, height: f32) -> RainPaneUniforms {
         let (rain, configuration) = (&self.rain, &self.configuration);
         RainPaneUniforms {
             motion: [rain.clock(), rain.running(), rain.amount(), rain.jolt().position],
@@ -538,68 +521,6 @@ impl BackgroundAnimator {
             pale: [average[0] * 0.5 + 0.5, average[1] * 0.5 + 0.5, average[2] * 0.5 + 0.5, 0.0],
             lamps,
             tints,
-        }
-    }
-
-    pub fn highway_uniforms(&self, width: f32, height: f32) -> HighwayUniforms {
-        let light = |c: Rgb, cap: f32| {
-            let l = Self::linear_light(c, cap);
-            [l[0], l[1], l[2], 1.0]
-        };
-        let blend = |a: Rgb, b: Rgb, share: f32| -> Rgb { std::array::from_fn(|c| a[c] + (b[c] - a[c]) * share) };
-        // A poster's ink: the colour pushed well away from its own grey, so a pale cover's hoarding isn't a grey box.
-        let vivid = |c: Rgb| -> Rgb {
-            let grey = Self::luma(c);
-            c.map(|channel| (grey + (channel - grey) * 2.4).max(0.0).min(1.0))
-        };
-        let accent = self.theme_tint(self.colors[0]);
-        let average = Self::average(&self.colors);
-        // Head lamps stay white and tail lamps red, or it stops being a road. The
-        // road's own lamps are sodium, a third turned to the cover's colour, and the
-        // sky takes its glow from them; the hoarding is the cover's colours alone.
-        HighwayUniforms {
-            colors: [
-                light(blend([1.0, 0.97, 0.9], average, 0.12), 1.0),
-                light(blend([1.0, 0.1, 0.05], accent, 0.15), 1.0),
-                light(blend([1.0, 0.68, 0.36], accent, 0.35), 0.8),
-                light([1.0, 0.6, 0.1], 1.0),
-                light(vivid(accent), 0.4),
-                light(vivid(self.colors[1]), 0.4),
-            ],
-            motion: [self.rain.clock(), self.highway.level(), self.highway.brake(), self.highway.beacon()],
-            // The root of the glow setting: taken whole, 200% put so much light in the lamps that
-            // what the wet glass spread of it lay over the whole frame as a brown haze.
-            size: [width, height, self.configuration.glow.sqrt(), 0.0],
-            cars: *self.highway.cars(),
-        }
-    }
-
-    /// How far out of focus the street is drawn, as a share of the picture's
-    /// height: the blur setting, where 1 is a car that is still a car.
-    /// Never quite sharp: with the pane clear a lamp still wants a little body, or it is a dot.
-    pub fn defocus(&self) -> f32 {
-        0.0045 + 0.0065 * self.configuration.blur.powf(1.4)
-    }
-
-    /// Highway's four passes for a drawable of `width` by `height`, as
-    /// `encodeHighway` and `encodeStreet` put them together on the Mac.
-    pub fn highway_scene(&self, width: f32, height: f32) -> HighwayScene {
-        let (street_width, street_height) = HighwayScene::street_size(width as u32, height as u32);
-        let aspect = width / height.max(1.0);
-        HighwayScene {
-            street: self.highway_uniforms(street_width as f32, street_height as f32),
-            pane: self.rain_pane_uniforms(width, height),
-            // The near blur reads a smaller copy the more it spreads: its taps stand further apart then,
-            // and must each take in the ground up to the next. With the pane clear they are close, and
-            // a copy that small would only blunt the street.
-            near: DefocusUniforms {
-                spread: [self.defocus(), aspect, 32.0, (0.3 + 0.7 * self.configuration.blur).min(1.0)],
-                shape: [0.0; 4],
-            },
-            // The far one is a sixteenth of the pixels, so it can afford every tap. It reads the picture
-            // at a quarter of its size: with the pane clear (Blur at 0) a lamp is still a point in the
-            // soft picture, and read at full size the far one drew it 64 times over, a disc of dots.
-            far: DefocusUniforms { spread: [0.085, aspect, 64.0, 2.0], shape: [1.0, 0.0, 0.0, 0.0] },
         }
     }
 

@@ -2,21 +2,21 @@
 //! (`tint-song`, held to its numbers by a test there): they go by the beat, the
 //! melody and the chords, by the phrases that come back in a song and by its
 //! changes of instruments. Only the passes that run the shaders are Rune's.
-//! Fluid, Rain and Beams are drawn here. Highway keeps more between frames, a
-//! street at three sizes, and has a file of its own. Chladni has a folder, for
-//! its plates move by themselves.
+//! Fluid, Rain and Beams are drawn here. Chladni, Prism and Train have folders of
+//! their own, for what they show moves by itself.
 
 use super::chladni::{Plate, Sand};
 use super::gpu::{self, Canvas, Card, Gone, Pass, Reads};
-use super::highway::Highway;
 use super::murmur;
 use super::prism::{self, Glass};
 use super::rough::{Rough, Sheet};
+use super::train::Train;
 use super::{Cover, Feed, HOUR};
 use crate::app::Tint;
 use crate::settings::Background;
 use rune::compose::Frame;
 use rune_gpu as g;
+use tint_song::train::Ride;
 use tint_song::{BackgroundAnimator, BackgroundConfiguration, BackgroundKind, BeamUniforms, FluidUniforms, RainUniforms, SpectrumFrame, shader};
 
 /// One background's motion between frames.
@@ -28,6 +28,8 @@ pub(crate) struct Motion {
     pub(super) plate: Option<Plate>,
     /// What Prism's lamp is seen through, in the same way.
     pub(super) glass: Option<Box<Glass>>,
+    /// Where the train is and what goes by, in the same way. It sets out when somebody first looks.
+    ride: Option<Box<Ride>>,
 }
 
 /// The listener's knobs and the cover's colours, as the animator takes them.
@@ -43,7 +45,7 @@ fn configuration(kind: BackgroundKind, background: &Background, colors: [[f32; 3
         punch: tuning.punch,
         vividness: tuning.vividness,
         beam_count: usize::from(tuning.beams),
-        // Rain and Highway would make lightning of it, as the Swift app does. The owner wants none.
+        // Rain would make lightning of it, as the Swift app does. The owner wants none.
         strobe: background.strobe && kind == BackgroundKind::Beams,
         blur: background.blur,
         figure_size: background.figures,
@@ -71,7 +73,7 @@ impl Motion {
         }
         let plate = (kind == BackgroundKind::Chladni).then(Plate::default);
         let glass = (kind == BackgroundKind::Prism).then(Box::default);
-        Motion { kind, animator, dressed: None, plate, glass }
+        Motion { kind, animator, dressed: None, plate, glass, ride: None }
     }
 
     /// The cover's colours and the listener's knobs. New colours crossfade over
@@ -89,6 +91,12 @@ impl Motion {
         }
         if let Some(plate) = &mut self.plate {
             plate.set_up(feed.background.physical, feed.background.off_center, feed.background.figures);
+        }
+        if self.kind == BackgroundKind::Train {
+            let ride = self.ride.get_or_insert_default();
+            if !moving {
+                ride.settle(self.animator.configuration());
+            }
         }
     }
 
@@ -120,6 +128,9 @@ impl Motion {
         if let Some(glass) = &mut self.glass {
             glass.receive(frame, &self.animator.pulse(), self.animator.configuration());
         }
+        if let Some(ride) = &mut self.ride {
+            ride.receive(&self.animator.pulse(), self.animator.configuration());
+        }
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -139,6 +150,9 @@ impl Motion {
         if let Some(glass) = &mut self.glass {
             glass.step(dt, &self.animator.pulse(), self.animator.configuration(), self.animator.momentum());
         }
+        if let Some(ride) = &mut self.ride {
+            ride.step(dt, &self.animator.pulse(), self.animator.configuration(), self.animator.momentum());
+        }
     }
 
     pub fn is_at_rest(&self) -> bool {
@@ -147,10 +161,14 @@ impl Motion {
 
     /// Prism's lamp goes and stands behind the playing cover, in a `window` of so many pixels, or
     /// back to where it was. A page comes and goes while a song is paused as well. True while it is
-    /// still on its way.
+    /// still on its way. And it rains on as much of the train's window as there is.
     pub fn gather(&mut self, cover: Option<Cover>, window: [f32; 2], still: bool, dt: f32) -> bool {
         let at = cover.filter(|cover| cover.large).map(|cover| cover.at);
-        self.glass.as_mut().is_some_and(|glass| glass.gather(at, window[0] / window[1].max(1.0), still, dt))
+        let aspect = window[0] / window[1].max(1.0);
+        if let Some(ride) = &mut self.ride {
+            ride.widen(aspect);
+        }
+        self.glass.as_mut().is_some_and(|glass| glass.gather(at, aspect, still, dt))
     }
 
     /// Where that has it now, and how far it is with it.
@@ -179,8 +197,8 @@ struct Smoke {
 /// The passes that draw one of the Mac's backgrounds into its picture.
 pub(crate) enum Painter {
     Plain(Plain),
-    Highway(Highway),
     Chladni(Box<Sand>),
+    Train(Box<Train>),
     Prism(prism::Renderer),
 }
 
@@ -189,8 +207,8 @@ impl Painter {
     pub fn new(card: &Card, kind: BackgroundKind, gone: Gone<'_>) -> Option<Painter> {
         let (device, cache) = (&card.device, card.cache.as_ref());
         Some(match kind {
-            BackgroundKind::Highway => Painter::Highway(Highway::new(device, cache, gone)?),
             BackgroundKind::Chladni => Painter::Chladni(Box::new(Sand::new(device, cache, gone)?)),
+            BackgroundKind::Train => Painter::Train(Box::new(Train::new(card, gone)?)),
             BackgroundKind::Prism => Painter::Prism(prism::Renderer::new(card, gone)?),
             _ => Painter::Plain(Plain::new(device, cache, kind, gone)?),
         })
@@ -200,10 +218,14 @@ impl Painter {
     pub fn draw(&mut self, f: &mut Frame<'_, Tint>, motion: &Motion, picture: &Canvas, scale: f32) {
         match self {
             Painter::Plain(plain) => plain.draw(f, &motion.animator, picture),
-            Painter::Highway(highway) => highway.draw(f, &motion.animator, picture),
             Painter::Chladni(sand) => {
                 if let Some(plate) = &motion.plate {
                     sand.draw(f, &motion.animator, plate, picture, scale);
+                }
+            }
+            Painter::Train(train) => {
+                if let Some(ride) = &motion.ride {
+                    train.draw(f, ride, &motion.animator, picture);
                 }
             }
             Painter::Prism(prism) => {
@@ -227,18 +249,23 @@ impl Painter {
     pub fn holds(&self) -> bool {
         match self {
             Painter::Plain(plain) => plain.smoke.as_ref().is_some_and(|smoke| smoke.haze.is_some()),
-            Painter::Highway(highway) => highway.holds(),
             Painter::Chladni(sand) => sand.holds(),
+            Painter::Train(train) => train.holds(),
             Painter::Prism(prism) => prism.sheet.is_over_a_picture(),
         }
+    }
+
+    /// True for one that keeps much besides: the train's trees, its clouds and the marks on its glass are 24 MB.
+    pub fn is_large(&self) -> bool {
+        matches!(self, Painter::Train(_))
     }
 
     /// Nothing shows the kind now: what it drew into goes, the shaders stay.
     pub fn release(&mut self) {
         match self {
             Painter::Plain(plain) => plain.release(),
-            Painter::Highway(highway) => highway.release(),
             Painter::Chladni(sand) => sand.release(),
+            Painter::Train(train) => train.release(),
             Painter::Prism(prism) => prism.sheet.release(),
         }
     }

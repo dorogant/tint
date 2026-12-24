@@ -8,7 +8,7 @@ use crate::app::Tint;
 use crate::backdrop::Backdrop;
 use crate::controls::{Kit, PRESSED, Segment, chip, segmented, toggle};
 use crate::form::{dial, dimmed, line, named, push, segment, switch, tiles, trouble};
-use crate::icons::{DROPS, LAMPS, PLATE, ROAD, SHADE, SLATS, SWELL, SWIRL};
+use crate::icons::{CARRIAGE, DROPS, LAMPS, PLATE, SHADE, SLATS, SWELL, SWIRL};
 use crate::looks::Status;
 use crate::preferences::Section;
 use crate::settings::{Background, Preset, Tuning};
@@ -82,7 +82,7 @@ fn mark(kind: Backdrop) -> &'static Icon {
         Backdrop::Fluid => &SWIRL,
         Backdrop::Beams => &LAMPS,
         Backdrop::Rain => &DROPS,
-        Backdrop::Highway => &ROAD,
+        Backdrop::Train => &CARRIAGE,
         Backdrop::Chladni => &PLATE,
         Backdrop::Gradient => &SHADE,
     }

@@ -901,6 +901,9 @@ mod tests {
         assert_eq!((settings.metal, settings.playhead, settings.stats_period), (Metal::Chrome, Playhead::Dots, Period::Week));
         assert_eq!(settings.visualizer, Visualizer::default());
         assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().held(), Settings::default());
+        // A drive along a highway has become a ride on a train.
+        let settings: Settings = serde_json::from_str(r#"{"background":{"now":{"kind":"highway"}}}"#).unwrap();
+        assert_eq!(settings.held().background.now.kind, Backdrop::Train);
     }
 
     #[test]

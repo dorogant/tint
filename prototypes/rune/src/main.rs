@@ -150,7 +150,7 @@ const SCENES: &[app::Scene] = &[
     ("home-fluid", |app| home(app, Backdrop::Fluid)),
     ("home-beams", |app| home(app, Backdrop::Beams)),
     ("home-rain", |app| home(app, Backdrop::Rain)),
-    ("home-highway", |app| home(app, Backdrop::Highway)),
+    ("home-train", |app| home(app, Backdrop::Train)),
     ("home-chladni", |app| home(app, Backdrop::Chladni)),
     ("home-prism", |app| home(app, Backdrop::Prism)),
     ("playlist-playing", |app| {
@@ -165,7 +165,7 @@ const SCENES: &[app::Scene] = &[
     ("lyrics-fluid", |app| read(app, Backdrop::Fluid)),
     ("lyrics-beams", |app| read(app, Backdrop::Beams)),
     ("lyrics-rain", |app| read(app, Backdrop::Rain)),
-    ("lyrics-highway", |app| read(app, Backdrop::Highway)),
+    ("lyrics-train", |app| read(app, Backdrop::Train)),
     ("lyrics-chladni", |app| read(app, Backdrop::Chladni)),
     ("lyrics-gradient", |app| read(app, Backdrop::Gradient)),
     ("album", |app| app.nav.select(Route::Album("0".into()))),
@@ -392,7 +392,7 @@ const SCENES: &[app::Scene] = &[
     ("fluid", |app| behind(app, Backdrop::Fluid)),
     ("beams", |app| behind(app, Backdrop::Beams)),
     ("rain", |app| behind(app, Backdrop::Rain)),
-    ("highway", |app| behind(app, Backdrop::Highway)),
+    ("train", |app| behind(app, Backdrop::Train)),
     ("chladni", |app| behind(app, Backdrop::Chladni)),
     ("chladni-physical", |app| {
         app.settings.background.physical = true;
@@ -422,7 +422,7 @@ const SCENES: &[app::Scene] = &[
     ("fluid-unheard", |app| unheard(app, Backdrop::Fluid)),
     ("beams-unheard", |app| unheard(app, Backdrop::Beams)),
     ("rain-unheard", |app| unheard(app, Backdrop::Rain)),
-    ("highway-unheard", |app| unheard(app, Backdrop::Highway)),
+    ("train-unheard", |app| unheard(app, Backdrop::Train)),
     ("prism-unheard", |app| unheard(app, Backdrop::Prism)),
     ("chladni-unheard", |app| unheard(app, Backdrop::Chladni)),
     ("chladni-physical-unheard", |app| {
@@ -433,7 +433,7 @@ const SCENES: &[app::Scene] = &[
     ("fluid-resting", |app| resting(app, Backdrop::Fluid)),
     ("beams-resting", |app| resting(app, Backdrop::Beams)),
     ("rain-resting", |app| resting(app, Backdrop::Rain)),
-    ("highway-resting", |app| resting(app, Backdrop::Highway)),
+    ("train-resting", |app| resting(app, Backdrop::Train)),
     ("chladni-resting", |app| resting(app, Backdrop::Chladni)),
     ("prism-resting", |app| resting(app, Backdrop::Prism)),
     // And with Reduce Motion on: one still picture behind a playing song.

@@ -230,7 +230,7 @@ fn a_look_chosen_for_a_song_is_kept_for_it_between_runs() {
     let mut window = Window::open(folder.vault(), |_| plays(&["techno"]));
     window.song("One", "House");
     window.until("the look for techno", |window| window.look() == Preset::Club);
-    let mine = Playing { kind: Backdrop::Highway, tuning: Tuning { glow: 1.6, ..Tuning::default() } };
+    let mine = Playing { kind: Backdrop::Train, tuning: Tuning { glow: 1.6, ..Tuning::default() } };
     window.runtime.state.look_by_hand(|background| background.tune(|look| *look = mine));
     assert!(!window.runtime.state.settings.background.automatic);
     window.runtime.frame(0.016);

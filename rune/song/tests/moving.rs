@@ -5,14 +5,14 @@
 mod common;
 
 use common::{HOOK, Track, VERSE, play, tones};
-use tint_song::rain::{HighwayMotion, RainMotion};
+use tint_song::rain::RainMotion;
 use tint_song::{
     Analyzer, BackgroundAnimator, BackgroundConfiguration, BackgroundKind, BeamRig, BeatDetector, Change, MusicalTheme, Pattern, Pulse,
     Section, SpectrumFrame,
 };
 
 const TICK: f32 = 1.0 / 30.0;
-const KINDS: [BackgroundKind; 4] = [BackgroundKind::Fluid, BackgroundKind::Beams, BackgroundKind::Rain, BackgroundKind::Highway];
+const KINDS: [BackgroundKind; 3] = [BackgroundKind::Fluid, BackgroundKind::Beams, BackgroundKind::Rain];
 /// Kicks and all else a band has.
 const FULL: Track = Track { kick: 0.9, bass: 0.25, pad: 0.2, hats: 0.1, snare: 0.3, vocal: 0.15, ..Track::NONE };
 /// A soft chord, and a band that plays under it.
@@ -144,12 +144,6 @@ fn a_wide_sound_a_high_note_a_chord_and_a_hiss_each_move_their_own_part_of_the_p
 
     let (a, b) = both(BackgroundKind::Rain, 120, &|_, frame| (frame.layers.high, frame.layers.edge) = (0.85, 0.9), steady());
     assert!(b.rain().amount() > a.rain().amount() + 0.04, "a hiss thickens the rain: {} and {}", a.rain().amount(), b.rain().amount());
-    let struck = |i: usize, frame: &mut SpectrumFrame| {
-        (frame.layers.harmony, frame.layers.snare) = (0.6, if i.is_multiple_of(10) { 0.8 } else { 0.0 });
-    };
-    let (a, b) = both(BackgroundKind::Highway, 120, &struck, steady());
-    assert!(b.highway().level() > a.highway().level(), "a chord lights the street");
-    assert!(b.highway().cars() != a.highway().cars(), "and a groove drives the traffic");
 }
 
 fn heads(animator: &BackgroundAnimator) -> [[f32; 4]; 8] {
@@ -352,7 +346,7 @@ fn the_strobe_keeps_the_beat_through_missed_and_stray_kicks_and_stops_with_the_d
     assert!(run(120.0, 8, usize::MAX, 0.2).is_empty(), "a quiet passage has none");
 }
 
-// Rain and Highway
+// Rain
 
 #[test]
 fn it_rains_harder_on_a_loud_song_and_lightning_waits_to_be_asked_for() {
@@ -389,34 +383,6 @@ fn it_rains_harder_on_a_loud_song_and_lightning_waits_to_be_asked_for() {
     assert!(storm(true, &[SpectrumFrame::QUIET; 900]).is_empty(), "silence has no storm");
 }
 
-#[test]
-fn traffic_follows_the_song_and_nobody_drives_into_the_car_ahead() {
-    let mut roads = [QUIET, GROOVE].map(|track| (animator(of(BackgroundKind::Highway)), play(&[(track, 6.0)])));
-    let [soft, loud] = roads.each_mut().map(|(road, frames)| {
-        let start = *road.highway().cars();
-        let (mut nearest, mut lit, mut dark, mut brake) = (f32::MAX, 0.0_f32, 1.0_f32, 0.0_f32);
-        show(road, frames, |road, _| {
-            let cars = road.highway().cars();
-            for (i, a) in cars.iter().enumerate() {
-                for b in &cars[i + 1..] {
-                    if a[1] == b[1] {
-                        nearest = nearest.min((a[0] - b[0]).abs());
-                    }
-                }
-            }
-            (lit, dark) = (lit.max(road.highway().beacon()), dark.min(road.highway().beacon()));
-            brake = brake.max(road.highway().brake());
-        });
-        assert!(nearest >= HighwayMotion::HEADWAY * 0.99, "two cars were {nearest} apart");
-        assert!(lit > 0.9 && dark < 0.1, "the masts' lamps blink: {dark} to {lit}");
-        // Those that came round again are left out.
-        let travelled: f32 = road.highway().cars().iter().zip(&start).map(|(now, then)| (now[0] - then[0]).abs()).filter(|way| *way < 2.0).sum();
-        (travelled, brake)
-    });
-    assert!(loud.0 > 1.5 * soft.0, "{} in a quiet song and {} in a loud one", soft.0, loud.0);
-    assert!(loud.1 > 1.5 && soft.1 < 1.1, "a kick lights the tail lamps: {}, {}", soft.1, loud.1);
-}
-
 // Coming to rest
 
 #[test]
@@ -428,8 +394,7 @@ fn a_pause_lets_everything_glide_to_a_stop_and_a_song_that_goes_on_picks_it_up()
         let travelled = |animator: &BackgroundAnimator| match kind {
             BackgroundKind::Fluid => animator.fluid().flow(),
             BackgroundKind::Beams => animator.beams().clock() + animator.beams().haze(),
-            BackgroundKind::Rain => animator.rain().running() + animator.rain().clock(),
-            _ => animator.highway().cars().iter().map(|car| car[0].abs()).sum::<f32>() + animator.rain().clock(),
+            _ => animator.rain().running() + animator.rain().clock(),
         };
         let mut animator = animator(BackgroundConfiguration { strobe: true, ..of(kind) });
         let (mut before, mut playing) = (0.0, 0.0);

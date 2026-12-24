@@ -202,7 +202,7 @@ pub(crate) fn uniform_entry(binding: u32, visibility: g::ShaderStages) -> g::Bin
     g::BindGroupLayoutEntry { binding, visibility, ty, count: None }
 }
 
-fn texture_entry(binding: u32, filterable: bool) -> g::BindGroupLayoutEntry {
+pub(crate) fn texture_entry(binding: u32, filterable: bool) -> g::BindGroupLayoutEntry {
     let ty = g::BindingType::Texture {
         sample_type: g::TextureSampleType::Float { filterable },
         view_dimension: g::TextureViewDimension::D2,
@@ -211,7 +211,7 @@ fn texture_entry(binding: u32, filterable: bool) -> g::BindGroupLayoutEntry {
     g::BindGroupLayoutEntry { binding, visibility: g::ShaderStages::FRAGMENT, ty, count: None }
 }
 
-fn sampler_entry(binding: u32, smooth: bool) -> g::BindGroupLayoutEntry {
+pub(crate) fn sampler_entry(binding: u32, smooth: bool) -> g::BindGroupLayoutEntry {
     let ty = g::BindingType::Sampler(if smooth { g::SamplerBindingType::Filtering } else { g::SamplerBindingType::NonFiltering });
     g::BindGroupLayoutEntry { binding, visibility: g::ShaderStages::FRAGMENT, ty, count: None }
 }

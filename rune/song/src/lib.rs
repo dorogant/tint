@@ -27,6 +27,7 @@ mod pitch;
 pub mod rain;
 pub mod relief;
 pub mod shader;
+pub mod train;
 
 pub use analyzer::Analyzer;
 pub use animator::{BackgroundAnimator, BackgroundConfiguration, BackgroundKind, FluidMotion, FluidUniforms, PALETTE_SIZE, Rgb};
@@ -34,4 +35,4 @@ pub use beams::{BeamRig, BeamUniforms, Pattern};
 pub use beat::{BeatDetector, Change, Pulse, Spring};
 pub use frame::{BANDS, MusicLayers, MusicalTheme, Partials, Section, SpectrumFrame};
 pub use pitch::PitchHistory;
-pub use rain::{DefocusUniforms, HighwayMotion, HighwayScene, HighwayUniforms, RainMotion, RainPaneUniforms, RainUniforms};
+pub use rain::{RainMotion, RainPaneUniforms, RainUniforms};

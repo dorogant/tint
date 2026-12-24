@@ -1,5 +1,5 @@
-// The wet pane Rain and Highway share: the first half of `ReactiveShader.rain`,
-// in its order and with its numbers. Each kind's own module comes after this.
+// Rain's wet pane: the first half of `ReactiveShader.rain`, in its order and with its
+// numbers. What is beyond it comes after this.
 //
 // motion: clock, running clock, rain amount, pane jolt. size: width, height, haze level, spare.
 // light: glint (hats), lightning, blur setting, spare. kicks: age, seed, strength, spare.

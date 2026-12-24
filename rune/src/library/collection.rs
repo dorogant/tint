@@ -745,7 +745,7 @@ fn carried(line: El, uri: &str, id: u64) -> El {
 fn options(app: &mut Tint, tx: &mut Tx, list: &str, id: u64, near: &str, at: At) {
     let track = app.entries(list).and_then(|entries| entries.iter().find(|entry| entry.id == id)).map(|entry| entry.track.clone());
     if let Some(track) = track {
-        song::menu(app, tx, &track, Some((list.to_owned(), id)), near, at);
+        song::menu(app, tx, &track, Some(list), near, at);
     }
 }
 

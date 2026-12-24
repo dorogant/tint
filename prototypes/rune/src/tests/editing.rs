@@ -31,7 +31,7 @@ fn edits(runtime: &mut Runtime<Tint>) -> Vec<Action> {
 }
 
 fn item<'a>(runtime: &'a Runtime<Tint>, id: &str) -> &'a PopupItem {
-    runtime.popup_menu().and_then(|menu| menu.find(id)).unwrap_or_else(|| panic!("{id} isn't among {:?}", offered(runtime)))
+    runtime.state.browse.song_menu().and_then(|menu| menu.find(id)).unwrap_or_else(|| panic!("{id} isn't among {:?}", offered(runtime)))
 }
 
 fn songs(runtime: &Runtime<Tint>, list: &str) -> Vec<String> {
@@ -138,8 +138,8 @@ fn a_songs_menu_leaves_out_the_page_it_is_opened_on() {
     let menu = |runtime: &mut Runtime<Tint>, row: &str| {
         right(runtime, row);
         let menu = offered(runtime);
-        runtime.resolve_popup(None).expect("a menu is open");
-        runtime.frame(FRAME);
+        key(runtime, Key::Escape);
+        assert!(runtime.state.browse.song_menu().is_none());
         menu
     };
     let first = |runtime: &Runtime<Tint>, list: &str| format!("row-{}", runtime.state.entries(list).unwrap()[0].id);
@@ -167,7 +167,48 @@ fn without_a_device_a_song_cant_be_queued() {
     arrives(&mut runtime, |state| state.connect.available = false);
     right(&mut runtime, "row-100");
     assert!(!item(&runtime, "queue").is_enabled() && item(&runtime, "unlike").is_enabled());
-    assert!(runtime.resolve_popup(Some("queue")).is_err());
+    log(&mut runtime);
+    tap(&mut runtime, "song-action-queue");
+    assert!(edits(&mut runtime).is_empty());
+    assert!(runtime.state.browse.song_menu().is_some());
+}
+
+#[test]
+fn the_song_menu_takes_the_keys_and_an_outside_click_only_dismisses_it() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-1");
+    right(&mut runtime, "row-101");
+    log(&mut runtime);
+    key(&mut runtime, Key::Right);
+    tap(&mut runtime, "row-100");
+    assert!(runtime.state.browse.song_menu().is_none());
+    assert!(log(&mut runtime).is_empty());
+    right(&mut runtime, "row-101");
+    key(&mut runtime, Key::End);
+    key(&mut runtime, Key::Down);
+    key(&mut runtime, Key::Enter);
+    assert_eq!(edits(&mut runtime), [Action::Queue { song: "spotify:track:2".into() }]);
+    assert!(runtime.state.browse.song_menu().is_none());
+}
+
+#[test]
+fn a_long_song_menu_fits_and_scrolls_to_the_last_action() {
+    let mut runtime = open(MIN_SIZE, 1.0);
+    runtime.update(|app, _| {
+        app.settings.size = Size::Large;
+        let artists = &mut app.player.track.as_mut().unwrap().artists;
+        artists.resize(24, artists[0].clone());
+    });
+    run(&mut runtime, 0.4);
+    right(&mut runtime, "bar-song");
+    key(&mut runtime, Key::End);
+    run(&mut runtime, 0.6);
+    let [left, top, width, height] = rect(&runtime, "song-menu");
+    assert!(left >= 0.0 && top >= 0.0 && left + width <= MIN_SIZE.0 && top + height <= MIN_SIZE.1);
+    let [_, last, _, tall] = rect(&runtime, "song-action-copy");
+    assert!(last >= top && last + tall <= top + height, "{last} + {tall} outside {top} + {height}");
+    runtime.update(|app, tx| tint_ui::app::on_focus(app, false, tx));
+    assert!(runtime.state.browse.song_menu().is_none());
 }
 
 #[test]

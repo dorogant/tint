@@ -192,6 +192,24 @@ fn a_page_behind_which_music_moves_is_drawn_thirty_times_a_second_and_evenly() {
 }
 
 #[test]
+fn the_song_menu_keeps_the_background_on_its_usual_beat() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    display::NOW.set((3.0, FRAME));
+    let Some(mut window) = Window::playing(open(SIZE, 1.0), Backdrop::Mercury) else { return };
+    window.screen.runtime.state.watch_display(display::refresh);
+    turn(&mut window.screen.runtime, "playlist-1");
+    let [left, top, _, height] = rect(&window.screen.runtime, "row-101");
+    window.screen.runtime.pointer_move(left + 200.0, top + height / 2.0);
+    window.woken(1.0, 60.0);
+    tap(&mut window.screen.runtime, "row-101-more");
+    window.woken(1.0, 60.0);
+    let seen = window.woken(2.0, 60.0);
+    assert!(window.screen.runtime.popup_menu().is_none());
+    assert!(window.screen.runtime.find("song-menu").is_some());
+    assert!((59..=61).contains(&seen.len()) && seen.iter().all(|&gap| gap == 2), "{seen:?}");
+}
+
+#[test]
 fn now_playing_is_drawn_at_every_refresh_the_graphics_can_keep_up_with() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     for slow in [false, true] {

@@ -10,9 +10,9 @@ use crate::icons::{ADD, MORE, SAVED};
 use crate::model::{ArtistRef, Kept, Track};
 use crate::motion::{BOUNCE, answers, replaces};
 use crate::navigation::{Route, Service, Surface};
-use crate::theme::{BLACK, INK, Scale, TERTIARY, WHITE, accent};
+use crate::theme::{BLACK, INK, Scale, TERTIARY, TROUBLE, WHITE, accent};
 use crate::words::{fill, t};
-use rune::{Color, El, Link, LinkPaint, PointerPress, PopupItem, PopupMenu, Tx, col, el, icon, row};
+use rune::{Align, Color, El, Link, LinkPaint, PointerPress, PopupEntry, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, icon, row};
 
 /// A song being carried by the pointer, to a playlist in the sidebar or to
 /// another place in its own.
@@ -191,53 +191,113 @@ pub(crate) enum At<'a> {
     Element(&'a str),
 }
 
-/// Opens the menu of `track`. `near` is the key of what the "Add to playlist"
-/// sheet will hang from, and `from` the row it was opened on.
-pub(crate) fn menu(app: &mut Tint, tx: &mut Tx, track: &Track, from: Option<(String, u64)>, near: &str, at: At) {
-    let menu = items(app, track, from.as_ref().map(|(list, _)| list.as_str()));
-    if menu.entries().is_empty() {
+pub(super) struct Menu {
+    pub(super) items: PopupMenu,
+    track: Track,
+    from: Option<String>,
+    near: String,
+    anchor: [f32; 4],
+}
+
+pub(crate) fn menu(app: &mut Tint, tx: &mut Tx, track: &Track, from: Option<&str>, near: &str, at: At) {
+    let items = items(app, track, from);
+    if items.entries().is_empty() {
         return;
     }
-    let (track, near) = (track.clone(), near.to_owned());
-    let done = move |app: &mut Tint, picked: Option<&str>, tx: &mut Tx| {
+    let (track, near, from) = (track.clone(), near.to_owned(), from.map(str::to_owned));
+    let anchored = move |anchor| Menu { items, track, near, from, anchor };
+    match at {
+        At::Pointer(press) => app.browse.song_menu = Some(anchored([press.x, press.y, 0.0, 0.0])),
+        At::Element(key) => tx.read_layout(key, move |app: &mut Tint, rect, _| app.browse.song_menu = rect.map(anchored)),
+    }
+}
+
+pub(crate) fn dismiss(app: &mut Tint) {
+    app.browse.song_menu = None;
+}
+
+pub(crate) fn panel(app: &Tint, width: f32) -> Option<El> {
+    let menu = app.browse.song_menu.as_ref()?;
+    let scale = app.scale();
+    let edge = scale.px(6.0);
+    let inset = scale.px(10.0);
+    let entries = menu.items.entries();
+    let longest = entries.iter().fold(scale.px(192.0), |wide, entry| match entry {
+        PopupEntry::Item(item) => wide.max(scale.wide(item.title(), 13.0, 500.0)),
+        _ => wide,
+    });
+    let text_width = longest.ceil().min(scale.px(360.0)).min(width - 2.0 * (edge + inset) - 16.0).max(0.0);
+    let choices = entries.iter().map(|entry| {
+        let PopupEntry::Item(item) = entry else { return el().h(1.0).my(edge).mx(inset).fill(WHITE.alpha(0.12)) };
+        let id = item.id().to_owned();
+        let label = scale.told(item.title(), 13.0, 500.0, if item.is_enabled() { 1.0 } else { 0.4 }, text_width);
+        let label = if item.is_destructive() { label.color(Color::srgb(TROUBLE)) } else { label };
+        let choice = row()
+            .key(format!("song-action-{id}"))
+            .role("menuitem")
+            .label(item.title())
+            .w_full().h(scale.px(30.0)).px(inset).radius(scale.px(7.0)).center_y().child(label);
+        if !item.is_enabled() {
+            return choice.disabled(true);
+        }
+        choice.focusable(true).hover_fill(WHITE.alpha(0.12)).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            if let Some(menu) = app.browse.song_menu.take() {
+                menu.pick(app, tx, &id);
+            }
+        })
+    });
+    let align = if menu.anchor[2] == 0.0 { Align::Start } else { Align::End };
+    let list = col().w_full().min_h(0.0).shrink().scroll(ScrollSpec::default()).child(col().w_full().children(choices));
+    Some(
+        scale.popover()
+            .key("song-menu")
+            .role("menu")
+            .label(t("More"))
+            .focus_group()
+            .w(text_width + 2.0 * (edge + inset))
+            .px(edge).py(edge)
+            .child(list)
+            .anchored_rect_fit(menu.anchor, Side::Bottom, align, scale.px(3.0))
+            .modal(true, dismiss),
+    )
+}
+
+impl Menu {
+    fn pick(self, app: &mut Tint, tx: &mut Tx, picked: &str) {
+        let Self { track, near, from, .. } = self;
         let song = track.uri.clone();
         match picked {
-            Some("queue") => app.send(tx, Intent::Library(Action::Queue { song })),
-            Some(like @ ("like" | "unlike")) => {
+            "queue" => app.send(tx, Intent::Library(Action::Queue { song })),
+            like @ ("like" | "unlike") => {
                 if like == "like" {
                     shed(app, tx, &track, &near);
                 }
                 app.send(tx, Intent::SetLiked { uri: song, liked: like == "like" });
             }
-            Some("add") => sheet::open(app, tx, track.clone(), &near),
-            Some("album") => match track.album.as_ref().and_then(|album| album.uri.as_deref()) {
+            "add" => sheet::open(app, tx, track, &near),
+            "album" => match track.album.as_ref().and_then(|album| album.uri.as_deref()) {
                 Some(album) => leave(app, album),
                 None => app.send(tx, Intent::OpenAlbumOf(song)),
             },
-            Some("copy") => {
+            "copy" => {
                 if let Some(address) = (app.web_address)(&song) {
                     tx.copy(address);
                     app.now = tx.clock();
                     app.say(t("Link copied"), false);
                 }
             }
-            Some("remove") => {
-                if let Some((playlist, _)) = &from {
-                    app.send(tx, Intent::Library(Action::Remove { playlist: playlist.clone(), song }));
+            "remove" => {
+                if let Some(playlist) = from {
+                    app.send(tx, Intent::Library(Action::Remove { playlist, song }));
                 }
             }
-            Some(artist) => {
+            artist => {
                 let artist = artist.strip_prefix("artist-").and_then(|at| track.artists.get(at.parse::<usize>().ok()?));
                 if let Some(uri) = artist.and_then(|artist| artist.uri.as_deref()) {
                     leave(app, uri);
                 }
             }
-            None => {}
         }
-    };
-    match at {
-        At::Pointer(press) => tx.popup_menu(menu, press, done),
-        At::Element(key) => tx.popup_menu(menu, key, done),
     }
 }
 

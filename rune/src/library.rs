@@ -77,6 +77,7 @@ pub struct LibraryState {
     left: Vec<(String, f32)>,
     /// How far down the sidebar is scrolled.
     sidebar: f32,
+    song_menu: Option<song::Menu>,
     /// The open "Add to playlist" sheet, and what is typed in its field.
     sheet: Option<sheet::Sheet>,
     sheet_find: TextEdit,
@@ -102,6 +103,10 @@ pub(crate) enum Landing {
 }
 
 impl LibraryState {
+    pub fn song_menu(&self) -> Option<&PopupMenu> {
+        self.song_menu.as_ref().map(|menu| &menu.items)
+    }
+
     /// How many openings and places are remembered. An older page comes back with no flight and at its top.
     const REMEMBERED: usize = 64;
 

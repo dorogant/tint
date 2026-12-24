@@ -512,8 +512,9 @@ fn a_song_of_the_sites_leads_to_the_site_and_never_to_an_album_page() {
     runtime.secondary_down(x + w / 2.0, y + h / 2.0);
     runtime.secondary_up(x + w / 2.0, y + h / 2.0);
     runtime.frame(FRAME);
-    let menu = runtime.popup_menu().expect("a menu");
+    let menu = runtime.state.browse.song_menu().expect("a song menu");
     assert_eq!(menu.find("album").map(|item| item.title()), Some("Open YouTube Music"));
+    assert!(shows(&runtime, "song-action-album"));
 }
 
 #[test]

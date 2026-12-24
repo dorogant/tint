@@ -754,6 +754,8 @@ pub fn on_focus(app: &mut Tint, focused: bool, tx: &mut Tx) {
     if focused {
         app.state.returns += 1;
         crate::welcome::came_back(app, tx);
+    } else {
+        crate::library::song::dismiss(app);
     }
 }
 
@@ -804,6 +806,9 @@ pub fn on_quit_cleanup(app: &mut Tint, cleanup: QuitCleanup, _: &mut Tx) {
 
 /// `AppSpec::on_key`: keys nothing with focus took.
 pub fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if app.browse.song_menu().is_some() {
+        return true;
+    }
     if crate::preferences::on_key(app, event, tx) || crate::search::on_key(app, event, tx) || crate::youtube::on_key(event, tx) {
         return true;
     }
@@ -822,6 +827,9 @@ pub fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
 /// keyboard to its first button and shows nothing of it: with Visuals open Space opened Settings,
 /// and with Queue open it asked for the queue again, where the music was meant.
 pub fn on_key_capture(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if app.browse.song_menu().is_some() {
+        return false;
+    }
     if crate::search::still_held(app, tx) {
         return true;
     }
@@ -965,6 +973,9 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
     window = window.children(bar::resting(app));
     if let Some(open) = crate::toolbar::overlay(app) {
         window = window.child(open);
+    }
+    if let Some(menu) = crate::library::song::panel(app, width) {
+        window = window.child(menu);
     }
     if let Some(sheet) = crate::library::sheet::sheet(app, width, height) {
         window = window.child(sheet);

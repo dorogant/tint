@@ -272,8 +272,10 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
         Section::Account => about::account(app),
         Section::About => about::about(app),
     };
-    // Said over what would move if Tint heard the music.
-    let unheard = matches!(section, Section::Visualizer | Section::Background).then(|| crate::visuals::unheard(app, "settings-unheard"));
+    // Said over what would move if Tint heard the music, and in sight however far down that is.
+    let moves = matches!(section, Section::Visualizer | Section::Background);
+    let unheard = moves.then(|| crate::visuals::unheard(app, "settings-unheard", true)).flatten();
+    let unheard = unheard.map(|notice| el().w_full().px(s.px(24.0)).pb(s.px(16.0)).child(notice));
     // Keyed by section, so each opens at its top.
     let body = col()
         .key(section.key("page-"))
@@ -285,7 +287,6 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
         .pb(s.px(28.0))
         .gap(s.px(20.0))
         .scroll(ScrollSpec::default())
-        .children(unheard.flatten())
         .children(rows);
     // What is tried out stays where it is seen while the rest is scrolled.
     let body = if section == Section::Behind {
@@ -294,7 +295,7 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
     } else {
         body
     };
-    col().size(width, height).mount_whole().child(header).child(swapped(app, body))
+    col().size(width, height).mount_whole().child(header).children(unheard).child(swapped(app, body))
 }
 
 #[cfg(test)]
@@ -352,6 +353,7 @@ mod tests {
                 }
             }
             // What is said under the playhead's designs, and where the visualizer's strip is in their place.
+            app.engine.unheard = false;
             for &design in Playhead::ALL {
                 app.settings.playhead = design;
                 drop(sheet(&app, Section::Visualizer, 1200.0, 800.0));
@@ -362,6 +364,7 @@ mod tests {
                 drop(sheet(&app, Section::Visualizer, 1200.0, 800.0));
             }
             app.connect.available = true;
+            app.engine.unheard = true;
             app.library.account = Some(Account::Connected);
             drop(crate::toolbar::toolbar(&app, 1200.0, Default::default()));
             for still in [false, true] {

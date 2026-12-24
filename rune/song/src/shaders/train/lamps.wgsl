@@ -1,5 +1,6 @@
 // Lamps, as points of light that never get smaller than a pixel: they only get weaker. And the light
-// under one in the haze, and what it lays on the ground.
+// under one in the haze, and what it lays on the ground. A car's (3) may come so close that one sees where such a point
+// ends, so theirs fall off to nothing there.
 
 struct Lamp {
     // Where it is, and its radius.
@@ -40,7 +41,7 @@ fn lamp_vertex(@builtin(vertex_index) i: u32, lamp: Lamp) -> Lit {
     let shown = max(wide, vec2<f32>(eye.lens.w * eye.lens.x / eye.lens.y, eye.lens.w) * 1.3);
     let left = square(wide.y / shown.y);
     // A little nearer than it is, or its own post would hide it.
-    return Lit(vec4<f32>(at.xy + q * shown * 2.5 * at.w, at.z * (1.0 + 0.35 / at.w), at.w), q * 2.5, vec4<f32>(light * left, 0.0), 0.0);
+    return Lit(vec4<f32>(at.xy + q * shown * 2.5 * at.w, at.z * (1.0 + 0.35 / at.w), at.w), q * 2.5, vec4<f32>(light * left, kind), 0.0);
 }
 
 @fragment
@@ -54,6 +55,10 @@ fn lamp_fragment(in: Lit) -> @location(0) vec4<f32> {
         let g = in.q * in.own;
         let puddles = 0.10 + 1.1 * square(fbm3(g * vec2<f32>(0.45, 0.22) + in.own));
         return vec4<f32>(in.color.rgb * square(saturate(1.0 - r2)) / (0.25 + r2 * 3.0) * puddles * (0.75 + 0.5 * noise(g * 3.0)), 0.0);
+    }
+    if in.color.a == 3.0 {
+        // A small core, and the glare about it: with the one alone a headlight in the mirror is a flat disc.
+        return vec4<f32>(in.color.rgb * (1.5 * exp(-3.4 * r2) + 0.05 * exp(-0.6 * r2)) * square(saturate(1.0 - r2 / 6.25)), 0.0);
     }
     return vec4<f32>(in.color.rgb * exp(-r2), 0.0);
 }

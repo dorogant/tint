@@ -110,6 +110,11 @@ impl Computer for This {
     }
 
     fn browse(&self, address: &str) -> bool {
+        // A page of System Settings. `webbrowser` would hand it to the browser, whatever it is an address of.
+        #[cfg(target_os = "macos")]
+        if !address.starts_with("https:") {
+            return Command::new("/usr/bin/open").arg(address).status().is_ok_and(|done| done.success());
+        }
         webbrowser::open(address).is_ok()
     }
 
@@ -189,6 +194,8 @@ fn address(link: Link) -> &'static str {
         Link::AboutSoloist => "https://developer.spotify.com/documentation/soloist",
         Link::AboutLyrics => "https://lrclib.net",
         Link::AboutEqualizer => "https://github.com/Davidonchik/rustify",
+        // "Screen & System Audio Recording", at the apps that may record sound.
+        Link::Hearing => "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture",
     }
 }
 

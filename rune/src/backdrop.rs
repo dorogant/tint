@@ -16,6 +16,7 @@
 pub(crate) mod band;
 pub(crate) mod bars;
 mod behind;
+mod car;
 mod chladni;
 pub(crate) mod clear;
 pub(crate) mod coin;
@@ -30,7 +31,9 @@ pub(crate) mod making;
 mod mercury;
 pub(crate) mod mesh;
 mod murmur;
+mod outside;
 pub(crate) mod pane;
+pub(crate) mod pill;
 pub(crate) mod playhead;
 mod ported;
 mod prism;
@@ -70,8 +73,10 @@ pub enum Backdrop {
     Mercury,
     Fluid,
     Beams,
-    Rain,
-    /// It took the place of the Mac's Highway, and whoever had chosen that has this now.
+    /// The side window of a car. It took the place of the Mac's Rain, and whoever had chosen that has this now.
+    #[serde(alias = "rain")]
+    Car,
+    /// It took the place of the Mac's Highway, in the same way.
     #[serde(alias = "highway")]
     Train,
     Chladni,
@@ -86,7 +91,7 @@ impl Backdrop {
         Backdrop::Prism,
         Backdrop::Fluid,
         Backdrop::Beams,
-        Backdrop::Rain,
+        Backdrop::Car,
         Backdrop::Train,
         Backdrop::Chladni,
         Backdrop::Gradient,
@@ -98,7 +103,7 @@ impl Backdrop {
             Backdrop::Mercury => "Mercury",
             Backdrop::Fluid => "Fluid",
             Backdrop::Beams => "Beams",
-            Backdrop::Rain => "Rain",
+            Backdrop::Car => "Side window",
             Backdrop::Train => "Train",
             Backdrop::Chladni => "Chladni",
             Backdrop::Prism => "Prism",
@@ -112,8 +117,8 @@ impl Backdrop {
             Backdrop::Mercury => "A slow swell of liquid metal",
             Backdrop::Fluid => "Ink swirling in water",
             Backdrop::Beams => "Stage lights in haze",
-            Backdrop::Rain => "Drops on a night window",
-            Backdrop::Train => "Evening fields from a train",
+            Backdrop::Car => "A rainy street from a car window",
+            Backdrop::Train => "The land from a train window",
             Backdrop::Chladni => "Sand dancing on a plate",
             Backdrop::Prism => "A lamp behind glass slats",
         }
@@ -131,7 +136,7 @@ impl Backdrop {
             Backdrop::Mercury => Some(MERCURY),
             Backdrop::Fluid => Some(1),
             Backdrop::Beams => Some(2),
-            Backdrop::Rain => Some(3),
+            Backdrop::Car => Some(3),
             Backdrop::Train => Some(4),
             Backdrop::Chladni => Some(5),
             Backdrop::Prism => Some(6),
@@ -143,7 +148,7 @@ impl Backdrop {
             1 => Backdrop::Mercury,
             2 => Backdrop::Fluid,
             3 => Backdrop::Beams,
-            4 => Backdrop::Rain,
+            4 => Backdrop::Car,
             5 => Backdrop::Train,
             6 => Backdrop::Chladni,
             7 => Backdrop::Prism,
@@ -157,7 +162,7 @@ impl Backdrop {
             Backdrop::Mercury => 1.0,
             Backdrop::Fluid => 2.0,
             Backdrop::Beams => 3.0,
-            Backdrop::Rain => 4.0,
+            Backdrop::Car => 4.0,
             Backdrop::Train => 5.0,
             Backdrop::Chladni => 6.0,
             Backdrop::Prism => 7.0,
@@ -171,7 +176,7 @@ const MERCURY: usize = 0;
 const PORTED: [BackgroundKind; LIVE - 1] = [
     BackgroundKind::Fluid,
     BackgroundKind::Beams,
-    BackgroundKind::Rain,
+    BackgroundKind::Car,
     BackgroundKind::Train,
     BackgroundKind::Chladni,
     BackgroundKind::Prism,
@@ -1214,13 +1219,13 @@ mod tests {
     fn a_kind_that_cannot_be_drawn_is_waited_for_once_and_leaves_the_window_what_it_had() {
         fn broken(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
             // One that is told of, and one that takes its thread with it.
-            assert!(Some(kind) != Backdrop::Rain.live(), "as a driver that gives up would have it");
+            assert!(Some(kind) != Backdrop::Car.live(), "as a driver that gives up would have it");
             if Some(kind) == Backdrop::Beams.live() { None } else { making::painter(card, kind, gone) }
         }
         let Some(mut rig) = Rig::new(broken) else { return };
         rig.until(Backdrop::Mercury);
         rig.playing = false;
-        for kind in [Backdrop::Beams, Backdrop::Rain] {
+        for kind in [Backdrop::Beams, Backdrop::Car] {
             for _ in 0..200 {
                 rig.frame(kind);
             }
@@ -1248,12 +1253,12 @@ mod tests {
         assert_eq!(LET_GO.load(Ordering::Relaxed), 1, "Beams was made to its end for nobody");
         rig.until(Backdrop::Beams);
         // A window that wants none keeps nothing, not even what comes too late.
-        rig.frame(Backdrop::Rain);
+        rig.frame(Backdrop::Car);
         rig.stage.forget();
         // It ends with the shader it is at, which Direct3D may take a second for.
         let began = Instant::now();
         while rig.stage.making.as_ref().is_some_and(|making| !making.is_finished()) {
-            assert!(began.elapsed() < Duration::from_secs(20), "Rain is made for nobody");
+            assert!(began.elapsed() < Duration::from_secs(20), "the car is made for nobody");
             std::thread::sleep(Duration::from_millis(5));
         }
         rig.stage.forget();
@@ -1410,10 +1415,10 @@ mod tests {
         }
         assert_eq!(seen, [true; LIVE]);
         assert_eq!(Backdrop::Mercury.live(), Some(MERCURY));
-        // The Mac's kinds keep the Mac's rates and budgets.
+        // The Mac's kinds keep the Mac's rates and budgets, and the car and the train have their own.
         assert_eq!((frame_rate(1), pixel_budget(1)), (30.0, 600_000.0));
         assert_eq!((frame_rate(2), pixel_budget(2)), (60.0, 1_600_000.0));
-        assert_eq!((frame_rate(3), pixel_budget(3)), (60.0, 1_000_000.0));
+        assert_eq!((frame_rate(3), pixel_budget(3)), (60.0, 1_200_000.0));
         assert_eq!((frame_rate(4), pixel_budget(4)), (60.0, 1_200_000.0));
         assert_eq!((frame_rate(5), pixel_budget(5)), (60.0, 1_500_000.0));
     }

@@ -20,6 +20,7 @@ use crate::fx;
 use crate::library::song::answering;
 use crate::model::Track;
 use crate::motion::names;
+use crate::player::advert;
 use crate::player::bar::{like, link};
 use crate::player::progress::progress;
 use crate::player::volume::{self, volume};
@@ -80,7 +81,8 @@ pub fn lyrics_page(app: &Tint, width: f32, height: f32) -> El {
 
 /// The page these sizes are for, in points, and how much less and more of them another one gets: all
 /// of it grows with the window, as a picture on a wall does. When nothing did, a large window was a
-/// phone's column of small controls with the night round it.
+/// phone's column of small controls with the night round it. On a large screen, where the ruler has
+/// grown (`growth`), it is a page as much larger.
 const PAGE: (f32, f32) = (1344.0, 800.0);
 const LEAST: f32 = 0.84;
 const MOST: f32 = 1.3;
@@ -149,7 +151,7 @@ impl Plan {
     /// `away`: without the controls, as large as it all can be there.
     fn made(app: &Tint, width: f32, height: f32, away: bool) -> Plan {
         let own = app.scale();
-        let s = own.by((width / PAGE.0).min(height / PAGE.1).clamp(LEAST, MOST));
+        let s = own.by(((width / PAGE.0).min(height / PAGE.1) / app.growth.get()).clamp(LEAST, MOST));
         let pad = own.px(PAD);
         let words = if app.settings.split_lyrics { (width * 0.42).max(own.px(330.0)).round() } else { 0.0 };
         let player = width - pad * 2.0 - if words > 0.0 { words + pad } else { 0.0 };
@@ -283,7 +285,13 @@ fn song(app: &Tint, s: Scale, width: f32, alone: bool) -> El {
 }
 
 /// Who it is by and what it is on: one after the other, or one under the other with the song `alone`.
+/// Of an advertisement it says what it is.
 fn credits(app: &Tint, s: Scale, track: &Track, width: f32, alone: bool) -> El {
+    if app.advert() {
+        // Fit to read, as the names are, in a window that has them small.
+        let size = 12.5_f32.max(11.5 * app.scale().factor / s.factor);
+        return row().h(s.px(CREDITS)).center_y().child(advert::mark("stage-advert", s, 20.0, size));
+    }
     let ink = tint(app);
     // The title may shrink a long way; these begin small, and stay fit to read.
     let words = |value: &str, size: f32, least: f32, weight: f32, opacity: f32| {

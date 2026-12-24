@@ -15,6 +15,7 @@ pub mod cut;
 pub mod faces;
 pub mod form;
 pub mod fx;
+pub mod growth;
 pub mod icons;
 pub mod library;
 pub mod looks;

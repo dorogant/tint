@@ -12,11 +12,33 @@ html[tint-look] {
     --ytmusic-text-secondary: rgba(255, 255, 255, .62) !important;
     --ytmusic-text-disabled: rgba(255, 255, 255, .4) !important;
     --ytmusic-nav-bar-height: 56px !important;
+    /* What opens over the page. The page is clear and this must not be, or its words stand among the page's.
+       It is the plate of Tint's own popovers with a little of the accent in it, and nothing shows through: what
+       the window has behind the page can't be blurred from in here. */
+    --tint-plate: color-mix(in srgb, #181e27 91%, var(--tint-accent, #56aaff));
+    --tint-edge: rgba(255, 255, 255, .08);
+    --tint-lit: rgba(255, 255, 255, .08);
+    --tint-shade: 0 16px 48px rgba(0, 0, 0, .4), 0 3px 10px rgba(0, 0, 0, .22);
+    --ytmusic-menu-popup-background: var(--tint-plate) !important;
+    --ytmusic-dialog-background-color: var(--tint-plate) !important;
+    --ytmusic-dropdown-background: var(--tint-plate) !important;
+    --ytmusic-setting-single-option-menu-dropdown-background: var(--tint-plate) !important;
+    --ytmusic-tabs-stuck-background: var(--tint-plate) !important;
+    --ytmusic-nav-bar: var(--tint-plate) !important;
+    --paper-dialog-background-color: var(--tint-plate) !important;
+    --paper-listbox-background-color: var(--tint-plate) !important;
+    --paper-menu-background-color: var(--tint-plate) !important;
+    --yt-sys-color-baseline--menu-background: var(--tint-plate) !important;
+    --paper-tooltip-opacity: 1 !important;
+    --ytmusic-menu-item-focus-background-color: var(--tint-lit) !important;
+    --ytmusic-dropdown-item-hover-background: var(--tint-lit) !important;
+    --ytmusic-settings-page-category-selected-background: var(--tint-lit) !important;
+    --ytmusic-settings-page-category-focus-background: var(--tint-lit) !important;
 }
 html[tint-look], html[tint-look] body, html[tint-look] ytmusic-app, html[tint-look] ytmusic-app-layout {
     background: transparent !important;
 }
-html[tint-look] :is(body, button, input, yt-formatted-string, .title, .subtitle, .strapline) {
+html[tint-look] :is(body, button, input, yt-formatted-string, .title, .subtitle, .strapline, tp-yt-paper-tab, tp-yt-paper-toast) {
     font-family: system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif !important;
 }
 
@@ -27,12 +49,17 @@ html[tint-look] :is(#nav-bar-background, #nav-bar-divider, #guide, #mini-guide, 
     display: none !important;
 }
 html[tint-look] ytmusic-nav-bar { position: absolute !important; left: 0 !important; width: 100% !important; height: 56px !important; padding: 0 !important; background: transparent !important; }
-html[tint-look] ytmusic-nav-bar .left-content { width: 132px !important; min-width: 0 !important; padding: 0 0 0 24px !important; }
-html[tint-look] ytmusic-nav-bar .center-content { position: static !important; flex: 1 !important; margin: 0 !important; }
-html[tint-look] ytmusic-nav-bar .right-content { position: static !important; padding: 0 24px 0 12px !important; }
-html[tint-look] ytmusic-nav-bar .center-content { transform: none !important; padding: 0 !important; width: auto !important; }
+/* Its own three parts by their second name: a suggestion under the search has a '.left-content' too, and was cut to this width. */
+html[tint-look] .left-content.ytmusic-nav-bar { width: 132px !important; min-width: 0 !important; padding: 0 0 0 24px !important; }
+html[tint-look] .center-content.ytmusic-nav-bar { position: static !important; flex: 1 !important; justify-content: flex-start !important; margin: 0 !important; }
+html[tint-look] .right-content.ytmusic-nav-bar { position: static !important; padding: 0 24px 0 12px !important; }
+html[tint-look] .center-content.ytmusic-nav-bar { transform: none !important; padding: 0 !important; width: auto !important; }
 html[tint-look] ytmusic-nav-bar ytmusic-search-box { margin: 0 !important; left: 0 !important; }
-html[tint-look] ytmusic-search-box .search-box { height: 34px !important; border-radius: 17px !important; border-color: transparent !important; }
+/* In a narrow window the site folds its search into a button and opens it over its own name, on its own black. There is room
+   beside the name here, so the field stays where it is in a wide one. */
+html[tint-look] ytmusic-search-box[is-mobile-view] { position: relative !important; width: 100% !important; margin: 0 !important; }
+html[tint-look] ytmusic-search-box[is-mobile-view] input { display: block !important; }
+html[tint-look] ytmusic-search-box .search-box { height: 34px !important; border-radius: 17px !important; border: 1px solid transparent !important; }
 html[tint-look] #content.ytmusic-app { padding-top: 56px !important; padding-bottom: 24px !important; }
 html[tint-look] ytmusic-browse-response { padding-top: 0 !important; }
 html[tint-look] ytmusic-search-page { padding: 0 !important; }
@@ -40,7 +67,7 @@ html[tint-look] ytmusic-browse-response :is(#content-wrapper, #alert-banner) { m
 /* The song's page covers the others, which would show through it. It reaches down to where the site's bar was. */
 html[tint-look] #player-page { left: 0 !important; width: 100% !important; background: transparent !important; }
 html[tint-look] ytmusic-app-layout[player-ui-state="PLAYER_PAGE_OPEN"] > #content { visibility: hidden !important; }
-html[tint-look]:not(:has(ytmusic-player-bar[is-advertisement])) :is(ytmusic-app, ytmusic-app-layout, #player-page) { --ytmusic-player-bar-height: 0px !important; }
+html[tint-look]:not(:has(ytmusic-player-bar[is-advertisement])) :is(ytmusic-app, ytmusic-app-layout, #player-page, tp-yt-paper-toast) { --ytmusic-player-bar-height: 0px !important; }
 html[tint-look]:not(:has(ytmusic-player-bar[is-advertisement])) #player-page { height: calc(100vh - 56px) !important; }
 
 /* The picture behind a list's page: the live background is there already. The box has the page in it. */
@@ -53,6 +80,18 @@ html[tint-look] :is(ytmusic-app, ytmusic-app-layout, ytmusic-nav-bar, ytmusic-br
     --ytmusic-content-width: calc(100vw - 48px) !important;
     --ytmusic-search-width: calc(100vw - 48px) !important;
 }
+/* But for a search's results in a very wide window: a line has its title at one end and its buttons at the other. */
+html[tint-look] ytmusic-search-page { --ytmusic-content-width: min(100vw - 48px, 1478px) !important; }
+html[tint-look] .content.ytmusic-tabbed-search-results-renderer { margin: 0 24px !important; }
+html[tint-look] ytmusic-header-renderer.ytmusic-search-page { --ytmusic-search-page-horizontal-margin: 24px !important; }
+/* In a narrow window the site's tiles run to its edges and begin where its own margin ends (56 px): here that is where their heading begins. */
+html[tint-look] ytmusic-carousel:not([fullbleed-style="MUSIC_CAROUSEL_SHELF_FULLBLEED_STYLE_CONTENT_NOT_INSET"],
+    [page-type="MUSIC_PAGE_TYPE_TRACK_RELATED"], [is-playlist-detail-page]) {
+    --ytmusic-carousel-content-inset: clamp(0px, (936px - 100vw) * 999, 24px) !important;
+}
+/* What stays at the top while a page scrolls (the tabs and filters of Library) stays at the very top, for the bar above it goes,
+   and has a ground there. */
+html[tint-look] :is(ytmusic-tabs, ytmusic-header-renderer.ytmusic-search-page, #header.ytmusic-item-section-renderer) { top: 0 !important; }
 html[tint-look] yt-formatted-string.title:is(.ytmusic-carousel-shelf-basic-header-renderer, .ytmusic-shelf-renderer) {
     font-size: 19px !important; line-height: 24px !important; font-weight: 700 !important; letter-spacing: -.01em;
 }
@@ -62,14 +101,134 @@ html[tint-look] ytmusic-responsive-header-renderer :is(h1, h1 *) { font-size: 28
 html[tint-look] :is(ytmusic-two-row-item-renderer .title, ytmusic-two-row-item-renderer .title *) { font-size: 13px !important; line-height: 18px !important; font-weight: 600 !important; }
 html[tint-look] :is(ytmusic-two-row-item-renderer .subtitle, ytmusic-two-row-item-renderer .subtitle *) { font-size: 12px !important; line-height: 16px !important; }
 html[tint-look] ytmusic-two-row-item-renderer:not([thumbnail-crop-style*="CIRCLE"]) a.image-wrapper { border-radius: 10px !important; }
-html[tint-look] ytmusic-responsive-list-item-renderer { border-color: transparent !important; border-radius: 10px !important; }
-html[tint-look] ytmusic-responsive-list-item-renderer:hover { background: rgba(255, 255, 255, .08) !important; }
+html[tint-look] :is(ytmusic-responsive-list-item-renderer, ytmusic-player-queue-item) { border-color: transparent !important; border-radius: 10px !important; }
+html[tint-look] :is(ytmusic-responsive-list-item-renderer, ytmusic-player-queue-item):hover { background: rgba(255, 255, 255, .08) !important; }
 html[tint-look] ytmusic-responsive-list-item-renderer .flex-columns yt-formatted-string { font-size: 13px !important; }
 
 /* Capsules. */
 html[tint-look] ytmusic-chip-cloud-chip-renderer a { border-radius: 16px !important; font-size: 12px !important; }
 html[tint-look] ::-webkit-scrollbar { width: 8px; height: 0; background: transparent; }
 html[tint-look] ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .22); border-radius: 4px; }
-/* The card of the best answer to a search, which the site darkens to black. */
-html[tint-look] ytmusic-card-shelf-renderer :is(.card-container, .card-content-container)::before, html[tint-look] ytmusic-card-shelf-renderer :is(.card-container, .card-content-container)::after, html[tint-look] ytmusic-card-shelf-renderer .card-content-container { background: none !important; }
+/* The card of the best answer to a search. The site has a picture behind it that it darkens to black: here it is one calm plate. */
+html[tint-look] #background.ytmusic-card-shelf-renderer { display: none !important; }
+html[tint-look] ytmusic-card-shelf-renderer { --ytmusic-card-shelf-renderer-undercards-background: transparent !important; }
+html[tint-look] ytmusic-card-shelf-renderer :is(.card-container, .card-content-container)::before,
+html[tint-look] ytmusic-card-shelf-renderer .card-content-container {
+    background: none !important;
+}
 html[tint-look] ytmusic-card-shelf-renderer .card-container { background: rgba(255, 255, 255, .06) !important; border-radius: 14px !important; }
+
+/* An artist's picture. The site lets it run into its own black and leaves its menu's width free beside it: here it is
+   as wide as the page and goes into what is behind it, and the dark on it goes with it. */
+html[tint-look] .image:is(.ytmusic-immersive-header-renderer, .ytmusic-visual-header-renderer) {
+    margin-left: 0 !important;
+    -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 42%, transparent 97%) !important;
+    mask-image: linear-gradient(transparent, #000 14%, #000 42%, transparent 97%) !important;
+}
+html[tint-look] :is(.image ~ .content-container-wrapper.ytmusic-immersive-header-renderer,
+    ytmusic-visual-header-renderer[has-banner-image] .gradient-container) {
+    background: linear-gradient(transparent, rgba(0, 0, 0, .4) 14%, rgba(0, 0, 0, .4) 60%, transparent 97%) !important;
+}
+html[tint-look] .gradient-container.ytmusic-immersive-header-renderer { background: none !important; }
+html[tint-look] ytmusic-multi-row-list-item-renderer .menu { background: none !important; }
+
+/* What opens over the page: menus, lists to choose from, dialogs, what is said in passing. Whatever the site puts into one of
+   its two holders gets the plate, so one that is new, or shows only to somebody signed in, has a ground too. */
+html[tint-look] :is(ytmusic-popup-container, ytmusic-dialog, ytmusic-multi-select-menu-bar) {
+    --ytmusic-background: var(--tint-plate) !important;
+    --ytmusic-general-background-a: var(--tint-plate) !important;
+    --ytmusic-general-background-c: var(--tint-plate) !important;
+    --ytmusic-brand-background-solid: var(--tint-plate) !important;
+}
+html[tint-look] :is(#suggestion-list, tp-yt-iron-dropdown.ytmusic-popup-container > #contentWrapper > *,
+    tp-yt-iron-dropdown.tp-yt-paper-menu-button .dropdown-content, tp-yt-paper-dialog:not([fullscreen], :has(ytmusic-upsell-dialog-renderer)),
+    ytmusic-dialog, ytmusic-multi-select-menu-bar, tp-yt-paper-toast) {
+    background: var(--tint-plate) !important; color: var(--ytmusic-text-primary) !important;
+    border: 1px solid var(--tint-edge) !important; border-radius: 14px !important; box-shadow: var(--tint-shade) !important;
+}
+/* A plate has nothing of its own in it: no second ground, edge or shadow. */
+html[tint-look] tp-yt-iron-dropdown.ytmusic-popup-container
+    :is(tp-yt-paper-listbox, .ytmusicMultiPageMenuRendererHost, #container.ytmusic-multi-select-menu-renderer),
+html[tint-look] :is(tp-yt-paper-dialog, ytmusic-dialog) :is(ytmusic-add-to-playlist-renderer, ytmusic-playlist-form) {
+    background: transparent !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; margin: 0 !important;
+}
+html[tint-look] tp-yt-paper-dialog:not([fullscreen], :has(ytmusic-upsell-dialog-renderer)) > * { background: transparent !important; }
+/* Off the window's edges, which the site lets a long menu touch, and still under the button it came from. Measured anew
+   (the window's size has changed) one loses its place in the pile, and lay under the bar. */
+html[tint-look] tp-yt-iron-dropdown.ytmusic-popup-container { margin: 8px 0 !important; }
+html[tint-look] tp-yt-iron-dropdown.ytmusic-popup-container:not([style*="z-index"]) { z-index: 103 !important; }
+
+/* Its lines: as high as Tint's own, their words in full, and a calm plate under the pointer. */
+html[tint-look] :is(#items.ytmusic-menu-popup-renderer, #items.ytmusic-multi-select-menu-renderer, tp-yt-paper-listbox.ytmusic-playback-rate-popup-renderer) {
+    padding: 6px !important;
+}
+html[tint-look] #items.ytmusic-menu-popup-renderer {
+    width: max-content !important; min-width: 220px !important; max-width: min(480px, 100vw - 16px) !important;
+}
+html[tint-look] :is(#items.ytmusic-menu-popup-renderer > *, ytmusic-multi-select-menu-item-renderer, .dropdown-content > *) { border-radius: 8px !important; }
+html[tint-look] :is(.yt-simple-endpoint.ytmusic-menu-navigation-item-renderer, ytmusic-menu-service-item-renderer,
+    ytmusic-toggle-menu-service-item-renderer, .flex-columns.ytmusic-multi-select-menu-item-renderer) {
+    height: 36px !important;
+}
+html[tint-look] ytmusic-menu-service-item-download-renderer tp-yt-paper-item { min-height: 36px !important; height: 36px !important; }
+html[tint-look] :is(ytmusic-menu-navigation-item-renderer, ytmusic-menu-service-item-renderer,
+    ytmusic-toggle-menu-service-item-renderer, ytmusic-menu-service-item-download-renderer) yt-formatted-string {
+    font-size: 13px !important; white-space: nowrap;
+}
+html[tint-look] #items.yt-multi-page-menu-section-renderer { padding: 0 6px !important; }
+html[tint-look] #items.yt-multi-page-menu-section-renderer > * { border-radius: 8px !important; }
+html[tint-look] #items.yt-multi-page-menu-section-renderer > ytd-compact-link-renderer {
+    --paper-item-min-height: 36px; --yt-compact-link-paper-item-padding: 0 12px 0 10px;
+}
+html[tint-look] :is(#items.ytmusic-menu-popup-renderer > *, ytmusic-multi-select-menu-item-renderer, #items.yt-multi-page-menu-section-renderer > *):hover {
+    background: var(--tint-lit) !important;
+}
+
+/* The search, opened. The field stays the capsule it was, and what it suggests hangs under it. */
+html[tint-look] ytmusic-search-box {
+    --ytmusic-search-background: transparent !important; --ytmusic-search-suggestion-focus-active-background: var(--tint-lit) !important;
+}
+html[tint-look] ytmusic-search-box .search-container { box-shadow: none !important; }
+html[tint-look] ytmusic-search-box .search-box { background: rgba(255, 255, 255, .1) !important; }
+html[tint-look] ytmusic-search-box .search-box:focus-within { background: rgba(255, 255, 255, .14) !important; }
+html[tint-look] #suggestion-list { top: 44px !important; padding: 0 !important; }
+/* No plate with nothing on it. What is on it the site builds in two ways, by the session: sections of its own, or a page's list. */
+html[tint-look] #suggestion-list:not(:has(> *)) { display: none !important; }
+html[tint-look] #suggestion-list > * { padding: 6px !important; }
+html[tint-look] #suggestion-list > * + * { padding-top: 0 !important; }
+html[tint-look] ytmusic-search-suggestion { height: 36px !important; border-radius: 8px !important; }
+html[tint-look] ytmusic-search-suggestion::before { border-color: transparent !important; border-radius: 8px !important; }
+html[tint-look] ytmusic-search-suggestion .search-suggestion-icon { padding: 0 18px 0 19px !important; }
+html[tint-look] ytmusic-search-suggestion .title { color: var(--ytmusic-text-primary) !important; }
+
+/* What the site opens pale or blue, with black words on it, has light ones on the plate: the card that comes instead of a menu's
+   answer to somebody who isn't signed in (its button stays the site's), a hint with a button of its own, what is said in passing
+   with one, and what a file dropped on the page brings up. */
+html[tint-look] :is(ytmusic-modal-with-title-and-button-renderer :is(.title, .body), yt-notification-action-renderer :is(#text, #sub-text),
+    :is(yt-tooltip-renderer, yt-notification-action-renderer) :is(yt-button-renderer, yt-button-shape > *),
+    ytmusic-drop-files-dialog :is(.icon, .title, .subtitle)) {
+    color: var(--ytmusic-text-primary) !important;
+}
+html[tint-look] yt-tooltip-renderer yt-formatted-string {
+    --yt-endpoint-color: var(--ytmusic-text-primary) !important; --yt-endpoint-hover-color: var(--ytmusic-text-primary) !important;
+    --yt-endpoint-visited-color: var(--ytmusic-text-primary) !important;
+}
+html[tint-look] yt-tooltip-renderer::before { display: none !important; }
+html[tint-look] ytmusic-dialog[dialog-type="dropFiles"] { opacity: 1 !important; }
+html[tint-look] ytmusic-modal-with-title-and-button-renderer .title {
+    font-size: 17px !important; line-height: 24px !important; font-weight: 700 !important;
+}
+/* The link in Share stands in a well, and what a button is for is said on a plate a little lighter than what it may lie on. */
+html[tint-look] #bar.yt-copy-link-renderer { background: rgba(255, 255, 255, .06) !important; border-color: transparent !important; }
+html[tint-look] .scroll-button.yt-third-party-share-target-section-renderer { background: var(--tint-plate) !important; }
+html[tint-look] :is(tp-yt-paper-tooltip #tooltip, .ytTooltipContainerDefaultTooltipContent) {
+    background: color-mix(in srgb, var(--tint-plate) 90%, #fff) !important; color: var(--ytmusic-text-primary) !important; opacity: 1 !important;
+    border-radius: 8px !important; box-shadow: 0 3px 14px rgba(0, 0, 0, .35) !important;
+    font-family: system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif !important; font-size: 12px !important;
+}
+/* What is said in passing stands in the middle of the foot. The site leaves its bar's height under it, which is nothing
+   here but while an advertisement has the bar up. Always the same rule: the site measures by it where it puts the plate. */
+html[tint-look] tp-yt-paper-toast {
+    left: 0 !important; right: 0 !important; top: auto !important; bottom: calc(var(--ytmusic-player-bar-height, 0px) + 8px) !important;
+    margin-inline: auto !important; width: fit-content !important; min-width: 0 !important;
+}

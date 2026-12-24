@@ -6,10 +6,11 @@
 //! and everything else that outlives a click. The backend answers by changing
 //! `State`, at once or in a later `poll`. No view decides that a command worked.
 
+use crate::growth::Growth;
 use crate::model::{ArtId, Artwork, Connect, ConnectSection, DeveloperApp, Engine, Library, Link, Lyrics, Palette, Play, Saved, Secret};
 use crate::motion::{turns, turns_first, turns_last};
 use crate::navigation::{Navigator, Route, Service, Surface};
-use crate::player::{Notice, Player};
+use crate::player::{Notice, Player, advert};
 use crate::player::bar::{self, BarState};
 use crate::player::notice::notice;
 use crate::player::progress::GoesBy;
@@ -21,7 +22,7 @@ use crate::stats::Stats;
 use crate::theme::{Eyes, Scale};
 use crate::transport::{Command, Playback};
 use rune::{
-    App, AppSpec, Color, ColorScheme, Cx, El, Key, KeyEvent, KeyPlatform, Mods, PowerEvent, QuitCleanup, Titlebar, Tx, WakeKey, Waker, col, el, row,
+    App, AppSpec, Chrome, Color, ColorScheme, Cx, El, Key, KeyEvent, KeyPlatform, Mods, PowerEvent, QuitCleanup, Titlebar, Tx, WakeKey, Waker, col, el, row,
 };
 use std::any::Any;
 use std::mem::{Discriminant, discriminant};
@@ -150,8 +151,8 @@ const ANSWER_WAKE: WakeKey = WakeKey::new(0x7469_6e74_000a);
 /// What is meant to be seen moving when it changes with nobody pressing anything:
 /// the song, the notice, what is known of the song's words, what the library has,
 /// what the queue or the devices are while they are open,
-/// whether something is being said in passing, and whether the song sounds.
-type Showing = (Option<String>, Option<Notice>, Discriminant<Lyrics>, u32, u64, bool, Playback);
+/// whether something is being said in passing, whether the song sounds, and whether it is an advertisement.
+type Showing = (Option<String>, Option<Notice>, Discriminant<Lyrics>, u32, u64, bool, Playback, bool);
 
 /// `State::cover_full_screen`.
 type Curtain = fn(bool) -> bool;
@@ -184,6 +185,8 @@ pub struct State {
     pub visible: bool,
     /// The window has the keyboard, as Rune last said.
     focused: bool,
+    /// How often somebody has come back to the window from another.
+    pub returns: u64,
     /// Tint is the program in front even so: a web page in the window has the keyboard, or
     /// a panel of the system's. The host asks the system whenever it is polled.
     pub leads: bool,
@@ -200,6 +203,10 @@ pub struct State {
     /// Motion is off, by the app's setting or the system's, as the latest view build found it.
     /// The compositor has no other way to ask.
     pub(crate) still: std::cell::Cell<bool>,
+    /// The whole screen the window is on, in points. The host says it; until it does the window is taken to fill one.
+    pub screen: Option<(f32, f32)>,
+    /// How much larger than chosen everything is drawn there, as the latest view build found it.
+    pub(crate) growth: Growth,
     /// How often the window is drawn while music moves it.
     pub(crate) pace: crate::pace::Pace,
     /// A shockwave across the window from the element with this key, begun at this app-clock time.
@@ -251,12 +258,19 @@ pub struct State {
 impl State {
     /// Has the cover know which way it is to go for the song that `intent` brings. For the window's presses `send_at` says
     /// so, and for those that come past it, as the media keys do, whoever hands them on.
-    pub fn steered(&self, intent: &Intent) {
+    ///
+    /// False where an advertisement plays to its end first: that has been said then, and `intent` is to go no further.
+    pub fn steered(&mut self, intent: &Intent) -> bool {
+        if self.waits(intent) {
+            self.mention(advert::WHY);
+            return false;
+        }
         match intent {
             Intent::Transport(Command::Previous) => self.turn.pressed(true, self.now),
             Intent::Transport(Command::Next) | Intent::Play(_) => self.turn.pressed(false, self.now),
             _ => {}
         }
+        true
     }
 
     /// Whether the cover would go back for a song that began now.
@@ -368,9 +382,9 @@ impl State {
         self.settings.playhead.remembers() && !crate::playing::strip(self)
     }
 
-    /// The ruler every view measures with.
+    /// The ruler every view measures with: the one the listener chose, as much longer as the screen is larger.
     pub fn scale(&self) -> Scale {
-        self.settings.size.scale()
+        self.settings.size.scale().grown(self.growth.get())
     }
 
     /// The colour what is on, chosen or pressed lights up in: the playing
@@ -412,12 +426,15 @@ impl Default for State {
             now: 0.0,
             visible: true,
             focused: true,
+            returns: 0,
             full_screen_asked: false,
             lands_until: 0.0,
             curtain: std::cell::Cell::new(None),
             leads: false,
             scrolls_along: false,
             still: Default::default(),
+            screen: None,
+            growth: Default::default(),
             pace: Default::default(),
             ripple: None,
             answered: None,
@@ -488,8 +505,9 @@ impl Tint {
         if let Intent::Play(play) = &intent {
             crate::search::started(&mut self.state, play);
         }
-        self.state.steered(&intent);
-        self.backend.send(&mut self.state, intent);
+        if self.state.steered(&intent) {
+            self.backend.send(&mut self.state, intent);
+        }
     }
 
     /// The backend, as the type it was made with: for a host's own hooks and for tests.
@@ -530,6 +548,7 @@ impl Tint {
         changed |= self.state.relief.came();
         changed |= crate::looks::follow(self, tx);
         changed |= crate::search::sync_focus(&mut self.state, tx);
+        crate::youtube::hand_over(&mut self.state, tx);
         if self.state.toolbar.open.is_some() && !self.state.can_connect() {
             self.state.toolbar.open = None;
             changed = true;
@@ -578,12 +597,12 @@ impl Tint {
         // moving all the same; what the window opens with is simply there.
         let (song, words) = (state.player.track.as_ref().map(|track| track.uri.as_str()), discriminant(&state.player.lyrics));
         let (library, saying) = (crate::library::standing(state), state.said.is_some());
-        let (listed, playback) = (crate::connect::outline(state), state.player.transport.playback);
-        let rest = (words, library, listed, saying, playback);
-        let same = state.showing.as_ref().is_some_and(|(before, notice, words, library, listed, saying, playback)| {
-            before.as_deref() == song && *notice == state.player.notice && (*words, *library, *listed, *saying, *playback) == rest
+        let (listed, playback, advert) = (crate::connect::outline(state), state.player.transport.playback, state.advert());
+        let rest = (words, library, listed, saying, playback, advert);
+        let same = state.showing.as_ref().is_some_and(|(before, notice, words, library, listed, saying, playback, advert)| {
+            before.as_deref() == song && *notice == state.player.notice && (*words, *library, *listed, *saying, *playback, *advert) == rest
         });
-        let shown = (song.map(str::to_owned), state.player.notice.clone(), words, library, listed, saying, playback);
+        let shown = (song.map(str::to_owned), state.player.notice.clone(), words, library, listed, saying, playback, advert);
         if !same && state.showing.replace(shown).is_some() {
             tx.animated();
         }
@@ -600,7 +619,8 @@ impl Tint {
             GoesBy::Times
         };
         changed |= state.bar.progress.tick(&state.player, now, state.visible, goes, tx);
-        let lyrics = state.visible && state.has_words();
+        // An advertisement has a time of its own, which the song's words don't go by.
+        let lyrics = state.visible && state.has_words() && !advert;
         changed | state.follow.tick(&state.player, now, lyrics, tx)
     }
 
@@ -729,8 +749,12 @@ pub fn poll(app: &mut Tint, now: f64, tx: &mut Tx) -> bool {
 }
 
 /// `App::on_focus`.
-pub fn on_focus(app: &mut Tint, focused: bool, _: &mut Tx) {
+pub fn on_focus(app: &mut Tint, focused: bool, tx: &mut Tx) {
     app.state.focused = focused;
+    if focused {
+        app.state.returns += 1;
+        crate::welcome::came_back(app, tx);
+    }
 }
 
 /// `App::on_visibility`.
@@ -798,6 +822,9 @@ pub fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
 /// keyboard to its first button and shows nothing of it: with Visuals open Space opened Settings,
 /// and with Queue open it asked for the queue again, where the music was meant.
 pub fn on_key_capture(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::search::still_held(app, tx) {
+        return true;
+    }
     if is_full_screen_key(event) && tx.key_platform() != KeyPlatform::Mac {
         // Held down it asks once. A window that fills the screen has no buttons, and this is its way back too.
         if !tx.key_repeat() {
@@ -834,12 +861,26 @@ pub(crate) fn play_or_pause(app: &mut Tint, tx: &mut Tx) -> bool {
 /// The toolbar's height. The system's own buttons for the window stand on it.
 pub const TOOLBAR: f32 = 52.0;
 
+/// The strip with a Mac's buttons as far in from the window's edge as they are over the list on a laptop.
+/// They are as small as ever where everything else has grown, and would stand in the corner by themselves.
+fn lit(strip: Titlebar, growth: f32) -> Titlebar {
+    if growth == 1.0 {
+        return strip;
+    }
+    strip.traffic_lights((16.0 * growth).round(), ((strip.height() - Chrome::TRAFFIC_LIGHT) / 2.0).round())
+}
+
 /// How far the bar stands in from the edges of the panels it floats over.
 pub(crate) const STAND: f32 = 10.0;
+
+/// How tall the bar at the foot of YouTube Music's own page is, in points, where the site is as large as by itself.
+/// Nothing lies on that bar: an advertisement has its marks and its links there.
+const SITES_BAR: f32 = 72.0;
 
 /// `AppSpec::view`: the whole window.
 pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
     let (width, height) = cx.window_size();
+    app.growth.follow(app.screen.unwrap_or((width, height)), (width, height));
     let s = app.scale();
     // A click presses a button without giving it the keyboard, as on the Mac.
     // Otherwise Space after a click on Next would press Next again, not pause.
@@ -864,7 +905,7 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
     let banner = notice(app, inside).filter(|_| app.nav.service() == Service::Spotify);
     let away = app.away();
     // The window's own buttons go with the controls.
-    cx.set_titlebar(Titlebar::new(s.px(TOOLBAR)).controls(!away));
+    cx.set_titlebar(lit(Titlebar::new(s.px(TOOLBAR)).controls(!away), app.growth.get()));
     // With the controls away Now Playing has the toolbar's room too. Lyrics keep
     // their place: words that move while they are read are lost.
     let top = if away && app.nav.surface() == Surface::NowPlaying { s.margin } else { s.px(TOOLBAR) };
@@ -930,7 +971,11 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
     }
     // Over the bar where there is one, and where it would be where there isn't.
     if let Some(said) = said::line(app, s.px(560.0).min(inside)) {
-        let controls = if app.nav.surface() == Surface::NowPlaying { crate::playing::foot(app, inside, room) } else { under };
+        let controls = match app.nav.surface() {
+            Surface::NowPlaying => crate::playing::foot(app, inside, room),
+            _ if sites_bar => SITES_BAR * crate::youtube::zoom(app) + s.margin,
+            _ => under,
+        };
         let foot = s.margin + if away { 0.0 } else { controls.max(s.px(12.0)) };
         let place = row().key("said-place").pin(Some(0.0), None, Some(0.0), Some(foot)).h(s.px(said::HEIGHT)).justify_center();
         window = window.child(place.child(said).inert());
@@ -979,5 +1024,14 @@ mod tests {
         assert!(!rest(1), "only the picture it asked for came since");
         assert!(rest(2), "somebody has been at the window again");
         assert!(!rest(1));
+    }
+
+    /// A Mac's buttons can't grow. Rune stands them in the strip's middle and always as near the edge.
+    #[test]
+    fn a_macs_own_buttons_stand_in_from_the_edge_as_the_rest_does() {
+        let strip = Titlebar::new(58.0);
+        assert_eq!(lit(strip, 1.0), strip, "on a laptop they are where they were");
+        assert_eq!(lit(Titlebar::new(116.0), 2.0).traffic_lights_origin(), Some((32.0, 51.0)));
+        assert!(!lit(Titlebar::new(116.0).controls(false), 2.0).has_controls(), "they still go with the controls");
     }
 }

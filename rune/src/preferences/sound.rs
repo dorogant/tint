@@ -68,7 +68,7 @@ fn soloist(app: &Tint) -> El {
     get = get
         .child(push(app, "engine-download", "Download from Spotify", true, |app, tx| app.send(tx, Intent::Open(Link::SoloistDownloads))))
         .child(push(app, "engine-choose", "Choose…", true, choose))
-        .child(push(app, "engine-look", "Check Again", true, |app, tx| app.send(tx, Intent::FindEngine)));
+        .child(push(app, "engine-look", "Check Again", true, crate::welcome::look));
     let mut rows = vec![line(app, "Spotify Soloist", "", place), get];
     if let Some(why) = &engine.trouble {
         rows.push(row().w_full().py(s.px(11.0)).child(trouble(app, "engine-trouble", &relay(why))));
@@ -121,7 +121,7 @@ fn chosen(app: &mut Tint, answer: Result<Option<PathBuf>, FileDialogError>, tx: 
         Ok(Some(path)) => {
             app.settings.soloist = Some(path.to_string_lossy().into_owned());
             app.engine.trouble = None;
-            app.send(tx, Intent::FindEngine);
+            crate::welcome::look(app, tx);
         }
         Ok(None) => {}
         // The second press of a double click, while the window of the first is there.

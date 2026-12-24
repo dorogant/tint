@@ -10,25 +10,71 @@ use super::dice::{Dice, ease, mix, wander};
 
 /// A point of a window 860 high, in which the sizes are told.
 const POINT: f64 = 1.0 / 860.0;
-/// Rain on a window of glass by our heads, which is nearer than that: everything on it is so much larger.
-const SCALE: f64 = 2.1;
-/// How large a drop is that lets go of an upright pane by its weight alone.
-const LETS_GO: f64 = 5.0 * SCALE * POINT;
 /// How wide a pane it rains on even if the window is narrower: one that is made wider finds drops there.
 const WIDE: f64 = 2.4;
-/// The seconds after which a small drop is a third of what it was, and one that is gone.
-const DRIES: f64 = 24.0;
-const DRY: f64 = 28.2;
+/// After how much of the time in which a small drop comes down to a third of it (`Habits::dries`) it is gone.
+const DRY: f64 = 1.175;
 /// How far a drop's field goes, in sizes of it, and the field at its rim (shaders/train/drops.wgsl and glass.wgsl).
 const REACH: f64 = 1.5;
 const EDGE: f64 = 0.30864;
 /// The same for the mark a running drop leaves in the breath on the pane.
 const MISTS: f64 = 7.0;
 const MISTED: f64 = 20.0;
-/// How wide a track is against the drop that made it.
-const TRACK: f64 = 0.62;
 /// How many places of its way a running drop is drawn along.
 const JOINTS: usize = 8;
+
+/// What water does on one kind of pane.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Habits {
+    /// How much larger everything on it is than on a window one stands away from: this glass is by our heads.
+    pub scale: f64,
+    /// How large a drop is that lets go of it upright by its weight alone, in points.
+    pub lets_go: f64,
+    /// How many small and how many larger drops land in a second of the hardest rain, on a window 1.58 heights wide.
+    pub small: f64,
+    pub large: f64,
+    /// How large the small ones get, in points.
+    pub coarsest: f64,
+    /// How fast they run, how freely they leave beads, and in how much of their way they leave none.
+    pub pace: f64,
+    pub beads: f64,
+    pub gaps: f64,
+    /// How wide a track is against the drop that made it.
+    pub track: f64,
+    /// The seconds after which a small drop is a third of what it was.
+    pub dries: f64,
+}
+
+impl Habits {
+    /// The window of a train's compartment.
+    pub const TRAIN: Habits =
+        Habits { scale: 2.1, lets_go: 5.0, small: 46.0, large: 7.0, coarsest: 3.4, pace: 0.30, beads: 0.7, gaps: 0.46, track: 0.62, dries: 24.0 };
+    /// The door of a car: the rain stands on it, for it is seldom as fast as a train.
+    pub const CAR: Habits =
+        Habits { scale: 2.6, lets_go: 5.8, small: 80.0, large: 13.0, coarsest: 3.6, pace: 0.24, beads: 1.2, gaps: 0.30, track: 0.60, dries: 26.0 };
+
+    fn letting_go(&self) -> f64 {
+        self.lets_go * self.scale * POINT
+    }
+
+    fn dry(&self) -> f64 {
+        self.dries * DRY
+    }
+
+    fn small(&self, dice: &mut Dice) -> f64 {
+        mix(0.7, self.coarsest, dice.next().powi(3)) * POINT * self.scale
+    }
+
+    fn large(&self, dice: &mut Dice) -> f64 {
+        (2.4 + 4.6 * dice.next().powf(2.4)) * POINT * self.scale
+    }
+
+    /// How wide a small drop still is after so long, as a share. It draws in from its rim: one whose face only
+    /// sank would be nothing but rim before it is gone, which is a black dot on the sky.
+    fn left(&self, age: f64) -> f64 {
+        REACH * (1.0 - (EDGE * (age / self.dries).exp()).sqrt()).max(0.0).sqrt()
+    }
+}
 
 /// What the drops are up against.
 #[derive(Clone, Copy, Debug)]
@@ -120,6 +166,7 @@ pub struct Wet {
 const GRID: [usize; 2] = [96, 60];
 
 pub(crate) struct Water {
+    habits: Habits,
     dice: Dice,
     next: u32,
     /// How wide the pane is it rains on.
@@ -158,8 +205,9 @@ fn rate(dt: f64, takes: f64) -> f64 {
 
 impl Water {
     /// A pane it has rained on for a while.
-    pub fn new(weather: &Weather) -> Water {
+    pub fn new(habits: Habits, weather: &Weather) -> Water {
         let mut water = Water {
+            habits,
             dice: Dice::new(31),
             next: 0,
             wide: 0.0,
@@ -192,13 +240,14 @@ impl Water {
             let x = dice.range(-0.5, 0.5) * (wide - was);
             [x + x.signum() * was / 2.0, dice.range(-0.5, 0.5)]
         };
-        for _ in 0..(SMALL * weather.rain * DRY * share) as usize {
-            let (at, age) = (beside(&mut self.dice), self.dice.range(0.0, DRY));
-            let size = small(&mut self.dice);
+        let habits = self.habits;
+        for _ in 0..(habits.small * weather.rain * habits.dry() * share) as usize {
+            let (at, age) = (beside(&mut self.dice), self.dice.range(0.0, habits.dry()));
+            let size = habits.small(&mut self.dice);
             self.sit(at, size, age);
         }
-        for _ in 0..(LARGE * weather.rain * STAYS * share) as usize {
-            let (at, size) = (beside(&mut self.dice), large(&mut self.dice) * self.dice.range(0.55, 1.0));
+        for _ in 0..(habits.large * weather.rain * STAYS * share) as usize {
+            let (at, size) = (beside(&mut self.dice), habits.large(&mut self.dice) * self.dice.range(0.55, 1.0));
             self.land(at, size);
         }
     }
@@ -253,30 +302,30 @@ impl Water {
     }
 
     fn go(&mut self, dt: f64, weather: &Weather) {
-        let area = self.wide / 1.58;
+        let (habits, area) = (self.habits, self.wide / 1.58);
         self.time += dt;
         self.turn = (self.turn + 1) % 12;
         // Most of a rain is fine; one drop in seven is large enough to matter by itself.
-        self.owed[0] += dt * SMALL * weather.rain * area;
+        self.owed[0] += dt * habits.small * weather.rain * area;
         while self.owed[0] > 1.0 {
             self.owed[0] -= 1.0;
             let at = [self.dice.range(-0.5, 0.5) * self.wide, self.dice.range(-0.5, 0.5)];
-            let size = small(&mut self.dice);
+            let size = habits.small(&mut self.dice);
             if let Some(under) = self.drops.iter_mut().find(|drop| apart(drop.at, at) < drop.size * 0.8) {
                 under.size = fed(under.size, size.powi(3));
             } else {
                 self.sit(at, size, 0.0);
             }
         }
-        self.owed[1] += dt * LARGE * weather.rain * area;
+        self.owed[1] += dt * habits.large * weather.rain * area;
         while self.owed[1] > 1.0 {
             self.owed[1] -= 1.0;
             let at = [self.dice.range(-0.5, 0.5) * self.wide, self.dice.range(-0.5, 0.5)];
-            let size = large(&mut self.dice);
+            let size = habits.large(&mut self.dice);
             self.land(at, size);
         }
         self.small.iter_mut().for_each(|drop| drop.age += dt);
-        self.small.retain(|drop| drop.age < DRY);
+        self.small.retain(|drop| drop.age < habits.dry());
         self.tracks.iter_mut().for_each(|track| track.age += dt);
         self.tracks.retain(|track| track.age < MISTED);
 
@@ -292,6 +341,7 @@ impl Water {
     }
 
     fn one(&mut self, i: usize, dt: f64, weather: &Weather) {
+        let habits = self.habits;
         let turn = i % 12 == self.turn;
         let drop = &mut self.drops[i];
         drop.age += dt;
@@ -301,7 +351,7 @@ impl Water {
             drop.gone = true;
             return;
         }
-        let share = drop.size / LETS_GO;
+        let share = drop.size / habits.letting_go();
         let pull = [weather.wind[0] * share, weather.weight * share * share + weather.wind[1] * share];
         let strength = length(pull);
         if turn || drop.run.is_some() {
@@ -314,7 +364,7 @@ impl Water {
         } else if drop.run.is_some() && strength < hold * 0.46 {
             drop.speed = [0.0; 2];
             drop.hold = self.dice.range(0.85, 1.45);
-            let (run, size) = (drop.run.take().unwrap_or_default(), drop.track(0.0));
+            let (run, size) = (drop.run.take().unwrap_or_default(), drop.track(0.0, &habits));
             self.tracks.push(Track { from: run.marked, to: drop.at, size, age: 0.0 });
         }
         if self.drops[i].run.is_some() {
@@ -329,7 +379,7 @@ impl Water {
         }
         drop.shown += (drop.size - drop.shown) * rate(dt, if drop.age < 0.25 { 0.035 } else { 0.06 });
         // A blow sets it trembling, the small ones faster.
-        let pace = 52.0 * (5.0 * POINT * SCALE / drop.size).sqrt();
+        let pace = 52.0 * (5.0 * POINT * habits.scale / drop.size).sqrt();
         let kick = weather.shake * (0.5 + drop.own) * share;
         drop.tremble += (-pace * pace * drop.wobble - 9.0 * drop.tremble) * dt + kick * pace * dt * 6.0;
         drop.wobble = (drop.wobble + drop.tremble * dt).max(-0.3).min(0.3);
@@ -337,11 +387,12 @@ impl Water {
 
     /// It never glides: the glass is not the same twice, and a drop hangs, gives way and hangs again.
     fn run(&mut self, i: usize, dt: f64, pull: [f64; 2], strength: f64, hold: f64) {
+        let habits = self.habits;
         let drop = &self.drops[i];
         let Some(run) = &drop.run else { return };
         let (own, far, was) = (drop.own, run.far, drop.at);
         let jerk = 0.28 + 1.35 * wander(far * 38.0 + own * 90.0, 9) * wander(far * 9.0 + own * 31.0, 11) * 1.6;
-        let fast = 0.30 * (strength - 0.36 * hold).max(0.02) * jerk;
+        let fast = habits.pace * (strength - 0.36 * hold).max(0.02) * jerk;
         let [ux, uy] = pull.map(|p| p / strength.max(1e-9));
         // Water goes where water went; and now and then it takes a short step aside.
         let ahead = 1.5 * drop.size + 4.0 * POINT;
@@ -350,7 +401,7 @@ impl Water {
         let u = wander(far * 8.0 + own * 57.0, 13) * 1.2 + wander(far * 29.0 + own * 23.0, 15) * 0.8 - 1.0;
         let lean = u * 0.20 + u * u * u * 2.1 + ((right - left) * 0.30).max(-0.16).min(0.16);
 
-        let track = drop.track(far);
+        let track = drop.track(far, &habits);
         let drop = &mut self.drops[i];
         let Some(run) = &mut drop.run else { return };
         run.lean += (lean - run.lean) * rate(dt, 0.07);
@@ -372,16 +423,16 @@ impl Water {
         self.small.retain(|small| {
             let met = small.age >= 0.4 && aside(small.at, was, at) < track + small.size * 0.4;
             if met {
-                volume += small.size.powi(3) * (-small.age / DRIES).exp() * 0.8;
+                volume += small.size.powi(3) * (-small.age / habits.dries).exp() * 0.8;
             }
             !met
         });
         drop.size = fed(drop.size, volume);
         // The thread it draws out behind it holds together for a moment, and then it is beads.
         while run.bead < 0.0 {
-            let size = drop.size * mix(0.10, 0.56, self.dice.next().powi(3)) * BEADS.sqrt();
-            run.bead += drop.size * self.dice.range(0.25, 1.0).powi(2) * 1.5 / BEADS;
-            if size < 0.55 * POINT || wander(run.far * 13.0 + own * 77.0, 21) < 0.46 {
+            let size = drop.size * mix(0.10, 0.56, self.dice.next().powi(3)) * habits.beads.sqrt();
+            run.bead += drop.size * self.dice.range(0.25, 1.0).powi(2) * 1.5 / habits.beads;
+            if size < 0.55 * POINT || wander(run.far * 13.0 + own * 77.0, 21) < habits.gaps {
                 continue;
             }
             let (back, side) = (drop.size * self.dice.range(1.15, 1.85), self.dice.range(-0.5, 0.5) * 0.75 * drop.size);
@@ -448,13 +499,14 @@ impl Water {
 
     /// All of it as it is drawn on a window so many of its heights wide.
     pub fn tell(&self, wide: f64, wet: &mut Wet) {
+        let habits = &self.habits;
         wet.drops.clear();
         wet.runners.clear();
         wet.tracks.clear();
         let shows = |at: [f64; 2], reach: f64| at[0].abs() < wide / 2.0 + reach;
         let told = |at: [f64; 2], size: f64, own: f64, shape: [f64; 3]| [at[0], at[1], size, own, shape[0], shape[1], shape[2], 0.0].map(|x| x as f32);
         for drop in self.small.iter().filter(|drop| drop.age >= 0.0 && shows(drop.at, drop.size * 2.0)) {
-            wet.drops.push(told(drop.at, drop.size * left(drop.age), drop.own, [0.0, 0.06, 0.0]));
+            wet.drops.push(told(drop.at, drop.size * habits.left(drop.age), drop.own, [0.0, 0.06, 0.0]));
         }
         wet.still = wet.drops.len();
         for drop in self.drops.iter().filter(|drop| shows(drop.at, 0.12)) {
@@ -467,12 +519,12 @@ impl Water {
                     wet.runners.push(run);
                 }
                 None => {
-                    let sag = (drop.shown / POINT / SCALE / 9.0).max(0.0).min(1.0);
+                    let sag = (drop.shown / POINT / habits.scale / 9.0).max(0.0).min(1.0);
                     wet.drops.push(told(drop.at, drop.shown, drop.own, [drop.wobble, 0.10 + 0.22 * sag, sag]));
                 }
             }
             if let Some(run) = &drop.run {
-                wet.tracks.push([run.marked[0], run.marked[1], drop.at[0], drop.at[1], drop.track(run.far), 1.0, 0.0, 0.0].map(|x| x as f32));
+                wet.tracks.push([run.marked[0], run.marked[1], drop.at[0], drop.at[1], drop.track(run.far, habits), 1.0, 0.0, 0.0].map(|x| x as f32));
             }
         }
         for ghost in &self.ghosts {
@@ -488,27 +540,8 @@ impl Water {
     }
 }
 
-/// How many small and how many larger drops land in a second of the hardest rain, on a window 1.58 heights wide.
-const SMALL: f64 = 46.0;
-const LARGE: f64 = 7.0;
 /// About how many seconds a larger one stays where it landed.
 const STAYS: f64 = 60.0;
-/// How freely a running drop leaves beads.
-const BEADS: f64 = 0.7;
-
-fn small(dice: &mut Dice) -> f64 {
-    mix(0.7, 3.4, dice.next().powi(3)) * POINT * SCALE
-}
-
-fn large(dice: &mut Dice) -> f64 {
-    (2.4 + 4.6 * dice.next().powf(2.4)) * POINT * SCALE
-}
-
-/// How wide a small drop still is after so long, as a share. It draws in from its rim: one whose face only
-/// sank would be nothing but rim before it is gone, which is a black dot on the sky.
-fn left(age: f64) -> f64 {
-    REACH * (1.0 - (EDGE * (age / DRIES).exp()).sqrt()).max(0.0).sqrt()
-}
 
 /// How well the glass holds what is on it there.
 fn grip([x, y]: [f64; 2]) -> f64 {
@@ -522,8 +555,8 @@ fn fed(size: f64, volume: f64) -> f64 {
 
 impl Drop {
     /// How wide the track is that it leaves after so much of its way.
-    fn track(&self, far: f64) -> f64 {
-        self.shown * TRACK * (0.78 + 0.44 * wander(far * 34.0 + self.own * 19.0, 17))
+    fn track(&self, far: f64, habits: &Habits) -> f64 {
+        self.shown * habits.track * (0.78 + 0.44 * wander(far * 34.0 + self.own * 19.0, 17))
     }
 
     /// The body of one that runs: as long as it is fast, thinner towards its end. What lies further back
@@ -578,7 +611,7 @@ mod tests {
     #[test]
     fn as_much_water_is_on_the_pane_however_long_it_rains_and_however_fast_the_screen_is() {
         for pictures in [30.0, 60.0, 120.0] {
-            let mut water = Water::new(&RIDE);
+            let mut water = Water::new(Habits::TRAIN, &RIDE);
             for minute in 0..4 {
                 let wet = told(&water, 1.58);
                 let (drops, tracks) = (wet.drops.len() - wet.still + wet.runners.len(), wet.tracks.len());
@@ -596,7 +629,7 @@ mod tests {
 
     #[test]
     fn some_run_and_none_of_them_leaps() {
-        let mut water = Water::new(&RIDE);
+        let mut water = Water::new(Habits::TRAIN, &RIDE);
         let mut ran = 0;
         for _ in 0..60 * 60 {
             let was: Vec<_> = water.drops.iter().map(|drop| (drop.id, drop.at)).collect();
@@ -615,7 +648,7 @@ mod tests {
 
     #[test]
     fn a_window_made_wider_finds_drops_on_its_new_part() {
-        let mut water = Water::new(&RIDE);
+        let mut water = Water::new(Habits::TRAIN, &RIDE);
         water.widen(3.6, &RIDE);
         let wet = told(&water, 3.6);
         let on = |side: std::ops::Range<f32>| wet.drops[..wet.still].iter().filter(|drop| side.contains(&drop[0].abs())).count() as f64;

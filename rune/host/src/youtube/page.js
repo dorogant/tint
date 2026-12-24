@@ -10,7 +10,7 @@
     // Which loading of the page this is, and how many songs it has started: what Tint
     // tells a late report by, and what a press names the song it is meant for by.
     let loaded = fresh(), turn = 0, known = {}, over = false;
-    let active, last = -Infinity, waiting = false, yielded = false, watched, slid;
+    let active, told = -Infinity, waiting = false, yielded = false, watched, slid;
     const send = body => out.postMessage(JSON.stringify({document: loaded, ...body}));
     const player = () => document.querySelector('ytmusic-player video') || document.querySelector('video.html5-main-video') || document.querySelector('video, audio');
     // The site's own bar: its buttons are pressed from Tint's controls where
@@ -18,6 +18,7 @@
     const controls = () => document.querySelector('ytmusic-player-bar');
     const advert = () => !!controls()?.hasAttribute('is-advertisement');
     const press = selector => controls()?.querySelector(selector)?.click();
+    const named = address => { try { return new URL(address, location.href).searchParams.get('v'); } catch { return null; } };
     const changed = () => report({type: 'controls', target: player()});
     function report(event) {
         const media = event.target;
@@ -43,22 +44,28 @@
         // Tint's bar stands in for the site's, whose buttons it presses. Without them nothing would stop the song.
         if (wearing && !bar?.querySelector('.next-button')) strange();
         if (event.type === 'waiting') waiting = true;
-        if (event.type === 'timeupdate' && performance.now() - last < 1000) return;
-        last = performance.now();
+        if (event.type === 'timeupdate' && performance.now() - told < 1000) return;
+        told = performance.now();
         const meta = navigator.mediaSession?.metadata;
         const art = meta?.artwork?.at(-1)?.src || bar?.querySelector('img')?.src || '';
         const title = meta?.title || bar?.querySelector('.title')?.textContent || '';
         const artist = meta?.artist || bar?.querySelector('.byline a')?.textContent || '';
         const link = bar?.querySelector('a[href*="watch?v="]')?.href;
-        const same = title === known.title && artist === known.artist;
-        // The page's address names the song only on the song's own page. Leaving that
-        // page for the library doesn't make it another song.
-        const id = art.match(/\/vi(?:_webp)?\/([\w-]{11})\//)?.[1] || new URL(link || location.href).searchParams.get('v') || (same && known.id) || '';
-        if (!same || (known.id && id !== known.id) || (over && event.type === 'playing')) {
+        const same = title === known.title && artist === known.artist, last = same ? known.last : known.id;
+        // Few covers say which song it is, and the page's address does only on the song's own page. The player has it on a
+        // link in itself, whatever page shows, but for an advertisement. What the last song had there is the last song's.
+        const linked = advert() ? '' : named(document.querySelector('#movie_player a.ytp-title-link')?.href);
+        // Leaving the song's page for the library doesn't make it another song.
+        const found = art.match(/\/vi(?:_webp)?\/([\w-]{11})\//)?.[1] || (linked !== last && linked) || named(link || location.href) || (same && known.id) || '';
+        // The player goes on to the next song up to a second before its name is there: one song would count as two.
+        const early = same && found !== known.id && media.currentTime < 1;
+        if (early && known.id) { told = -Infinity; return; }
+        const id = early ? '' : found, other = !!known.id && id !== known.id;
+        if (!same || other || (over && event.type === 'playing')) {
             turn += 1;
             over = false;
         } else if (event.type === 'ended') over = true;
-        known = {id, title, artist};
+        known = {id, title, artist, last};
         const state = media.ended ? 'ended' : media.paused ? 'paused' : waiting ? 'waiting' : 'playing';
         send({turn, state, id, art, title, artist, album: meta?.album || '', advert: advert(),
               seconds: media.currentTime, length: Number.isFinite(media.duration) ? media.duration : 0,
@@ -71,11 +78,50 @@
     }
     for (const name of ['playing','pause','waiting','ended','seeked','timeupdate','durationchange'])
         document.addEventListener(name, report, true);
+    // The arrows and F mean in the page what they mean in the window around it: the songs before and after, and the search.
+    // By itself the site has the arrows walk from tile to tile once one was pressed. Somebody who goes about with Tab
+    // still finds that, and what is typed in and what has opened keep their keys.
+    const keeps = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="menu"], [role="listbox"], [role="dialog"], '
+        + 'tp-yt-iron-dropdown, tp-yt-paper-dialog, ytmusic-menu-popup-renderer';
+    let walks = false, opened = false;
+    addEventListener('pointerdown', () => { walks = false; }, true);
+    addEventListener('keydown', event => {
+        if (event.key === 'Tab') walks = true;
+        // The F that opened the search is still down for a moment, and would write itself into it.
+        opened &&= event.repeat && event.code === 'KeyF';
+        if (opened) { event.stopImmediatePropagation(); event.preventDefault(); return; }
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.target.closest?.(keeps)) return;
+        const skip = {ArrowRight: 'next', ArrowLeft: 'previous'}[event.key];
+        // The key and not its letter, which is another one on another keyboard.
+        const search = event.code === 'KeyF';
+        // Somebody who has pressed the song's time or the volume moves it on with them.
+        const slides = event.target.closest?.('[role="slider"]');
+        if (!search && (walks || slides || !/^Arrow/.test(event.key))) return;
+        event.stopImmediatePropagation();
+        // Up and down are left to the browser, which scrolls.
+        if (!search && !skip) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        if (search) control('search'); else send({key: skip});
+    }, true);
     for (const name of ['pointerdown','keydown']) document.addEventListener(name, event => {
         if (event.isTrusted && yielded) { yielded = false; send({ready: true}); }
     }, true);
+    // Whether the site has a page before this one. Once somebody has signed in, Google's stand before its first, and
+    // those are none to go back to: the song would end with the page. The Mac's web view can tell them apart, and only
+    // has to hear that the listener went from one of the site's to another (`Ears::said`).
+    const back = () => send(mac ? {} : {back: !!window.navigation?.canGoBack});
+    if (mac) addEventListener('popstate', back); else window.navigation?.addEventListener('currententrychange', back);
     // A page the web view had kept, shown again by Back. Tint forgot it when it went.
-    addEventListener('pageshow', event => { if (event.persisted) { loaded = fresh(); active = null; } });
+    addEventListener('pageshow', event => { if (event.persisted) { loaded = fresh(); active = null; signed(); back(); } });
+    // Whether somebody is signed in: the page has it in its own source, before there is a button to tell it by.
+    const signed = () => {
+        for (const script of document.scripts) {
+            const said = script.text.match(/"LOGGED_IN":\s*(true|false)/);
+            if (said) return send({signed: said[1] === 'true'});
+        }
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', signed, {once: true}); else signed();
     // Tint's look, for a listener who wants it. What it takes away has to be here to be pressed from
     // Tint's window, and what it leaves has to be what it was written for: a site without all of these
     // has changed, and is shown as it is. Its bar isn't among them: on a playlist's page there is none until
@@ -168,7 +214,13 @@
         if (action === 'go') { go(value); return; }
         if (action === 'yield') { yielded = true; active = null; player()?.pause(); return; }
         if (action === 'search') {
-            document.querySelector('ytmusic-search-box input')?.focus(); return;
+            const field = document.querySelector('ytmusic-search-box input');
+            // What was looked for last gives way to what is typed now. Here and not where the key is heard: it may
+            // have been pressed in Tint's window, and the web view got the keyboard while it was still down.
+            field?.focus();
+            field?.select();
+            opened = true;
+            return;
         }
         const media = player();
         if (!media || yielded) return;
@@ -193,4 +245,5 @@
     if (mac) window.tintControl = control;
     else out.addEventListener('message', event => control(...event.data));
     send({begun: true});
+    back();
 })();

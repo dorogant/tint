@@ -75,9 +75,21 @@ fn apart(a: &[u8], b: &[u8]) -> f32 {
     a.iter().zip(b).map(|(a, b)| f32::from(a.abs_diff(*b))).sum::<f32>() / a.len().max(1) as f32
 }
 
+/// Where they are farthest from each other, for whoever reads why a test failed on a computer they can't get to.
+fn farthest(a: &[u8], b: &[u8]) -> String {
+    let (most, at) = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).zip(0..).max().unwrap_or((0, 0));
+    let wide = (LAPTOP.0.0 * LAPTOP.1) as usize;
+    format!("{most} of 255 in the pixel at {}, {}", at / 4 % wide, at / 4 / wide)
+}
+
 /// Direct3D may take a second over the shaders of the glass. The window stood still for it, right behind its
 /// first picture: now it goes on as the processor painted it, picture after picture, and the glass comes when
 /// it is made. A graphics card that goes away in the middle of it, or later, is no different.
+///
+/// Each picture is held against what the processor painted, and not against the card's first. A computer without a
+/// graphics card draws by itself on Windows, and gets the shader Rune begins with wrong in places (anomalyco/rune#10715):
+/// the page may change a little there when Rune has made its other ones, which is at any time. Nor are the pictures
+/// counted. They end with the glass's thread, after one on a Mac and after many there.
 #[test]
 fn the_window_goes_on_flat_until_its_glass_is_made() {
     let home = scene("home");
@@ -94,28 +106,33 @@ fn the_window_goes_on_flat_until_its_glass_is_made() {
     for how in ["at the start", "with the first card gone while it was made", "with the second one gone later"] {
         let mut screen = on_a_card().expect("there was one before");
         screen.gfx = std::mem::take(&mut gfx);
-        let flat = screen.render(FRAME, true);
-        assert!(apart(&first, &flat) < 1.0, "{how} it is {} of 255 from what the processor painted", apart(&first, &flat));
-        assert!(apart(&flat, &glass) > 4.0 && screen.gfx.animating(), "{how} its glass isn't there yet, and is waited for");
-        if how != "with the first card gone while it was made" {
-            let mut pictures = 1;
-            let then = loop {
-                let then = screen.render(FRAME, true);
-                if screen.gfx.has_glass() {
-                    break then;
-                }
-                assert!(apart(&flat, &then) < 0.1 && pictures < 3000, "{how} it changes without its glass, or never gets it");
-                pictures += 1;
-            };
+        let mut flat = screen.render(FRAME, true);
+        assert!(apart(&flat, &glass) > 4.0, "{how} it is {} of 255 from its glass, which isn't there yet", apart(&flat, &glass));
+        let mut pictures = 1;
+        let then = loop {
+            let far = apart(&first, &flat);
+            assert!(far < 1.0, "{how} picture {pictures} is {far} of 255 from what the processor painted, {}", farthest(&first, &flat));
+            assert!(screen.gfx.animating(), "{how} nothing asks for another after picture {pictures}, and the glass comes with one");
+            if how == "with the first card gone while it was made" {
+                break None;
+            }
+            let next = screen.render(FRAME, true);
+            if screen.gfx.has_glass() {
+                break Some(next);
+            }
+            (flat, pictures) = (next, pictures + 1);
+        };
+        if let Some(mut last) = then {
             println!("{how}: {pictures} pictures without it");
-            // It comes out of the plates over some twenty pictures.
-            let (mut last, whole) = (then, apart(&flat, &glass));
+            // It comes out of the plates over some twenty pictures, by 9 % of its way in the quickest. The page may
+            // change a little under it, too.
+            let whole = apart(&flat, &glass);
             assert!(apart(&flat, &last) < 1.0, "{how} it begins {} of 255 from the plates", apart(&flat, &last));
             for _ in 0..30 {
                 let next = screen.render(FRAME, true);
-                // How far it has to go is another matter on each system: 5.4 of 255 on a Mac.
+                // How far it has to go is another matter on each system: 5.1 of 255 on a Mac.
                 let step = apart(&last, &next) / whole;
-                assert!(step < 0.11, "{how} it goes {:.0} % of its way in one picture", step * 100.0);
+                assert!(step < 0.2, "{how} it goes {:.0} % of its way in one picture", step * 100.0);
                 last = next;
             }
             assert!(apart(&last, &glass) < 0.5, "{how} it comes to {} of 255 from what it always is", apart(&last, &glass));
@@ -207,18 +224,16 @@ fn a_background_picked_before_the_glass_is_made_is_not_waited_for() {
         screen.run(FRAME);
         assert!(!screen.gfx.has_glass(), "there is none yet for {first:?} either");
         screen.runtime.update(|app, _| app.settings.background = behind(Backdrop::Beams));
-        let mut pictures = 0;
+        // As many pictures as that takes, and each has to be asked for.
         while !screen.gfx.has_glass() {
+            assert!(screen.gfx.animating(), "after {first:?} nothing asks for the picture the glass comes with");
             screen.run(FRAME);
-            pictures += 1;
-            assert!(pictures < 3000, "it never gets its glass");
         }
         assert!(!screen.gfx.backdrops_kept().contains(&Backdrop::Beams), "after {first:?} the window waited for Beams' shaders");
         while !screen.gfx.backdrops_kept().contains(&Backdrop::Beams) {
-            screen.run(FRAME);
-            pictures += 1;
             // Once the glass has come up the next picture is asked for by a wake, and not at once.
-            assert!(pictures < 3000 && screen.gfx.moves(), "after {first:?} it never gets Beams");
+            assert!(screen.gfx.moves(), "after {first:?} nothing asks for the picture Beams comes with");
+            screen.run(FRAME);
         }
     }
 }

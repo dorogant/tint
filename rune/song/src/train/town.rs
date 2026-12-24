@@ -28,7 +28,7 @@ pub struct Thing {
     pub made: [f32; 4],
 }
 
-/// A lamp (kind 0), the light under one in the haze (1), or the light it lays on the ground (2).
+/// A lamp (kind 0), the light under one in the haze (1), the light it lays on the ground (2), or a car's (3), which comes close.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Lamp {
@@ -68,6 +68,7 @@ pub(crate) mod kind {
     pub const WORD: f64 = 23.0;
     pub const TURNED: f64 = 24.0;
     pub const RAIL: f64 = 25.0;
+    pub const WALKER: f64 = 26.0;
 }
 
 /// What a wall is made of (shaders/train/facades.wgsl).
@@ -84,7 +85,7 @@ pub(crate) mod wall {
 }
 
 /// What was turned on a lathe.
-mod turned {
+pub(crate) mod turned {
     pub const DRUM: f64 = 0.0;
     pub const ONION: f64 = 2.0;
     pub const DOME: f64 = 3.0;
@@ -96,7 +97,7 @@ mod turned {
 }
 
 /// Of what: what light does on it.
-mod of {
+pub(crate) mod of {
     pub const PLASTER: f64 = 0.0;
     pub const BRICK: f64 = 1.0;
     pub const METAL: f64 = 2.0;
@@ -105,39 +106,39 @@ mod of {
 
 pub(crate) type Paint = [f64; 3];
 
-const CREAM: Paint = [0.36, 0.31, 0.22];
-const OCHRE: Paint = [0.34, 0.23, 0.10];
-const ROSE: Paint = [0.33, 0.17, 0.13];
-const MINT: Paint = [0.17, 0.26, 0.20];
-const SKY: Paint = [0.17, 0.22, 0.30];
-const GREY: Paint = [0.22, 0.22, 0.22];
-const WHITE: Paint = [0.46, 0.45, 0.42];
-const BRICK: Paint = [0.185, 0.072, 0.047];
-const DARK: Paint = [0.110, 0.048, 0.036];
-const CLAY: Paint = [0.29, 0.130, 0.070];
-const SAND: Paint = [0.32, 0.27, 0.18];
-const STONE: Paint = [0.29, 0.26, 0.21];
-const PALE: Paint = [0.29, 0.29, 0.27];
-const STEEL: Paint = [0.12, 0.13, 0.14];
-const WOOD: Paint = [0.105, 0.058, 0.034];
-const RED: Paint = [0.21, 0.046, 0.030];
-const TAR: Paint = [0.034, 0.034, 0.036];
-const GOLD: Paint = [0.55, 0.33, 0.09];
-const GREEN: Paint = [0.05, 0.15, 0.10];
-const BLUE: Paint = [0.035, 0.075, 0.16];
-const SLATE: Paint = [0.040, 0.044, 0.050];
-const TILE: Paint = [0.098, 0.041, 0.026];
-const COPPER: Paint = [0.075, 0.150, 0.125];
+pub(crate) const CREAM: Paint = [0.36, 0.31, 0.22];
+pub(crate) const OCHRE: Paint = [0.34, 0.23, 0.10];
+pub(crate) const ROSE: Paint = [0.33, 0.17, 0.13];
+pub(crate) const MINT: Paint = [0.17, 0.26, 0.20];
+pub(crate) const SKY: Paint = [0.17, 0.22, 0.30];
+pub(crate) const GREY: Paint = [0.22, 0.22, 0.22];
+pub(crate) const WHITE: Paint = [0.46, 0.45, 0.42];
+pub(crate) const BRICK: Paint = [0.185, 0.072, 0.047];
+pub(crate) const DARK: Paint = [0.110, 0.048, 0.036];
+pub(crate) const CLAY: Paint = [0.29, 0.130, 0.070];
+pub(crate) const SAND: Paint = [0.32, 0.27, 0.18];
+pub(crate) const STONE: Paint = [0.29, 0.26, 0.21];
+pub(crate) const PALE: Paint = [0.29, 0.29, 0.27];
+pub(crate) const STEEL: Paint = [0.12, 0.13, 0.14];
+pub(crate) const WOOD: Paint = [0.105, 0.058, 0.034];
+pub(crate) const RED: Paint = [0.21, 0.046, 0.030];
+pub(crate) const TAR: Paint = [0.034, 0.034, 0.036];
+pub(crate) const GOLD: Paint = [0.55, 0.33, 0.09];
+pub(crate) const GREEN: Paint = [0.05, 0.15, 0.10];
+pub(crate) const BLUE: Paint = [0.035, 0.075, 0.16];
+pub(crate) const SLATE: Paint = [0.040, 0.044, 0.050];
+pub(crate) const TILE: Paint = [0.098, 0.041, 0.026];
+pub(crate) const COPPER: Paint = [0.075, 0.150, 0.125];
 const EARTH: Paint = [0.030, 0.034, 0.024];
-const POST: Paint = [0.05, 0.05, 0.055];
+pub(crate) const POST: Paint = [0.05, 0.05, 0.055];
 /// What burns behind a pane or over a door.
-const WARM: Paint = [1.0, 0.68, 0.36];
+pub(crate) const WARM: Paint = [1.0, 0.68, 0.36];
 
 /// Words the letters on a roof can spell (`WORDS` in shaders/train/letters.wgsl).
-const INN: f64 = 7.0;
-const VINYL: f64 = 18.0;
-const BISTRO: f64 = 27.0;
-const STUDIO: f64 = 29.0;
+pub(crate) const INN: f64 = 7.0;
+pub(crate) const VINYL: f64 = 18.0;
+pub(crate) const BISTRO: f64 = 27.0;
+pub(crate) const STUDIO: f64 = 29.0;
 
 /// One of the cover's colours, or that of the lamps (`LAMPS`): which, how strong, and how much of it is white.
 pub(crate) fn tint(which: f64, strength: f64, white: f64) -> Paint {
@@ -191,28 +192,28 @@ pub(crate) fn island([x, z]: [f64; 2]) -> Thing {
     }
 }
 
-fn shade(paint: Paint, by: f64) -> Paint {
+pub(crate) fn shade(paint: Paint, by: f64) -> Paint {
     if paint[0] < 0.0 { [paint[0], paint[1] * by, paint[2]] } else { paint.map(|c| c * by) }
 }
 
 /// What a wall has besides its paint: how many are at home, how high a storey is (below 0 it has
 /// windows on all its sides), how wide a bay, and how much light washes up it from its foot.
 #[derive(Clone, Copy)]
-struct Bays {
+pub(crate) struct Bays {
     lit: f64,
     rise: f64,
     bay: f64,
     wash: f64,
 }
 
-const fn bays(lit: f64, rise: f64, bay: f64, wash: f64) -> Bays {
+pub(crate) const fn bays(lit: f64, rise: f64, bay: f64, wash: f64) -> Bays {
     Bays { lit, rise, bay, wash }
 }
 
 /// A wall nobody lives behind.
-const SHUT: Bays = bays(0.0, 3.0, 3.0, 0.0);
+pub(crate) const SHUT: Bays = bays(0.0, 3.0, 3.0, 0.0);
 /// A gable with no windows in it.
-const PLAIN: Bays = bays(0.0, 2.6, 2.4, 0.0);
+pub(crate) const PLAIN: Bays = bays(0.0, 2.6, 2.4, 0.0);
 
 /// A lot as it is laid out. The boxes are told by the middle of their foot on the side that looks
 /// at the line: `[u, v, y]`, and how wide, how deep and how high they are.
@@ -230,24 +231,24 @@ pub(crate) struct Lot {
 }
 
 impl Lot {
-    pub fn new(seed: i64, away: f64) -> Lot {
+    pub(crate) fn new(seed: i64, away: f64) -> Lot {
         Lot { seed, x: -away, u: 0.0, v: 0.0, rolled: 0, solid: Vec::new(), cut: Vec::new(), lamps: Vec::new(), trees: Vec::new() }
     }
 
-    fn next(&mut self) -> f64 {
+    pub(crate) fn next(&mut self) -> f64 {
         self.rolled += 1;
         chance(self.seed, 999 + self.rolled)
     }
 
-    fn between(&mut self, low: f64, high: f64) -> f64 {
+    pub(crate) fn between(&mut self, low: f64, high: f64) -> f64 {
         low + (high - low) * self.next()
     }
 
-    fn of<T: Copy>(&mut self, list: &[T]) -> T {
+    pub(crate) fn of<T: Copy>(&mut self, list: &[T]) -> T {
         list[(self.next() * list.len() as f64) as usize % list.len()]
     }
 
-    fn shuffled<T: Copy, const N: usize>(&mut self, mut list: [T; N]) -> [T; N] {
+    pub(crate) fn shuffled<T: Copy, const N: usize>(&mut self, mut list: [T; N]) -> [T; N] {
         for i in (1..N).rev() {
             list.swap(i, (self.next() * (i + 1) as f64) as usize);
         }
@@ -255,12 +256,17 @@ impl Lot {
     }
 
     /// Everything until the next one is set down so much further along and further off.
-    fn at(&mut self, u: f64, v: f64) {
+    pub(crate) fn at(&mut self, u: f64, v: f64) {
         (self.u, self.v) = (u, v);
     }
 
+    /// How far along that is by now.
+    pub(crate) fn middle(&self) -> f64 {
+        self.u
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn thing(&mut self, [u, v, y]: [f64; 3], [w, d, h]: [f64; 3], kind: f64, color: Paint, shine: f64, made: [f64; 4]) -> Thing {
+    pub(crate) fn thing(&mut self, [u, v, y]: [f64; 3], [w, d, h]: [f64; 3], kind: f64, color: Paint, shine: f64, made: [f64; 4]) -> Thing {
         let at = [self.x - self.v - v - d / 2.0, y + h / 2.0, LOT / 2.0 + self.u + u];
         Thing {
             at: at.map(|x| x as f32),
@@ -273,129 +279,135 @@ impl Lot {
         }
     }
 
-    fn put(&mut self, at: [f64; 3], size: [f64; 3], kind: f64, color: Paint, shine: f64, made: [f64; 4]) {
+    pub(crate) fn put(&mut self, at: [f64; 3], size: [f64; 3], kind: f64, color: Paint, shine: f64, made: [f64; 4]) {
         let thing = self.thing(at, size, kind, color, shine, made);
         self.solid.push(thing);
     }
 
-    fn cut_out(&mut self, at: [f64; 3], size: [f64; 3], kind: f64, color: Paint, shine: f64, made: [f64; 4]) {
+    pub(crate) fn cut_out(&mut self, at: [f64; 3], size: [f64; 3], kind: f64, color: Paint, shine: f64, made: [f64; 4]) {
         let thing = self.thing(at, size, kind, color, shine, made);
         self.cut.push(thing);
     }
 
-    fn block(&mut self, at: [f64; 3], size: [f64; 3], color: Paint) {
+    pub(crate) fn block(&mut self, at: [f64; 3], size: [f64; 3], color: Paint) {
         self.put(at, size, kind::BOX, color, 0.0, [0.0; 4]);
     }
 
     /// A block with light washed up it.
-    fn washed(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, wash: f64) {
+    pub(crate) fn washed(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, wash: f64) {
         self.put(at, size, kind::BOX, color, wash, [0.0; 4]);
     }
 
-    fn lit(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, strength: f64) {
+    pub(crate) fn lit(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, strength: f64) {
         self.put(at, size, kind::LIT, color, strength, [0.0; 4]);
     }
 
-    fn wall(&mut self, at: [f64; 3], size: [f64; 3], sort: f64, color: Paint, bays: Bays) {
+    pub(crate) fn wall(&mut self, at: [f64; 3], size: [f64; 3], sort: f64, color: Paint, bays: Bays) {
         self.put(at, size, kind::WALL, color, bays.lit, [sort, bays.rise, bays.bay, bays.wash]);
     }
 
     /// Shops along the foot of a house, one every `each` metres; `open`: how many of them are lit.
-    fn shops(&mut self, u: f64, v: f64, w: f64, d: f64, each: f64, open: f64) {
+    pub(crate) fn shops(&mut self, u: f64, v: f64, w: f64, d: f64, each: f64, open: f64) {
         self.put([u, v, 0.0], [w, d, 4.15], kind::SHOPS, [1.0; 3], 0.4, [each, open, 3.0, 3.0]);
     }
 
     /// A roof that draws in by `x` towards its top on the long sides and by `z` on the others.
-    fn roof(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, x: f64, z: f64) {
+    pub(crate) fn roof(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, x: f64, z: f64) {
         self.put(at, size, kind::ROOF, color, 0.0, [0.0, x, z, z]);
     }
 
     /// A roof whose gable looks at us, with a wall under it.
-    fn gable(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, sort: f64, bays: Bays) {
+    pub(crate) fn gable(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, sort: f64, bays: Bays) {
         self.put(at, size, kind::GABLE, color, bays.lit, [sort, bays.rise, bays.bay, bays.wash]);
     }
 
     /// A roof along the line; `wall`: what its ends are painted.
-    fn ridge(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, wall: Paint) {
+    pub(crate) fn ridge(&mut self, at: [f64; 3], size: [f64; 3], color: Paint, wall: Paint) {
         self.put(at, size, kind::RIDGE, color, 0.0, [wall[0], wall[1], wall[2], 0.0]);
     }
 
-    fn clock(&mut self, u: f64, v: f64, y: f64, radius: f64, color: Paint) {
+    pub(crate) fn clock(&mut self, u: f64, v: f64, y: f64, radius: f64, color: Paint) {
         self.put([u, v, y - radius], [radius * 2.0, 0.12, radius * 2.0], kind::CLOCK, color, 0.8, [0.0; 4]);
     }
 
     /// A front whose gable is cut to a shape: 0 plain, 1 steps, 2 a bell, 3 a neck, 4 round.
     #[allow(clippy::too_many_arguments)]
-    fn front(&mut self, u: f64, v: f64, w: f64, h: f64, shape: f64, sort: f64, color: Paint, bays: Bays) {
+    pub(crate) fn front(&mut self, u: f64, v: f64, w: f64, h: f64, shape: f64, sort: f64, color: Paint, bays: Bays) {
         let made = [sort, bays.rise, bays.bay, shape + bays.wash.max(0.0).min(0.98)];
         self.cut_out([u, v, 0.0], [w, 0.5, h], kind::FRONT, color, bays.lit, made);
     }
 
     /// Steel in crosses: how high a panel is, how thick a bar, and how wide its top is against its foot.
     #[allow(clippy::too_many_arguments)]
-    fn steel(&mut self, at: [f64; 3], size: [f64; 3], panel: f64, bar: f64, color: Paint, top: f64) {
+    pub(crate) fn steel(&mut self, at: [f64; 3], size: [f64; 3], panel: f64, bar: f64, color: Paint, top: f64) {
         self.cut_out(at, size, kind::STEEL, color, 0.0, [0.0, panel, bar, top]);
     }
 
     /// Arches: from one to the next, half an opening, how high it springs.
     #[allow(clippy::too_many_arguments)]
-    fn arches(&mut self, at: [f64; 3], size: [f64; 3], pitch: f64, half: f64, spring: f64, color: Paint, wash: f64) {
+    pub(crate) fn arches(&mut self, at: [f64; 3], size: [f64; 3], pitch: f64, half: f64, spring: f64, color: Paint, wash: f64) {
         self.cut_out(at, size, kind::ARCHES, color, wash, [0.0, pitch, half, spring]);
     }
 
-    fn word(&mut self, at: [f64; 3], h: f64, which: f64, color: Paint, strength: f64) {
+    pub(crate) fn word(&mut self, at: [f64; 3], h: f64, which: f64, color: Paint, strength: f64) {
         let letters = 3.0 + (which / 8.0).floor();
         self.cut_out(at, [letters * h * 0.82, 0.16, h], kind::WORD, color, 0.0, [which, letters, strength, 0.0]);
     }
 
     /// Turned on a lathe: its shape, what of, light washed up it, and 1 for the windows of a stair.
     #[allow(clippy::too_many_arguments)]
-    fn turn(&mut self, u: f64, v: f64, y: f64, radius: f64, h: f64, shape: f64, color: Paint, of: f64, wash: f64, windows: f64) {
+    pub(crate) fn turn(&mut self, u: f64, v: f64, y: f64, radius: f64, h: f64, shape: f64, color: Paint, of: f64, wash: f64, windows: f64) {
         self.cut_out([u, v, y], [radius * 2.0, radius * 2.0, h], kind::TURNED, color, 0.0, [shape, of, wash, windows]);
     }
 
     /// Upright bars under a rail: from bar to bar, and how thick they are.
     #[allow(clippy::too_many_arguments)]
-    fn rail(&mut self, at: [f64; 3], w: f64, h: f64, color: Paint, pitch: f64, bar: f64, wash: f64) {
+    pub(crate) fn rail(&mut self, at: [f64; 3], w: f64, h: f64, color: Paint, pitch: f64, bar: f64, wash: f64) {
         self.cut_out(at, [w, 0.04, h], kind::RAIL, color, wash, [0.0, pitch, bar, 0.0]);
     }
 
     /// A sign that stands out from a wall by `across`.
-    fn sign(&mut self, at: [f64; 3], w: f64, h: f64, color: Paint, across: f64) {
+    pub(crate) fn sign(&mut self, at: [f64; 3], w: f64, h: f64, color: Paint, across: f64) {
         self.put(at, [w, across, h], kind::SIGN, shade(color, 0.5), 0.0, [0.9, 0.0, 0.0, 0.0]);
     }
 
-    fn person(&mut self, u: f64, v: f64) {
+    pub(crate) fn person(&mut self, u: f64, v: f64) {
         let coat = self.of(&[[0.05, 0.05, 0.06], [0.10, 0.07, 0.05], [0.04, 0.06, 0.09], tint(1.0, 0.25, 0.0)]);
         self.cut_out([u, v, 0.0], [0.60, 0.02, 1.72], kind::PERSON, coat, 0.0, [0.0; 4]);
     }
 
-    fn lamp(&mut self, u: f64, v: f64, y: f64, strength: f64, radius: f64) {
+    /// Somebody close enough to have arms and legs, who stands there without an umbrella.
+    pub(crate) fn someone(&mut self, u: f64, v: f64) {
+        let coat = self.of(&[[0.030, 0.031, 0.036], [0.075, 0.052, 0.036], [0.030, 0.044, 0.070], tint(1.0, 0.20, 0.0)]);
+        self.cut_out([u, v, 0.0], [1.24, 1.24, 2.16], kind::WALKER, coat, 0.0, [0.9, 0.0, 0.0, 0.0]);
+    }
+
+    pub(crate) fn lamp(&mut self, u: f64, v: f64, y: f64, strength: f64, radius: f64) {
         self.light(u, v, y, strength, radius, 0.0);
     }
 
     /// The light a lamp lays on the ground.
-    fn pool(&mut self, u: f64, v: f64, radius: f64, strength: f64) {
+    pub(crate) fn pool(&mut self, u: f64, v: f64, radius: f64, strength: f64) {
         self.light(u, v, 0.0, strength, radius, 2.0);
     }
 
-    fn light(&mut self, u: f64, v: f64, y: f64, strength: f64, radius: f64, kind: f64) {
+    pub(crate) fn light(&mut self, u: f64, v: f64, y: f64, strength: f64, radius: f64, kind: f64) {
         let at = [self.x - self.v - v, y, LOT / 2.0 + self.u + u];
         self.lamps.push(Lamp { at: at.map(|x| x as f32), radius: radius as f32, color: shade(WARM, strength).map(|c| c as f32), kind: kind as f32 });
     }
 
-    fn post(&mut self, u: f64, v: f64, y: f64, strength: f64, reach: f64) {
+    pub(crate) fn post(&mut self, u: f64, v: f64, y: f64, strength: f64, reach: f64) {
         self.block([u, v, 0.0], [0.12, 0.12, y], POST);
         self.lamp(u, v, y, strength, 0.14);
         self.pool(u, v, reach, 0.055);
     }
 
-    fn tree(&mut self, kind: Tree, u: f64, v: f64, size: f64, y: f64) {
+    pub(crate) fn tree(&mut self, kind: Tree, u: f64, v: f64, size: f64, y: f64) {
         let plant = Plant { kind, x: self.x - self.v - v, y, z: LOT / 2.0 + self.u + u, chance: self.next(), size };
         self.trees.push(plant);
     }
 
-    fn trees(&mut self, kinds: &[Tree], places: &[[f64; 3]]) {
+    pub(crate) fn trees(&mut self, kinds: &[Tree], places: &[[f64; 3]]) {
         for &[u, v, size] in places {
             let kind = self.of(kinds);
             self.tree(kind, u, v, size, 0.0);
@@ -403,7 +415,7 @@ impl Lot {
     }
 
     /// Bushes in a row, with a gap for a gate.
-    fn hedge(&mut self, v: f64, from: f64, to: f64, size: f64, gap: Option<f64>) {
+    pub(crate) fn hedge(&mut self, v: f64, from: f64, to: f64, size: f64, gap: Option<f64>) {
         let mut u = from;
         while u < to {
             if gap.is_none_or(|gap| (u - gap).abs() > 3.0) {
@@ -417,14 +429,14 @@ impl Lot {
     }
 
     /// Parked: along the street, or with its nose to it.
-    fn car(&mut self, u: f64, v: f64, along: bool) {
+    pub(crate) fn car(&mut self, u: f64, v: f64, along: bool) {
         let paint = self.of(&PAINTS);
         let (deep, heading) = if along { (0.9, [0.0, 1.0]) } else { (2.15, [1.0, 0.0]) };
         self.cut.push(car([self.x - self.v - v - deep, LOT / 2.0 + self.u + u], heading, paint));
     }
 
     /// A barge or a boat at the quay, with somebody on board.
-    fn boat(&mut self, u: f64, v: f64, long: f64) {
+    pub(crate) fn boat(&mut self, u: f64, v: f64, long: f64) {
         let paint = self.of(&[RED, GREEN, BLUE, WHITE, WOOD]);
         self.block([u, v, 0.05], [long, 3.0, 0.85], shade(paint, 0.5));
         self.block([u, v - 0.05, 0.8], [long + 0.4, 3.1, 0.16], shade(WHITE, 0.5));
@@ -438,7 +450,7 @@ impl Lot {
 
     /// Plaster and stucco over shops: floors of tall windows, a broken roof with rooms in it,
     /// chimneys, balconies.
-    fn tenement(&mut self, u: f64, v: f64, w: f64, floors: usize, wash: f64) {
+    pub(crate) fn tenement(&mut self, u: f64, v: f64, w: f64, floors: usize, wash: f64) {
         const FOOT: f64 = 4.15;
         const DEEP: f64 = 13.0;
         let paint = self.of(&[OCHRE, ROSE, MINT, CREAM, SKY, SAND, WHITE]);
@@ -477,7 +489,7 @@ impl Lot {
     }
 
     /// Narrow houses, each with its gable to the water or the street.
-    fn gabled(&mut self, u: f64, v: f64, w: f64, shape: Option<f64>, high: Option<f64>, wash: Option<f64>) {
+    pub(crate) fn gabled(&mut self, u: f64, v: f64, w: f64, shape: Option<f64>, high: Option<f64>, wash: Option<f64>) {
         const DEEP: f64 = 11.0;
         let shape = shape.unwrap_or_else(|| (self.next() * 4.0).floor());
         let sort = self.of(&[wall::BRICK, wall::TENEMENT, wall::PLASTER, wall::BRICK]);
@@ -507,7 +519,7 @@ impl Lot {
     }
 
     /// Two floors of dark beams that lean out one over the other. `across`: its gable looks at us.
-    fn timbered(&mut self, u: f64, v: f64, w: f64, across: bool, sign: bool) {
+    pub(crate) fn timbered(&mut self, u: f64, v: f64, w: f64, across: bool, sign: bool) {
         const FLOORS: usize = 2;
         let paint = self.of(&[WHITE, CREAM, OCHRE, WHITE]);
         self.wall([u, v, 0.0], [w, 9.0, 3.0], wall::PLASTER, STONE, bays(0.55, 3.0, 3.0, 0.15));
@@ -537,7 +549,7 @@ impl Lot {
 
     /// Gothic: buttresses, pointed windows lit from inside, a steep roof, a tower with a clock and
     /// what it wears on top. `k`: how large it is.
-    fn church(&mut self, u: f64, v: f64, k: f64) {
+    pub(crate) fn church(&mut self, u: f64, v: f64, k: f64) {
         const WASH: f64 = 0.85;
         let c = self.of(&[STONE, STONE, BRICK, WHITE, SAND]);
         let top = (self.next() * 3.0) as usize;
@@ -568,7 +580,7 @@ impl Lot {
     }
 
     /// White walls and golden onions, a big one in the middle and four about it, and a bell tower.
-    fn domes(&mut self, u: f64, v: f64, k: f64) {
+    pub(crate) fn domes(&mut self, u: f64, v: f64, k: f64) {
         let c = WHITE;
         let roof = self.of(&[GOLD, GREEN, BLUE]);
         self.wall([u, v, 0.0], [15.0 * k, 15.0 * k, 9.5 * k], wall::CHURCH, c, bays(0.8, 9.5 * k, 5.0 * k, 0.9));
@@ -589,7 +601,7 @@ impl Lot {
     }
 
     /// Arches with light under them, a stepped gable, a tower with a clock.
-    fn town_hall(&mut self, u: f64, v: f64) {
+    pub(crate) fn town_hall(&mut self, u: f64, v: f64) {
         let c = self.of(&[BRICK, SAND]);
         self.lit([u, v + 3.6, 0.0], [24.0, 0.2, 4.4], WARM, 0.16);
         self.arches([u, v, 0.0], [25.0, 1.0, 5.2], 4.166, 1.55, 2.6, STONE, 0.5);
@@ -606,7 +618,7 @@ impl Lot {
     }
 
     /// Brick terraces with bays, and a stack of chimneys to every two.
-    fn terrace(&mut self, u: f64, v: f64) {
+    pub(crate) fn terrace(&mut self, u: f64, v: f64) {
         const MANY: usize = 7;
         const W: f64 = 5.5;
         let c = self.of(&[BRICK, CLAY, DARK]);
@@ -638,7 +650,7 @@ impl Lot {
         }
     }
 
-    fn villa(&mut self, u: f64, v: f64) {
+    pub(crate) fn villa(&mut self, u: f64, v: f64) {
         const H: f64 = 6.2;
         let c = self.of(&[WHITE, CREAM, MINT, ROSE]);
         let w = self.between(10.0, 13.0);
@@ -654,7 +666,7 @@ impl Lot {
     }
 
     /// A house by itself: boards or plaster, its gable or its long side towards us.
-    fn cottage(&mut self, u: f64, v: f64, how: Cottage) {
+    pub(crate) fn cottage(&mut self, u: f64, v: f64, how: Cottage) {
         const DEEP: f64 = 10.0;
         let sort = how.sort.unwrap_or_else(|| self.of(&[wall::PLASTER, wall::BOARDS, wall::PLASTER, wall::TIMBERED]));
         let across = how.across.unwrap_or_else(|| self.next() > 0.45);
@@ -680,7 +692,7 @@ impl Lot {
         self.pool(u + w * 0.1, v - 1.6, 3.6, 0.06);
     }
 
-    fn barn(&mut self, u: f64, v: f64) {
+    pub(crate) fn barn(&mut self, u: f64, v: f64) {
         const W: f64 = 13.0;
         let c = self.of(&[RED, WOOD]);
         self.wall([u, v, 0.0], [W, 19.0, 5.0], wall::BOARDS, c, bays(0.1, 5.0, 6.0, 0.0));
@@ -692,7 +704,7 @@ impl Lot {
 
     /// What stands along a street that leads away, or behind the first row: a house with windows on
     /// all its sides.
-    fn town_house(&mut self, u: f64, v: f64, w: f64, d: f64, floors: f64) {
+    pub(crate) fn town_house(&mut self, u: f64, v: f64, w: f64, d: f64, floors: f64) {
         let c = self.of(&[OCHRE, ROSE, CREAM, GREY, SKY, BRICK, MINT, SAND]);
         let sort = self.of(&[wall::TENEMENT, wall::TENEMENT, wall::PLASTER, wall::BRICK]);
         let shops = self.next() > 0.4;
@@ -711,7 +723,7 @@ impl Lot {
     }
 
     /// The lamps of a street that leads away from the line, in pairs, smaller and smaller.
-    fn lane(&mut self, u: f64, w: f64, from: f64, to: f64) {
+    pub(crate) fn lane(&mut self, u: f64, w: f64, from: f64, to: f64) {
         const Y: f64 = 5.2;
         for (i, v) in std::iter::successors(Some(from + 4.0), |v| Some(v + 21.0)).take_while(|&v| v < to).enumerate() {
             for s in [-1.0, 1.0] {
@@ -728,7 +740,7 @@ impl Lot {
 
 /// What is settled of a cottage beforehand; the rest is left to chance.
 #[derive(Clone, Copy, Default)]
-struct Cottage {
+pub(crate) struct Cottage {
     sort: Option<f64>,
     across: Option<bool>,
     wide: Option<f64>,

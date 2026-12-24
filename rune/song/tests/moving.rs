@@ -5,19 +5,15 @@
 mod common;
 
 use common::{HOOK, Track, VERSE, play, tones};
-use tint_song::rain::RainMotion;
 use tint_song::{
     Analyzer, BackgroundAnimator, BackgroundConfiguration, BackgroundKind, BeamRig, BeatDetector, Change, MusicalTheme, Pattern, Pulse,
     Section, SpectrumFrame,
 };
 
 const TICK: f32 = 1.0 / 30.0;
-const KINDS: [BackgroundKind; 3] = [BackgroundKind::Fluid, BackgroundKind::Beams, BackgroundKind::Rain];
+const KINDS: [BackgroundKind; 2] = [BackgroundKind::Fluid, BackgroundKind::Beams];
 /// Kicks and all else a band has.
 const FULL: Track = Track { kick: 0.9, bass: 0.25, pad: 0.2, hats: 0.1, snare: 0.3, vocal: 0.15, ..Track::NONE };
-/// A soft chord, and a band that plays under it.
-const QUIET: Track = Track { pad: 0.05, ..Track::NONE };
-const GROOVE: Track = Track { kick: 0.9, bass: 0.2, pad: 0.15, hats: 0.08, snare: 0.25, vocal: 0.1, ..Track::NONE };
 
 fn of(kind: BackgroundKind) -> BackgroundConfiguration {
     let colors = vec![[0.93, 0.42, 0.21], [0.72, 0.18, 0.34], [0.98, 0.79, 0.38], [0.36, 0.12, 0.41], [0.85, 0.61, 0.55]];
@@ -139,11 +135,6 @@ fn a_wide_sound_a_high_note_a_chord_and_a_hiss_each_move_their_own_part_of_the_p
     assert!(b.fluid().width() > 0.9 && a.fluid().body() == b.fluid().body(), "a wide sound moves the pools and not the ink");
     let (a, b) = both(BackgroundKind::Beams, 90, &wide, centred);
     assert!(b.beams().reach() > a.beams().reach() + 0.1 && a.beams().haze_fill() == b.beams().haze_fill(), "it opens the rig and not the haze");
-    let (a, b) = both(BackgroundKind::Rain, 90, &wide, centred);
-    assert!(b.rain().width() > 0.9 && a.rain().thump() == b.rain().thump(), "it lights the far lamps and not the near ones");
-
-    let (a, b) = both(BackgroundKind::Rain, 120, &|_, frame| (frame.layers.high, frame.layers.edge) = (0.85, 0.9), steady());
-    assert!(b.rain().amount() > a.rain().amount() + 0.04, "a hiss thickens the rain: {} and {}", a.rain().amount(), b.rain().amount());
 }
 
 fn heads(animator: &BackgroundAnimator) -> [[f32; 4]; 8] {
@@ -346,43 +337,6 @@ fn the_strobe_keeps_the_beat_through_missed_and_stray_kicks_and_stops_with_the_d
     assert!(run(120.0, 8, usize::MAX, 0.2).is_empty(), "a quiet passage has none");
 }
 
-// Rain
-
-#[test]
-fn it_rains_harder_on_a_loud_song_and_lightning_waits_to_be_asked_for() {
-    let after = |track: Track| {
-        let mut rain = animator(of(BackgroundKind::Rain));
-        show(&mut rain, &play(&[(track, 6.0)]), |_, _| ());
-        rain
-    };
-    let (soft, loud) = (after(QUIET), after(GROOVE));
-    assert!(loud.rain().amount() > soft.rain().amount() + 0.2 && loud.rain().running() > 1.5 * soft.rain().running());
-
-    // The frames lightning struck on.
-    let storm = |strobe: bool, frames: &[SpectrumFrame]| {
-        let mut rain = animator(BackgroundConfiguration { strobe, ..of(BackgroundKind::Rain) });
-        let mut strikes = Vec::new();
-        for (i, frame) in frames.iter().enumerate() {
-            let before = rain.rain().strikes();
-            rain.advance(TICK, frame);
-            if rain.rain().strikes() > before {
-                strikes.push(i);
-            }
-        }
-        strikes
-    };
-    let rising = play(&[(QUIET, 4.0), (GROOVE, 8.0)]);
-    assert!(storm(false, &rising).is_empty(), "nobody asked for it");
-    let strikes = storm(true, &rising);
-    let calm = storm(true, &play(&[(Track { pad: 0.1, vocal: 0.15, ..Track::NONE }, 90.0)]));
-    assert!(strikes.first().is_some_and(|first| *first >= 120), "it strikes as the song steps up: {strikes:?}");
-    assert!((4..=10).contains(&calm.len()), "a song without drums has its storm: {calm:?}");
-    for pair in strikes.windows(2).chain(calm.windows(2)) {
-        assert!(pair[1] - pair[0] >= (RainMotion::STRIKE_INTERVAL * 30.0) as usize, "{pair:?}");
-    }
-    assert!(storm(true, &[SpectrumFrame::QUIET; 900]).is_empty(), "silence has no storm");
-}
-
 // Coming to rest
 
 #[test]
@@ -393,8 +347,7 @@ fn a_pause_lets_everything_glide_to_a_stop_and_a_song_that_goes_on_picks_it_up()
         // What moves by itself in each, as one number that only ever grows.
         let travelled = |animator: &BackgroundAnimator| match kind {
             BackgroundKind::Fluid => animator.fluid().flow(),
-            BackgroundKind::Beams => animator.beams().clock() + animator.beams().haze(),
-            _ => animator.rain().running() + animator.rain().clock(),
+            _ => animator.beams().clock() + animator.beams().haze(),
         };
         let mut animator = animator(BackgroundConfiguration { strobe: true, ..of(kind) });
         let (mut before, mut playing) = (0.0, 0.0);
@@ -403,7 +356,7 @@ fn a_pause_lets_everything_glide_to_a_stop_and_a_song_that_goes_on_picks_it_up()
             before = travelled(animator);
         });
         assert!(animator.momentum() == 1.0 && !animator.is_at_rest() && playing > 0.0, "{kind:?}");
-        let flashed = |animator: &BackgroundAnimator| (animator.rain().strikes(), animator.beams().flashes());
+        let flashed = |animator: &BackgroundAnimator| animator.beams().flashes();
         let (flashes, mut moved, mut momentum) = (flashed(&animator), Vec::new(), 1.0);
         for step in 0..steps {
             let before = travelled(&animator);
@@ -416,7 +369,7 @@ fn a_pause_lets_everything_glide_to_a_stop_and_a_song_that_goes_on_picks_it_up()
         assert!(moved[0] > 0.9 * playing, "{kind:?} jolts: {} on the first picture, {playing} before", moved[0]);
         assert!(halfway < 0.6 * moved[0] && halfway > 0.02 * moved[0], "{kind:?}: {halfway} of {} halfway", moved[0]);
         assert!(*moved.last().unwrap() == 0.0 && momentum == 0.0, "{kind:?} is still moving at the end");
-        assert!(flashed(&animator) == flashes && animator.beams().flash() < 0.001 && animator.rain().flash() < 0.001, "{kind:?}");
+        assert!(flashed(&animator) == flashes && animator.beams().flash() < 0.001, "{kind:?}");
 
         for (i, frame) in frames[..30].iter().enumerate() {
             animator.advance(TICK, frame);

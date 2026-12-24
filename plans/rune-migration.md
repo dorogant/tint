@@ -126,7 +126,8 @@ rune/  tint-ui, the interface: no account, address, file path or sample data in 
 rune/song/  tint-song: how a song is heard and what the live backgrounds make of it, the Mac's own arithmetic and shaders
   src/{analyzer,pitch,memory}.rs   sound to a SpectrumFrame; the melody's line; the phrases that come back
   src/relief.rs                 how loud each part of a song was, found out by listening, and the line that is drawn from it
-  src/{beat,animator,beams,rain}.rs, shaders/   what moves with it, and the shaders
+  src/{beat,animator,beams}.rs, shaders/   what moves with it, and the shaders
+  src/{train,car}.rs, {train,car}/   the ride past the evening's land, and the drive down a street at night
   tests/swift.rs                compiles the Mac app's files as they are and holds every number to theirs
 rune/host/  tint-rune, the program, for both systems
   src/account.rs                Live, the window's Backend: sign-in, settings, who has the sound, quitting
@@ -583,12 +584,12 @@ into the next. A frame with `cut` is the first after a pause, a jump or a change
 the first of those. A song that nobody here can hear, on a phone or in a player the system won't let Tint listen to, moves them
 in a time of their own (`murmur.rs`). The study makes up a groove of 120 beats a minute, with a verse and a chorus that come back.
 
-| Alone, in the same window | Mercury | Prism | Fluid | Beams | Rain | Train | Chladni | Gradient |
+| Alone, in the same window | Mercury | Prism | Fluid | Beams | Side window | Train | Chladni | Gradient |
 |---|---|---|---|---|---|---|---|---|
-| Intel UHD, ms a picture | 2.0 | 2.4 | 2.6 | 2.8 | 2.8 | not yet | 6.2 | 1.1 |
-| M3, ms a picture | 0.44 | 0.48 | 0.30 | 1.24 | 0.78 | 1.58 | 0.97 | 0.14 |
+| Intel UHD, ms a picture | 2.0 | 2.4 | 2.6 | 2.8 | not yet | not yet | 6.2 | 1.1 |
+| M3, ms a picture | 0.44 | 0.48 | 0.30 | 1.24 | 1.7 | 1.58 | 0.97 | 0.14 |
 | Pictures a second | 60 | 60 | 30 | 60 | 60 | 60 | 60 | every frame |
-| Million pixels at most | 1.6 | 1.0 | 0.6 | 1.6 | 1.0 | 1.2 | 1.5 | the window's |
+| Million pixels at most | 1.6 | 1.0 | 0.6 | 1.6 | 1.2 | 1.2 | 1.5 | the window's |
 
 - **Mercury** (new, the default) is a tray of liquid metal with a wave equation on it. Once in a bar or two, on a beat, a
   broad low wave runs out from the cover, and is seen by how it bends the lights it passes under (`apart`, `WIDE`). Thrown
@@ -624,9 +625,10 @@ in a time of their own (`murmur.rs`). The study makes up a groove of 120 beats a
     Taken in turns on a busy M3 the two cost the same, 0.96 and 0.97 ms, before the crests and
     seams had their last bit of light; on the Intel chip the new one is still to be measured.
 - **Train** (new, in the place of the Mac's Highway since 2026-12-24) is the window of a compartment, an hour after sunset. The
-  owner chose it from eight sketches ("evening train is great") and turned its night down: cars drove into a river and were
-  gone, and houses were boxes. So nothing here stands in water, no car comes within 12 m of it (a test rides 60 km to see
-  that), and every road and river comes out of the woods at the end of the land and goes back there.
+  owner chose it from eight sketches ("evening train is great") and turned its first night down: cars drove into a river and
+  were gone, and houses were boxes. So nothing here stands in water, no car comes within 12 m of it (a test rides 60 km to see
+  that), and every road and river comes out of the woods at the end of the land and goes back there. The night is back as a
+  choice in the Live background panel and in Settings.
   - `tint_song::train` is the ride: which land comes next (`country.rs`: calm songs get woods, fields and lakes, loud ones
     villages and a town at the water), what stands on it (`town.rs`), the trees, each grown limb by limb and then kept as a
     picture (`trees.rs`), the masts, which go by on the beat (`masts.rs`), and the water on the pane, a simulation (`water.rs`).
@@ -638,17 +640,40 @@ in a time of their own (`murmur.rs`). The study makes up a groove of 120 beats a
   - All covers come to between 0.15 and 0.21 bright: the brighter their hues, the later the evening (`DUSK`).
   - What never changes takes 24 MB, and a picture in the usual window 35 more on its way. Those go as soon as nothing shows
     it, and the 24 once another background has been there for 25 seconds (`FORGOTTEN`). The study holds 199 MB with it, 110 with
-    Rain. It was 269 while a tree's leaves were drawn in one pass, up to 22 000 sprays of them: what a Mac's chip files a pass away in
-    it gives back only after some seconds with nothing to do. So look at the footprint, and not at the sum of the textures.
+    the Mac's Rain, which is gone. It was 269 while a tree's leaves were drawn in one pass, up to 22 000 sprays of them: what a
+    Mac's chip files a pass away in it gives back only after some seconds with nothing to do. So look at the footprint, and not
+    at the sum of the textures.
   - No frame of a window is drawn round it, as the sketch had one: the app's own panels lie there.
-- **The Mac's other four** move by the melody, the chords, the instruments and the phrases that come back, as they do there. All
+- **Side window** (new, in the place of the Mac's Rain since 2026-12-24) is a car's door on a rainy night: the other side of the
+  street out of focus behind a wet pane, and a wing mirror low on the right with the street that lies behind. The owner liked
+  it best of the sketches for the car, and asked to have what looks like cardboard masked with blur. So the eye is on the
+  drops, and the street is mostly the light of its shops, in the cover's colours, on dark walls and a wet road.
+  - `tint_song::car` is the drive: `car/street.rs` has the blocks, the lights, the cars and the people, and `car/houses.rs` the
+    fronts, put together from the parts of the train's towns. While a song is calm the car goes from one red light to the next
+    and others cross before it; once it has opened up (`OPEN`) every light is green.
+  - Tests drive for twenty minutes to see that nobody drives or walks through anything, and for eight that nothing comes or
+    goes where one could see it. They found a car that drove through another as the light changed, and people who walked
+    through steps and leapt round corners. In pictures nobody had noticed.
+  - `backdrop/car.rs` draws it, on the bench it shares with the train (`outside.rs`): drops, lamps, houses and wet ground have the
+    same shaders in both. After a change to one of those compare the train's pictures from before it byte by byte.
+  - The street is drawn three times a picture, as the train's land is, and twice more for the mirror, 200 and 120 pixels high.
+    The study holds 150 MB with it and 191 with the train, weighed at the same time. The figure in the table is reckoned from the
+    train's: by turns in an unoptimised build a picture took the M3 2.2 ms and the train's 2.1. It was a third more than the
+    train's while the glass and the drops had a finer street, and one smeared by the drive: as all of it is out of focus, the
+    pictures look the same.
+  - A drop of a pixel or two shows the mean of its dark rim and its light (`both` in `pane.wgsl`). In a small picture one pixel was
+    black and the next one bright, 874 times where the same picture drawn larger had 209. The train's few drops do without.
+  - All covers come to between 0.16 and 0.20 bright, and a grey one is the brightest. Walls and what is painted are darker than
+    in the train's towns (`nightly`), for they stand thirteen metres off under street lamps and not thirty: with the train's own
+    paint the houses were the light.
+  - The preset Rainy has it, and whoever had Rain finds it in its place: a setting that says `rain` is read as `car`.
+- **The Mac's other three** move by the melody, the chords, the instruments and the phrases that come back, as they do there. All
   of that is `tint-song`: `tests/swift.rs` compiles the Mac's own files and holds each number to theirs, so change the two
-  together. **Fluid, Beams and Rain** are drawn by `ported.rs`, and **Chladni** has its plates' motion and shaders in its
+  together. **Fluid and Beams** are drawn by `ported.rs`, and **Chladni** has its plates' motion and shaders in its
   folder. What the Mac does and this doesn't: it folds up to four unread frames into one, and each is heard here, up to six.
-- **No lightning**, by the owner's rule: Rain is never told of `settings.background.strobe`, which is Beams' alone.
+- **No lightning**, by the owner's rule: neither window is ever told of `settings.background.strobe`, which is Beams' alone.
 - **What was mended in the Mac's shaders.** Fluid's noise is worked out in whole numbers (with `fract(sin(…))` its cells had
-  straight, hard edges), and a raindrop reads the night as softly as it packs it: a small one was a mosaic. How much it
-  packs is worked out with the drop (`drop_packs`), and its rim is a pixel wide at the least.
+  straight, hard edges). In both windows a raindrop reads what is beyond it as softly as it packs it: a small one was a mosaic.
 
 `prototypes/rune/src/tests/backdrop.rs` draws them on this computer's GPU, in a window that is never shown, and holds the
 rules: they move only while a song plays in a window that is seen with motion allowed, and are one still picture under
@@ -792,6 +817,11 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   the listener didn't press. A site that lacks what the look was made for, or a song without a bar to press, gets its own
   look back (`strange`). A sheet for a new part of the site is tried on the real one signed out, muted, in a web view that
   keeps nothing: on a playlist's page there is no player bar until something plays, which no made-up page had shown.
+  **Signing in** is one press: `Action::SignIn` goes to Google's own page (`address::sign_in`), which leads on to the site.
+  A strip above the page asks for one thing at a time (`step`): to sign in, and then, once, whether Tint shall redraw the
+  site; whoever has chosen a look isn't asked (`youtube_look_asked`). The site comes by itself on later runs only after it
+  was reached. macOS gives passkeys to browsers alone, so `signin.js` takes them out of Google's sign-in pages there and
+  Google asks for the password; if it waits for one all the same (`address::passkey`), the strip says what to press.
 - **Updates** (`updates.rs`) are looked for once a day while the window is seen, only in a build given `TINT_UPDATE_FEED`;
   one built for yourself gets none. The Mac takes `Tint.zip` with `Tint.zip.sig`: signature, bundle ID, a newer version and
   Apple's own check, then the two apps change places in one step. Windows takes `Tint-Windows.zip` with its signature

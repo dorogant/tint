@@ -10,12 +10,13 @@ use crate::form;
 use crate::fx::{self, On};
 use crate::icons::{CAPTION, MUSIC, PLAY};
 use crate::model::{Line, Lyrics};
-use crate::player::Player;
+use crate::navigation::Surface;
+use crate::player::{Player, advert};
 use crate::playing::tint;
 use crate::theme::{BLACK, TERTIARY, WHITE, accent_hex, duration, ink, on_words, snappy};
 use crate::visualizer;
 use crate::words::{relay, t};
-use rune::{Curve, Easing, El, Icon, Live, ScrollPos, ScrollSource, ScrollSpec, Transition, Tx, WakeKey, col, el, icon, row, text};
+use rune::{Align, Curve, Easing, El, Icon, Live, ScrollPos, ScrollSource, ScrollSpec, Transition, Tx, WakeKey, col, el, icon, row, text};
 use std::cell::Cell;
 
 /// How the lyrics follow the song, between view builds.
@@ -116,6 +117,7 @@ pub(super) fn words(app: &Tint, width: f32, height: f32) -> El {
     // As large as the column allows, in half points as everywhere.
     let size = ((width / 18.0).clamp(s.type_size(22.0), s.type_size(34.0)) * 2.0).round() / 2.0;
     let (kind, words) = match &app.player.lyrics {
+        _ if app.advert() => ("advert", interval(app, width, height)),
         Lyrics::Synced(lines) => ("timed", timed(app, lines, size, width, height)),
         Lyrics::Plain(lines) => ("plain", plain(app, lines, size, width, height)),
         Lyrics::None if app.player.track.is_some() => ("none", el()),
@@ -156,6 +158,24 @@ fn message(app: &Tint, width: f32, height: f32, glyph: &'static Icon, words: &st
         .gap(s.px(28.0))
         .child(mark.child(s.symbol(glyph, 22.0, 0.66)))
         .child(s.label(words, 15.0, 500.0, 0.62).max_w(width - s.px(48.0)).wrap())
+}
+
+/// What is there for as long as an advertisement plays, which has no words of its own. Those of the song it comes
+/// before may be known already: they come with the song, and not on the advertisement's time.
+fn interval(app: &Tint, width: f32, height: f32) -> El {
+    let s = app.scale();
+    let place = col().size(width, height).center().gap(s.px(16.0));
+    // With the controls away the cover beside them has it, and the page of words nothing else.
+    if app.away() && app.nav.surface() != Surface::Lyrics {
+        return place;
+    }
+    let place = place.child(advert::mark("lyrics-advert", s, 24.0, 13.0));
+    if app.away() {
+        return place;
+    }
+    // A sentence to a line. Left to wrap beside the cover, it had its last two words alone under the others.
+    let why = t(advert::WHY).replacen(". ", ".\n", 1);
+    place.child(s.label(why, 15.0, 500.0, 0.62).align(Align::Center).max_w(width - s.px(48.0)).wrap())
 }
 
 /// The same for words that couldn't be had, with the way to ask for them again.

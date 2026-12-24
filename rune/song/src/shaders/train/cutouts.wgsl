@@ -14,6 +14,14 @@ fn cutout_vertex(@builtin(vertex_index) i: u32, t: Thing) -> Seen {
         let p = t.at.xyz + (aside * f.l.x * t.size.x) + (ahead * f.l.z * t.size.z) + vec3<f32>(0.0, f.l.y * t.size.y, 0.0);
         return Seen(placed(p), p, aside * f.n.x + ahead * f.n.z + vec3<f32>(0.0, f.n.y, 0.0), t.at, t.size, t.color, t.made);
     }
+    if kind == 26 {
+        // A card that turns with us.
+        let to = normalize(ours() - t.at.xyz).xz;
+        let aside = normalize(vec3<f32>(to.y, 0.0, -to.x));
+        let q = corner(min(i, 5u)) * step(f32(i), 5.5);
+        let p = t.at.xyz + aside * q.x * t.size.x + vec3<f32>(0.0, q.y * t.size.y, 0.0);
+        return Seen(placed(p), p, vec3<f32>(-aside.z, 0.0, aside.x), t.at, t.size, t.color, t.made);
+    }
     let f = face(i, ours() - t.at.xyz);
     var p = t.at.xyz + f.l * t.size.xyz;
     if kind == 21 && f.l.y > 0.0 {
@@ -252,6 +260,55 @@ fn person(t: Seen, look: Look) -> vec4<f32> {
     return vec4<f32>(ink(t.color.rgb) * light, step(min(min(body, head), legs), 0.0) * step(abs(t.n.y), 0.5));
 }
 
+// How far from a stick so thick, between two places.
+fn stick(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, thick: f32) -> f32 {
+    let along = b - a;
+    return length(p - a - along * saturate(dot(p - a, along) / dot(along, along))) - thick;
+}
+
+// Somebody who walks, or stands, in a coat. Their colour's alpha: whether they have an umbrella, which is then what has the colour.
+// `made`: where in a stride they are, how fast they go, and where to.
+fn walker(t: Seen, look: Look) -> vec4<f32> {
+    let aside = vec3<f32>(t.n.z, 0.0, -t.n.x);
+    let q = vec2<f32>(dot(t.p - t.at.xyz, aside), t.p.y - t.at.y + t.size.y);
+    // Which way across the picture, as far as it is across.
+    let turn = dot(vec3<f32>(t.made.z, 0.0, t.made.w), aside);
+    let tall = 0.94 + 0.10 * rnd(t.size.w, 5.0);
+    let swing = sin(t.made.x);
+    let hip = vec2<f32>(0.0, 0.88 * tall);
+    let feet = vec4<f32>(0.32 * swing * turn + 0.07, 0.06 + 0.10 * max(cos(t.made.x), 0.0), -0.32 * swing * turn - 0.07, 0.06 + 0.10 * max(-cos(t.made.x), 0.0));
+    let legs = min(stick(q, hip, feet.xy, 0.068), stick(q, hip, feet.zw, 0.068));
+    // The coat is wider at its hem, and swings a little.
+    let up = saturate((q.y / tall - 0.62) / 0.82);
+    let coat = max(abs(q.x - 0.03 * swing * turn * (1.0 - up)) - mix(0.215, 0.165, up) - 0.05 * bell((up - 0.86) / 0.16), max(0.62 * tall - q.y, q.y - 1.46 * tall));
+    let head = length((q - vec2<f32>(0.03 * turn, 1.60 * tall)) / vec2<f32>(0.095, 0.120)) - 1.0;
+    let arm = stick(q, vec2<f32>(0.10 * turn, 1.34 * tall), vec2<f32>(0.20 * turn, 1.12 * tall), 0.055);
+    let light = lamplight(t.p, vec3<f32>(0.0, 1.0, 0.0)) * 0.10 + place.sky.rgb * 0.8;
+    let by_night = vec3<f32>(0.036, 0.034, 0.038) * (0.6 + 1.2 * rnd(t.size.w, 6.0));
+    let open = t.color.a > 0.5;
+    let own = select(ink(t.color.rgb), by_night, open);
+    var c = vec4<f32>(own * light, step(min(min(legs, coat), arm), 0.0));
+    c = mix(c, vec4<f32>(vec3<f32>(0.10, 0.065, 0.045) * light, 1.0), step(head, 0.0));
+    if open {
+        // Its rim hangs in little arches from one rib to the next.
+        let at = q - vec2<f32>(0.10 * turn, 1.74 * tall);
+        let wide = 0.56;
+        let ribs = at.x / wide;
+        let rim = 0.035 * abs(sin(asin(min(max(ribs, -1.0), 1.0)) * 3.0));
+        let roof = length(vec2<f32>(ribs, max(at.y, 0.0) / 0.33)) - 1.0;
+        let pole = stick(q, vec2<f32>(0.18 * turn, 1.14 * tall), vec2<f32>(0.10 * turn, 2.0 * tall), 0.012);
+        c = mix(c, vec4<f32>(vec3<f32>(0.08) * light, 1.0), step(pole, 0.0));
+        if at.y > rim && roof < 0.0 {
+            // Wet cloth: the lamps lie on its top, and what is behind it shines through a little.
+            let n = normalize(vec3<f32>(0.0, 0.35, 0.0) + aside * ribs * 0.9 + vec3<f32>(0.0, at.y / 0.33, 0.0) + t.n * 0.6);
+            let shine = lamplight(t.p, n) * (0.30 * ink(t.color.rgb) + 0.035 * pow(saturate(1.0 + roof), 3.0));
+            let fold = 0.75 + 0.25 * abs(cos(asin(min(max(ribs, -1.0), 1.0)) * 3.0));
+            c = vec4<f32>(shine * fold + ink(t.color.rgb) * place.sky.rgb, 1.0);
+        }
+    }
+    return vec4<f32>(c.rgb, c.a * step(0.5, look.far));
+}
+
 fn rounded(p: vec3<f32>, half_: vec3<f32>, round_: f32) -> f32 {
     let q = abs(p) - half_ + round_;
     return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - round_;
@@ -273,7 +330,7 @@ fn car_at(p: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(mix(body, cabin, k) - 0.10 * k * (1.0 - k), tyre);
 }
 
-// A car, dark paint under a clear coat. `made`: where it goes.
+// A car, dark paint under a clear coat. `made`: where it goes, and 1 if it stands there without lights.
 fn car(t: Seen, look: Look) -> vec4<f32> {
     let ahead = vec3<f32>(t.made.x, 0.0, t.made.y);
     let aside = vec3<f32>(ahead.z, 0.0, -ahead.x);
@@ -321,7 +378,8 @@ fn car(t: Seen, look: Look) -> vec4<f32> {
     var shown = c * light * (1.0 - pane) + mirrored_ * mix(shiny, shiny + 0.10, pane) + vec3<f32>(0.0012) * pane;
     // The lamps' glasses, lit.
     let lamp = span(p.y, 0.60 - 0.02 * p.z, 0.72, 0.015) * span(abs(p.x), 0.48, 0.80, 0.02);
-    shown += lamp * (step(1.90, p.z) * vec3<f32>(1.0, 0.92, 0.78) * 3.0 + step(p.z, -1.96) * vec3<f32>(1.0, 0.06, 0.03) * 1.6);
+    let glasses = step(1.90, p.z) * vec3<f32>(1.0, 0.92, 0.78) * 3.0 + step(p.z, -1.96) * vec3<f32>(1.0, 0.06, 0.03) * 1.6;
+    shown += lamp * glasses * (1.0 - 0.996 * t.made.z);
     return vec4<f32>(shown, 1.0);
 }
 
@@ -351,6 +409,9 @@ fn cutout_fragment(in: Seen) -> @location(0) vec4<f32> {
         }
         case 24: {
             c = turned(in, look);
+        }
+        case 26: {
+            c = walker(in, look);
         }
         default: {
             c = railing(in, look, light);

@@ -23,7 +23,7 @@ struct Place {
     // How strongly signs shine, shops, and lamps; seconds that went by.
     beat: vec4<f32>,
     // How far we have come: in stretches of 5000 metres, how far into this one, and in all. The view of
-    // still water follows, as in its `Eye`.
+    // still water follows, as in its `Eye`. Last how late it is: 0 in the evening, 1 at night.
     way: vec4<f32>,
     mirror: vec4<f32>,
     // The cover's colours, and that of the lamps.
@@ -76,7 +76,7 @@ fn ink(c: vec3<f32>) -> vec3<f32> {
 }
 
 // The light of the street lamps on something that looks along `n`.
-fn lamplight(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+fn streetlight(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var sum = 0.0;
     for (var r = 0; r < 4; r++) {
         let row = place.rows[r];
@@ -101,6 +101,27 @@ fn lamplight(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         }
     }
     return place.tint[4].rgb * sum;
+}
+
+// The light that falls out of the train's windows at night: it goes along with us, and the land runs through it.
+// A window is 1.3 metres wide and there is one every two metres; the farther off, the more their lights are one.
+fn ours_light(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if place.way.w <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let off = -p.x;
+    let from_window = vec3<f32>(off, 2.5 - p.y, 0.0);
+    let far2 = dot(from_window, from_window);
+    let facing = max(dot(n, from_window) / sqrt(far2), 0.0) * 0.75 + 0.25;
+    let one = 0.5 + 0.5 * cos((p.z + 0.35) * PI);
+    let shafts = mix(smoothstep(0.18, 0.72, one) * 1.55, 0.86, smoothstep(3.0, 10.0, off));
+    // Under the sill there is none of it: the light of a lamp in the ceiling comes to the ground two metres out.
+    return vec3<f32>(1.0, 0.72, 0.42) * place.way.w * facing * shafts * smoothstep(1.6, 4.2, off + p.y * 0.8) * square(24.0 / (24.0 + far2)) * 0.96;
+}
+
+// All the light on something that looks along `n` but the sky's.
+fn lamplight(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    return streetlight(p, n) + ours_light(p, n) * 3.14;
 }
 
 // The same lamps as something smooth has them, seen on along `way`.

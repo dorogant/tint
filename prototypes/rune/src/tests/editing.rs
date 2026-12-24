@@ -671,17 +671,12 @@ fn what_was_done_is_said_for_a_moment_and_takes_no_press() {
 
 #[test]
 fn the_account_can_be_left_from_the_sidebar() {
-    // Leaving brings the welcome page, which looks at once for what its second step needs.
-    for (id, sent) in [
-        ("reload", vec![Intent::LoadLibrary]),
-        ("leave", vec![Intent::DisconnectAccount, Intent::FindEngine]),
-        ("out", vec![Intent::LogOut, Intent::FindEngine]),
-    ] {
+    for (id, sent) in [("reload", Intent::LoadLibrary), ("leave", Intent::DisconnectAccount), ("out", Intent::LogOut)] {
         let mut runtime = open(SIZE, 1.0);
         log(&mut runtime);
         right(&mut runtime, "service-spotify");
         pick(&mut runtime, id);
-        assert_eq!(log(&mut runtime), sent);
+        assert_eq!(log(&mut runtime), [sent]);
     }
 }
 

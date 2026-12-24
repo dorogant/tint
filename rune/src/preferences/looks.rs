@@ -4,7 +4,7 @@ use crate::app::{Intent, Tint};
 use crate::backdrop::Backdrop;
 use crate::controls::{Kit, PRESSED, Segment, segmented, spelled};
 use crate::faces::Face;
-use crate::form::{dial, group, line, named, pick, push, switch, words};
+use crate::form::{choice, dial, group, line, named, pick, push, switch, words};
 use crate::settings::{Accent, CoverShape, Language, Settings, Shape, Size, Style, Visualizer};
 use crate::theme::WHITE;
 use crate::visuals;
@@ -120,9 +120,14 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
             "Interface",
             "The computer's own Reduce Motion setting is always respected.",
             [
-                pick(app, 23, "Interface size", &Size::ALL.iter().map(|size| (*size, size.label())).collect::<Vec<_>>(), settings.size, true, |app, size| {
-                    app.settings.size = size
-                }),
+                line(
+                    app,
+                    "Interface size",
+                    if app.growth.can() { "On a large screen it grows with the window." } else { "" },
+                    choice(app, 23, &Size::ALL.iter().map(|size| (*size, size.label())).collect::<Vec<_>>(), settings.size, |app, size| {
+                        app.settings.size = size
+                    }),
+                ),
                 // In the smallest window the switch has no room beside its name, and stands under it.
                 line(app, "Lyrics font", "", faces(app, width - app.scale().px(28.0))).flex_wrap(),
                 dial(app, "glass", "Glass intensity", settings.glass, Settings::GLASS, true, |app, value| app.settings.glass = value),
@@ -157,7 +162,7 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
             "YouTube Music",
             "When off, YouTube Music gets Tint's colors, background, sidebar and player bar. YouTube doesn't endorse this. If its site changes, Tint shows the original look.",
             [switch(app, "youtube-original", "Use YouTube's original look", "", settings.youtube_original, true, |app, on| {
-                app.settings.youtube_original = on
+                crate::youtube::redraw(app, !on)
             })],
         ),
         group(

@@ -395,10 +395,9 @@ fn service(app: &Tint, target: Service, width: f32, radius: f32) -> El {
         .child(s.label(about, 11.0, 400.0, 0.52).truncate());
     let has_menu = match target {
         Service::Spotify => matches!(app.library.account, None | Some(Account::Connected)),
-        // In its own look the site has these in the line above it.
-        Service::YouTubeMusic => youtube::dressed(app),
+        Service::YouTubeMusic => app.youtube.opened(),
     };
-    let menu = move |tx: &mut Tx, at: rune::PopupAnchor| if target == Service::Spotify { account(tx, at) } else { youtube::menu(tx, at) };
+    let menu = move |app: &Tint, tx: &mut Tx, at: rune::PopupAnchor| if target == Service::Spotify { account(tx, at) } else { youtube::menu(app, tx, at) };
     // Under the pointer the keys give way to the account's menu.
     let hint = s.label(hint, 11.0, 500.0, 0.55);
     let hint = if has_menu { hint.group_opacity(1.0, 0.0) } else { hint };
@@ -434,9 +433,9 @@ fn service(app: &Tint, target: Service, width: f32, radius: f32) -> El {
         .label(t("Account"))
         .hover_fill(WHITE.alpha(0.12))
         .group_opacity(0.0, 1.0)
-        .on_press(move |_: &mut Tint, tx: &mut Tx| menu(tx, dots.into()))
+        .on_press(move |app: &mut Tint, tx: &mut Tx| menu(app, tx, dots.into()))
         .child(s.symbol(&MORE, 15.0, 0.85));
-    let item = item.on_secondary_press(move |_: &mut Tint, press, tx: &mut Tx| menu(tx, press.into()));
+    let item = item.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| menu(app, tx, press.into()));
     el().size(width, s.px(38.0)).hover_group().child(pressed(app, item, 0.98)).child(button)
 }
 

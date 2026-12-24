@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use tint_ui::app::{AHEAD, Intent, SIZE, Tint};
 use tint_ui::backdrop::Backdrop;
 use tint_ui::fx::{Gfx, is_slow};
+use tint_ui::model::Palette;
 use tint_ui::navigation::{Route, Surface};
 use tint_ui::preferences::Section;
 use tint_ui::settings::{Background, Playhead, Preset};
@@ -26,7 +27,7 @@ const LIVE: [Backdrop; 7] = [
     Backdrop::Prism,
     Backdrop::Fluid,
     Backdrop::Beams,
-    Backdrop::Rain,
+    Backdrop::Car,
     Backdrop::Train,
     Backdrop::Chladni,
 ];
@@ -42,6 +43,11 @@ pub(super) fn behind(kind: Backdrop) -> Background {
     let mut look = Background::default();
     look.now.kind = kind;
     look
+}
+
+/// The key of a kind's place in the picker.
+fn pick(kind: Backdrop) -> String {
+    format!("pick-{}", kind.name().to_lowercase().replace(' ', "-"))
 }
 
 /// A window and the GPU it is drawn on.
@@ -284,7 +290,7 @@ fn a_background_moves_with_the_song_rests_when_it_is_paused_and_moves_again() {
 #[test]
 fn a_phrase_that_comes_back_shows_in_the_picture_and_no_part_of_a_song_flashes_or_dazzles() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for kind in [Backdrop::Prism, Backdrop::Fluid, Backdrop::Beams, Backdrop::Rain, Backdrop::Train, Backdrop::Chladni] {
+    for kind in [Backdrop::Prism, Backdrop::Fluid, Backdrop::Beams, Backdrop::Car, Backdrop::Train, Backdrop::Chladni] {
         let name = kind.name();
         // Three seconds as the chorus comes in, and as many of the verse as it is known again.
         let play = |known: bool| {
@@ -391,22 +397,84 @@ fn with_motion_off_a_background_is_one_still_picture() {
     }
 }
 
+/// The street beyond the car's window is lit by its signs, and those have the cover's colours. A cover without any, a pale one
+/// and one of a single strong colour leave white words their ground all the same, standing at a red light and on the way.
+#[test]
+fn no_cover_lights_the_street_too_brightly_for_white_text() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (name, colors, neutral) in [
+        ("grey", [0xe8_e8e8, 0xb0_b0b0, 0x70_7070, 0x30_3030], true),
+        ("pale", [0xf4_e9d8, 0xd8_e4f0, 0xf0_d0d8, 0xc8_d8c0], false),
+        ("green", [0x20_d060, 0x60_e020, 0x10_a080, 0x10_4020], false),
+    ] {
+        let Some(mut screen) = Screen::alone(&behind(Backdrop::Car), (480.0, 300.0), 1.0) else { return };
+        screen.runtime.update(|app, _| {
+            let art = app.player.track.as_ref().and_then(|track| track.art.clone()).expect("a song with a cover");
+            app.art.set_palette(art, Palette { colors, accent: 0xaa_bbff, neutral });
+        });
+        let (mut average, mut brightest, mut broad) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for _ in 0..12 {
+            // Four seconds on, in the longest steps it takes.
+            (0..40).for_each(|_| drop(screen.render(0.1, false)));
+            let lumas = lumas(&screen.draw(FRAME));
+            average += mean(&lumas) / 12.0;
+            (brightest, broad) = (brightest.max(mean(&lumas)), broad.max(lumas[lumas.len() * 9 / 10]));
+        }
+        println!("{name}: {average:.3} bright on average, {brightest:.3} at the most, a tenth over {broad:.3}");
+        assert!(average < 0.2 && brightest < 0.23 && broad <= 0.62, "{name}: {average} on average, {brightest} at the most, a tenth of it over {broad}");
+    }
+}
+
 /// Slow graphics draw the street in a third of the pixels. A drop is a few of them wide there, with a
 /// lamp in it a thousand times as bright as the wall beside: it was a mosaic of light and dark squares,
 /// with 361 hard steps from one pixel to the next where the same picture drawn larger had 103.
+/// The car's window has many more drops, before brighter signs, and lamps in its mirror: 209 hard
+/// steps drawn larger, and 874 while a drop of two pixels was all rim in one and all light in the next.
 #[test]
 fn a_raindrop_in_a_small_picture_is_no_mosaic() {
     let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    for (kind, most) in [(Backdrop::Train, 200), (Backdrop::Car, 500)] {
+        let Some(mut screen) = Screen::alone(&behind(kind), (480.0, 300.0), 1.0) else { return };
+        screen.run(4.0);
+        let shown = screen.draw(FRAME);
+        let light = |at: usize| {
+            let p = &shown[at * 4..];
+            (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
+        };
+        let is_step = |at: &usize| (light(*at) - light(at + 1)).abs().max((light(*at) - light(at + 480)).abs()) > 0.3;
+        let steps = (0..299 * 480).filter(|at| at % 480 < 479).filter(is_step).count();
+        println!("{}: {steps} hard steps", kind.name());
+        assert!(steps < most, "{}: {steps} hard steps between a pixel and the next", kind.name());
+    }
+}
+
+/// The time of day is a choice about a picture that is there. It gets dark and light again in it, and paused it is dark
+/// at once; a window that opens at night doesn't begin in the evening.
+#[test]
+fn night_comes_over_the_train_without_a_jump() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let choose = |screen: &mut Screen, night: bool| screen.runtime.update(|app, _| app.settings.background.night = night);
     let Some(mut screen) = Screen::alone(&behind(Backdrop::Train), (480.0, 300.0), 1.0) else { return };
-    screen.run(4.0);
-    let shown = screen.draw(FRAME);
-    let light = |at: usize| {
-        let p = &shown[at * 4..];
-        (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
-    };
-    let is_step = |at: &usize| (light(*at) - light(at + 1)).abs().max((light(*at) - light(at + 480)).abs()) > 0.3;
-    let steps = (0..299 * 480).filter(|at| at % 480 < 479).filter(is_step).count();
-    assert!(steps < 200, "{steps} hard steps between a pixel and the next");
+    screen.run(1.0);
+    let evening = brightness(&screen.draw(FRAME));
+    let mut last = evening;
+    for night in [true, false] {
+        choose(&mut screen, night);
+        for frame in 0..108 {
+            let now = brightness(&screen.draw(FRAME));
+            assert!((now - last).abs() < 0.008, "from {last} to {now} at frame {frame}, to the night: {night}");
+            last = now;
+        }
+        assert_eq!(night, last < evening * 0.85, "{last} after {evening}, to the night: {night}");
+    }
+    screen.toggle_playback();
+    screen.run(3.0);
+    let paused = brightness(&screen.draw(FRAME));
+    choose(&mut screen, true);
+    let dark = brightness(&screen.draw(FRAME));
+    assert!(dark < paused * 0.85 && brightness(&screen.draw(1.0)) == dark, "{dark} after {paused}");
+    let opened = Screen::alone(&Background { night: true, ..behind(Backdrop::Train) }, (480.0, 300.0), 1.0).map(|mut screen| brightness(&screen.draw(FRAME)));
+    assert!(opened.is_some_and(|light| light < evening * 0.85), "it opens as bright as {opened:?}, and the evening is {evening}");
 }
 
 /// Rune's clocks part when a window rests: the app's goes on, and the one things move by hardly does.
@@ -607,8 +675,8 @@ fn the_playhead_fades_with_its_page_and_never_jumps() {
     }
 }
 
-/// Of a song that nobody has heard here yet there is a foot and a caret. The line comes into being behind the caret,
-/// and what is after it stays as it was. Paused, all of it rests.
+/// Of a song that nobody has heard here yet there are low hills and a caret. The song's own shape comes into being behind
+/// the caret and stands over them, and what is after it stays as low and as pale as it was. Paused, all of it rests.
 #[test]
 fn a_song_is_drawn_into_its_line_as_it_is_heard_for_the_first_time() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -641,8 +709,9 @@ fn a_song_is_drawn_into_its_line_as_it_is_heard_for_the_first_time() {
     let heard = light(&loud, from + 4.0, to - 27.0) - light(&silent, from + 27.0, to);
     assert!(heard > 0.15, "what was heard is lighter by {heard}");
     for (left, right) in [(x + 8.0, from - 27.0), (to + 27.0, x + w - 8.0)] {
+        // The hills drift while it plays.
         let other = light(&loud, left, right) - light(&silent, left, right);
-        assert!(other.abs() < 0.01, "from {left} to {right}, where nobody heard it, it is lighter by {other}");
+        assert!(other.abs() < 0.02, "from {left} to {right}, where nobody heard it, it is lighter by {other}");
     }
     screen.toggle_playback();
     screen.run(2.0);
@@ -900,7 +969,7 @@ fn only_the_background_that_is_on_is_drawn_and_the_picker_draws_none() {
     // Each comes in over the one before as its shaders are through, which on Direct3D takes seconds.
     // Then the one before lets go of everything: no street is left, no sand, no smoke.
     for kind in LIVE.into_iter().skip(1) {
-        tap(&mut screen.runtime, &format!("pick-{}", kind.name().to_lowercase()));
+        tap(&mut screen.runtime, &pick(kind));
         let pressed = Instant::now();
         while screen.gfx.backdrops_kept() != [kind] && pressed.elapsed() < Duration::from_secs(60) {
             screen.run(FRAME);
@@ -920,7 +989,7 @@ fn the_picker_changes_what_is_behind_the_window() {
     tap(&mut runtime, "tool-visuals");
     assert!(runtime.find("visuals-panel").is_some());
     for kind in Backdrop::ALL.into_iter().rev() {
-        tap(&mut runtime, &format!("pick-{}", kind.name().to_lowercase()));
+        tap(&mut runtime, &pick(kind));
         assert_eq!(runtime.state.settings.background.now.kind, kind);
         // The choice stays open, so one can be tried after another.
         assert!(runtime.find("visuals-panel").is_some());
@@ -952,20 +1021,23 @@ fn a_knob_turns_only_for_the_backgrounds_it_does_something_to() {
     runtime.update(|app, tx| app.open_settings(Some(Section::Background), tx));
     settle(&mut runtime);
     let still = ("Gradient".to_owned(), behind(Backdrop::Gradient));
-    for (name, look) in looks().into_iter().chain([still]) {
+    let late = ("The night train".to_owned(), Background { night: true, ..behind(Backdrop::Train) });
+    for (name, look) in looks().into_iter().chain([still, late]) {
         let kind = look.now.kind;
         let (sand, live) = (kind == Backdrop::Chladni, kind.is_live());
         let stage = kind == Backdrop::Beams;
+        let train = kind == Backdrop::Train;
         // Whether it does something, and whether that makes the look the listener's own. A kind's own
         // knobs share two places, so the plate's are there with the sand and the beams with the rest.
         for (knob, there, works, tunes) in [
             ("reactivity", true, live, true),
             ("punch", true, live && !look.physical, true),
             ("figures", true, sand, false),
-            ("beams-more", !sand, stage, true),
+            ("beams-more", !sand && !train, stage, true),
             ("strobe", !sand, stage, false),
             (if look.physical { "plate-musical" } else { "plate-physical" }, sand, true, false),
             ("off-center", sand, look.physical, false),
+            (if look.night { "train-evening" } else { "train-night" }, train, true, false),
         ] {
             runtime.update(|app, tx| {
                 app.settings.background = look.clone();
@@ -1386,7 +1458,7 @@ fn choosing_a_background_costs() {
         frame(&mut screen);
     }
     for kind in LIVE.into_iter().skip(1) {
-        tap(&mut screen.runtime, &format!("pick-{}", kind.name().to_lowercase()));
+        tap(&mut screen.runtime, &pick(kind));
         let (pressed, mut times) = (Instant::now(), Vec::new());
         while screen.gfx.backdrops_kept() != [kind] && pressed.elapsed() < Duration::from_secs(60) {
             times.push(frame(&mut screen));

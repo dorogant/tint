@@ -499,6 +499,26 @@ fn a_refused_key_says_so_and_trying_again_leaves_the_bar_alone() {
     assert_eq!(host.state.player.notice, None, "the panel says it; the bar is another device's");
 }
 
+/// Spotify gives a player 90 days, and the next one is another program in another folder. The engine that ran the old
+/// one was asked to try again, which it did with the old one, for ever.
+#[test]
+fn after_a_player_that_is_past_its_days_the_newer_one_is_started() {
+    let (old, new) = (Arc::new(Deck::default()), Arc::new(Deck::default()));
+    let finders = [&old, &new].map(|deck| finds(deck, Some("a-key"), Vault::default(), open_gate()));
+    let looks = AtomicUsize::new(0);
+    let finder: Finder = Arc::new(move |client, named, wake| finders[looks.fetch_add(1, Ordering::Relaxed).min(1)](client, named, wake));
+    let mut host = Host::open(|_| None, chosen(), finder, Vault::default());
+    host.until("the old one is started", |_| !old.told().is_empty());
+    old.says(CoreEvent::SoloistExpired);
+    host.until("its days are over", |host| host.state.engine.stage == Stage::Expired);
+    host.session.send(&mut host.state, Intent::Reconnect);
+    assert_eq!(host.state.engine.stage, Stage::Starting);
+    host.until("the newer one is started", |_| !new.told().is_empty());
+    assert!(old.told().iter().all(|told| !told.starts_with("start")), "the old one is left alone");
+    new.says(CONNECTED);
+    host.until("songs play here", |host| host.session.plays_here() && host.state.engine.stage == Stage::Ready);
+}
+
 #[test]
 fn stopping_here_ends_the_engine_and_steers_the_other_device_again() {
     let deck = Arc::new(Deck::default());

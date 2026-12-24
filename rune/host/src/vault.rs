@@ -681,7 +681,7 @@ mod tests {
         let settings: Settings = folder.vault().load("settings.json").expect("the settings");
         assert_eq!(settings.client_id.as_deref(), Some("0123456789abcdef0123456789abcdef"));
         assert_eq!((settings.accent, settings.plays_here), (Accent::Amber, true));
-        assert_eq!((settings.background.now.kind, settings.background.now.tuning.speed), (Backdrop::Rain, 0.5));
+        assert_eq!((settings.background.now.kind, settings.background.now.tuning.speed), (Backdrop::Car, 0.5));
         let usual = Settings::default();
         assert_eq!((settings.glass, settings.background.blur), (usual.glass, usual.background.blur));
         assert_eq!((settings.equalizer.on, settings.equalizer.tone), (true, Tone { pro: true, ..usual.equalizer.tone }));

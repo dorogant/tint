@@ -65,6 +65,8 @@ mod mac {
           <i class="toggle-player-page-button"></i>
           <i id="progress-bar" value="0"></i><i id="volume-slider" value="100"></i></ytmusic-player-bar>
         <a id="out" href="https://example.com/elsewhere">Out</a>
+        <i id="movie_player"><a class="ytp-title-link"></a></i>
+        <script>ytcfg.set({"LOGGED_IN": false, "DEVICE": ""});</script>
         <video></video>
     "#;
 
@@ -97,6 +99,8 @@ mod mac {
         browsed: Rc<RefCell<Vec<String>>>,
         /// How often the web view asked for a poll.
         woken: Arc<AtomicUsize>,
+        /// The window's own keys, pressed in the page.
+        pressed: Vec<Command>,
         folder: PathBuf,
         began: Instant,
         mtm: MainThreadMarker,
@@ -129,7 +133,7 @@ mod mac {
             state.nav.show_service(Service::YouTubeMusic);
             youtube.send(&mut state, Intent::YouTube(Action::Open));
             let view = views.borrow_mut().pop().expect("a web view in the slot");
-            Bench { youtube, state, view, browsed, woken, folder, began: Instant::now(), mtm }
+            Bench { youtube, state, view, browsed, woken, pressed: Vec::new(), folder, began: Instant::now(), mtm }
         }
 
         /// A frame of the window's: what WebKit has to say, and then a poll.
@@ -139,6 +143,9 @@ mod mac {
             NSRunLoop::mainRunLoop().runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &soon);
             self.state.now = self.began.elapsed().as_secs_f64();
             self.youtube.hear(&mut self.state);
+            while let Some(Intent::Transport(command)) = self.youtube.pressed() {
+                self.pressed.push(command);
+            }
             self.youtube.show(&mut self.state);
         }
 
@@ -227,10 +234,31 @@ mod mac {
         assert!(!bench.youtube.sounds());
         println!("ok: a sign-in page is shown under Safari's name, and neither heard nor pressed");
 
-        bench.load(SONG);
-        bench.until("the page before to go back to", |bench| bench.state.youtube.can_go_back);
+        // As Google looks for it: in the page's own world, before anything of the page's has run.
         let page = unsafe { WKContentWorld::pageWorld(mtm) };
+        const PASSKEYS: &str = "['PublicKeyCredential' in window, typeof PublicKeyCredential, typeof navigator.credentials].join()";
+        assert_eq!(bench.evaluate(PASSKEYS, &page), "false,undefined,object");
+        assert!(!bench.state.youtube.passkey);
+        for (step, waits) in [("challenge/pk?TL=a", true), ("challenge/pwd", false), ("challenge/sk", true), ("challenge/selection", false)] {
+            // Google goes from step to step without loading a page.
+            bench.evaluate(&format!("history.pushState({{}}, '', '/v3/signin/{step}'); ''"), &page);
+            bench.until(step, |bench| bench.state.youtube.passkey == waits);
+        }
+        for host in ["accounts.youtube.com", "accounts.google.de", "accounts.google.com.ua"] {
+            bench.load(&format!("https://{host}/signin"));
+            assert_eq!(bench.evaluate(PASSKEYS, &page), "false,undefined,object", "{host}");
+        }
+        println!("ok: Google's sign-in finds no passkeys to ask for, and a page that waits for one is told from the others");
+
+        // Between Google's own pages there is a way back.
+        assert!(bench.state.youtube.can_go_back && unsafe { bench.view.allowsBackForwardNavigationGestures() });
+        bench.load(SONG);
+        bench.until("no way back to Google's pages", |bench| !bench.state.youtube.can_go_back);
+        assert!(!unsafe { bench.view.allowsBackForwardNavigationGestures() } && unsafe { bench.view.canGoBack() }, "two fingers would go there");
+        assert_eq!(bench.evaluate(PASSKEYS, &page), "true,function,object", "the site itself is left as it is");
+        assert!(bench.state.youtube.came_in && !bench.state.youtube.signing_in);
         assert_eq!(bench.evaluate("typeof window.tintControl + typeof window.webkit?.messageHandlers?.tintMusic", &page), "undefinedundefined");
+        bench.until("whether somebody is signed in", |bench| bench.state.youtube.signed_in == Some(false));
         assert_eq!(bench.script(PLAYER), "function");
         bench.rest();
         assert!(!bench.youtube.sounds(), "a page that hasn't played hasn't the sound");
@@ -250,11 +278,39 @@ mod mac {
         assert_eq!(bench.state.player.generation, first, "one song all along");
         println!("ok: the page can't see the script, and its song, pauses and waits reach the bar");
 
+        // Between the site's own pages there is a way back, and none past the first of them.
+        for _ in 0..2 {
+            bench.script("history.pushState({}, '', '/explore'); ''");
+            bench.until("a page of the site's to go back to", |bench| bench.state.youtube.can_go_back);
+            assert!(unsafe { bench.view.allowsBackForwardNavigationGestures() });
+            bench.send(Intent::YouTube(Action::Back));
+            bench.until("the first of them again", |bench| !bench.state.youtube.can_go_back);
+            assert_eq!(bench.script("location.href"), SONG);
+        }
+        // However it is asked for, nothing leads from the song back to the sign-in.
+        bench.evaluate("history.back(); ''", &page);
+        bench.rest();
+        unsafe { bench.view.goBack() };
+        bench.rest();
+        assert_eq!(bench.script("typeof video"), "object", "the page is the one the song is on");
+        assert_eq!(bench.state.youtube.host.as_deref(), Some("music.youtube.com"));
+        assert_eq!((bench.song().0, bench.state.player.generation), ("ytmusic:track:01234abc-_Z", first));
+        println!("ok: Back goes through the site's own pages and never to those of the sign-in, and the song stays");
+
         bench.send(Intent::Seek { generation: first, position_ms: 12_500.0 });
         bench.send(Intent::Volume(0.5));
         bench.press(Command::Next);
+        // What is only on its way shows as a song that loads.
+        assert_eq!(bench.playback(), Playback::Loading);
+        bench.script("video.play(); ''");
+        bench.until("the start", |bench| bench.youtube.wake_at().is_none() && bench.playback() == Playback::Playing);
         bench.press(Command::TogglePlayPause);
-        bench.until("the start", |bench| bench.playback() == Playback::Playing);
+        // WebKit pauses what plays, and this only pretends to.
+        bench.script("video.pause(); ''");
+        bench.until("the pause", |bench| bench.youtube.wake_at().is_none() && bench.playback() == Playback::Paused);
+        bench.press(Command::TogglePlayPause);
+        assert_eq!(bench.playback(), Playback::Playing, "shown at once");
+        bench.until("the page's word for it", |bench| bench.youtube.wake_at().is_none());
         let half = (1000f64.sqrt() - 1.0) / 999.0;
         assert_eq!(bench.script(&format!("[video.currentTime, Math.abs(video.volume - {half}) < 1e-6, document.title, video.paused].join()")), "12.5,true,next,false");
         bench.send(Intent::YouTube(Action::Search));
@@ -322,7 +378,8 @@ mod mac {
         assert_eq!((bench.song().0, bench.state.player.generation), ("ytmusic:track:01234abc-_Z", first));
         bench.script("title('Next song'); fire('durationchange'); ''");
         bench.until("the next song", |bench| bench.song().1 == "Next song");
-        assert_eq!((bench.song().0, bench.state.player.generation), ("ytmusic:player", first + 1));
+        assert!(bench.song().0.starts_with("ytmusic:player:"), "a song without a number goes by its name");
+        assert_eq!(bench.state.player.generation, first + 1);
         bench.script("video.ended = true; video.paused = true; fire('ended'); ''");
         bench.until("its end", |bench| bench.playback() == Playback::Paused);
         bench.script("video.currentTime = 0; video.play(); ''");
@@ -334,6 +391,70 @@ mod mac {
         bench.script("tintControl('next', 0, 3); ''");
         assert_eq!(bench.script("document.title"), "next");
         println!("ok: every start is counted once, and a press meant for the last song does nothing to the next");
+
+        // Wherever the site is, its player links to the song it plays, and goes on to the next a moment before its name is there.
+        bench.script("const link = document.querySelector('.ytp-title-link'); link.href = 'https://music.youtube.com/watch?v=11234abc-_Z'; video.pause(); ''");
+        bench.rest();
+        assert_eq!(bench.state.player.generation, first + 2, "one song, and not two");
+        bench.script("title('Third song'); video.play(); ''");
+        bench.until("the third song", |bench| bench.song().1 == "Third song");
+        assert_eq!((bench.song().0, bench.state.player.generation), ("ytmusic:track:11234abc-_Z", first + 3));
+        bench.script("title('Fourth song'); fire('durationchange'); ''");
+        bench.until("the fourth song", |bench| bench.song().1 == "Fourth song");
+        assert!(bench.song().0.starts_with("ytmusic:player:"), "the last song's link isn't its own");
+        bench.script("bar.setAttribute('is-advertisement', ''); link.href = 'https://music.youtube.com/watch?v=99999abc-_Z'; title('Fifth song'); fire('durationchange'); ''");
+        bench.until("the fifth song", |bench| bench.song().1 == "Fifth song");
+        assert!(bench.song().0.starts_with("ytmusic:player:"), "nor is an advertisement's");
+        bench.script("bar.removeAttribute('is-advertisement'); link.href = 'https://music.youtube.com/watch?v=51234abc-_Z'; video.currentTime = 2; fire('durationchange'); ''");
+        bench.until("its number", |bench| bench.song().0 == "ytmusic:track:51234abc-_Z");
+        assert_eq!(bench.state.player.generation, first + 5, "the advertisement was no song of its own");
+        println!("ok: a song has its number on whatever page the site shows");
+
+        let first = bench.state.player.generation - 2;
+        let key = |on: &str, key: &str, code: &str, more: &str| {
+            format!("String({on}.dispatchEvent(new KeyboardEvent('keydown', {{key: '{key}', code: '{code}', bubbles: true, cancelable: true, {more}}})))")
+        };
+        bench.script("let heard = 0; document.addEventListener('keydown', () => { heard += 1; }); ''");
+        for (name, command) in [("ArrowRight", Command::Next), ("ArrowLeft", Command::Previous)] {
+            assert_eq!(bench.script(&key("document.querySelector('#guide')", name, name, "")), "false");
+            bench.until(name, |bench| !bench.pressed.is_empty());
+            assert_eq!(std::mem::take(&mut bench.pressed), [command]);
+        }
+        // Held down it asks once. Up and down scroll, which is the browser's.
+        assert_eq!(bench.script(&key("document.body", "ArrowRight", "ArrowRight", "repeat: true")), "false");
+        assert_eq!(bench.script(&key("document.body", "ArrowDown", "ArrowDown", "")), "true");
+        assert_eq!(bench.script("String(heard)"), "0", "the site walks from tile to tile with them");
+        // The song's time and the volume move on with them once they were pressed. F is still the search's.
+        bench.script("document.querySelector('#progress-bar').setAttribute('role', 'slider'); ''");
+        for name in ["ArrowRight", "ArrowLeft", "ArrowUp"] {
+            assert_eq!(bench.script(&key("document.querySelector('#progress-bar')", name, name, "")), "true");
+        }
+        assert_eq!(bench.script("const reached = heard; heard = 0; String(reached)"), "3");
+        assert_eq!(bench.script(&key("document.querySelector('#progress-bar')", "f", "KeyF", "")), "false");
+        // What is typed in keeps them, and so does one with ⌘, and whoever goes about with Tab.
+        assert_eq!(bench.script(&key("document.querySelector('input')", "ArrowRight", "ArrowRight", "")), "true");
+        assert_eq!(bench.script(&key("document.querySelector('input')", "f", "KeyF", "")), "true");
+        assert_eq!(bench.script(&key("document.body", "ArrowRight", "ArrowRight", "metaKey: true")), "true");
+        assert_eq!(bench.script(&key("document.body", "Tab", "Tab", "")), "true");
+        assert_eq!(bench.script(&key("document.body", "ArrowRight", "ArrowRight", "")), "true");
+        assert_eq!(bench.script("String(heard)"), "5");
+        bench.script("document.dispatchEvent(new PointerEvent('pointerdown')); ''");
+        bench.script("document.activeElement.blur(); document.querySelector('input').value = 'last time'; ''");
+        // On a Ukrainian keyboard the key has another letter.
+        assert_eq!(bench.script(&key("document.body", "а", "KeyF", "")), "false");
+        assert_eq!(bench.script("[document.activeElement.localName, getSelection().toString()].join()"), "input,last time");
+        // Still down it writes nothing there. Pressed again it is a letter like any other, and so it is held.
+        assert_eq!(bench.script(&key("document.querySelector('input')", "а", "KeyF", "repeat: true")), "false");
+        assert_eq!(bench.script(&key("document.querySelector('input')", "а", "KeyF", "")), "true");
+        assert_eq!(bench.script(&key("document.querySelector('input')", "а", "KeyF", "repeat: true")), "true");
+        // Pressed in Tint's window, it is held down in here all the same.
+        bench.send(Intent::YouTube(Action::Search));
+        assert_eq!(bench.script(&key("document.querySelector('input')", "f", "KeyF", "repeat: true")), "false");
+        assert_eq!(bench.script(&key("document.querySelector('input')", "o", "KeyO", "")), "true");
+        assert_eq!(bench.script(&key("document.querySelector('input')", "f", "KeyF", "repeat: true")), "true");
+        bench.rest();
+        assert!(bench.pressed.is_empty());
+        println!("ok: the arrows are the songs' in the page as well, and F goes to its search");
 
         bench.script("document.querySelector('#out').click(); ''");
         bench.until("the link", |bench| !bench.browsed.borrow().is_empty());
@@ -366,8 +487,13 @@ mod mac {
         // Windows' web view has one world, and `chrome.webview` for words both ways. A
         // stand-in for that in the page's own world has the script take the way it takes there.
         bench.load(SONG);
-        bench.evaluate("const sent = []; window.chrome = {webview: Object.assign(new EventTarget(), {postMessage: text => sent.push(text)})}; ''", &page);
+        bench.evaluate("const sent = []; window.chrome = {webview: Object.assign(new EventTarget(), {postMessage: text => sent.push(text)})};
+            Object.defineProperty(window, 'navigation', {value: Object.assign(new EventTarget(), {canGoBack: false})}); ''", &page);
         bench.evaluate(&format!("{}; ''", include_str!("../src/youtube/page.js")), &page);
+        // Which of the pages before this one are the site's, only the page can tell there.
+        const BACK: &str = "sent.map(JSON.parse).flatMap(({back}) => back ?? []).join()";
+        assert_eq!(bench.evaluate(BACK, &page), "false");
+        assert_eq!(bench.evaluate(&format!("navigation.canGoBack = true; navigation.dispatchEvent(new Event('currententrychange')); {BACK}"), &page), "false,true");
         assert_eq!(bench.evaluate(PLAYER, &page), "undefined", "the site finds nothing to press there");
         // As `windows.rs` writes them. The last seek is for a song that isn't on.
         let words: Vec<String> = [("play", 0.0, 0u64), ("seek", 30.5, 1), ("volume", 0.25, 1), ("next", 0.0, 1), ("seek", 77.0, 9), ("pause", 0.0, 0)].iter().map(|press| serde_json::to_string(press).unwrap()).collect();

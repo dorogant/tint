@@ -135,6 +135,11 @@ pub fn pick<T: Copy + PartialEq + 'static>(
     enabled: bool,
     set: impl Fn(&mut Tint, T) + 'static,
 ) -> El {
+    dimmed(line(app, name, "", choice(app, blob, choices, chosen, set)), enabled)
+}
+
+/// `pick`'s switch alone, for a row that says more than its name.
+pub fn choice<T: Copy + PartialEq + 'static>(app: &Tint, blob: u8, choices: &[(T, &str)], chosen: T, set: impl Fn(&mut Tint, T) + 'static) -> El {
     let s = app.scale();
     let segments: Vec<_> = choices
         .iter()
@@ -144,8 +149,7 @@ pub fn pick<T: Copy + PartialEq + 'static>(
             Segment::new(*value, format!("pick-{blob}-{index}"), label, segment(s, label))
         })
         .collect();
-    let switch = segmented(Kit::of(app), blob, s.px(30.0), &segments, chosen, move |app: &mut Tint, value, _: &mut Tx| set(app, value));
-    dimmed(line(app, name, "", switch), enabled)
+    segmented(Kit::of(app), blob, s.px(30.0), &segments, chosen, move |app: &mut Tint, value, _: &mut Tx| set(app, value))
 }
 
 /// One of a few things on a tile of its own: its key, a mark over its name, what it is for those who can't see it,

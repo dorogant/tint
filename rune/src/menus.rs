@@ -148,11 +148,26 @@ fn skips(event: &KeyEvent, tx: &Tx) -> Option<Command> {
     }
 }
 
+/// F by itself opens Search, as ⌘F does, wherever nobody types. It is the key that counts and not its letter, which is
+/// an "а" on a Ukrainian keyboard. A dialog that has the keyboard keeps it (Settings has every key by then), the site
+/// has an F of its own, and over Google's page it is somebody's address that begins with one.
+fn finds(app: &Tint, event: &KeyEvent, tx: &Tx) -> bool {
+    let theirs = tx.text_focused() || tx.focus_within("save-sheet") || youtube::has_the_keyboard(tx) || youtube::signing_in(app);
+    !theirs && Keybind::new("f").matches_tx(event, tx)
+}
+
 /// Keys nothing with focus took: a text field keeps its own ⌘← and ⌘→.
 pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     let order = MENUS.iter().flat_map(|(_, groups)| groups.iter()).flat_map(|group| group.iter()).find(|order| order.is(event, tx));
     if let Some(order) = order {
         (order.act)(app, tx);
+        return true;
+    }
+    if finds(app, event, tx) {
+        if !tx.key_repeat() {
+            search(app, tx);
+            app.search.by_letter = true;
+        }
         return true;
     }
     let skip = skips(event, tx);

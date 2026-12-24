@@ -45,6 +45,7 @@ use tint_ui::search::{History, Past};
 use tint_ui::settings::Range;
 use tint_ui::spotify::{Left, Spotify};
 use tint_ui::transport::{Command, Playback, Repeat, Transport};
+use tint_ui::welcome::{NOT_LISTED, OWNER_WITHOUT_PREMIUM};
 use tint_web::uri::{self, Kind};
 use tint_web::{
     Album, AlbumPage, AlbumRef, ApiError, Client, LibraryChanges, LibraryLoaded, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem, PlaylistRef,
@@ -625,6 +626,19 @@ impl Session {
         self.expired.load(Ordering::Acquire)
     }
 
+    /// Spotify signed somebody in and then answers them nothing, and what they can do about it. A developer app
+    /// is only for its owner and the people they add, and only while the owner has Premium.
+    pub fn shut_out(&self) -> Option<&'static str> {
+        if self.parts > 0 || self.library.profile().is_some() {
+            return None;
+        }
+        match self.library.load_error()? {
+            ApiError::Http { status: 403, message } if message.to_lowercase().contains("premium") => Some(OWNER_WITHOUT_PREMIUM),
+            ApiError::Http { status: 403, .. } => Some(NOT_LISTED),
+            _ => None,
+        }
+    }
+
     /// Another device is looked at once `next_read` comes, while the window is visible
     /// and no look or command is on its way.
     fn looks(&self) -> bool {
@@ -814,6 +828,11 @@ impl Session {
             Intent::PlayHere(false) => {
                 state.settings.plays_here = false;
                 self.leave(state, Stage::Off);
+            }
+            // The engine there is runs the player that is past its days. The newer one is another program.
+            Intent::Reconnect | Intent::SignIn if state.engine.stage == Stage::Expired => {
+                self.leave(state, Stage::Starting);
+                self.find_with(state, None);
             }
             Intent::Reconnect | Intent::SignIn => match &mut self.here {
                 Some(here) if self.playing_here && self.aside.is_none() => here.send(state, intent),

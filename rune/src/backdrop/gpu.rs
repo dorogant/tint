@@ -426,8 +426,8 @@ impl Pass {
     }
 
     /// What one run of a pass made with `given` is given, binding by binding.
-    pub fn with<const N: usize>(&self, device: &g::Device, given: [(u32, g::BindingResource<'_>); N]) -> g::BindGroup {
-        let entries = given.map(|(binding, resource)| g::BindGroupEntry { binding, resource });
+    pub fn with<'a>(&self, device: &g::Device, given: impl IntoIterator<Item = (u32, g::BindingResource<'a>)>) -> g::BindGroup {
+        let entries: Vec<_> = given.into_iter().map(|(binding, resource)| g::BindGroupEntry { binding, resource }).collect();
         device.create_bind_group(&g::BindGroupDescriptor { label: None, layout: &self.layout, entries: &entries })
     }
 

@@ -15,8 +15,6 @@
 pub const PRELUDE: &str = include_str!("shaders/prelude.wgsl");
 /// The vertex entry point every kind draws its full-screen triangle with.
 pub const VERTEX: &str = "background_vertex";
-/// Rain's wet pane; it goes between the prelude and the rest of it.
-const PANE: &str = include_str!("shaders/pane.wgsl");
 
 pub const FLUID_FRAGMENT: &str = "fluid_fragment";
 
@@ -32,20 +30,18 @@ pub fn beams() -> String {
     [PRELUDE, include_str!("shaders/beams.wgsl")].concat()
 }
 
-pub const RAIN_FRAGMENT: &str = "rain_fragment";
-
-pub fn rain() -> String {
-    [PRELUDE, PANE, include_str!("shaders/rain.wgsl")].concat()
-}
-
 /// The train's shaders, each a module of its own: what a computer has to translate for one of them is only
 /// what that one needs.
 pub mod train {
     use super::PRELUDE;
 
-    const COMMON: &str = include_str!("shaders/train/common.wgsl");
+    pub(super) const COMMON: &str = include_str!("shaders/train/common.wgsl");
     /// The place beyond the glass, and the numbers it is told in.
-    const PLACE: &str = include_str!("shaders/train/place.wgsl");
+    pub(super) const PLACE: &str = include_str!("shaders/train/place.wgsl");
+    /// The sky over it, and what the ground is told apart by.
+    pub(super) const SKY: &str = include_str!("shaders/train/sky.wgsl");
+    /// The water on a pane, and how light becomes a picture.
+    pub(super) const PANE: &str = include_str!("shaders/train/pane.wgsl");
     const HOUSES: &str = concat!(
         include_str!("shaders/train/letters.wgsl"),
         include_str!("shaders/train/facades.wgsl"),
@@ -57,7 +53,7 @@ pub mod train {
     pub const LAND_FRAGMENT: &str = "land_fragment";
 
     pub fn land() -> String {
-        [PRELUDE, COMMON, PLACE, include_str!("shaders/train/land.wgsl")].concat()
+        [PRELUDE, COMMON, PLACE, SKY, include_str!("shaders/train/land.wgsl")].concat()
     }
 
     /// Whatever is a block, a wall or a roof (`Sight::solid`), 18 corners each.
@@ -121,7 +117,7 @@ pub mod train {
     pub const GLASS_FRAGMENT: &str = "glass_fragment";
 
     pub fn glass() -> String {
-        [PRELUDE, COMMON, include_str!("shaders/train/glass.wgsl")].concat()
+        [PRELUDE, COMMON, PANE, include_str!("shaders/train/glass.wgsl")].concat()
     }
 
     /// What never changes: the marks on the glass, the breath's grain, and the clouds, on a sheet so large.
@@ -135,11 +131,27 @@ pub mod train {
     }
 }
 
+/// What the car has of its own: the ground of a street, and the door with its window. All else is the train's, and so
+/// are the names of what is called.
+pub mod car {
+    use super::PRELUDE;
+    use super::train::{COMMON, PANE, PLACE, SKY};
+
+    pub fn street() -> String {
+        [PRELUDE, COMMON, PLACE, SKY, include_str!("shaders/car/street.wgsl")].concat()
+    }
+
+    pub fn glass() -> String {
+        [PRELUDE, COMMON, PANE, include_str!("shaders/car/glass.wgsl")].concat()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::car::Door;
     use crate::train::{Eye, Pane, Place, SHEET};
-    use crate::{BeamUniforms, FluidUniforms, RainPaneUniforms, RainUniforms};
+    use crate::{BeamUniforms, FluidUniforms};
 
     /// How many floats a struct of a shader's has.
     fn floats(source: &str, name: &str) -> usize {
@@ -152,7 +164,6 @@ mod tests {
                 kind if kind.starts_with("array<vec4<f32>, ") => {
                     4 * kind["array<vec4<f32>, ".len()..].trim_end_matches('>').parse::<usize>().unwrap()
                 }
-                "RainPaneUniforms" => floats(source, "RainPaneUniforms"),
                 other => panic!("{name}.{field} is {other}, whose place in memory nobody has thought of"),
             })
             .sum()
@@ -163,11 +174,10 @@ mod tests {
     fn the_shaders_read_as_many_numbers_as_they_are_given() {
         assert_eq!(floats(&fluid(), "FluidUniforms") * 4, size_of::<FluidUniforms>());
         assert_eq!(floats(&beams(), "BeamUniforms") * 4, size_of::<BeamUniforms>());
-        assert_eq!(floats(&rain(), "RainUniforms") * 4, size_of::<RainUniforms>());
-        assert_eq!(floats(&rain(), "RainPaneUniforms") * 4, size_of::<RainPaneUniforms>());
         assert_eq!(floats(&train::land(), "Eye") * 4, size_of::<Eye>());
         assert_eq!(floats(&train::land(), "Place") * 4, size_of::<Place>());
         assert_eq!(floats(&train::glass(), "Pane") * 4, size_of::<Pane>());
+        assert_eq!(floats(&car::glass(), "Pane") * 4, size_of::<Door>());
         assert!(train::trees().contains(&format!("SHEET_HIGH: f32 = {}.0", SHEET[1])));
         assert!(train::once().contains(&format!("CLOUD_ROWS: f32 = {}.0", train::CLOUDS[1] / 12)) && train::once().contains("CLOUDS_HIGH: f32 = 12.0"));
     }

@@ -38,7 +38,7 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOCATOR: Counting = Counting;
 
 fn animators() -> Vec<BackgroundAnimator> {
-    let kinds = [BackgroundKind::Fluid, BackgroundKind::Beams, BackgroundKind::Rain];
+    let kinds = [BackgroundKind::Fluid, BackgroundKind::Beams];
     let made = kinds.map(|kind| {
         let mut animator = BackgroundAnimator::new();
         animator.configure(BackgroundConfiguration { kind, strobe: true, ..Default::default() }, false);
@@ -50,8 +50,7 @@ fn animators() -> Vec<BackgroundAnimator> {
 fn picture(animator: &BackgroundAnimator) {
     match animator.configuration().kind {
         BackgroundKind::Fluid => _ = black_box(animator.fluid_uniforms(973.0, 616.0)),
-        BackgroundKind::Beams => _ = black_box(animator.beam_uniforms(973.0, 616.0)),
-        _ => _ = black_box(animator.rain_uniforms(973.0, 616.0)),
+        _ => _ = black_box(animator.beam_uniforms(973.0, 616.0)),
     }
 }
 

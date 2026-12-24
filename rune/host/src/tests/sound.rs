@@ -50,6 +50,8 @@ impl Page for Sheet {
     fn pause(&self) {
         self.note("pause".into());
     }
+    fn go(&self, _: &str) {}
+    fn stop(&self) {}
     fn reload(&self) {}
     fn back(&self) {}
     fn process(&self) -> Option<u32> {
@@ -402,6 +404,46 @@ fn a_song_nobody_heard_yet_is_listened_to_with_nobody_looking() {
     hears(&mut window, &["end"]);
 }
 
+/// Somebody who has just got Tint has heard nothing with it. A song that starts from its beginning, with Tint's window out
+/// of sight the whole time, is on Ridge from its beginning to where it is.
+#[test]
+fn a_first_listening_from_the_beginning_is_on_ridge_with_nobody_looking() {
+    let ear = Ear::default();
+    let (_deck, mut window) = plays_on(Arc::new(ear.clone()), "first", |_| None);
+    (window.state.visible, window.state.settings.playhead) = (false, Playhead::Ridge);
+    ear.plays_for_the_web(40);
+    // A step of it is a tenth of a second.
+    const LONG: f64 = 64_000.0;
+    window.reports(json!({ "seconds": 0.0, "length": LONG / 1_000.0 }));
+    window.until("the site's song", |window| window.bar() == SITES);
+    // The tap hands over a note, as much of it as has sounded by then.
+    let (began, frames) = (Instant::now(), Cell::new(0));
+    let sounds = || {
+        let now = (began.elapsed().as_secs_f64() * 44_100.0) as usize;
+        let note: Vec<f32> = (frames.replace(now)..now).flat_map(|frame| [0.3 * (frame as f32 * 0.047).sin(); 2]).collect();
+        ear.feed.lock().unwrap().capture_interleaved(&note);
+    };
+    // How many steps of it there are without a hole from its beginning on, and how many in all.
+    let drawn = |window: &Window| {
+        let mut drawn = (0, 0);
+        window.state.relief.add("ytmusic:track:01234abc-_Z", |relief| {
+            let shape = relief.shape(tint_song::relief::bridged(LONG));
+            let there = || shape.iter().map(|step| step[3] > 0.0);
+            drawn = (there().take_while(|there| *there).count(), there().filter(|there| *there).count());
+            false
+        });
+        drawn
+    };
+    window.until("two seconds of it", |window| {
+        sounds();
+        drawn(window).0 >= 20
+    });
+    let (from_the_beginning, all) = drawn(&window);
+    let gone = (window.state.player.position_ms(window.state.now) + began.elapsed().as_secs_f64() * 1_000.0) / 100.0;
+    assert_eq!(from_the_beginning, all, "there is a hole in it, or more than was heard");
+    assert!(all as f64 <= gone + 1.0, "{all} steps of it are known after {gone}");
+}
+
 /// On a computer without a player of Tint's own, Spotify's app is the other device that plays.
 #[test]
 fn spotifys_own_app_is_listened_to_until_a_player_of_tints_takes_its_place() {
@@ -587,6 +629,40 @@ fn a_song_on_another_device_is_paused_and_not_looked_at_until_the_sound_is_spoti
     window.send(Intent::YouTube(Action::SignOut));
     assert_eq!(window.bar(), (Service::Spotify, None, Playback::Unavailable));
     window.until("what plays elsewhere", |window| window.bar() == (Service::Spotify, Some("Teardrop"), Playback::Playing));
+}
+
+/// Media keys, and those pressed in the site's page, come past the window, which turns down what has to wait. Previous
+/// put Tint's clock back to the start while the advertisement went on.
+#[test]
+fn in_an_advertisement_keys_from_outside_the_window_wait_as_well() {
+    let paper = Paper::default();
+    let mut window = Window::on(Arc::new(paper.clone()), "advert", Host::start(|_| None));
+    window.reports(json!({ "advert": true }));
+    window.poll();
+    window.told();
+    let position = |window: &Window| window.state.player.position_ms(window.state.now).round();
+    assert_eq!(position(&window), 10_000.0);
+    for key in [Key::Previous, Key::Next, Key::Seek(61_000.0)] {
+        paper.press(key);
+        window.poll();
+        assert_eq!((window.told(), position(&window), window.bar()), (Vec::new(), 10_000.0, SITES), "{key:?}");
+        assert!(window.state.saying().is_some(), "nobody was told why {key:?} does nothing");
+    }
+    for key in ["previous", "next"] {
+        window.says(Event::Said(json!({ "document": "a1", "key": key }).to_string()));
+        window.poll();
+        assert_eq!((window.told(), position(&window)), (Vec::new(), 10_000.0), "{key} in the page");
+    }
+    // The sound is theirs all the same.
+    paper.press(Key::Pause);
+    window.poll();
+    assert_eq!((window.told(), window.bar().2), (vec!["pause".to_owned()], Playback::Paused));
+    // And after it everything is.
+    window.reports(json!({ "advert": false }));
+    window.poll();
+    paper.press(Key::Previous);
+    window.poll();
+    assert_eq!((window.told(), position(&window)), (vec!["seek 0.00 1".to_owned()], 0.0));
 }
 
 /// As on the Mac. What Spotify plays on another device isn't Tint's to count.

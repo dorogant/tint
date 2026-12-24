@@ -191,6 +191,24 @@ impl Scale {
         Scale { factor: self.factor * share, ..self }
     }
 
+    /// The whole of it so many times as long, for a large screen (`growth`): what stands between the panels and in
+    /// their corners too, in whole points.
+    pub fn grown(self, times: f32) -> Scale {
+        if times == 1.0 {
+            return self;
+        }
+        let whole = |points: f32| (points * times).round();
+        Scale {
+            factor: self.factor * times,
+            margin: whole(self.margin),
+            gutter: whole(self.gutter),
+            plate: whole(self.plate),
+            section_gap: whole(self.section_gap),
+            header_gap: whole(self.header_gap),
+            corner: whole(self.corner),
+        }
+    }
+
     /// A Compact length at this size, in whole points so edges stay sharp.
     pub fn px(self, points: f32) -> f32 {
         if self.factor == 1.0 { points } else { (points * self.factor).round() }
@@ -417,6 +435,22 @@ mod tests {
         };
         let ground = channels(ground);
         light(ground.map(|channel| channel + (255.0 - channel) * opacity)) / light(ground)
+    }
+
+    /// What is between the panels grows with what is on them, and every edge stays sharp.
+    #[test]
+    fn the_whole_ruler_grows_to_whole_points() {
+        for own in [Scale::SMALL, Scale::COMPACT, Scale::STANDARD, Scale::LARGE] {
+            assert_eq!(own.grown(1.0), own, "on a laptop it is the one that was chosen");
+            for times in [1.05, 1.3, 2.0, 2.2] {
+                let grown = own.grown(times);
+                assert!((grown.factor / own.factor - times).abs() < 0.001);
+                let lengths = |s: Scale| [s.margin, s.gutter, s.plate, s.section_gap, s.header_gap, s.corner];
+                for (before, after) in lengths(own).into_iter().zip(lengths(grown)) {
+                    assert!((after - before * times).abs() <= 0.5 && after == after.round(), "{before} is {after} at {times} times");
+                }
+            }
+        }
     }
 
     #[test]

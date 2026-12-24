@@ -14,6 +14,7 @@ use crate::library::song::{answering, keep};
 use crate::model::Track;
 use crate::motion::{BOUNCE, answers, names, replaces};
 use crate::navigation::{Service, Surface};
+use crate::player::advert;
 use crate::player::progress::{Progress, progress};
 use crate::player::volume::{LONG, SHORT, Volume, volume};
 use crate::playing::cover::{flying, picture};
@@ -143,6 +144,9 @@ impl Tint {
     pub(crate) fn go_back(&mut self, tx: &mut Tx) {
         let from = self.nav.surface();
         self.toolbar.close();
+        if crate::welcome::lies_over(self) {
+            return crate::welcome::step_aside(self);
+        }
         self.nav.back();
         if from != Surface::Library && tx.focus_visible() {
             self.hand_on(if from == Surface::Lyrics { "bar-lyrics" } else { "bar-open" }, tx);
@@ -276,19 +280,31 @@ fn now_playing(app: &Tint, width: f32, still: bool) -> El {
     answering(song, track, "like")
 }
 
+/// The capsule beside an advertisement's title, and its letters, in Compact points.
+const MARK: (f32, f32) = (18.0, 11.0);
+/// The least of that title there is any use in: "Br…" tells nobody anything.
+const LEAST: f32 = 44.0;
+
 /// The title, which opens the album, and the artists, each opening their page. Where there is
 /// no room for both on `width` points the artists fade out first, and only then the title is cut short.
+/// An advertisement says that it is one where they would be, and its title is cut short for that.
 fn details(app: &Tint, track: &Track, width: f32) -> El {
     let s = app.scale();
+    let gap = s.px(8.0);
+    let mark = app.advert().then(|| advert::mark("bar-advert", s, MARK.0, MARK.1));
+    let room = if mark.is_some() { (width - gap - advert::width(s, MARK.0, MARK.1)).max(0.0) } else { width };
     // Names that fit end before the fade.
     let fade = s.px(14.0);
     let title = link(
         "bar-title",
-        s.line(&track.name, 13.0, 600.0, 1.0, width),
+        s.line(&track.name, 13.0, 600.0, 1.0, room),
         track.album.as_ref().and_then(|album| album.uri.clone()),
         Some(track.uri.clone()),
     );
-    let mut artists = row().center_y().child(s.label("·", 13.0, 400.0, TERTIARY).mx(s.px(8.0)));
+    if let Some(mark) = mark {
+        return row().center_y().gap(gap).children((room >= s.px(LEAST)).then_some(title)).child(mark);
+    }
+    let mut artists = row().center_y().child(s.label("·", 13.0, 400.0, TERTIARY).mx(gap));
     for (index, artist) in track.artists.iter().enumerate() {
         if index > 0 {
             artists = artists.child(s.label(", ", 12.0, 400.0, SECONDARY));
@@ -333,16 +349,13 @@ pub fn like(app: &Tint, track: &Track, size: f32) -> El {
     let glyph = if liked { icon(&SAVED, s.px(size)).color(accent()) } else { s.symbol(&ADD, size, 0.62) };
     let glyph = replaces(if liked { &SAVED } else { &ADD }, answers(app, "like", BOUNCE, glyph));
     let uri = track.uri.clone();
+    let frame = frame.role("button").label(name).checked(liked).hover_fill(WHITE.alpha(0.06)).press_scale(0.9);
+    let frame = if app.advert() { advert::waiting(frame) } else { frame.focusable(true).help(name) };
     frame
-        .role("button")
-        .label(name)
-        .help(name)
-        .focusable(true)
-        .checked(liked)
-        .hover_fill(WHITE.alpha(0.06))
-        .press_scale(0.9)
         .on_press(move |app: &mut Tint, tx: &mut Tx| {
-            app.answer(tx, "like");
+            if !app.advert() {
+                app.answer(tx, "like");
+            }
             app.send(tx, Intent::SetLiked { uri: uri.clone(), liked: !liked });
         })
         .child(glyph)

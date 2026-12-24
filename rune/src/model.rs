@@ -217,6 +217,8 @@ pub enum Link {
     AboutLyrics,
     /// Whose the equalizer is.
     AboutEqualizer,
+    /// Where the Mac's owner says which apps may hear what it plays.
+    Hearing,
 }
 
 /// Data a page waits for. A page draws all four: a view that only handles

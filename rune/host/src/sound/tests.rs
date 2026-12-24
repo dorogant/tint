@@ -500,9 +500,13 @@ fn a_player_never_heard_is_told_of_and_listened_to_afresh_with_each_song() {
     assert!(bench.pass(4.0).is_empty() && bench.keeper.deaf());
     // The listener may have let Tint hear it meanwhile, which a tap from before doesn't show.
     assert_eq!(bench.want(&song(3, true)), ["end", "listen 7"]);
+    // And where that is, is another program's window.
+    let back = |returns| Wants { returns, ..song(3, true) };
+    assert_eq!(bench.want(&back(1)), ["end", "listen 7"]);
     assert!(bench.keeper.deaf(), "nothing was heard yet");
     bench.sounds = true;
     assert!(bench.pass(2.0).is_empty() && !bench.keeper.deaf());
+    assert!(bench.want(&back(2)).is_empty(), "it hears");
     // Heard once, one tap lasts, through other songs and through a long silence in one.
     bench.sounds = false;
     assert!(bench.pass(60.0).is_empty() && bench.want(&song(4, true)).is_empty());
@@ -831,6 +835,18 @@ fn plays(pump: &mut Pump, feed: &Feed, relief: &mut Relief, song: u64, (from, to
         pump.listen(song, Place { end_ms: at(block) * 1_000.0, length_ms: 64_000.0, volume: 80 }, relief);
         also(pump);
     }
+}
+
+/// A song that is heard from its beginning to its end with nobody looking leaves nothing out: neither the half second that
+/// goes by before anything is written down, nor its last step, which is over only when the song is.
+#[test]
+fn a_song_heard_once_from_its_beginning_to_its_end_is_known_all_through() {
+    let (feed, mut pump, mut relief) = (Feed::new(), Pump::new(), Relief::default());
+    feed.set_enabled(true);
+    plays(&mut pump, &feed, &mut relief, 1, (0.0, 64.0), Pump::UNSEEN.as_secs_f64(), |_| {});
+    let shape = relief.shape(tint_song::relief::bridged(64_000.0));
+    assert!(shape.iter().all(|step| step[3] > 0.0), "{:?} is missing", shape.iter().position(|step| step[3] == 0.0));
+    assert!(!relief.lacks(0, tint_song::relief::bridged(64_000.0)), "it would be listened to once more");
 }
 
 /// What is heard is written down where it is in its song, as often as it is read and whether or not it is analysed.

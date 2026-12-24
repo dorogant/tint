@@ -8,6 +8,7 @@ use crate::components::coin;
 use crate::fx::{self, Glow};
 use crate::icons::{NEXT, PAUSE, PLAY, PREV, REPEAT, REPEAT_ONE, SHUFFLE};
 use crate::motion::{BOUNCE, KICK, answers, moves, replaces, ring};
+use crate::player::advert;
 use crate::theme::{BLACK, Scale, WHITE, accent, accent_hex, accent_hover, hover_in, hover_out, press, release};
 use crate::words::t;
 use rune::{El, Icon, Side, Transition, Tx, el, icon, row};
@@ -71,25 +72,29 @@ pub fn controls(app: &Tint, s: Scale, placement: Placement) -> El {
         Placement::Stage => (s.px(68.0), 21.0, s.px(16.0)),
     };
     let enabled = playback != Playback::Unavailable;
+    // An advertisement is played to its end: only Play answers.
+    let advert = app.advert();
+    let live = enabled && !advert;
     let small = |key: &'static str, name: &'static str, glyph: &'static Icon, size: f32, lit: bool, command: Command| {
         let across = s.px((size * 2.1).round());
-        let mark = mark(glyph, s.px(size * 1.35), lit, enabled);
+        let mark = mark(glyph, s.px(size * 1.35), lit, live);
         let body = match command {
             // These two lean the way they go.
-            Command::Previous => face(mark, across, lit, enabled).press_scale(0.96).press_offset(-s.px(LEAN), 0.0),
-            Command::Next => face(mark, across, lit, enabled).press_scale(0.96).press_offset(s.px(LEAN), 0.0),
+            Command::Previous => face(mark, across, lit, live).press_scale(0.96).press_offset(-s.px(LEAN), 0.0),
+            Command::Next => face(mark, across, lit, live).press_scale(0.96).press_offset(s.px(LEAN), 0.0),
             Command::Shuffle => {
                 // Turned off it only kicks.
-                face(answers(app, key, KICK, mark), across, lit, enabled).children(ring(app, key, across).filter(|_| lit))
+                face(answers(app, key, KICK, mark), across, lit, live).children(ring(app, key, across).filter(|_| lit))
             }
-            _ => face(replaces(glyph, answers(app, key, BOUNCE, mark)), across, lit, enabled),
+            _ => face(replaces(glyph, answers(app, key, BOUNCE, mark)), across, lit, live),
         };
         let body = moves(app, key, body.key(key).role("button").label(name));
         if !enabled {
-            return body.disabled(true).opacity(0.35);
+            return body.disabled(true).opacity(advert::DIM);
         }
-        body.focusable(true).help(name).help_side(HINT).on_press(move |app: &mut Tint, tx: &mut Tx| {
-            if matches!(command, Command::Shuffle | Command::CycleRepeat) {
+        let body = if advert { advert::waiting(body) } else { body.focusable(true).help(name) };
+        body.help_side(HINT).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            if matches!(command, Command::Shuffle | Command::CycleRepeat) && !app.advert() {
                 app.answer(tx, key);
             }
             app.send(tx, Intent::Transport(command));
@@ -125,7 +130,7 @@ fn play(app: &Tint, s: Scale, playback: Playback, side: f32) -> El {
     let button = el().key("play").size(side, side).radius(side / 2.0).role("button").label(name);
     let button = moves(app, "play", button.child(coin(app, glyph, side, (side * 0.45).round())));
     if playback == Playback::Unavailable {
-        return button.disabled(true).opacity(0.35);
+        return button.disabled(true).opacity(advert::DIM);
     }
     button
         .focusable(true)

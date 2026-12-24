@@ -2,6 +2,7 @@
 //! the controls that read it. The views send `Intent`s and wait for the snapshot
 //! to change; none of them decides that a click worked.
 
+pub(crate) mod advert;
 pub mod bar;
 pub mod notice;
 pub mod progress;

@@ -164,7 +164,7 @@ pub(crate) fn relay(message: &str) -> String {
 
 /// The window speaks Ukrainian: for what is built from a language's own rules
 /// and not looked up, dates above all.
-pub(crate) fn ukrainian() -> bool {
+pub fn ukrainian() -> bool {
     UKRAINIAN.get()
 }
 

@@ -7,6 +7,7 @@
 "Open" = "Відкрити";
 "Loading…" = "Завантаження…";
 "Focus search" = "Перейти до пошуку";
+"Search (F)" = "Пошук (F)";
 "Clear search" = "Очистити пошук";
 "Nothing found" = "Нічого не знайдено";
 "Try a different search." = "Спробуйте інший запит.";
@@ -19,6 +20,10 @@
 "Gunmetal" = "Воронений";
 "What is on takes a colour from the playing cover." = "Увімкнене забарвлюється в колір обкладинки пісні, що грає.";
 "Nothing flies, springs or flows." = "Ніщо не літає й не тече.";
+
+// An advertisement on YouTube Music, in place of the artists' names
+"Advertisement" = "Реклама";
+"YouTube plays this one to its end. The music comes next." = "YouTube догрує рекламу до кінця. Далі буде музика.";
 
 // The account
 "Connect Spotify" = "Підключити Spotify";
@@ -84,6 +89,8 @@
 
 // The live backgrounds
 "Waiting for player audio." = "Очікування звуку програвача.";
+"Tint can't hear the music. Allow System Audio Recording for it." = "Tint не чує музики. Дозвольте йому записувати системний звук.";
+"Open System Settings" = "Відкрити Системні параметри";
 "Reduce Motion is on, so the background keeps still." = "Рух зменшено, тож тло нерухоме.";
 "Gradient" = "Градієнт";
 "Soft colours of the cover" = "М'які кольори обкладинки";
@@ -93,14 +100,19 @@
 "A lamp behind glass slats" = "Лампа за скляними смугами";
 "Ink swirling in water" = "Чорнило, що в'ється у воді";
 "Stage lights in haze" = "Сценічне світло в димці";
-"Drops on a night window" = "Краплі на нічному вікні";
+"Side window" = "Бічне вікно";
+"A rainy street from a car window" = "Дощова вулиця з вікна авто";
 "Train" = "Потяг";
-"Evening fields from a train" = "Вечірні поля з вікна потяга";
+"The land from a train window" = "Краєвид з вікна потяга";
+"Time of day" = "Час доби";
+"Evening" = "Вечір";
+"Night" = "Ніч";
 "Fewer beams" = "Менше променів";
 "More beams" = "Більше променів";
 
 // Settings
 "The computer's own Reduce Motion setting is always respected." = "Системне налаштування зменшення руху завжди враховується.";
+"On a large screen it grows with the window." = "На великому екрані збільшується разом з вікном.";
 "Second monitor mode" = "Режим другого монітора";
 "Everything keeps moving while you work or play in another window. Uses more energy." = "Усе рухається й тоді, коли ви працюєте або граєте в іншому вікні. Споживає більше енергії.";
 "Motion stops when playback pauses. It also stops while another program is in front, unless Second monitor mode is on in Appearance. Reduce Motion keeps the effects still. Live backgrounds use extra energy." = "Рух зупиняється на паузі, а також коли попереду інша програма, якщо в розділі «Вигляд» не ввімкнено режим другого монітора. Зменшення руху вимикає анімацію. Живе тло споживає більше енергії.";

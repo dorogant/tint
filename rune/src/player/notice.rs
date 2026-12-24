@@ -4,8 +4,9 @@
 //! next move is the listener's.
 
 use crate::app::{Intent, Tint};
-use crate::form::push;
+use crate::form::{chief, push};
 use crate::fx;
+use crate::model::Stage;
 use crate::player::{Disconnect, Notice};
 use crate::theme::TROUBLE;
 use crate::transport::Command;
@@ -14,15 +15,22 @@ use rune::{Color, El, Transition, Tx, el, row, spacer};
 
 const BLUE: u32 = 0x56aaff;
 
+/// What is said of a press on Play with nothing there to play on. This computer can be that.
+pub const NO_DEVICE: &str = "No Spotify device is active. Open Spotify on a phone, speaker or computer, then try again.";
+
 /// The banner for the player's notice, or nothing. `width` is the room between the window's margins.
 pub fn notice(app: &Tint, width: f32) -> Option<El> {
     let s = app.scale();
     let notice = app.player.notice.as_ref()?;
+    // The page that sets playing here up says it already, and what to do about it.
+    if app.welcome.here && matches!(notice, Notice::Disconnected { .. }) {
+        return None;
+    }
     let (words, color, waiting) = match notice {
         Notice::Disconnected { reason, .. } => match reason {
             Disconnect::Pairing { device } => (fill("Select \"%@\" in Spotify's Devices menu to pair playback.", &[device]), BLUE, true),
             Disconnect::Lost => (t("Playback connection lost. Tint will try to reconnect.").to_owned(), TROUBLE, true),
-            Disconnect::Expired => (t("This Soloist build has expired. Update Soloist, then reconnect.").to_owned(), TROUBLE, false),
+            Disconnect::Expired => (t(crate::welcome::EXPIRED).to_owned(), TROUBLE, false),
             Disconnect::Rejected { message } if message.is_empty() => {
                 (t("Spotify didn't accept the saved login. Sign in again to keep playing.").to_owned(), TROUBLE, false)
             }
@@ -42,10 +50,16 @@ pub fn notice(app: &Tint, width: f32) -> Option<El> {
         .child(s.label(words, 13.0, 500.0, 0.92).shrink().min_w(0.0).max_lines(2))
         .child(spacer());
     let line = match notice {
+        // Neither a new connection nor a new sign-in makes it younger.
+        Notice::Disconnected { reason: Disconnect::Expired, .. } => line.child(chief(app, "notice-update", "Update", true, crate::welcome::set_up)),
         Notice::Disconnected { signing_in, .. } => line
             .child(push(app, "reconnect", "Reconnect now", true, sends(Intent::Reconnect)))
             .child(push(app, "sign-in", "Sign in again", !signing_in, sends(Intent::SignIn))),
-        Notice::Message(_) => line.child(push(app, "dismiss-message", "Dismiss", true, sends(Intent::DismissNotice))),
+        Notice::Message(message) => {
+            let here = message == NO_DEVICE && !matches!(app.engine.stage, Stage::Unsupported | Stage::Ready);
+            line.children(here.then(|| chief(app, "notice-here", "Play on this computer", true, crate::welcome::set_up)))
+                .child(push(app, "dismiss-message", "Dismiss", true, sends(Intent::DismissNotice)))
+        }
         Notice::Error(_) => line
             .child(push(app, "skip-error", "Next song", true, |app, tx| {
                 app.send(tx, Intent::Transport(Command::Next));

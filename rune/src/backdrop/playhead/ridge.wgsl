@@ -1,5 +1,9 @@
 // The song as it was heard: its bass, its voices and its treble stand one before the other on the thin line, lit up
-// to where the song is and pale after it. Of what nobody has heard yet there is the thin line alone.
+// to where the song is and pale after it.
+//
+// What nobody has heard yet lies in a haze: two low ranges of hills with soft tops, that drift while the music plays.
+// They are the same whatever the song, for nothing is known of it there. What is known is sharp and stands still, and
+// takes their place as the song goes by.
 //
 // own: the stretch up to the caret that is known without a hole, in steps, and how much of the line there is
 //      between what is known and the caret.
@@ -11,6 +15,8 @@ const CEILING: f32 = 1.18;
 // Over how many steps a stretch of it that is known comes out of nothing (`ENDS` there).
 const ENDS: f32 = 5.0;
 const ASH = vec3<f32>(0.78, 0.82, 0.90);
+// How far down from its top a hill in the haze is there as a whole, in points.
+const SOFT: f32 = 3.6;
 
 fn cell(at: f32) -> vec4<f32> {
     return textureLoad(song, vec2<i32>(clamp(i32(at), 0, i32(textureDimensions(song).x) - 1), i32(line.song.z)), 0);
@@ -55,6 +61,16 @@ fn stand(under: Paint, h: f32, tall: f32, slope: f32, range: Range, shows: f32) 
     return lit(over(under, range.ink, body * shows), mix(range.ink, WHITE, 0.5) * crest * shows);
 }
 
+// How tall the far and the near hills in the haze are at a place, in points. No two of their waves are as long as each
+// other, or drift as fast.
+fn hills(x: f32) -> vec2<f32> {
+    let gone = line.sound.z;
+    return vec2<f32>(
+        12.0 + 3.4 * sin(x * 0.042 + gone * 0.16) + 2.0 * sin(x * 0.078 - gone * 0.11 + 1.9),
+        6.4 + 2.4 * sin(x * 0.055 - gone * 0.24 + 4.1) + 1.2 * sin(x * 0.108 + gone * 0.18 + 0.6),
+    );
+}
+
 @fragment
 fn quad_fragment(in: Corner) -> @location(0) vec4<f32> {
     let at = here(in.at);
@@ -83,27 +99,39 @@ fn quad_fragment(in: Corner) -> @location(0) vec4<f32> {
         let known = min(place, line.own.y);
         let goes_on = played * clamp((place - line.own.x) / ENDS, 0.0, 1.0) * select(1.0, line.own.z, place > known);
         let look = seen(select(place, known, goes_on > 0.0));
-        let shows = smoothstep(0.0, 1.0, max(look.tall.a, goes_on)) * ends;
+        let shows = smoothstep(0.0, 1.0, max(look.tall.a, goes_on));
+        // Under the foot a short image of it all, as on a floor that shines.
+        let up = select(-at.h * 2.4, at.h, at.h > 0.0);
+        let mirrored = select(0.34 * exp(at.h / 2.6), 1.0, at.h > 0.0) * ends;
+        let along = at.x / at.long;
+        if shows < 1.0 {
+            // They come out of the line where the song begins and go back into it where it ends, clear of the steps where
+            // a song that is known all through does the same. What sounds lifts them where the song is.
+            let rise = smoothstep(ENDS, ENDS + 18.0, min(place, f32(textureDimensions(song).x) - place));
+            let near = exp(-(at.past / 17.0) * (at.past / 17.0)) * awake;
+            let tall = hills(at.x) * rise * (1.0 + near * (0.9 * loud + 0.5 * kick));
+            let most = mix(vec2<f32>(0.16, 0.14), vec2<f32>(0.44, 0.38), played);
+            let much = most * smoothstep(vec2<f32>(0.0), vec2<f32>(SOFT), tall - up) * (1.0 - shows) * mirrored;
+            paint = over(paint, mix(ASH, ink(along * 0.55), played), much.x);
+            paint = over(paint, mix(ASH, ink(0.28 + along * 0.55), played), much.y);
+        }
         if shows > 0.0 {
             // It is still being drawn where the song is.
             let close = exp(-(at.past / 11.0) * (at.past / 11.0)) * awake;
             let size = TALL * CEILING * (1.0 + close * (vec3<f32>(0.34 * kick, 0.20 * loud, 0.24 * kick) - 0.08));
             let tall = look.tall.rgb * size;
             let slope = look.slope * size * steps * select(1.0, 0.0, goes_on > 0.0 && place > known);
-            // Under the foot a short image of it, as on a floor that shines.
             let stands = f32(at.h > 0.0);
-            let from = select(-at.h * 2.4, at.h, at.h > 0.0);
-            let there = shows * select(0.34 * exp(at.h / 2.6), 1.0, at.h > 0.0);
-            let along = at.x / at.long;
+            let there = shows * mirrored;
             let far = mix(ASH, ink(along * 0.55) * 0.80, played);
             let middle = mix(ASH, ink(0.28 + along * 0.55), played);
             let front = mix(ASH, mix(ink(0.55 + along * 0.45), WHITE, 0.38), played);
             let bass = Range(far, mix(0.17, 0.82, played), mix(0.02, 0.22, played), mix(0.10, 0.50, played) * stands);
             let voices = Range(middle, mix(0.16, 0.84, played), mix(0.02, 0.24, played), mix(0.09, 0.50, played) * stands);
             let treble = Range(front, mix(0.17, 0.92, played), mix(0.03, 0.36, played), mix(0.08, 0.55, played) * stands);
-            paint = stand(paint, from, tall.x, slope.x, bass, there);
-            paint = stand(paint, from, tall.y, slope.y, voices, there);
-            paint = stand(paint, from, tall.z, slope.z, treble, there);
+            paint = stand(paint, up, tall.x, slope.x, bass, there);
+            paint = stand(paint, up, tall.y, slope.y, voices, there);
+            paint = stand(paint, up, tall.z, slope.z, treble, there);
         }
         paint = over(paint, WHITE, mix(0.24, 0.30, played) * thin(at.h) * ends);
     }

@@ -43,6 +43,7 @@ pub fn home(app: &Tint, width: f32) -> El {
     // The greeting needs nothing from Spotify: the page opens with it, and it keeps
     // its place in the tree whatever comes under it.
     let greeting = s.label(greeting, 32.0, 800.0, 0.88).key("home-greeting").h(s.px(38.0)).role("heading");
+    let greeting = row().w_full().flex_wrap().center_y().gaps(s.px(12.0), s.px(16.0)).child(greeting).child(spacer()).children(crate::welcome::offer(app));
     let page = |under: El| col().key("home").gap(s.section_gap).child(col().key("home-top").gap(s.px(20.0)).child(greeting).child(under));
     let home = match &app.library.home {
         Loadable::Ready(home) => home,

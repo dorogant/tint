@@ -614,13 +614,13 @@ fn village(nth: usize, many: usize, dice: &mut Dice) -> Vec<usize> {
 
 /// Dealt like cards: each once before any comes again, and never the same twice running.
 #[derive(Debug, Default)]
-struct Deck {
+pub(crate) struct Deck {
     left: Vec<usize>,
     last: Option<usize>,
 }
 
 impl Deck {
-    fn deal(&mut self, many: usize, dice: &mut Dice) -> usize {
+    pub fn deal(&mut self, many: usize, dice: &mut Dice) -> usize {
         if self.left.is_empty() {
             self.left = (0..many).collect();
             shuffle(&mut self.left, dice);
@@ -861,7 +861,7 @@ pub struct Look {
 
 impl Look {
     /// Whether something so wide round this place can be seen at all.
-    pub(super) fn sees(&self, x: f32, z: f32, wide: f32) -> bool {
+    pub(crate) fn sees(&self, x: f32, z: f32, wide: f32) -> bool {
         let (far, side) = (x * self.sin + z * self.cos, (x * self.cos - z * self.sin).abs());
         far > -wide && side < far * self.wide + wide * (1.0 + self.wide)
     }
@@ -896,7 +896,7 @@ pub struct Sight {
 }
 
 impl Sight {
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.solid.clear();
         self.cut.clear();
         self.trees.clear();
@@ -916,10 +916,15 @@ impl Sight {
         self.solid.push(Thing { at, half, kind: kind::BOX as f32, color, made: [0.0, (high - low) / 2.0, 0.0, 0.0], ..Thing::default() });
     }
 
-    fn lamp(&mut self, look: &Look, lamp: Lamp) {
+    pub(crate) fn lamp(&mut self, look: &Look, lamp: Lamp) {
         if look.sees(lamp.at[0], lamp.at[2], lamp.radius) {
-            self.far_lamps.push((lamp.at[0].hypot(lamp.at[2]), lamp));
+            self.light(lamp);
         }
+    }
+
+    /// One of which that is settled.
+    pub(crate) fn light(&mut self, lamp: Lamp) {
+        self.far_lamps.push((lamp.at[0].hypot(lamp.at[2]), lamp));
     }
 
     fn tree(&mut self, look: &Look, tree: Leafy) {

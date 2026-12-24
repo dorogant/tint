@@ -10,6 +10,7 @@ pub mod search;
 
 use crate::catalog::{self, ARTISTS, LINES, PLAYLISTS, SONGS};
 use editing::sleeve;
+use rune::NativeView;
 use std::collections::HashSet;
 use tint_ui::app::{Backend, Intent, State, Tint};
 use tint_ui::backdrop::{MusicLayers, MusicalTheme, Partials, Section, SpectrumFrame};
@@ -23,6 +24,7 @@ use tint_ui::settings::{Language, Size};
 use tint_ui::stats::{self, Calendar, FixedZone, Own, Ranking};
 use tint_ui::transport::{Command, Playback, Repeat};
 use tint_ui::updates::{Action, Activity, Offer, Updates};
+use tint_ui::youtube::{self, YouTube};
 
 /// What another thread would have brought: a change to what the window shows.
 pub type Answer = Box<dyn FnOnce(&mut State)>;
@@ -475,9 +477,42 @@ impl Fixture {
 /// How long the made-up browser has the listener, in seconds.
 const BROWSER: f64 = 2.5;
 
+/// How long the made-up player takes to be installed, to start, and to be picked in Spotify's menu.
+const INSTALLS: f64 = 2.5;
+const STARTS: f64 = 1.5;
+const PICKED: f64 = 3.0;
+
+impl Fixture {
+    /// A player with a key it hasn't had before. It goes on for as long as nobody calls it off.
+    fn pairs(&mut self, now: f64) {
+        self.due.push((now + STARTS, Box::new(|_, state| {
+            if state.engine.stage == Stage::Starting {
+                state.engine.stage = Stage::Pairing("Tint on Made-up Mac".into());
+            }
+        })));
+        self.due.push((now + STARTS + PICKED, Box::new(|_, state| {
+            if matches!(state.engine.stage, Stage::Pairing(_)) {
+                state.engine.stage = Stage::Ready;
+            }
+        })));
+    }
+}
+
 /// The study opened on its first run. Its session is otherwise one that needs no account.
 fn nobody(state: &State) -> bool {
     matches!(state.library.account, Some(Account::SignedOut(_) | Account::Authorizing))
+}
+
+/// YouTube Music's site as far as Tint's window goes: every page is there at once, and its place stays
+/// empty. Nobody can sign in to nothing, so the way in ends at Google's page.
+fn site(state: &mut State, action: youtube::Action) {
+    let there = |host: &str| YouTube { stage: youtube::Stage::Ready, slot: Some(NativeView::new()), host: Some(host.into()), ..YouTube::default() };
+    match action {
+        youtube::Action::SignIn => state.youtube = YouTube { signing_in: true, ..there("accounts.google.com") },
+        youtube::Action::Open => state.youtube = YouTube { signed_in: Some(false), ..there("music.youtube.com") },
+        youtube::Action::Leave | youtube::Action::SignOut => state.youtube = YouTube::default(),
+        _ => {}
+    }
 }
 
 impl Backend for Fixture {
@@ -504,21 +539,32 @@ impl Backend for Fixture {
                 Action::Page => {}
                 Action::Automatic(on) => state.updates.automatic = on,
             },
-            Intent::OpenAlbumOf(_) | Intent::SignIn | Intent::LoadLibrary | Intent::LoadRanking | Intent::Sleep(_) | Intent::YouTube(_) => {}
+            Intent::YouTube(action) => site(state, action),
+            Intent::OpenAlbumOf(_) | Intent::SignIn | Intent::LoadLibrary | Intent::LoadRanking | Intent::Sleep(_) => {}
             Intent::PlayHere(on) => {
                 state.settings.plays_here = on;
                 state.engine.stage = if on && !nobody(state) { Stage::Ready } else { Stage::Off };
             }
             Intent::SoloistKey(key) => {
-                state.engine.has_key = key.is_some();
-                if nobody(state) {
-                    state.settings.plays_here = key.is_some();
+                (state.engine.has_key, state.settings.plays_here) = (key.is_some(), key.is_some());
+                state.engine.stage = if key.is_some() && !nobody(state) { Stage::Starting } else { Stage::Off };
+                if state.engine.stage == Stage::Starting {
+                    self.pairs(state.now);
                 }
             }
             Intent::HideArtist { uri, hidden } => self.hide(state, &uri, hidden),
             Intent::FindLyrics => state.player.lyrics = lyrics(),
             Intent::FindEngine => state.engine.found = (!self.bare).then(|| "Soloist 1.4.2 (made up)".into()),
-            Intent::InstallEngine => state.engine.installing = true,
+            Intent::InstallEngine => {
+                state.engine.installing = true;
+                self.due.push((state.now + INSTALLS, Box::new(|fixture, state| {
+                    // Unless a test had it end some other way.
+                    if std::mem::take(&mut state.engine.installing) {
+                        fixture.bare = false;
+                        state.engine.found = Some("Soloist 1.4.2 (made up)".into());
+                    }
+                })));
+            }
             Intent::Open(_) => {}
             Intent::Genres(question) => {
                 let number = question.artists.first().and_then(|uri| uri.rsplit(':').next()?.parse::<usize>().ok());
@@ -647,6 +693,8 @@ pub fn app() -> Tint {
     // The pages are measured at the Mac's Compact, which is what Windows calls Standard.
     app.settings.size = if cfg!(windows) { Size::Standard } else { Size::Compact };
     app.settings.language = Language::English;
+    // Its own scene has it: put away, Home's first line is the greeting alone.
+    app.settings.offers_here = false;
     app.connect.available = true;
     let output = Some("Made-up Headphones".into());
     app.engine = Engine { stage: Stage::Off, homebrew: true, equalizer: true, output, ..Engine::default() };

@@ -99,7 +99,7 @@ const COVERS: [[Rgb; 5]; 2] = [
 ];
 
 fn configurations(cover: usize) -> Vec<BackgroundConfiguration> {
-    let kinds = [BackgroundKind::Fluid, BackgroundKind::Beams, BackgroundKind::Rain];
+    let kinds = [BackgroundKind::Fluid, BackgroundKind::Beams];
     let both = kinds.map(|kind| {
         let plain = BackgroundConfiguration { kind, colors: COVERS[cover].to_vec(), ..Default::default() };
         let wild = BackgroundConfiguration {
@@ -126,8 +126,7 @@ fn numbers(animator: &BackgroundAnimator) -> Vec<f32> {
     let mut all = animator.motif().to_vec();
     match animator.configuration().kind {
         BackgroundKind::Fluid => all.extend_from_slice(bytemuck::cast_slice(&[animator.fluid_uniforms(width, height)])),
-        BackgroundKind::Beams => all.extend_from_slice(bytemuck::cast_slice(&[animator.beam_uniforms(width, height)])),
-        _ => all.extend_from_slice(bytemuck::cast_slice(&[animator.rain_uniforms(width, height)])),
+        _ => all.extend_from_slice(bytemuck::cast_slice(&[animator.beam_uniforms(width, height)])),
     }
     all
 }

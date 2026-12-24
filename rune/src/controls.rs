@@ -50,6 +50,13 @@ pub fn sheen(radius: f32) -> El {
     el().absolute(0.0, 0.0).w_full().h_full().radius(radius).fill(WHITE.alpha(0.1)).group_opacity(0.0, 1.0)
 }
 
+/// The same for one of several buttons on one piece of glass with corners of `radius`: it stands in
+/// from the edges by so much, and the glass is seen all round it.
+pub fn sheen_within(radius: f32, inset: f32) -> El {
+    let inside = Some(inset);
+    el().pin(inside, inside, inside, inside).radius(radius - inset).fill(WHITE.alpha(0.1)).group_opacity(0.0, 1.0)
+}
+
 /// How far a pressed control gives: the one press treatment.
 pub const PRESSED: f32 = 0.95;
 

@@ -70,6 +70,8 @@ pub struct Wants {
     pub seen: bool,
     /// Which song: `Player::generation`. One isn't analysed with another's sound.
     pub song: u64,
+    /// How often the listener has come back to the window. It may be from where Tint is let hear the player.
+    pub returns: u64,
     /// How often a song was jumped in so far. What sounded before a jump says nothing
     /// about what comes after it.
     pub jumps: u64,
@@ -481,8 +483,10 @@ impl Keeper {
         }
         // A tap from before the listener let Tint hear the player may stay as deaf as it
         // was, and nothing tells when they have. So each song gets one of its own until
-        // something is heard. Nobody hears it change: such a tap only listens.
-        if wants.song != self.wants.song && self.unheard > 0 && self.held.as_ref().is_some_and(|held| held.output.is_none()) {
+        // something is heard, and so does whoever comes back to the window. Nobody hears it
+        // change: such a tap only listens.
+        let anew = wants.song != self.wants.song || wants.returns != self.wants.returns;
+        if anew && self.unheard > 0 && self.held.as_ref().is_some_and(|held| held.output.is_none()) {
             self.held = None;
         }
         if starts || wants.equalizer.on != self.wants.equalizer.on || wants.source != self.wants.source {

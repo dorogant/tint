@@ -31,7 +31,8 @@ fn blob(at: vec2<f32>, half_: vec2<f32>, soft: f32) -> f32 {
     return 1.0 - smoothstep(0.9, 1.1 + soft, length(at / half_));
 }
 
-fn shop(at: vec2<f32>, ray: vec3<f32>, wide: f32, id: f32, c: vec3<f32>, px: f32) -> vec3<f32> {
+// `close`: 1 for one that is looked into from across the street: its lamps are no brighter than one can bear there, and its goods larger.
+fn shop(at: vec2<f32>, ray: vec3<f32>, wide: f32, id: f32, c: vec3<f32>, px: f32, close: f32) -> vec3<f32> {
     let hit = room(at, ray, vec3<f32>(wide, 3.3, 3.2 + 3.0 * rnd(id, 3.0)));
     let near = exp(-hit.z * 0.16);
     if hit.w == 2.0 {
@@ -56,7 +57,7 @@ fn shop(at: vec2<f32>, ray: vec3<f32>, wide: f32, id: f32, c: vec3<f32>, px: f32
             * max(blob(man - vec2<f32>(0.0, 0.85), vec2<f32>(0.27, 0.42), px * 3.0), blob(man - vec2<f32>(0.0, 1.42), vec2<f32>(0.12, 0.16), px * 3.0));
         let patches = 0.75 + 0.5 * hash2(vec2<f32>((hit.x + hit.z) / 0.9, hit.y / 1.1));
         let wall = 0.26 * near * (0.35 + 0.65 * smoothstep(0.0, 0.7, up)) * patches + 0.22 / (1.0 + dot(m, m) * 9.0);
-        return c * vec3<f32>(1.0, 0.86, 0.66) * mix(wall, 0.05, body) + c * vec3<f32>(1.0, 0.8, 0.5) * 6.0 * exp(-dot(m, m) / square(0.10 + px));
+        return c * vec3<f32>(1.0, 0.86, 0.66) * mix(wall, 0.05, body) + c * vec3<f32>(1.0, 0.8, 0.5) * mix(6.0, 1.5, close) * exp(-dot(m, m) / square(0.10 + px));
     }
     if sort < 0.62 {
         // A window dressed with a few figures before a lit wall.
@@ -71,13 +72,14 @@ fn shop(at: vec2<f32>, ray: vec3<f32>, wide: f32, id: f32, c: vec3<f32>, px: f32
     }
     // Shelves, each with its own goods, brighter towards the lamps.
     let shelf = floor(hit.y / 0.46);
-    let g = hash22(vec2<f32>(floor(along / 0.13 + shelf * 7.3) + floor(id * 911.0), shelf));
-    let goods = mix(vec3<f32>(1.0), place.tint[u32(g.y * 3.99)].rgb, 0.45) * (0.10 + 0.80 * g.x * g.x);
+    let g = hash22(vec2<f32>(floor(along / mix(0.13, 0.52, close) + shelf * 7.3) + floor(id * 911.0), shelf));
+    let goods = mix(vec3<f32>(1.0), place.tint[u32(g.y * 3.99)].rgb, 0.45) * mix(0.10 + 0.80 * g.x * g.x, 0.26 + 0.24 * g.x, close);
     let gap = smoothstep(0.0, 0.05, abs(fract(hit.y / 0.46) - 0.96) * 0.46);
     return c * mix(goods * gap, vec3<f32>(0.5), smoothstep(0.06, 0.35, px)) * (0.30 + 0.75 * smoothstep(0.2, 3.1, hit.y)) * near;
 }
 
-// The foot of a house: shops, a name over each door. `made`: how wide one is, and how many are open.
+// The foot of a house: shops, a name over each door. `made`: how wide one is, how many are open, and 1 for those that
+// are looked into from across the street.
 fn shops(t: Seen, look: Look) -> vec3<f32> {
     let seed = t.size.w;
     let paint = mix(vec3<f32>(1.0, 0.92, 0.82), mix(vec3<f32>(1.0, 0.72, 0.55), vec3<f32>(0.82, 0.88, 1.0), rnd(seed, 12.0)), 0.5);
@@ -94,7 +96,8 @@ fn shops(t: Seen, look: Look) -> vec3<f32> {
     let w = look.soft;
     let id = fract(seed * 7.13 + b * 0.377);
     let open = step(rnd(id, 21.0), t.made.y);
-    let white = select(vec3<f32>(1.0, 0.72, 0.42), vec3<f32>(0.90, 0.94, 1.0), rnd(id, 22.0) > 0.80);
+    let close = step(t.made.z, 1.5);
+    let white = select(mix(vec3<f32>(1.0, 0.72, 0.42), vec3<f32>(1.0, 0.60, 0.28), close), vec3<f32>(0.90, 0.94, 1.0), rnd(id, 22.0) > 0.80);
     let c = mix(white, place.tint[u32(rnd(id, 23.0) * 3.99)].rgb, 0.06 + 0.42 * square(rnd(id, 24.0)))
         * mix(0.03, 0.22 + 0.55 * rnd(id, 25.0), open) * place.beat.y;
     let one = each / max(round(each / 1.7), 1.0);
@@ -103,7 +106,7 @@ fn shops(t: Seen, look: Look) -> vec3<f32> {
     var seen = wall * 0.55;
     if glass > 0.0 {
         let ray = vec3<f32>(select(look.d.x, look.d.z, look.front), look.d.y, max(-dot(look.d, t.n), 1e-3));
-        let inside = shop(vec2<f32>(s, v), ray, each, id, c, max(look.foot.x, look.foot.y));
+        let inside = shop(vec2<f32>(s, v), ray, each, id, c, max(look.foot.x, look.foot.y), close);
         seen = mix(seen, mix(inside, c * 0.45, smoothstep(0.5, 1.8, look.foot.x)) * bars, glass);
     }
     let sign = span(s, 0.45, each - 0.45, w.x) * span(v, 3.12, 3.78, w.y);
@@ -112,7 +115,7 @@ fn shops(t: Seen, look: Look) -> vec3<f32> {
         let at = vec2<f32>((s - each * 0.5) / 0.46, (v - 3.18) / 0.54);
         let k = some_word(floor(each * (0.6 + 0.8 * rnd(id, 28.0))), rnd(id, 33.0), at, w / vec2<f32>(0.46, 0.54));
         // Letters of light on a dark board, or dark ones on a lit one.
-        let board = select(color * 4.6 * k + color * 0.05, mix(color * 0.95, vec3<f32>(1.4), k), rnd(id, 27.0) > 0.5);
+        let board = select(color * 4.6 * k + color * 0.05, mix(color * 0.95, vec3<f32>(1.4), k), rnd(id, 27.0) > mix(0.5, 0.28, close));
         seen = mix(seen, board * place.beat.x, sign);
     }
     return seen;
@@ -211,7 +214,12 @@ fn facade(t: Seen, look: Look, sort: i32, wash: f32) -> vec3<f32> {
     let j = floor(v / rise);
     var q = vec2<f32>(u - i * bay, v - j * rise);
     var whose = hash2(vec2<f32>(i + floor(seed * 997.0) + select(300.0, 0.0, look.front), j + 31.0));
-    let share = t.color.a * select(0.35, 1.0, lived_in);
+    // At night fewer are still up, and one light is on in a room that has several small windows. It gets late in one
+    // house after the other.
+    if bay < 1.3 && rnd(seed, 80.0) < place.way.w {
+        whose = hash2(vec2<f32>(floor((i + floor(seed * 7.0)) / 3.0) + floor(seed * 997.0) + select(300.0, 0.0, look.front), j + 31.0));
+    }
+    let share = t.color.a * select(0.35, 1.0, lived_in) * mix(1.0, 0.72, place.way.w);
     let dark = vec3<f32>(0.0015) + place.sky.rgb * (0.16 + 0.5 * pow(1.0 - saturate(ray.z), 3.0)) + lamps * 0.020;
     // Far off a wall is what its windows come to.
     let far = smoothstep(0.55, 1.5, look.foot.x / bay * 2.0);
@@ -314,7 +322,7 @@ fn facade(t: Seen, look: Look, sort: i32, wash: f32) -> vec3<f32> {
             let hit = room(vec2<f32>(u - k * 4.2, q.y - 0.42), ray, vec3<f32>(4.2, rise - 0.47, 3.0));
             let id = hash2(vec2<f32>(k + floor(seed * 613.0) + select(50.0, 0.0, look.front), j));
             let glow = 0.30 + 1.1 * exp(-0.9 * distance(hit.xyz, vec3<f32>(2.1, rise * 0.6, 1.5)));
-            let inside = mix(vec3<f32>(1.0, 0.60, 0.30), vec3<f32>(1.0, 0.78, 0.52), id) * (0.24 + 0.36 * rnd(id, 4.0)) * glow * select(1.0, 0.45, hit.w == 3.0);
+            let inside = mix(vec3<f32>(1.0, 0.60, 0.30), vec3<f32>(1.0, 0.78, 0.52), id) * (0.24 + 0.36 * rnd(id, 4.0)) * glow * select(1.0, 0.45, hit.w == 3.0) * t.color.a;
             return mix(mix(inside + back * 0.5, own * light * 0.6 + back * 0.3, slab), own * light * 1.6, fin);
         }
         case 8: {

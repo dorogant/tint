@@ -33,9 +33,9 @@ use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindow
 use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClientRect, WM_MOVE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE};
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
-/// The site, asked for from its first page as soon as the place for it is in the window.
+/// The site's page, asked for from the address it is to begin with as soon as the place for it is in the window.
 pub fn make(place: Place) -> Option<Box<dyn Page>> {
-    let Place { slot, folder, line } = place;
+    let Place { slot, folder, line, address } = place;
     window(&slot)?;
     // SAFETY: asks nothing of the caller. WebView2 asks it of the thread it is made
     // on, and a thread that has done it for something else may do it again.
@@ -44,9 +44,11 @@ pub fn make(place: Place) -> Option<Box<dyn Page>> {
         slot,
         folder,
         line,
+        address: RefCell::new(address),
         life: RefCell::new(Life::Waiting),
         heard: Cell::new(None),
         drawn: Cell::new(true),
+        zoom: Cell::new(1.0),
         ended: Cell::new(false),
         leaving: Cell::new(false),
     }))))
@@ -61,11 +63,16 @@ struct Inner {
     /// Where the site keeps what it keeps.
     folder: PathBuf,
     line: Arc<Line>,
+    /// Where the page was last sent, for a web view that isn't there yet or has to be made again. Once
+    /// the site has come, that is the site.
+    address: RefCell<String>,
     life: RefCell<Life>,
     /// The window the web view fills and the one around it all, while `listen` hears both.
     heard: Cell<Option<(HWND, HWND)>>,
     /// Whether the web view draws, which it does until it is told not to.
     drawn: Cell<bool>,
+    /// How many times as large as by itself the page is drawn.
+    zoom: Cell<f64>,
     /// The browser has ended under the web view, which answers nothing from then on.
     ended: Cell<bool>,
     /// Signed out: the page gives way to an empty one while all the site has kept is removed.
@@ -106,6 +113,11 @@ fn words(write: impl FnOnce(*mut PWSTR) -> Result<()>) -> Result<String> {
 fn source(view: &ICoreWebView2) -> Result<String> {
     // SAFETY: as in `begin`.
     words(|to| unsafe { view.Source(to) })
+}
+
+/// The page that shows is the site's own.
+fn on_the_site(view: &ICoreWebView2) -> bool {
+    source(view).is_ok_and(|url| address::is_player(&url))
 }
 
 /// What shows wherever a page paints nothing itself. The site is black, and a web view's own
@@ -204,6 +216,7 @@ impl Inner {
         self.ended.set(false);
         self.listen_in();
         self.fit()?;
+        self.enlarge()?;
         self.stand_on("");
         unsafe {
             let settings = view.Settings()?;
@@ -225,10 +238,11 @@ impl Inner {
             if let Ok(view) = view.cast::<ICoreWebView2_4>() {
                 on!(view, add_DownloadStarting, DownloadStartingEventHandler, self, download);
             }
-            // The one event that comes with nothing to say, so `on` wouldn't pass it on.
+            // The one event that comes with nothing to say, so `on` wouldn't pass it on. It counts Google's pages
+            // from before a sign-in as well, so of the site's own it is the script that tells.
             let line = self.line.clone();
             let history = HistoryChangedEventHandler::create(Box::new(move |view, _| {
-                if let Some(Ok(can)) = view.map(|view| ask(|to| view.CanGoBack(to))) {
+                if let Some(Ok(can)) = view.filter(|view| !on_the_site(view)).map(|view| ask(|to| view.CanGoBack(to))) {
                     line.say(Event::CanGoBack(can.as_bool()));
                 }
                 Ok(())
@@ -238,7 +252,7 @@ impl Inner {
             let inner = Rc::downgrade(self);
             let ready = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |added, _| {
                 if let Some(inner) = inner.upgrade() {
-                    inner.told(added.and_then(|()| inner.go_home()));
+                    inner.told(added.and_then(|()| inner.go()));
                 }
                 Ok(())
             }));
@@ -246,9 +260,22 @@ impl Inner {
         }
     }
 
-    fn go_home(&self) -> Result<()> {
+    fn go(&self) -> Result<()> {
         let Some((_, view)) = self.here() else { return Ok(()) };
-        unsafe { view.Navigate(&HSTRING::from(address::HOME)) }
+        let address = HSTRING::from(self.address.borrow().as_str());
+        unsafe { view.Navigate(&address) }
+    }
+
+    /// Has a web view made again after the browser has ended or none could be made. It goes to its address then.
+    fn revive(&self) {
+        if self.ended.take() {
+            self.close();
+        }
+        if matches!(*self.life.borrow(), Life::Gone) {
+            self.life.replace(Life::Waiting);
+            // It begins at the next poll, and nothing else asks for one.
+            (self.line.wake)();
+        }
     }
 
     /// How a step on the way to the page went. One that failed was the last.
@@ -294,6 +321,12 @@ impl Inner {
         }
     }
 
+    /// The web view keeps it for every page after this one as well.
+    fn enlarge(&self) -> Result<()> {
+        let Some((controller, _)) = self.here() else { return Ok(()) };
+        unsafe { controller.SetZoomFactor(self.zoom.get()) }
+    }
+
     /// Gives a page of this host what it is to be seen on. None of it may have been painted yet.
     fn stand_on(&self, host: &str) {
         if let Some(Ok(controller)) = self.here().map(|(controller, _)| controller.cast::<ICoreWebView2Controller2>()) {
@@ -313,10 +346,15 @@ impl Inner {
             going.SetCancel(true)?;
             let url = words(|to| going.Uri(to))?;
             let sent_on = ask(|to| going.IsRedirected(to))?.as_bool();
+            let kind = going.cast::<ICoreWebView2NavigationStartingEventArgs3>().and_then(|going| ask(|to| going.NavigationKind(to))).unwrap_or(COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT);
+            // A mouse's own button for Back asks nobody. Once somebody has signed in, Google's pages stand before the
+            // site's first one, and back to them the song would end.
+            if kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD && on_the_site(view) && !address::is_player(&url) {
+                return Ok(());
+            }
             // Back and Reload are the listener's doing as well, and neither is a link.
-            let again = going.cast::<ICoreWebView2NavigationStartingEventArgs3>().and_then(|going| ask(|to| going.NavigationKind(to))).is_ok_and(|kind| kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT);
-            let pressed = !sent_on && !again && ask(|to| going.IsUserInitiated(to))?.as_bool();
-            let to = if pressed { address::pressed(&url, address::is_player(&source(view)?)) } else { address::destination(&url, false) };
+            let pressed = !sent_on && kind == COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT && ask(|to| going.IsUserInitiated(to))?.as_bool();
+            let to = if pressed { address::pressed(&url, on_the_site(view)) } else { address::destination(&url, false) };
             match to {
                 Destination::Here => going.SetCancel(false)?,
                 Destination::Browser => self.line.say(Event::Outside(url)),
@@ -356,7 +394,15 @@ impl Inner {
         }
         let host = Url::parse(&source(view)?).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
         self.stand_on(&host);
+        let site = host == address::PLAYER;
+        if site {
+            self.address.replace(address::HOME.to_owned());
+        }
         self.line.say(Event::Arrived(host));
+        if site {
+            // Until the script says otherwise.
+            self.line.say(Event::CanGoBack(false));
+        }
         Ok(())
     }
 
@@ -473,32 +519,40 @@ unsafe extern "system" fn listen(window: HWND, message: u32, first: WPARAM, seco
 
 impl Page for Web {
     fn control(&self, action: &'static str, value: f64, turn: u64) {
-        let Some((_, view)) = self.0.here() else { return };
-        if !source(&view).is_ok_and(|url| address::is_player(&url)) {
-            return;
-        }
+        let Some((_, view)) = self.0.here().filter(|(_, view)| on_the_site(view)) else { return };
         if let Ok(words) = serde_json::to_string(&(action, value, turn)) {
             let _ = unsafe { view.PostWebMessageAsJson(&HSTRING::from(words)) };
         }
+    }
+
+    fn zoom(&self, times: f64) {
+        self.0.zoom.set(times);
+        let _ = self.0.enlarge();
     }
 
     fn pause(&self) {
         self.control("pause", 0.0, 0);
     }
 
+    fn go(&self, address: &str) {
+        self.0.address.replace(address.to_owned());
+        self.0.revive();
+        let _ = self.0.go();
+    }
+
+    fn stop(&self) {
+        self.0.address.replace(address::HOME.to_owned());
+        if let Some((_, view)) = self.0.here() {
+            let _ = unsafe { view.Stop() };
+        }
+    }
+
     fn reload(&self) {
         let inner = &self.0;
-        if inner.ended.take() {
-            inner.close();
-        }
-        if matches!(*inner.life.borrow(), Life::Gone) {
-            inner.life.replace(Life::Waiting);
-            // It begins at the next poll, and nothing else asks for one.
-            (inner.line.wake)();
-        }
+        inner.revive();
         let Some((_, view)) = inner.here() else { return };
         let loaded = source(&view).is_ok_and(|url| address::destination(&url, false) == Destination::Here);
-        let _ = if loaded { unsafe { view.Reload() } } else { inner.go_home() };
+        let _ = if loaded { unsafe { view.Reload() } } else { inner.go() };
     }
 
     fn back(&self) {

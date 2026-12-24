@@ -2,18 +2,20 @@
 //! empty slot here: what is in it is tried in `rune/host/tests/youtube.rs`.
 
 use super::*;
+use crate::SCENES;
 use rune::NativeView;
 use tint_ui::preferences::Section;
+use tint_ui::settings::Language;
 use tint_ui::youtube::{Action, Place, Stage, YouTube};
 
 const SITE: &str = "youtube-site";
 
-fn at_the_site(size: (f32, f32), original: bool) -> Runtime<Tint> {
+pub(super) fn at_the_site(size: (f32, f32), original: bool) -> Runtime<Tint> {
     let mut runtime = open(size, 1.0);
     let slot = NativeView::new();
     slot.set_occupied(true);
     runtime.update(|app, _| {
-        app.settings.youtube_original = original;
+        (app.settings.youtube_original, app.settings.youtube_look_asked) = (original, true);
         app.youtube = YouTube { stage: Stage::Ready, slot: Some(slot), host: Some("music.youtube.com".into()), ..YouTube::default() };
         // A song of Spotify's keeps Tint's bar under the site in either look.
         app.player.clear();
@@ -33,6 +35,69 @@ fn changed(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut YouTube)) {
 
 fn there(runtime: &Runtime<Tint>, key: &str) -> bool {
     runtime.find(key).is_some()
+}
+
+/// By the sidebar, as somebody comes who chose Spotify first: to Google's page and back, on without an
+/// account, and to Tint's look. Each of them is one press, and what comes after it is asked for by itself.
+#[test]
+fn the_way_in_is_one_press_after_another() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| app.player.clear());
+    settle(&mut runtime);
+    turn(&mut runtime, "service-youtube");
+    log(&mut runtime);
+    turn(&mut runtime, "youtube-signin");
+    assert!(there(&runtime, "youtube-title") && there(&runtime, "youtube-host") && !there(&runtime, "sidebar"));
+    turn(&mut runtime, "youtube-signin-back");
+    assert!(there(&runtime, "youtube-card") && there(&runtime, "sidebar") && !there(&runtime, "youtube-title"));
+    turn(&mut runtime, "youtube-open");
+    assert!(there(&runtime, "youtube-title") && there(&runtime, "youtube-keep"));
+    turn(&mut runtime, "youtube-redraw");
+    assert!(there(&runtime, "youtube-explore") && !there(&runtime, "youtube-title"));
+    assert_eq!(log(&mut runtime), [Action::SignIn, Action::Leave, Action::Open].map(Intent::YouTube));
+    // Nothing is asked again, on this run or after a sign-in later on.
+    runtime.update(|app, _| (app.youtube.came_in, app.youtube.signed_in) = (true, Some(true)));
+    settle(&mut runtime);
+    assert!(there(&runtime, "youtube-explore") && !there(&runtime, "youtube-title"));
+}
+
+/// Every moment of the way in, in the smallest window, the usual one and a large one.
+#[test]
+fn whatever_is_asked_for_on_the_way_in_fits_and_has_a_name() {
+    let scenes: Vec<_> = SCENES.iter().filter(|(name, _)| name.starts_with("youtube-")).collect();
+    assert!(scenes.len() >= 14);
+    for size in [MIN_SIZE, SIZE, (1800.0, 1100.0)] {
+        for interface in Size::ALL {
+            for language in [Language::English, Language::Ukrainian] {
+                let mut runtime = open(size, 1.0);
+                for (name, scene) in &scenes {
+                    runtime.update(|app, tx| {
+                        app.settings = Default::default();
+                        (app.settings.size, app.settings.language, app.settings.reduce_motion) = (*interface, language, true);
+                        scene(app);
+                        tx.instant();
+                    });
+                    runtime.frame(FRAME);
+                    runtime.frame(FRAME);
+                    let case = format!("{name}, {interface:?} {language:?} at {size:?}");
+                    let mut over = runtime.overflow_warnings();
+                    over.retain(|warning| format!("{warning:?}").contains("youtube"));
+                    assert!(over.is_empty(), "{case}: {over:#?}");
+                    let mut issues = runtime.a11y_audit();
+                    issues.retain(|issue| issue.key.as_deref().is_some_and(|key| key.starts_with("youtube-")));
+                    assert!(issues.is_empty(), "{case}: {issues:#?}");
+                    if !there(&runtime, "youtube-title") {
+                        continue;
+                    }
+                    // What to do on one line and what there is to know under it, whole, and clear of what stands beside them.
+                    let ([left, top, width, height], strip) = (rect(&runtime, "youtube-title"), rect(&runtime, "youtube-step"));
+                    let about = runtime.presented("youtube-about").map_or([left, top + height, width, 0.0], |(about, _)| about);
+                    assert!(top >= strip[1] + 2.0 && about[1] >= top + height && about[1] + about[3] <= strip[1] + strip[3] - 2.0, "{case}: {top} {height} {about:?} in {strip:?}");
+                    assert!(height < runtime.state.scale().px(24.0) && left + width < strip[0] + strip[2], "{case}: {width} by {height}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

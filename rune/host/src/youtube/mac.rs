@@ -21,6 +21,7 @@ use objc2_web_kit::{
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::c_void;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The site's own store, apart from Safari's and from the Swift app's: two running
 /// programs with one store would write over each other's sign-in.
@@ -29,15 +30,21 @@ const STORE: [u8; 16] = [0x6b, 0x0e, 0x5f, 0x1d, 0x2a, 0x94, 0x4c, 0x37, 0x9d, 0
 /// The name the script says things under.
 const HANDLER: &str = "tintMusic";
 
-const CAN_GO_BACK: &str = "canGoBack";
+/// What the web view is watched for, beside what it calls its delegate for. The site moves between its
+/// pages without loading any, so no navigation tells that there is one to go back to; and Google's
+/// sign-in goes from step to step the same way, with nothing but its address to tell them apart.
+const WATCHED: [&str; 2] = ["canGoBack", "URL"];
 
-/// The site, asked for from its first page.
+/// Takes passkeys out of Google's sign-in, where they can't work.
+const NO_PASSKEYS: &str = include_str!("signin.js");
+
+/// The site's page, asked for from the address it is to begin with.
 pub fn make(place: Place) -> Option<Box<dyn Page>> {
     let mtm = MainThreadMarker::new()?;
     // SAFETY: on the main thread, as `mtm` proves.
     let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(STORE), mtm) };
     let web = Web::new(&place, store, mtm)?;
-    web.go_home();
+    web.go(&place.address);
     Some(Box::new(web))
 }
 
@@ -54,7 +61,7 @@ fn text(url: Option<Retained<NSURL>>) -> Option<String> {
 }
 
 impl Web {
-    /// The web view with the script in it and nothing loaded, keeping what a page
+    /// The web view with the scripts in it and nothing loaded, keeping what a page
     /// leaves behind in `store`. None when `place` has no view to put it in.
     pub fn new(place: &Place, store: Retained<WKWebsiteDataStore>, mtm: MainThreadMarker) -> Option<Web> {
         let RawWindowHandle::AppKit(handle) = place.slot.window_handle().ok()?.as_raw() else { return None };
@@ -73,16 +80,20 @@ impl Web {
             let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
                 WKUserScript::alloc(mtm), &NSString::from_str(SCRIPT), WKUserScriptInjectionTime::AtDocumentStart, true, &world,
             );
+            // The page's own world, for it is the page that must not find what this takes away.
+            let without = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                WKUserScript::alloc(mtm), &NSString::from_str(NO_PASSKEYS), WKUserScriptInjectionTime::AtDocumentStart, false, &WKContentWorld::pageWorld(mtm),
+            );
             let controller = configuration.userContentController();
             controller.addUserScript(&script);
+            controller.addUserScript(&without);
             controller.addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*ears), &world, &NSString::from_str(HANDLER));
             let view = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), container.bounds(), &configuration);
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*ears)));
-            view.setAllowsBackForwardNavigationGestures(true);
-            // The site moves between its pages without loading any, so its history
-            // is the one thing no navigation tells of.
             let object: &NSObject = &view;
-            object.addObserver_forKeyPath_options_context(&ears, &NSString::from_str(CAN_GO_BACK), NSKeyValueObservingOptions::New, std::ptr::null_mut());
+            for path in WATCHED {
+                object.addObserver_forKeyPath_options_context(&ears, &NSString::from_str(path), NSKeyValueObservingOptions::New, std::ptr::null_mut());
+            }
             // White until there is a page in it, which in this window is a flash.
             view.setHidden(true);
             view
@@ -91,14 +102,8 @@ impl Web {
         Some(Web { view, ears, store, line: place.line.clone(), mtm })
     }
 
-    fn go_home(&self) {
-        let Some(home) = NSURL::URLWithString(ns_string!(address::HOME)) else { return };
-        // SAFETY: on the main thread, where `Web` was made and has to stay.
-        unsafe { self.view.loadRequest(&NSURLRequest::requestWithURL(&home)) };
-    }
-
     fn address(&self) -> Option<String> {
-        // SAFETY: as in `go_home`, here and in all that follows.
+        // SAFETY: on the main thread, where `Web` was made and has to stay, here and in all that follows.
         text(unsafe { self.view.URL() })
     }
 }
@@ -123,10 +128,19 @@ impl Page for Web {
         unsafe { self.view.pauseAllMediaPlaybackWithCompletionHandler(None) };
     }
 
+    fn go(&self, address: &str) {
+        let Some(url) = NSURL::URLWithString(&NSString::from_str(address)) else { return };
+        unsafe { self.view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+    }
+
+    fn stop(&self) {
+        unsafe { self.view.stopLoading() };
+    }
+
     fn reload(&self) {
         match self.address() {
             Some(_) => drop(unsafe { self.view.reload() }),
-            None => self.go_home(),
+            None => self.go(address::HOME),
         }
     }
 
@@ -140,6 +154,10 @@ impl Page for Web {
             // SAFETY: it was just asked for, and takes one boolean.
             let () = unsafe { msg_send![&*self.view, _setDrawsBackground: !on] };
         }
+    }
+
+    fn zoom(&self, times: f64) {
+        unsafe { self.view.setPageZoom(times) };
     }
 
     fn clear(self: Box<Self>) -> Option<Box<dyn Page>> {
@@ -160,7 +178,9 @@ impl Drop for Web {
         // `ears` goes; nothing calls into it afterwards.
         unsafe {
             let object: &NSObject = &self.view;
-            object.removeObserver_forKeyPath(&self.ears, &NSString::from_str(CAN_GO_BACK));
+            for path in WATCHED {
+                object.removeObserver_forKeyPath(&self.ears, &NSString::from_str(path));
+            }
             self.view.setNavigationDelegate(None);
             let controller = self.view.configuration().userContentController();
             controller.removeScriptMessageHandlerForName_contentWorld(&NSString::from_str(HANDLER), &WKContentWorld::defaultClientWorld(self.mtm));
@@ -179,7 +199,7 @@ define_class!(
     // SAFETY: NSObject may be subclassed freely, and this has no `Drop` of its own.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Arc<Line>]
+    #[ivars = Told]
     struct Ears;
 
     unsafe impl NSObjectProtocol for Ears {}
@@ -188,7 +208,11 @@ define_class!(
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn said(&self, _: &WKUserContentController, message: &WKScriptMessage) {
             if let Some(words) = heard(message) {
-                self.ivars().say(Event::Said(words));
+                self.say(Event::Said(words));
+                // SAFETY: on the main thread, where WebKit delivers it.
+                if let Some(view) = unsafe { message.webView() } {
+                    self.look_back(&view);
+                }
             }
         }
     }
@@ -212,8 +236,11 @@ define_class!(
         fn arrived(&self, view: &WKWebView, _: Option<&WKNavigation>) {
             view.setHidden(false);
             // SAFETY: as in `answered`.
-            let host = unsafe { view.URL() }.and_then(|url| url.host()).map(|host| host.to_string());
-            self.ivars().say(Event::Arrived(host.unwrap_or_default()));
+            let url = unsafe { view.URL() };
+            let host = url.as_ref().and_then(|url| url.host()).map(|host| host.to_string());
+            self.ivars().on_the_site.store(text(url).is_some_and(|url| address::is_player(&url)), Ordering::Relaxed);
+            self.say(Event::Arrived(host.unwrap_or_default()));
+            self.look_back(view);
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -228,44 +255,86 @@ define_class!(
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn died(&self, _: &WKWebView) {
-            self.ivars().say(Event::Died);
+            self.say(Event::Died);
         }
     }
 
     impl Ears {
-        /// The page's history grew or ran out. The new value comes along, so this
-        /// touches nothing that belongs to a thread.
+        /// The page's history grew or ran out, or its address is another.
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
-        fn changed(&self, _: Option<&NSString>, _: Option<&AnyObject>, change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>, _: *mut c_void) {
+        fn changed(&self, _: Option<&NSString>, view: Option<&AnyObject>, change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>, _: *mut c_void) {
             // SAFETY: a constant of Foundation's.
             let value = change.and_then(|change| change.objectForKey(unsafe { NSKeyValueChangeNewKey }));
-            if let Some(can) = value.as_ref().and_then(|value| value.downcast_ref::<NSNumber>()) {
-                self.ivars().say(Event::CanGoBack(can.as_bool()));
+            if let Some(Ok(url)) = value.map(|value| value.downcast::<NSURL>()) {
+                let waits = text(Some(url)).is_some_and(|url| address::passkey(&url));
+                if self.ivars().passkey.swap(waits, Ordering::Relaxed) != waits {
+                    self.say(Event::Passkey(waits));
+                }
+            }
+            if let Some(view) = view.and_then(|view| view.downcast_ref::<WKWebView>()) {
+                self.look_back(view);
             }
         }
     }
 );
 
+/// Where what WebKit says goes, and what of it was said last.
+struct Told {
+    line: Arc<Line>,
+    /// Google's page waits for a passkey.
+    passkey: AtomicBool,
+    /// The page that shows is the site's own.
+    on_the_site: AtomicBool,
+    /// There is one to go back to.
+    back: AtomicBool,
+}
+
 impl Ears {
     fn new(line: Arc<Line>, mtm: MainThreadMarker) -> Retained<Ears> {
-        let this = Ears::alloc(mtm).set_ivars(line);
+        let this = Ears::alloc(mtm).set_ivars(Told { line, passkey: AtomicBool::new(false), on_the_site: AtomicBool::new(false), back: AtomicBool::new(false) });
         // SAFETY: `init` of NSObject, which takes nothing.
         unsafe { msg_send![super(this), init] }
     }
 
+    fn say(&self, event: Event) {
+        self.ivars().line.say(event);
+    }
+
+    /// Whether there is a page to go back to. Once somebody has signed in, Google's pages stand before the site's
+    /// first one. Back to them the song would end, and nobody asks to sign in again by that.
+    ///
+    /// Asked whenever that may have changed. The address is another before the list of pages has moved, so where the
+    /// listener went back to one of the site's it is the script's word that counts.
+    fn look_back(&self, view: &WKWebView) {
+        let told = self.ivars();
+        // SAFETY: on the main thread, where WebKit calls all that ask this.
+        let before = unsafe { view.backForwardList().backItem() }.and_then(|page| text(Some(unsafe { page.URL() })));
+        let can = before.is_some_and(|url| !told.on_the_site.load(Ordering::Relaxed) || address::is_player(&url));
+        if told.back.swap(can, Ordering::Relaxed) != can {
+            // Two fingers on a trackpad ask nobody, and pull the page before in before `allows` could refuse it.
+            unsafe { view.setAllowsBackForwardNavigationGestures(can) };
+            self.say(Event::CanGoBack(can));
+        }
+    }
+
     fn allows(&self, view: &WKWebView, action: &WKNavigationAction) -> bool {
         // SAFETY: read on the main thread, where WebKit asks.
-        let (frame, link, request) = unsafe { (action.targetFrame(), action.navigationType() == WKNavigationType::LinkActivated, action.request()) };
+        let (frame, kind, request) = unsafe { (action.targetFrame(), action.navigationType(), action.request()) };
+        let link = kind == WKNavigationType::LinkActivated;
         // What a page puts inside itself is its own.
         if frame.as_ref().is_some_and(|frame| !unsafe { frame.isMainFrame() }) {
             return true;
         }
         let Some(url) = text(request.URL()) else { return false };
+        // By whatever way it was asked for: see `look_back`.
+        if kind == WKNavigationType::BackForward && self.ivars().on_the_site.load(Ordering::Relaxed) && !address::is_player(&url) {
+            return false;
+        }
         match address::destination(&url, link) {
             Destination::Here if frame.is_some() => return true,
             // A link that asks for a window of its own gets the one there is.
             Destination::Here if link => drop(unsafe { view.loadRequest(&request) }),
-            Destination::Browser => self.ivars().say(Event::Outside(url)),
+            Destination::Browser => self.say(Event::Outside(url)),
             Destination::Here | Destination::Nowhere => {}
         }
         false
@@ -274,7 +343,7 @@ impl Ears {
     fn failed(&self, error: &NSError) {
         // One given up for the next isn't a failure.
         if error.code() != NSURLErrorCancelled {
-            self.ivars().say(Event::Failed);
+            self.say(Event::Failed);
         }
     }
 }

@@ -12,6 +12,10 @@ const FORMAT: g::TextureFormat = g::TextureFormat::Rgba8Unorm;
 /// The smallest is a thirty-second of the largest. A tree is no larger than that half a kilometre off.
 const SIZES: u32 = 6;
 const SAMPLES: u32 = 4;
+/// So many sprays of leaves are drawn in one pass. A Mac's chip files away all that a pass draws before it begins
+/// with the first pixel. A row of trees has 22 000 sprays, and that took it 80 MB, which it gives back only after
+/// some seconds with nothing to do: while a song plays there are none.
+const AT_ONCE: usize = 1000;
 
 /// The sheet, at all its sizes. Nothing if nobody waits for it any more.
 pub(super) fn plant(card: &Card, gone: Gone<'_>) -> Option<Sizes> {
@@ -43,8 +47,10 @@ pub(super) fn plant(card: &Card, gone: Gone<'_>) -> Option<Sizes> {
             return None;
         }
         // Its middle and one over half its size in metres, and half its depth: `Shot` in shaders/train/grow.wgsl.
-        let shot = [tile.left + tile.wide / 2.0, tile.tall / 2.0, 2.0 / tile.wide, 2.0 / tile.tall, tile.deep, 0.0, 0.0, 0.0];
-        let given = ways::group(device, &layout, [ways::told(device, &shot).as_entire_binding()]);
+        let shot = |first: usize| {
+            let numbers = [tile.left + tile.wide / 2.0, tile.tall / 2.0, 2.0 / tile.wide, 2.0 / tile.tall, tile.deep, first as f32, 0.0, 0.0];
+            ways::group(device, &layout, [ways::told(device, &numbers).as_entire_binding()])
+        };
         let [x, y, width, height] = [tile.x, tile.y, tile.width, tile.height];
         // The pass that lays it down runs over its part of the sheet alone, but counts from the sheet's corner.
         let [across, down] = [0, 1].map(|side| 2.0 / large[side] as f32);
@@ -52,11 +58,15 @@ pub(super) fn plant(card: &Card, gone: Gone<'_>) -> Option<Sizes> {
         let taking = taken.group(device, &ways::told(device, &way), Some(&whole.view));
         // Each is handed over by itself, or the window would wait for all thirty with its next frame.
         card.handing(|encoder| {
-            {
-                let mut pass = ways::begin(encoder, &fine, Some(&whole.view), &depth);
+            // A tree without leaves is one lot as well.
+            let lots = sprays.len().div_ceil(AT_ONCE).max(1);
+            for lot in 0..lots {
+                let mut pass = ways::one_of_many(encoder, &fine, &whole.view, &depth, [lot == 0, lot + 1 == lots]);
                 pass.set_viewport(0.0, 0.0, (width * 2) as f32, (height * 2) as f32, 0.0, 1.0);
-                pass.set_bind_group(0, &given, &[]);
-                for (pipeline, corners, things) in [(&limbs, shader::CARD_CORNERS, strokes), (&leaves, shader::LEAF_CORNERS, sprays)] {
+                pass.set_bind_group(0, &shot(lot * AT_ONCE), &[]);
+                let limbs_of: &[_] = if lot == 0 { strokes } else { &[] };
+                let leaves_of = sprays.chunks(AT_ONCE).nth(lot).unwrap_or_default();
+                for (pipeline, corners, things) in [(&limbs, shader::CARD_CORNERS, limbs_of), (&leaves, shader::LEAF_CORNERS, leaves_of)] {
                     if !things.is_empty() {
                         pass.set_pipeline(pipeline);
                         pass.set_vertex_buffer(0, list(things).slice(..));

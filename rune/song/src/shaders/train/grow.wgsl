@@ -5,7 +5,7 @@
 struct Shot {
     // Its middle, and one over half its size.
     view: vec4<f32>,
-    // Half its depth.
+    // Half its depth, and the number of the first spray of this lot.
     deep: vec4<f32>,
 }
 
@@ -68,7 +68,8 @@ fn anywhere(up: f32, turn: f32) -> vec3<f32> {
 }
 
 @vertex
-fn leaf_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32, s: Spray) -> Bit {
+fn leaf_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) nth: u32, s: Spray) -> Bit {
+    let id = u32(shot.deep.y) + nth;
     let k = i / 6u;
     let f = f32(k);
     let c = corner(i % 6u);

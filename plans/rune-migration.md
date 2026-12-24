@@ -637,7 +637,9 @@ in a time of their own (`murmur.rs`). The study makes up a groove of 120 beats a
     the two were 0.1 of 255 apart on average. The compartment's reflection was traced once, on a Mac (`compartment.png`).
   - All covers come to between 0.15 and 0.21 bright: the brighter their hues, the later the evening (`DUSK`).
   - What never changes takes 24 MB, and a picture in the usual window 35 more on its way. Those go as soon as nothing shows
-    it, and the 24 once another background has been there for 25 seconds (`FORGOTTEN`).
+    it, and the 24 once another background has been there for 25 seconds (`FORGOTTEN`). The study holds 199 MB with it, 110 with
+    Rain. It was 269 while a tree's leaves were drawn in one pass, up to 22 000 sprays of them: what a Mac's chip files a pass away in
+    it gives back only after some seconds with nothing to do. So look at the footprint, and not at the sum of the textures.
   - No frame of a window is drawn round it, as the sketch had one: the app's own panels lie there.
 - **The Mac's other four** move by the melody, the chords, the instruments and the phrases that come back, as they do there. All
   of that is `tint-song`: `tests/swift.rs` compiles the Mac's own files and holds each number to theirs, so change the two

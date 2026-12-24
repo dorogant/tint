@@ -336,7 +336,7 @@ impl Train {
     /// trees and the lamps, the farthest first.
     fn look(&self, encoder: &mut g::CommandEncoder, view: &View) {
         let (shaders, told) = (&self.shaders, &self.told);
-        let mut pass = ways::begin(encoder, &view.into, None, &view.depth);
+        let mut pass = ways::begin(encoder, &view.into, &view.depth);
         pass.set_bind_group(0, &view.things, &[]);
         pass.set_pipeline(&shaders.things);
         told.solid.draw(&mut pass, shader::THING_CORNERS);

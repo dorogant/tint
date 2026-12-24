@@ -132,28 +132,39 @@ pub(super) fn canvas(device: &g::Device, label: &str, size: [u32; 2], format: g:
     texture.create_view(&Default::default())
 }
 
-/// A pass that begins with nothing in `view`, and everything as far off as can be. With several samples
-/// a pixel it ends with one of each in `into`.
-pub(super) fn begin<'a>(
+/// A pass that begins with nothing in `view`, and everything as far off as can be.
+pub(super) fn begin<'a>(encoder: &'a mut g::CommandEncoder, view: &g::TextureView, depth: &g::TextureView) -> g::RenderPass<'a> {
+    let clear = g::Operations { load: g::LoadOp::Clear(g::Color::TRANSPARENT), store: g::StoreOp::Store };
+    pass(encoder, view, None, clear, depth, g::Operations { load: g::LoadOp::Clear(0.0), store: g::StoreOp::Discard })
+}
+
+/// One of several passes that draw the same picture with several samples a pixel. The first begins with
+/// nothing, and the last ends with one of each in `into`.
+pub(super) fn one_of_many<'a>(
+    encoder: &'a mut g::CommandEncoder,
+    view: &g::TextureView,
+    into: &g::TextureView,
+    depth: &g::TextureView,
+    [first, last]: [bool; 2],
+) -> g::RenderPass<'a> {
+    let store = if last { g::StoreOp::Discard } else { g::StoreOp::Store };
+    let color = if first { g::LoadOp::Clear(g::Color::TRANSPARENT) } else { g::LoadOp::Load };
+    let near = if first { g::LoadOp::Clear(0.0) } else { g::LoadOp::Load };
+    pass(encoder, view, last.then_some(into), g::Operations { load: color, store }, depth, g::Operations { load: near, store })
+}
+
+fn pass<'a>(
     encoder: &'a mut g::CommandEncoder,
     view: &g::TextureView,
     into: Option<&g::TextureView>,
+    color: g::Operations<g::Color>,
     depth: &g::TextureView,
+    near: g::Operations<f32>,
 ) -> g::RenderPass<'a> {
-    let store = if into.is_some() { g::StoreOp::Discard } else { g::StoreOp::Store };
     encoder.begin_render_pass(&g::RenderPassDescriptor {
         label: None,
-        color_attachments: &[Some(g::RenderPassColorAttachment {
-            view,
-            depth_slice: None,
-            resolve_target: into,
-            ops: g::Operations { load: g::LoadOp::Clear(g::Color::TRANSPARENT), store },
-        })],
-        depth_stencil_attachment: Some(g::RenderPassDepthStencilAttachment {
-            view: depth,
-            depth_ops: Some(g::Operations { load: g::LoadOp::Clear(0.0), store: g::StoreOp::Discard }),
-            stencil_ops: None,
-        }),
+        color_attachments: &[Some(g::RenderPassColorAttachment { view, depth_slice: None, resolve_target: into, ops: color })],
+        depth_stencil_attachment: Some(g::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(near), stencil_ops: None }),
         timestamp_writes: None,
         occlusion_query_set: None,
         multiview_mask: None,

@@ -50,10 +50,11 @@ impl Fetch for Source {
     }
 }
 
-/// One source for the covers and for their colours. The address of a song Soloist plays is the same for
-/// both, and both are asked for in the same poll: with a source each, every new cover was downloaded
-/// twice, over two connections. Whoever asks for an address that is on its way waits for that answer.
-/// So a download that fails now fails for both, and both leave it alone for `RETRY`.
+/// One source for the covers, for their colours and for the system's panel. The address of a song
+/// Soloist plays is the same for all three, and all are asked for in the same poll: with a source each,
+/// every new cover was downloaded anew for each, over a connection of its own. Whoever asks for an
+/// address that is on its way waits for that answer. So a download that fails now fails for them all,
+/// and the window leaves it alone for `RETRY`.
 struct Shared<F>(Arc<Once<F>>);
 
 struct Once<F> {
@@ -147,6 +148,8 @@ enum Arrived {
 }
 
 pub struct Covers {
+    /// The one the two caches share, for the panel, which wants a cover's file.
+    source: Arc<dyn Fetch>,
     covers: ArtworkCache<Pixels>,
     /// Their own cache: its "image" is a few numbers, read once on a worker.
     palettes: ArtworkCache<Option<Palette>>,
@@ -219,8 +222,10 @@ impl Covers {
             let image = square(image);
             Pixels::from_rgba(image.width, image.height, image.pixels)
         });
-        let palettes = ArtworkCache::with_conversion(source, Limits { workers: 1, ..Limits::default() }, |image| swatch(&image));
+        let one = Limits { workers: 1, ..Limits::default() };
+        let palettes = ArtworkCache::with_conversion(source.clone(), one, |image| swatch(&image));
         Covers {
+            source: Arc::new(source),
             covers,
             palettes,
             loading: HashMap::new(),
@@ -253,6 +258,12 @@ impl Covers {
         }
         covers.prepare(page);
         covers
+    }
+
+    /// Where they come from, for the file of one. It may take as long as a download, so never ask it on
+    /// the interface's thread.
+    pub fn source(&self) -> Arc<dyn Fetch> {
+        self.source.clone()
     }
 
     /// Has these ready before any view asks for them. One that the first two view builds have no

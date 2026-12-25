@@ -711,6 +711,39 @@ fn the_system_shows_the_sites_song_and_its_keys_press_the_page() {
     assert_eq!(paper.told().last().map(String::as_str), Some("nothing"));
 }
 
+/// Its cover comes from the session's source while somebody is signed in, and from the one beside it
+/// otherwise. The panel has it from the same one.
+#[test]
+fn the_panels_cover_of_the_sites_song_comes_of_the_windows_download() {
+    let mut downloads = Vec::new();
+    for signed_in in [true, false] {
+        let (paper, sessions) = (Paper::default(), Pictures::default());
+        let finder: engine::Finder = Arc::new(|_, _, _| Err(engine::Missing::Engine));
+        let spotify = Spotify::start(Arc::new(|_: &Request| None));
+        let host = Host::covered(sessions.clone(), spotify, SCOPE, State::default(), finder, Vault::default());
+        let mut window = Window::on(Arc::new(paper.clone()), "panel-cover", host);
+        if !signed_in {
+            window.send(Intent::DisconnectAccount);
+        }
+        let art = "https://lh3.googleusercontent.com/slow";
+        window.reports(json!({ "art": art }));
+        window.poll();
+        // Time for a second download to begin as well.
+        std::thread::sleep(Duration::from_millis(200));
+        window.pictures.hold.open();
+        sessions.hold.open();
+        let told = RefCell::new(Vec::new());
+        window.until("the panel's cover and its colours", |window| {
+            told.borrow_mut().append(&mut paper.told());
+            let shown = told.borrow().iter().any(|line: &String| line.starts_with("the picture"));
+            shown && window.state.art.palette(&ArtId::from(art)).is_some()
+        });
+        let asked = [sessions.asked(), window.pictures.asked(), paper.asked()].concat();
+        downloads.push(asked.iter().filter(|address| *address == art).count());
+    }
+    assert_eq!(downloads, [1, 1], "downloads with somebody signed in, and with nobody");
+}
+
 #[test]
 fn a_song_that_is_paused_elsewhere_is_left_so_and_shown_again_as_soon_as_the_site_ends() {
     let mut host = Host::start(|request| if request.is("GET", "/v1/me/player") { playing(&track("Teardrop", "MassiveAttack", "Mezzanine"), false, 5_000) } else { None });

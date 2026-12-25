@@ -8,7 +8,9 @@
 //! for and what plays where is never put here, but for the song the bar begins the next run with.
 
 use crate::vault::{self, Vault};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -88,6 +90,47 @@ fn digest(first: &[u8]) -> Option<String> {
     serde_json::to_string(&serde_json::from_slice::<FirstAlbums>(first).ok()?).ok()
 }
 
+/// The album `id` as a page of the saved albums brought it, which is what `albums/{id}` answers. Of the
+/// others nothing is read but where they end.
+fn album_in(page: &[u8], id: &str) -> Option<Vec<u8>> {
+    #[derive(Deserialize)]
+    struct Page<'a> {
+        #[serde(borrow)]
+        items: Vec<&'a RawValue>,
+    }
+    #[derive(Deserialize)]
+    struct Saved<'a> {
+        #[serde(borrow)]
+        album: &'a RawValue,
+    }
+    #[derive(Deserialize)]
+    struct Whole {
+        id: String,
+        tracks: Songs,
+    }
+    #[derive(Deserialize)]
+    struct Songs {
+        items: Vec<Option<IgnoredAny>>,
+        next: Option<String>,
+        total: usize,
+    }
+    // Most pages don't have it, and a page is some 3 MB.
+    let (page, quoted) = (std::str::from_utf8(page).ok()?, format!("\"{id}\""));
+    if !page.contains(&quoted) {
+        return None;
+    }
+    let page: Page = serde_json::from_str(page).ok()?;
+    page.items.into_iter().filter(|saved| saved.get().contains(&quoted)).find_map(|saved| {
+        let album = serde_json::from_str::<Saved>(saved.get()).ok()?.album.get();
+        let Whole { id: own, tracks } = serde_json::from_str(album).ok()?;
+        // Without its songs, or with some and no word of where the others are, it would be shown as if
+        // that were all of it.
+        let songs = tracks.items.iter().flatten().count();
+        let whole = songs > 0 && (songs >= tracks.total || tracks.next.is_some());
+        (own == id && whole).then(|| album.as_bytes().to_vec())
+    })
+}
+
 /// Whether the later pages of the saved albums that are kept are still Spotify's. The disk is written
 /// to later than this is changed, so what counts in a run is here.
 #[derive(Default)]
@@ -141,6 +184,20 @@ impl Answers {
         let age = SystemTime::now().duration_since(written).unwrap_or(Duration::MAX);
         kept.drain(..head);
         Some((kept, age))
+    }
+
+    /// The album at `address` out of the saved albums, where one of their pages younger than `lasts` has
+    /// it with its songs. One that was taken out since is there too, and is the album it was. Reads the
+    /// pages one after the other, up to the first that isn't there.
+    fn saved(&self, address: &str, lasts: Duration) -> Option<Vec<u8>> {
+        let (root, id) = address.split_once("/v1/albums/")?;
+        if id.is_empty() || id.contains(['/', '?']) {
+            return None;
+        }
+        let first = format!("{root}{ALBUMS}");
+        let later = (1..).map(|page| format!("{first}&offset={}", page * 50));
+        let pages = std::iter::once(first.clone()).chain(later).map_while(|page| self.find(&page));
+        pages.filter(|(_, age)| *age < lasts).find_map(|(page, _)| album_in(&page, id))
     }
 
     fn put(&self, address: &str, answer: &[u8]) {
@@ -260,7 +317,8 @@ impl Shelf for Answers {
         // further down: that shows after a day at the latest.
         let unchanged = is_later_albums(address) && self.albums().same;
         let lasts = if unchanged { DAY } else { keeps(address).filter(|lasts| !lasts.is_zero())? };
-        self.find(address).filter(|(_, age)| *age < lasts).map(|(answer, _)| answer)
+        let own = self.find(address).filter(|(_, age)| *age < lasts).map(|(answer, _)| answer);
+        own.or_else(|| self.saved(address, lasts))
     }
 
     fn keep(&self, address: &str, answer: Vec<u8>) {
@@ -462,6 +520,62 @@ mod tests {
             answers.albums_are_whole();
             assert!(answers.good(&later).is_none());
         }
+    }
+
+    #[test]
+    fn a_saved_albums_songs_are_those_its_list_brought_along() {
+        let folder = Folder::new("saved");
+        let answers = folder.answers();
+        let of = |id: &str, tracks: &str| format!(r#"{{"id":"{id}","name":"é","tracks":{tracks}}}"#);
+        let whole = r#"{"items":[{"id":"s"}],"next":null,"total":1}"#;
+        let list = |albums: &[String]| {
+            let saved = |album: &String| format!(r#"{{"added_at":"2026","album":{album}}}"#);
+            let saved: Vec<String> = albums.iter().map(saved).collect();
+            format!(r#"{{"items":[null,{}],"total":60}}"#, saved.join(",")).into_bytes()
+        };
+        let (first, second) = (spotify("me/albums?limit=50"), spotify("me/albums?limit=50&offset=50"));
+        let album = |id: &str| Some(String::from_utf8(answers.good(&spotify(&format!("albums/{id}")))?).unwrap());
+        // The small question brings one along too, but is no page of the list.
+        answers.keep(&spotify("me/albums?limit=1"), list(&[of("small", whole)]));
+        // Its songs have the name that is looked for, and it is another album.
+        let other = r#"{"items":[{"id":"song"}],"next":null,"total":1}"#;
+        let long = r#"{"items":[{"id":"s"}],"next":"further","total":2}"#;
+        answers.keep(&first, list(&[of("a", whole), of("b", other), of("long", long)]));
+        let short = [
+            ("empty", r#"{"items":[],"next":null,"total":0}"#),
+            ("none", r#"{"next":null,"total":1}"#),
+            ("null", "null"),
+            ("cut", r#"{"items":[{"id":"s"}],"next":null,"total":2}"#),
+            ("uncounted", r#"{"items":[{"id":"s"}],"next":null}"#),
+        ];
+        let mut on_second: Vec<String> = short.iter().map(|(id, tracks)| of(id, tracks)).collect();
+        on_second.extend([r#"{"id":"bare"}"#.to_owned(), of("second", whole)]);
+        answers.keep(&second, list(&on_second));
+        answers.vault.flush();
+        assert_eq!(album("a"), Some(of("a", whole)));
+        assert_eq!((album("long"), album("second")), (Some(of("long", long)), Some(of("second", whole))));
+        for id in ["small", "song", "bare", "nowhere", "", "a/tracks?limit=50&offset=50", "a?market=SE"] {
+            assert!(album(id).is_none(), "{id}");
+        }
+        for (id, _) in short {
+            assert!(album(id).is_none(), "{id}");
+        }
+        // It is no file of its own, and what was last said at its address is still nothing.
+        assert!(answers.last(ALBUM).is_none());
+        // One that is there comes first, for as long as it is good.
+        answers.keep(ALBUM, b"{}".to_vec());
+        answers.vault.flush();
+        assert_eq!(album("a").as_deref(), Some("{}"));
+        date(&answers, ALBUM, 14 * DAY);
+        assert_eq!(album("a"), Some(of("a", whole)));
+        // An old page is passed over, and those behind it are looked at.
+        date(&answers, &first, 14 * DAY);
+        assert!(album("a").is_none() && album("second").is_some());
+        date(&answers, &first, 13 * DAY);
+        assert!(album("a").is_some());
+        // Behind one that is missing nothing is.
+        fs::remove_file(answers.folder.join(name(&first))).unwrap();
+        assert!(album("second").is_none());
     }
 
     #[cfg(unix)]

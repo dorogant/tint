@@ -688,6 +688,85 @@ fn saved_albums_that_came_in_part_are_all_read_in_the_next_run_and_home_is_there
     assert_eq!(library(&host).1, before);
 }
 
+/// Sixty saved albums, listed as Spotify does: each with its first fifty songs. All have two, but for Long
+/// with 120 and Bare, which is listed without them.
+fn with_songs(request: &Request) -> Option<Reply> {
+    let count = |album: &str| if album == "Long" { 120 } else { 2 };
+    let song = |album: &str, at: usize| album_track(&format!("{album}Song{at}"), "DaftPunk");
+    let whole = |album: &str| {
+        let (about, count) = (album_ref(album, "DaftPunk"), count(album));
+        let songs: Vec<String> = (0..count.min(50)).map(|at| song(album, at)).collect();
+        format!(r#"{{{},"tracks":{}}}"#, &about[1..about.len() - 1], page(&songs, count, 0, count > 50))
+    };
+    if request.is("GET", "/v1/me/albums") {
+        return slice(request, 60, request.param("limit")?.parse().ok()?, |at| {
+            let album = match at {
+                1 => whole("Long"),
+                2 => album_ref("Bare", "DaftPunk"),
+                _ => whole(&format!("Album{at}")),
+            };
+            format!(r#"{{"added_at":"2026-11-01T10:00:00Z","album":{album}}}"#)
+        });
+    }
+    let asked = request.path.strip_prefix("/v1/albums/")?;
+    let name = asked.trim_end_matches("/tracks").trim_start_matches('0');
+    if asked.ends_with("/tracks") { slice(request, count(name), 50, |at| song(name, at)) } else { Reply::json(whole(name)) }
+}
+
+/// Opens an album's page: how often the album was asked for, where the further pages of its songs that were
+/// asked for begin, and how many songs there are in the end.
+fn opened(host: &mut Host, album: &str) -> (usize, Vec<usize>, usize) {
+    host.show(Route::Album(id(album)));
+    host.rest();
+    let path = format!("/v1/albums/{}", id(album));
+    let further = host.to("GET", &format!("{path}/tracks")).iter().map(Request::offset).collect();
+    let songs = rows(host, &format!("spotify:album:{}", id(album)));
+    assert!(songs.iter().enumerate().all(|(at, song)| *song == format!("{album}Song{at}")), "{songs:?}");
+    (host.to("GET", &path).len(), further, songs.len())
+}
+
+/// The list of the saved albums brings their songs along, and each was asked for again when it was opened.
+#[test]
+fn a_saved_album_that_was_never_opened_is_there_on_a_day_spotify_refuses_everything() {
+    let runs = Runs::new("album-saved");
+    let refuses = Arc::new(AtomicBool::new(false));
+    let silent = refuses.clone();
+    let mut host = runs.first(move |request| {
+        if silent.load(SeqCst) && about(request) { Reply::status(500) } else { with_songs(request) }
+    });
+    host.rest();
+    refuses.store(true, SeqCst);
+    let mut host = runs.next(host);
+    host.rest();
+    // One of the first page of the list and one of the second.
+    assert_eq!(["Album0", "Album55"].map(|album| opened(&mut host, album)), [(0, vec![], 2), (0, vec![], 2)]);
+    let page = host.collection(&format!("spotify:album:{}", id("Album0"))).unwrap();
+    assert!(page.note.is_none() && page.art.is_some() && page.title == "Album0");
+}
+
+#[test]
+fn of_a_saved_album_only_what_its_list_didnt_bring_is_asked_for() {
+    let runs = Runs::new("album-rest");
+    let refuses = Arc::new(AtomicBool::new(false));
+    let silent = refuses.clone();
+    let mut host = runs.first(move |request| {
+        if silent.load(SeqCst) && request.path == "/v1/me/albums" { Reply::status(500) } else { with_songs(request) }
+    });
+    host.rest();
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(opened(&mut host, "Long"), (0, vec![50, 100], 120));
+    assert_eq!(opened(&mut host, "Bare"), (1, vec![], 2), "an album without songs was shown");
+    assert_eq!(opened(&mut host, "Unsaved"), (1, vec![], 2));
+
+    // The list is as old as an album may be, and there is no new one.
+    refuses.store(true, SeqCst);
+    runs.pass(15);
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(opened(&mut host, "Album0"), (1, vec![], 2));
+}
+
 /// Other songs in a playlist make it another picture, and in the sidebar the place of the one before
 /// stood empty until that had come.
 #[test]

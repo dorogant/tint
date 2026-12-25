@@ -439,7 +439,7 @@ impl Session {
     }
 
     /// A song as Spotify described it on one of the pages.
-    fn known(&self, song: &str) -> Option<&tint_web::Track> {
+    pub(super) fn known(&self, song: &str) -> Option<&tint_web::Track> {
         let listed = self.lists.values().flat_map(|listed| listed.list.entries()).map(|entry| &entry.track);
         let popular = self.artists.values().flat_map(Known::songs);
         let recent = self.library.recent().iter().map(|played| &played.track);

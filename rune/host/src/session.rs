@@ -796,7 +796,14 @@ impl Session {
             Intent::Library(action) => self.act(state, action),
             Intent::HideArtist { uri, hidden } => self.hide(state, &uri, hidden),
             Intent::OpenAlbumOf(track) => {
-                if let Some(id) = uri::id(&track, Kind::Track).map(str::to_owned) {
+                let Some(id) = uri::id(&track, Kind::Track).map(str::to_owned) else { return };
+                if let Some(album) = self.album_of(&track) {
+                    // What was asked about another song before is no longer wanted.
+                    self.asked_album = None;
+                    if state.nav.service() == Service::Spotify {
+                        state.nav.open(&album);
+                    }
+                } else {
                     self.asked_album = Some((track.clone(), state.nav.current().clone()));
                     self.run(move |client| Loaded::AlbumOf(track, client.track(&id).map(|song| song.album.map(|album| album.uri))));
                 }

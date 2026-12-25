@@ -28,7 +28,7 @@ impl Behind {
             Behind::Strings => "Each rib holds a string. Your hand pulls it along and lets it go, and it rings out.",
             Behind::Prism => "White light comes from the cover to your hand, and leaves it as a spectrum.",
             Behind::Blocks => "The glass is laid in blocks that float. Your hand presses them down, and the swell runs on.",
-            Behind::Koi => "Something lives behind the glass. It swims up to your hand, and home under the cover when you leave.",
+            Behind::Koi => "Something lives behind the glass. It swims in from the top and follows your hand, until you leave.",
             Behind::Record => "The record slides out from behind the cover. Your hand can spin it.",
         }
     }

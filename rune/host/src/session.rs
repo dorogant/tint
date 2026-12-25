@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tint_artwork::Fetch;
 use tint_player::PlayRequest;
 use tint_ui::app::{Backend, Intent, State};
@@ -209,8 +209,11 @@ enum Loaded {
     LikedCount(Result<Option<u32>, ApiError>),
     /// The album saved last, and how many there are.
     NewestAlbum(Result<Paging<SavedAlbum>, ApiError>),
-    /// All the songs of a playlist, and the version they are of.
-    Songs(String, Option<String>, Result<Vec<String>, ApiError>),
+    /// All the songs of a playlist, the version they are of, and when Spotify was asked for them. None
+    /// for those that were kept of an earlier run.
+    Songs(String, Option<String>, Result<Vec<String>, ApiError>, Option<SystemTime>),
+    /// The account's playlists, asked for to know their versions, and when that was.
+    Named((f64, f64), Result<Vec<PlaylistRef>, ApiError>),
     /// A change to the library, what is said if it worked, and whether something
     /// made along with it was refused.
     Made(Box<Made>, Option<String>, Arc<AtomicBool>),
@@ -1540,6 +1543,11 @@ impl Session {
                 if changes.intersects(LibraryChanges::ERROR) {
                     self.failed = self.library.load_error().cloned();
                 }
+                // Both of them only come with Spotify's answer. The playlists alone may be the ones there
+                // were, in another order.
+                if changes.contains(LibraryChanges::PROFILE | LibraryChanges::PLAYLISTS) {
+                    self.edits.name(self.library.playlists(), self.refreshed);
+                }
                 // Made or followed somewhere else since: Spotify doesn't say when, and it would stand
                 // under all that were ever played.
                 if !known.is_empty() && changes.intersects(LibraryChanges::PLAYLISTS) {
@@ -1592,7 +1600,8 @@ impl Session {
                 return self.place(state);
             }
             Loaded::NewestAlbum(newest) => self.compare_albums(state, newest),
-            Loaded::Songs(id, version, songs) => return self.read(state, id, version, songs),
+            Loaded::Songs(id, version, songs, asked) => return self.read(state, id, version, songs, asked),
+            Loaded::Named(asked, playlists) => return self.named(state, asked, playlists),
             Loaded::Made(made, said, together) => self.made(state, *made, said, &together),
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
             Loaded::Artist(key, page) => return self.artist(state, key, page),

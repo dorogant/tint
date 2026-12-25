@@ -8,7 +8,7 @@
 
 use super::{Known, Loaded, PREFS, RECENTS, Session};
 use crate::catalog;
-use crate::connect::{self, Job};
+use crate::connect::{self, Job, apart};
 use crate::remote::Remote;
 use rune::Waker;
 use std::collections::{HashMap, HashSet};
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 use tint_ui::app::State;
 use tint_ui::library::Action;
 use tint_ui::model::{ConnectSection, Kept, Library as Shown, Loadable, Place};
@@ -29,6 +29,11 @@ use tint_web::{ApiError, Client, LibraryChanges, LikeChange, PlaylistRef, Reorde
 /// Playlists read at once while the sheet finds where a song is. Spotify turns
 /// away bursts, and other requests go on beside these.
 const READS_AT_ONCE: usize = 3;
+
+/// For how long after Spotify named a playlist's version its songs may be the ones that were kept with
+/// that version, in seconds. A playlist changed on a phone since is shown as it was, and a song that was
+/// put into it there could be added again.
+const NAMES_LAST: f64 = 60.0;
 
 const NO_PERMISSION: &str = "Tint needs your permission to change playlists. Connect Spotify again in Settings, under Account.";
 const CHANGED_ELSEWHERE: &str = "This playlist has just been changed somewhere else. Try again.";
@@ -192,6 +197,29 @@ impl Songs {
     }
 }
 
+/// The versions Spotify itself named in this run when it listed the playlists.
+#[derive(Default)]
+struct Names {
+    /// By the playlist's ID. One without a version isn't here: two of those are no more the same than
+    /// any others.
+    versions: HashMap<String, String>,
+    /// When it was asked, on the app clock, which stands still while the computer sleeps, and in
+    /// seconds since 1970. None before it has answered.
+    asked: Option<(f64, f64)>,
+}
+
+impl Names {
+    fn of(playlists: &[PlaylistRef], asked: (f64, f64)) -> Names {
+        let versions = playlists.iter().filter_map(|playlist| Some((playlist.id.clone(), playlist.snapshot_id.clone()?)));
+        Names { versions: versions.collect(), asked: Some(asked) }
+    }
+
+    /// Whether it is so lately that they will still be the ones. A clock that went back says no.
+    fn are_recent(&self, now: (f64, f64)) -> bool {
+        self.asked.is_some_and(|asked| [now.0 - asked.0, now.1 - asked.1].iter().all(|age| (0.0..NAMES_LAST).contains(age)))
+    }
+}
+
 /// The changes on their way, and what is read to know where songs are kept.
 pub(super) struct Edits {
     /// None once the program is on its way out.
@@ -208,6 +236,15 @@ pub(super) struct Edits {
     /// Playlists whose songs are being read, and those whose songs couldn't be.
     reading: HashSet<String>,
     unreadable: HashSet<String>,
+    names: Names,
+    /// Spotify is asked for them again, and until it has answered no playlist is read.
+    naming: bool,
+    /// Playlists whose songs were changed from here in this run. Spotify may go on naming the version
+    /// before for a moment, so what is kept says nothing of them, and nothing more is kept.
+    touched: HashSet<String>,
+    /// The version Spotify gave last when it was asked about one playlist, by the playlist's ID. The list
+    /// of them can lag behind that and name the one before again.
+    told: HashMap<String, String>,
 }
 
 impl Edits {
@@ -233,6 +270,10 @@ impl Edits {
             later: Vec::new(),
             reading: HashSet::new(),
             unreadable: HashSet::new(),
+            names: Names::default(),
+            naming: false,
+            touched: HashSet::new(),
+            told: HashMap::new(),
         }
     }
 
@@ -251,6 +292,27 @@ impl Edits {
     /// Changes to the list at `key` are on their way.
     pub(super) fn is_busy(&self, key: &str) -> bool {
         self.unanswered.contains_key(key)
+    }
+
+    /// Spotify has listed the playlists, with the version of each, and was asked for that at `asked`.
+    pub(super) fn name(&mut self, playlists: &[PlaylistRef], asked: (f64, f64)) {
+        self.names = Names::of(playlists, asked);
+    }
+
+    /// Spotify was asked about this playlist alone, and has said which version it has.
+    pub(super) fn tell(&mut self, playlist: &str, version: &str) {
+        self.told.insert(playlist.to_owned(), version.to_owned());
+    }
+
+    /// Whether the songs of a playlist at `version` may be kept, and taken from what is kept. The disk
+    /// hears of a change later than this does.
+    fn may_keep(&self, playlist: &str, version: &str) -> bool {
+        !self.touched.contains(playlist) && self.told.get(playlist).is_none_or(|told| told == version)
+    }
+
+    /// The songs of a playlist are changed from here.
+    pub(super) fn touch(&mut self, playlist: &str) {
+        self.touched.insert(playlist.to_owned());
     }
 
     /// Whether `song` is just being liked or unliked.
@@ -635,8 +697,64 @@ impl Session {
         state.library.places.song = song;
         // What couldn't be read for the last song is tried again.
         self.edits.unreadable.clear();
+        self.ask_names(state);
         self.place(state);
         self.read_on(state);
+    }
+
+    /// The playlists the open sheet can't say anything of yet, and that aren't being read.
+    fn unread(&self) -> impl Iterator<Item = &PlaylistRef> {
+        let (membership, edits) = (self.library.membership(), &self.edits);
+        self.library.editable_playlists().into_iter().filter(move |playlist| {
+            !membership.is_fresh(playlist) && !edits.reading.contains(&playlist.id) && !edits.unreadable.contains(&playlist.id)
+        })
+    }
+
+    /// Asks which versions the playlists have, where it is a while ago that Spotify said so: that is
+    /// one question for each fifty of them, and those that haven't changed needn't be read. A few are
+    /// read as quickly, and where the library is on its way its answer says it.
+    fn ask_names(&mut self, state: &State) {
+        let recent = self.edits.names.are_recent((state.now, tint_history::now()));
+        let comes = self.edits.naming || self.parts > 0;
+        if recent || comes || self.answers.is_none() || self.unread().count() <= READS_AT_ONCE {
+            return;
+        }
+        self.edits.naming = true;
+        let asked = (state.now, tint_history::now());
+        // Whoever asks for the account: Spotify can refuse the list for hours and give the songs of each
+        // playlist all the same, and one that has been told to wait asks for nothing else either.
+        let client = self.askers.first().cloned().unwrap_or_else(|| apart(&self.client));
+        self.run(move |_| Loaded::Named(asked, client.my_playlists()));
+    }
+
+    /// Spotify has said so, or won't: then they are read from there.
+    pub(super) fn named(
+        &mut self,
+        state: &mut State,
+        asked: (f64, f64),
+        playlists: Result<Vec<PlaylistRef>, ApiError>,
+    ) -> bool {
+        self.edits.naming = false;
+        match playlists {
+            // The library was asked for since, and has answered.
+            Ok(_) if self.edits.names.asked.is_some_and(|newer| newer.0 > asked.0) => {}
+            Ok(playlists) => {
+                for playlist in &playlists {
+                    let Some(version) = &playlist.snapshot_id else { continue };
+                    let known = self.library.playlist(&playlist.id);
+                    let changed = known.is_some_and(|known| known.snapshot_id.as_ref() != Some(version));
+                    // This may be from before a change that was made here.
+                    if changed && !self.edits.touched.contains(&playlist.id) {
+                        self.library.playlist_edited(&playlist.id, version, &[], &[], 0);
+                        self.library.membership_mut().forget(&playlist.id);
+                    }
+                }
+                self.edits.name(&playlists, asked);
+            }
+            Err(error) => self.heard(&error),
+        }
+        self.read_on(state);
+        self.place(state)
     }
 
     /// Fills in what the open sheet lists. A row keeps its place from when it came
@@ -668,29 +786,59 @@ impl Session {
         changed
     }
 
-    /// Reads the playlists the open sheet can't say anything of yet, a few at a time.
+    /// Reads the playlists the open sheet can't say anything of yet, a few at a time. Those that are
+    /// still of the version they were kept with aren't asked for.
     pub(super) fn read_on(&mut self, state: &State) {
-        if state.library.places.song.is_empty() {
+        if state.library.places.song.is_empty() || self.edits.naming {
             return;
         }
-        let (membership, edits) = (self.library.membership(), &self.edits);
-        let unread = |playlist: &&PlaylistRef| !membership.is_fresh(playlist) && !edits.reading.contains(&playlist.id) && !edits.unreadable.contains(&playlist.id);
-        let free = READS_AT_ONCE.saturating_sub(edits.reading.len());
-        let next: Vec<_> = self.library.editable_playlists().into_iter().filter(unread).take(free).map(|playlist| (playlist.id.clone(), playlist.snapshot_id.clone())).collect();
+        let free = READS_AT_ONCE.saturating_sub(self.edits.reading.len());
+        let next = self.unread().take(free).map(|playlist| (playlist.id.clone(), playlist.snapshot_id.clone()));
+        let next: Vec<_> = next.collect();
+        let recent = self.edits.names.are_recent((state.now, tint_history::now()));
         for (id, version) in next {
             self.edits.reading.insert(id.clone());
-            self.run(move |client| {
-                let songs = client.playlist_uris(&id);
-                Loaded::Songs(id, version, songs)
+            // A song shown unticked where it is would be added a second time.
+            let (names, edits) = (&self.edits.names.versions, &self.edits);
+            let trusted = |version: &String| recent && names.get(&id) == Some(version) && edits.may_keep(&id, version);
+            let named = version.clone().filter(trusted);
+            let kept = self.answers.clone().zip(named);
+            self.run(move |client| match kept.and_then(|(answers, version)| answers.songs(&id, &version)) {
+                Some(songs) => Loaded::Songs(id, version, Ok(songs), None),
+                None => {
+                    // Before the first page: they can take long to come, and that one is no younger for it.
+                    let asked = SystemTime::now();
+                    Loaded::Songs(id.clone(), version, client.playlist_uris(&id), Some(asked))
+                }
             });
         }
     }
 
-    /// A playlist was read for the sheet.
-    pub(super) fn read(&mut self, state: &mut State, id: String, version: Option<String>, songs: Result<Vec<String>, ApiError>) -> bool {
+    /// Keeps the songs of a playlist for the next run, unless they may be of another version by now.
+    fn keep_songs(&self, id: &str, version: Option<&str>, songs: &[String], asked: SystemTime) {
+        let (Some(answers), Some(version)) = (&self.answers, version) else { return };
+        let known = self.library.playlist(id).and_then(|playlist| playlist.snapshot_id.as_deref());
+        if known == Some(version) && self.edits.may_keep(id, version) {
+            answers.set_songs(id, version, songs, asked);
+        }
+    }
+
+    /// A playlist was read for the sheet. If Spotify was `asked` for it, it is kept: what was kept already
+    /// is no younger for being read.
+    pub(super) fn read(
+        &mut self,
+        state: &mut State,
+        id: String,
+        version: Option<String>,
+        songs: Result<Vec<String>, ApiError>,
+        asked: Option<SystemTime>,
+    ) -> bool {
         self.edits.reading.remove(&id);
         let reviewed = match songs {
             Ok(songs) => {
+                if let Some(asked) = asked {
+                    self.keep_songs(&id, version.as_deref(), &songs, asked);
+                }
                 self.library.membership_mut().store(&id, version, songs);
                 self.review(state, &id)
             }
@@ -771,7 +919,9 @@ impl Session {
     /// Changes Spotify hasn't been told of yet. The program is ending: what is
     /// handed back hangs up when the last of them is made.
     pub fn unfinished(&mut self) -> Option<Receiver<()>> {
-        for Asked { list, what, said, together } in std::mem::take(&mut self.edits.later) {
+        let waited = std::mem::take(&mut self.edits.later);
+        let any = !waited.is_empty();
+        for Asked { list, what, said, together } in waited {
             let how = match what {
                 What::Add(songs) => How::Add { songs, unseen: true },
                 What::Remove(song) => How::Remove { song, copies: 0 },
@@ -779,10 +929,34 @@ impl Session {
                 What::Move { .. } => continue,
             };
             if let Some(playlist) = uri::id(&list, Kind::Playlist).map(str::to_owned) {
+                // These don't pass through `outdate`.
+                if let Some(answers) = &self.answers {
+                    answers.forget_songs(&playlist);
+                }
                 self.edits.send(Change::Songs(Songs { playlist, how, version: None, follows: false, before: None }), said, together);
             }
         }
+        if any {
+            // The program may be gone before the disk has heard of it.
+            self.vault.flush();
+        }
         self.edits.lane = None;
         self.edits.end.take().filter(|_| self.edits.pending > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_versions_spotify_named_count_for_a_minute_on_both_clocks() {
+        assert!(!Names::default().are_recent((0.0, 0.0)), "it hasn't named any");
+        let names = Names::of(&[], (100.0, 5_000.0));
+        // Awake all the time, asleep for most of it, and with a clock that was put back.
+        let (lately, long_ago) = ([(100.0, 5_000.0), (159.0, 5_059.0)], [(160.0, 5_060.0), (110.0, 9_000.0), (110.0, 4_000.0)]);
+        for (now, recent) in lately.map(|now| (now, true)).into_iter().chain(long_ago.map(|now| (now, false))) {
+            assert_eq!(names.are_recent(now), recent, "{now:?}");
+        }
     }
 }

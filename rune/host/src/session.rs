@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use tint_player::PlayRequest;
 use tint_ui::app::{Backend, Intent, State};
 use tint_ui::model::{Account, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, ReleaseKind, Secret, Stage, Track};
-use tint_ui::navigation::{Route, Service};
+use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::player::{Clock, Notice};
 use tint_ui::search::{History, Past};
 use tint_ui::settings::Range;
@@ -433,6 +433,9 @@ pub struct Session {
     /// from before that.
     checking: Vec<String>,
     visible: bool,
+    /// The window came back, or the computer woke, and no page of the library has been in front
+    /// since to be looked at again.
+    owed: bool,
     vault: Vault,
     history: Keeper,
     finder: Finder,
@@ -548,6 +551,7 @@ impl Session {
             liked_rest: 0.0,
             checking: Vec::new(),
             visible: state.visible,
+            owed: false,
             vault,
             finder,
             finding: None,
@@ -872,9 +876,7 @@ impl Session {
             // What is on screen is from before the computer slept.
             Intent::Sleep(false) => {
                 self.next_read = state.now;
-                if state.nav.current() == &Route::Home {
-                    self.show(state, &Route::Home);
-                }
+                self.owed = true;
             }
             // The account's own, and the computer's, are the window's.
             Intent::GrantConnect
@@ -1688,7 +1690,15 @@ impl Session {
         self.visible = state.visible;
         // Home may have been left open for days.
         // And an album may have been saved on a phone meanwhile.
-        let left = back.then(|| state.nav.current().clone()).filter(|route| matches!(route, Route::Home | Route::Albums));
+        // Under the player, and behind YouTube Music, nobody sees that: the library is many requests, so it is
+        // looked at once it is in front. Only a return owes that look, or each closing of the player would ask.
+        self.owed |= back;
+        let front = state.nav.service() == Service::Spotify && state.nav.surface() == Surface::Library;
+        let left = (self.owed && self.visible && front).then(|| state.nav.current().clone());
+        if left.is_some() {
+            self.owed = false;
+        }
+        let left = left.filter(|route| matches!(route, Route::Home | Route::Albums));
         let mut changed = left.is_some();
         if let Some(route) = left {
             self.show(state, &route);

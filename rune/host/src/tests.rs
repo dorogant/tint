@@ -26,7 +26,7 @@ use tint_artwork::{Fetch, FetchError};
 use tint_ui::app::{Intent, State};
 use tint_ui::library::Action;
 use tint_ui::model::{Account, ArtId, ArtistRef, Card, Collection, CollectionKind, ConnectSection, Kept, Library, Loadable, Lyrics, Play};
-use tint_ui::navigation::{Route, Service};
+use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::player::Notice;
 use tint_ui::transport::{Command, Playback};
 use tint_web::{Client, Endpoints, Grant, MemoryGrantStore, Tokens};
@@ -1209,6 +1209,114 @@ fn a_home_that_was_left_open_is_read_again_when_the_window_is_back_in_view() {
         host.until("the window back in view", |host| asked(host) == times && host.settled());
         assert!(matches!(host.state.library.home, Loadable::Ready(_)), "what was there stays until then");
     }
+}
+
+/// How often the library was asked for: Home's history is one of its requests, and no other page's.
+fn libraries(host: &Host) -> usize {
+    host.to("GET", "/v1/me/player/recently-played").len()
+}
+
+/// A few frames of the window, long enough for a request that was started to arrive.
+fn frames(host: &mut Host) {
+    for _ in 0..3 {
+        host.session.poll(&mut host.state);
+        host.rest();
+    }
+}
+
+/// The window is out of view for a little longer than Home keeps, and comes back.
+fn away(host: &mut Host) {
+    host.state.visible = false;
+    host.session.poll(&mut host.state);
+    host.state.now += 601.0;
+    host.state.visible = true;
+    frames(host);
+}
+
+/// The library is a request for each fifty albums, and under the player nobody sees it.
+#[test]
+fn a_home_under_the_player_is_read_again_once_it_is_seen() {
+    for over in [Surface::NowPlaying, Surface::Lyrics] {
+        let mut host = Host::start(|_| None);
+        host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+        host.state.nav.show(over);
+        away(&mut host);
+        away(&mut host);
+        assert_eq!(libraries(&host), 1, "read under {over:?}");
+        // Two returns are owed one reading, and it is asked for once.
+        host.state.nav.back();
+        frames(&mut host);
+        assert_eq!(libraries(&host), 2, "{over:?} was closed");
+        frames(&mut host);
+        assert_eq!(libraries(&host), 2, "{over:?} was closed a while ago");
+        // Only a return of the window asks: a player opened and closed is no reason, however old Home is.
+        host.state.now += 601.0;
+        host.state.nav.show(over);
+        frames(&mut host);
+        host.state.nav.back();
+        frames(&mut host);
+        assert_eq!(libraries(&host), 2, "{over:?} was opened and closed in view");
+    }
+}
+
+/// YouTube Music's pages have a Home of their own, which is where that service always is.
+#[test]
+fn a_home_behind_youtube_music_is_read_again_once_it_is_seen() {
+    let mut host = Host::start(|_| None);
+    host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+    host.state.nav.show_service(Service::YouTubeMusic);
+    host.send(Intent::Show { service: Service::YouTubeMusic, route: Route::Home });
+    away(&mut host);
+    away(&mut host);
+    assert_eq!(libraries(&host), 1);
+    host.state.nav.show_service(Service::Spotify);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
+    // The window says which page it shows after the same frame's poll.
+    host.show(Route::Home);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
+}
+
+#[test]
+fn a_home_under_the_player_is_read_again_after_a_sleep_once_it_is_seen() {
+    let mut host = Host::start(|_| None);
+    host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+    let sleep = |host: &mut Host| {
+        host.send(Intent::Sleep(true));
+        host.state.now += 601.0;
+        host.send(Intent::Sleep(false));
+        frames(host);
+    };
+    host.state.nav.show(Surface::NowPlaying);
+    sleep(&mut host);
+    assert_eq!(libraries(&host), 1);
+    host.state.nav.back();
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
+    // In view it is read at once, as before.
+    sleep(&mut host);
+    assert_eq!(libraries(&host), 3);
+}
+
+/// Another page over the one that was owed: Home is read when it is gone to, as an old one always is.
+#[test]
+fn a_home_left_under_the_player_for_another_page_is_read_again_once() {
+    let mut host = Host::start(|_| None);
+    host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+    host.state.nav.show(Surface::NowPlaying);
+    away(&mut host);
+    let list = Route::Playlist(id("Mine"));
+    host.state.nav.push(list.clone());
+    host.session.poll(&mut host.state);
+    host.show(list);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 1);
+    host.state.nav.back();
+    host.session.poll(&mut host.state);
+    host.show(Route::Home);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
 }
 
 /// An account that has played nothing, so that there is no last song to offer.

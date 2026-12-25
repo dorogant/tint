@@ -11,15 +11,17 @@ use crate::vault::{self, Vault};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, SystemTime};
 use tint_ui::model::{ArtId, Palette};
 use tint_ui::spotify::Left;
 use tint_ui::transport::Repeat;
-use tint_web::Shelf;
+use tint_web::{Paging, PlaylistItem, Shelf};
 
 const ANSWERS: &str = "Answers";
 /// Beside them, the covers that were fetched (`artwork`).
@@ -42,7 +44,8 @@ fn keeps(address: &str) -> Option<Duration> {
     let from_the_top = query.split('&').any(|part| part == "offset=0");
     match parts[..] {
         ["me"] | ["me", "playlists" | "albums"] | ["me", "player", "recently-played"] | ["me", "top", _] => MEANWHILE,
-        // The first screen of a list. What comes after it has moved by the next time.
+        // The first screen of a list. What comes after it has moved by the next time, but in a playlist
+        // that is still of the same version (`Answers::page`).
         ["me", "tracks"] | ["playlists", _, "items"] if from_the_top => MEANWHILE,
         ["albums", _] | ["albums", _, "tracks"] | ["artists", _] => Some(14 * DAY),
         // Something may have come out since.
@@ -51,6 +54,12 @@ fn keeps(address: &str) -> Option<Duration> {
         ["search"] if query.contains("q=artist%3A%22") && query.ends_with("&type=track") => Some(DAY),
         _ => None,
     }
+}
+
+/// Whether it is the address of a page of a playlist's songs.
+fn is_songs_of_playlist(address: &str) -> bool {
+    let path = address.split('?').next().unwrap_or(address);
+    path.split_once("/v1/playlists/").is_some_and(|(_, rest)| rest.ends_with("/items"))
 }
 
 /// The saved albums, which `tint_web` asks for in pages of fifty: the first, and with its answer in
@@ -157,6 +166,10 @@ pub struct Answers {
     /// The listener has signed out, or in as somebody else.
     closed: Arc<AtomicBool>,
     albums: Mutex<Albums>,
+    /// The pages of playlists that a list is asking for, each by the thread that asks. For a later one the
+    /// name it is kept under, and the version of the playlist that was known when it was asked for. None for
+    /// the first, which is kept at its address, with a note of its own (`set_version`).
+    asked: Mutex<HashMap<ThreadId, Option<(String, String)>>>,
 }
 
 impl Answers {
@@ -164,7 +177,7 @@ impl Answers {
     pub fn of(vault: &Vault) -> Option<Arc<Answers>> {
         let folder = vault.cache(ANSWERS)?;
         let (swept, closed, albums) = (Arc::new(Once::new()), Arc::default(), Mutex::default());
-        let mut answers = Answers { vault: vault.clone(), folder, swept, closed, albums };
+        let mut answers = Answers { vault: vault.clone(), folder, swept, closed, albums, asked: Mutex::default() };
         let noted = answers.find(FIRST_ALBUMS).and_then(|(noted, _)| String::from_utf8(noted).ok());
         answers.albums = Mutex::new(Albums { noted, ..Albums::default() });
         Some(Arc::new(answers))
@@ -220,9 +233,17 @@ impl Answers {
         });
     }
 
-    /// Which version of a playlist its first songs are of that are kept here.
+    /// Which version of a playlist its first songs are of that are kept here, and whether that was noted
+    /// long enough ago for the later ones to be kept and taken from here (`SETTLES`). One from the future
+    /// is of a clock that was wrong, and says nothing of that.
+    pub fn note(&self, playlist: &str) -> Option<(String, bool)> {
+        let (version, age) = self.find(&version_of(playlist))?;
+        Some((String::from_utf8(version).ok()?, (SETTLES..Duration::MAX).contains(&age)))
+    }
+
+    #[cfg(test)]
     pub fn version(&self, playlist: &str) -> Option<String> {
-        String::from_utf8(self.find(&version_of(playlist))?.0).ok()
+        Some(self.note(playlist)?.0)
     }
 
     /// Notes that version. None when they are no longer the playlist's first songs. From the
@@ -233,6 +254,45 @@ impl Answers {
             Some(version) => self.put(&address, version.as_bytes()),
             None => self.remove(&address),
         }
+    }
+
+    /// The songs of a playlist from `offset` on, where they were kept with this very `version`. Reads a file.
+    pub fn page(&self, playlist: &str, offset: usize, version: &str) -> Option<Paging<PlaylistItem>> {
+        // Two playlists without a version are no more the same than any others.
+        if version.is_empty() {
+            return None;
+        }
+        let (kept, _) = self.find(&page_of(playlist, offset)).filter(|(_, age)| *age < PAGE_LASTS)?;
+        serde_json::from_slice(kept.strip_prefix(version.as_bytes())?.strip_prefix(b"\n")?).ok()
+    }
+
+    /// Has `ask` ask Spotify for the songs of a playlist from `offset` on, on this thread, and keeps them
+    /// with `version`, the one that was known when they were asked for. It may be another by the time they
+    /// come, and they would be taken for songs of that one. One that is older than they are does no harm:
+    /// Spotify names the newer one sooner or later, and then they aren't taken any more.
+    pub fn keeping<T>(&self, playlist: &str, offset: usize, version: String, ask: impl FnOnce() -> T) -> T {
+        self.noting(Some((page_of(playlist, offset), version)), ask)
+    }
+
+    /// Has `ask` ask Spotify for the first songs of a playlist, on this thread, and keeps them.
+    pub fn keeping_first<T>(&self, ask: impl FnOnce() -> T) -> T {
+        self.noting(None, ask)
+    }
+
+    /// By the thread, and only for as long as it asks. "Add to playlist" asks for the same pages, and what
+    /// comes for that isn't kept: nobody says which version it is of, and its first page would take the
+    /// place of the one that a version is noted for.
+    fn noting<T>(&self, page: Option<(String, String)>, ask: impl FnOnce() -> T) -> T {
+        let thread = thread::current().id();
+        self.asked().insert(thread, page);
+        let answer = ask();
+        // It is still here if they didn't come.
+        self.asked().remove(&thread);
+        answer
+    }
+
+    fn asked(&self) -> MutexGuard<'_, HashMap<ThreadId, Option<(String, String)>>> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn remove(&self, address: &str) {
@@ -325,6 +385,15 @@ impl Shelf for Answers {
         if is_first_albums(address) {
             self.first_albums_came(&answer);
         }
+        if is_songs_of_playlist(address) {
+            let asked = self.asked().remove(&thread::current().id());
+            match asked {
+                None => return,
+                // In one file: of two, one could be there without the other.
+                Some(Some((name, version))) => return self.put(&name, &[version.as_bytes(), b"\n", &answer].concat()),
+                Some(None) => {}
+            }
+        }
         if keeps(address).is_some() {
             self.put(address, &answer);
         }
@@ -357,6 +426,21 @@ pub struct Song {
     /// None where it couldn't be changed.
     pub volume: Option<f32>,
 }
+
+/// Nor this.
+fn page_of(playlist: &str, offset: usize) -> String {
+    format!("songs of {playlist} from {offset}")
+}
+
+/// So long after a version was noted Spotify has no songs from before it any more. Until then it may name
+/// the new version already and still send those, and kept under it they would be taken for its own in
+/// every run: a song twice or not at all, and a move among them would be of another song. By the
+/// computer's clock, as the time it sleeps is time for Spotify too.
+const SETTLES: Duration = Duration::from_secs(10 * 60);
+
+/// How long the later pages of a playlist are taken from here while its version stays the same. What
+/// Spotify says of a song can change without it, such as whether it can be played.
+const PAGE_LASTS: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 /// Nor this: which first page the later pages of the saved albums belong to.
 const FIRST_ALBUMS: &str = "first page of the saved albums";
@@ -576,6 +660,84 @@ mod tests {
         // Behind one that is missing nothing is.
         fs::remove_file(answers.folder.join(name(&first))).unwrap();
         assert!(album("second").is_none());
+    }
+
+    #[test]
+    fn a_version_counts_as_settled_ten_minutes_after_it_was_noted() {
+        let folder = Folder::new("settled");
+        let answers = folder.answers();
+        answers.set_version("p", Some("one"));
+        answers.vault.flush();
+        let settled = || answers.note("p").map(|(version, settled)| (version == "one", settled));
+        assert_eq!(settled(), Some((true, false)));
+        for (seconds, long_enough) in [(9 * 60, false), (10 * 60, true), (24 * 60 * 60, true)] {
+            date(&answers, &version_of("p"), Duration::from_secs(seconds));
+            assert_eq!(settled(), Some((true, long_enough)), "{seconds}");
+        }
+        // The clock was put back since.
+        let file = File::options().write(true).open(answers.folder.join(name(&version_of("p")))).unwrap();
+        file.set_modified(SystemTime::now() + DAY).unwrap();
+        assert_eq!(settled(), Some((true, false)));
+    }
+
+    const FROM_100: &str = "https://api.spotify.com/v1/playlists/p/items?additional_types=track&limit=100&offset=100";
+
+    /// Asks for the hundred songs of `p` after the first hundred and gets this many entries.
+    fn ask(answers: &Answers, version: &str, entries: usize) {
+        let songs = format!(r#"{{"items":[{}],"next":null}}"#, vec!["{}"; entries].join(","));
+        answers.keeping("p", 100, version.into(), || answers.keep(FROM_100, songs.into_bytes()));
+        answers.vault.flush();
+    }
+
+    /// How many entries of them are kept as those of `version`.
+    fn entries(answers: &Answers, version: &str) -> Option<usize> {
+        answers.page("p", 100, version).map(|page| page.items.len())
+    }
+
+    #[test]
+    fn the_later_songs_of_a_playlist_are_there_for_the_version_they_were_asked_for_with() {
+        let folder = Folder::new("pages");
+        let answers = folder.answers();
+        ask(&answers, "one", 2);
+        let answers = folder.answers();
+        assert_eq!(entries(&answers, "one"), Some(2));
+        assert_eq!(["", "on", "one\n", "onetwo", "two"].map(|version| entries(&answers, version)), [None; 5]);
+        assert!(answers.page("p", 200, "one").is_none() && answers.page("q", 100, "one").is_none());
+        // Spotify's address says nothing of the version, so nothing is there.
+        assert!(answers.last(FROM_100).is_none() && answers.good(FROM_100).is_none());
+        // Those of another version take their place.
+        ask(&answers, "two", 3);
+        assert_eq!((entries(&answers, "one"), entries(&answers, "two")), (None, Some(3)));
+        date(&answers, &page_of("p", 100), 14 * DAY - HOUR);
+        assert_eq!(entries(&answers, "two"), Some(3));
+        date(&answers, &page_of("p", 100), 14 * DAY);
+        assert_eq!(entries(&answers, "two"), None);
+        ask(&answers, "", 1);
+        assert_eq!(entries(&answers, ""), None, "no version is none that they could be of");
+    }
+
+    #[test]
+    fn the_songs_of_a_playlist_are_kept_only_for_the_thread_that_asks_for_them_as_a_page() {
+        let folder = Folder::new("asked");
+        let answers = folder.answers();
+        // They don't come, and "Add to playlist" asks for the same on that thread and on another.
+        answers.keeping("p", 100, "one".into(), || ());
+        answers.keep(FROM_100, b"{}".to_vec());
+        let other = || answers.keep(FROM_100, b"{}".to_vec());
+        answers.keeping("p", 100, "one".into(), || thread::scope(|scope| _ = scope.spawn(other)));
+        answers.vault.flush();
+        assert_eq!(entries(&answers, "one"), None);
+        // So with its first songs.
+        let first = FROM_100.replace("offset=100", "offset=0");
+        let come = || answers.keep(&first, b"{}".to_vec());
+        answers.keeping_first(|| ());
+        come();
+        answers.keeping_first(|| thread::scope(|scope| _ = scope.spawn(come)));
+        answers.vault.flush();
+        assert!(answers.last(&first).is_none() && answers.asked().is_empty());
+        answers.keeping_first(come);
+        answers.vault.flush();
+        assert!(answers.last(&first).is_some() && answers.asked().is_empty());
     }
 
     #[cfg(unix)]

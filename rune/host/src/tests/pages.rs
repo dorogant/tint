@@ -192,6 +192,57 @@ fn a_question_that_is_refused_for_hours_takes_no_other_with_it() {
     assert_eq!((host.to("GET", "/v1/me/player/recently-played").len(), host.to("GET", "/v1/me/playlists").len()), (1, 2));
 }
 
+/// Which version of a playlist Spotify has is asked when its page is opened and before it is changed. Being
+/// refused that for hours says nothing of what plays on another device, which is looked at and paused as before.
+fn the_other_device_stays_in_reach(asks: impl Fn(&mut Host, &Stored)) {
+    let list = Stored::of("Mine", &["One"]);
+    let address = list.path();
+    let mut host = Host::start(account(&[&list], move |request| match request.path.as_str() {
+        "/v1/me/player" if request.method == "GET" => playing(&track("Voyager", "DaftPunk", "Discovery"), true, 30_000),
+        path if path == address => Reply::in_hours(10),
+        _ => None,
+    }));
+    host.until("the song", |host| host.state.player.track.is_some() && host.settled());
+    host.rest();
+    asks(&mut host, &list);
+    assert_eq!((host.to("GET", &list.path()).len(), host.to("GET", "/v1/me/player").len()), (1, 1));
+
+    host.state.now = 6.0;
+    host.until("the next look is answered", Host::settled);
+    let looks = host.to("GET", "/v1/me/player").len();
+    host.send(Intent::Transport(Command::TogglePlayPause));
+    host.until("the pause is answered", Host::settled);
+    let pauses = host.to("PUT", "/v1/me/player/pause").len();
+    assert_eq!((looks, pauses, host.message()), (2, 1, None), "looks, pauses and what is said");
+
+    // Pages and changes keep to the one refusal: it isn't asked for again until then.
+    adds(&mut host, &list, "Two");
+    opens(&mut host, &list);
+    assert_eq!(host.to("GET", &list.path()).len(), 1);
+}
+
+fn adds(host: &mut Host, list: &Stored, name: &str) {
+    host.act(Action::Add { playlist: list.uri(), song: song_uri(name) });
+    host.rest();
+    assert_eq!(list.songs().last().unwrap(), name);
+}
+
+fn opens(host: &mut Host, list: &Stored) {
+    host.show(Route::Playlist(list.uri().rsplit(':').next().unwrap().into()));
+    host.rest();
+    assert_eq!(rows(host, &list.uri()), list.songs());
+}
+
+#[test]
+fn a_playlist_opened_while_its_version_is_refused_for_hours_leaves_the_other_device_in_reach() {
+    the_other_device_stays_in_reach(opens);
+}
+
+#[test]
+fn a_playlist_changed_while_its_version_is_refused_for_hours_leaves_the_other_device_in_reach() {
+    the_other_device_stays_in_reach(|host, list| adds(host, list, "Three"));
+}
+
 // MARK: As far as it is looked at
 
 #[test]

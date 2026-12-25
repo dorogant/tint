@@ -8,14 +8,14 @@
 use crate::app::{State, Tint};
 use crate::components::swapped;
 use crate::controls::{Kit, PRESSED, Segment, chip, segmented, sheen, slider, toggle};
-use crate::form::{chief, dimmed, marked, push, segment, words};
+use crate::form::{self, chief, dimmed, marked, push, segment, words};
 use crate::icons::{CLOSE, DOWN, PLUS, REDO, REPEAT, UNDO, VOLUME, WAVES};
 use crate::library::pressed;
 use crate::model::Shaping;
 use crate::settings::{Curve, Effect, Equalizer, Tone};
 use crate::theme::{INK, SECONDARY, TERTIARY, WHITE, accent, hairline, well};
 use crate::words::{decimal, fill, t};
-use rune::{Align, Color, El, Icon, Key, PopupItem, PopupMenu, TextEdit, TextStyle, Tx, col, el, icon, row, spacer, text_input};
+use rune::{Align, Color, El, Icon, Key, PopupItem, PopupMenu, TextEdit, Tx, col, el, icon, row, spacer};
 
 mod chart;
 
@@ -349,7 +349,7 @@ fn naming(app: &Tint) -> El {
     let s = app.scale();
     let text = &app.preferences.equalizer.name;
     let height = s.px(30.0);
-    let input = text_input(text, TextStyle::new(s.type_size(12.5), 500.0))
+    let input = form::typed(app, text, 12.5)
         .key("equalizer-name")
         .label(t("Preset name"))
         .single_line()

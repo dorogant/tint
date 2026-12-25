@@ -440,6 +440,8 @@ pub(crate) struct Feed {
     pub dt: f32,
     /// Seconds from one refresh of the display to the next, where a woken window is drawn at once (`Pace`).
     pub refresh: Option<f32>,
+    /// Whether this picture is one that `Pace` asked for, where the window goes by that.
+    pub asked: Option<bool>,
     /// A song is playing in a window somebody can see, with motion allowed.
     pub alive: bool,
     /// Motion is off: one still picture.
@@ -606,6 +608,8 @@ pub(crate) struct Stage {
     motions: [ported::Motion; LIVE - 1],
     /// Seconds since each kind's picture was drawn.
     waited: [f32; LIVE],
+    /// Seconds that pictures nobody asked for have taken since the last one that was (`Feed::asked`).
+    passed: f32,
     drawn: [Option<Drawn>; LIVE],
     /// Pictures drawn so far, and which of them each kind's is.
     version: u64,
@@ -632,6 +636,7 @@ impl Default for Stage {
             dent: Dent::default(),
             motions: PORTED.map(ported::Motion::new),
             waited: [0.0; LIVE],
+            passed: 0.0,
             drawn: Default::default(),
             version: 0,
             versions: [0; LIVE],
@@ -850,6 +855,9 @@ impl Stage {
             }
         }
 
+        // The pictures that weren't asked for are no part of how often there is one.
+        let passed = if feed.asked == Some(false) { self.passed + feed.dt } else { 0.0 };
+
         self.covered = if feed.covered { self.covered + feed.dt } else { 0.0 };
         // Mercury has a time of its own for that, with a wave now and then from where it likes.
         let murmur = if feed.alive { self.murmur.instead(heard, feed.dt) } else { None };
@@ -905,7 +913,9 @@ impl Stage {
                 veil: fade.map_or(0.0, Fade::veil),
             };
             self.waited[kind] += feed.dt;
-            let is_time = flowing && is_due(self.waited[kind], feed.dt, rate, feed.refresh);
+            // At the window's own pace it takes those pictures alone. Between them there are others, for a pointer that
+            // moves, a button that lights up, a caret: drawn with one of those, it was early once and late the next time.
+            let is_time = flowing && feed.asked.unwrap_or(true) && is_due(self.waited[kind], self.passed + feed.dt, rate, feed.refresh);
             let due = is_time || self.drawn[kind].as_ref().is_none_or(|last| !flowing && *last != drawn);
             if !due {
                 continue;
@@ -962,6 +972,7 @@ impl Stage {
             }
             self.placed.push((slot.index, shown, number, way));
         }
+        self.passed = passed;
         // While one kind fades into the next both fill the window, and the one that leaves is the last.
         match slots.iter().filter(|slot| slot.fills(feed.window)).find_map(|slot| slot.kind.live()) {
             None => self.behind = None,
@@ -978,6 +989,15 @@ impl Stage {
         let shown = if gpu.can_draw(kind) { Some(kind) } else { self.behind };
         let picture = shown.and_then(|kind| gpu.pictures[kind].as_ref().map(|(canvas, _)| (&canvas.view, self.versions[kind], canvas.size)));
         Some(picture.unwrap_or((&gpu.ground.0, 0, [1, 1])))
+    }
+
+    /// Seconds since what fills the window was drawn.
+    pub(crate) fn since(&self) -> f32 {
+        self.behind.map_or(0.0, |kind| self.waited[kind])
+    }
+
+    pub(crate) fn drawn_so_far(&self) -> u64 {
+        self.version
     }
 
     /// The size of that picture for the kind that fills the window now.
@@ -1062,6 +1082,7 @@ mod tests {
             let feed = Feed {
                 dt: Rig::FRAME,
                 refresh: None,
+                asked: None,
                 alive: self.playing,
                 still: false,
                 wanted: self.cover,

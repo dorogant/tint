@@ -8,7 +8,7 @@
 
 use crate::app::{Intent, State, Tint};
 use crate::components::{coin, swapped};
-use crate::form::push;
+use crate::form::{self, push};
 use crate::fx;
 use crate::icons::{ALERT, CLOSE, FORWARD, SCREEN};
 use crate::model::{Account, Link, Secret, Stage};
@@ -17,7 +17,7 @@ use crate::player::Notice;
 use crate::preferences::{choose, is_client_id};
 use crate::theme::{BLACK, SECONDARY, TERTIARY, TROUBLE, WHITE, accent, accent_hex, hairline, ink, smooth};
 use crate::words::{fill, relay, t};
-use rune::{Align, Color, El, TextEdit, TextStyle, Transition, Tx, WakeKey, col, el, icon, row, text, text_input};
+use rune::{Align, Color, El, TextEdit, TextStyle, Transition, Tx, WakeKey, col, el, icon, row, text};
 
 /// The page's scroll view.
 pub(crate) const PAGE: &str = "page:welcome";
@@ -568,7 +568,7 @@ fn waits(app: &Tint, words: Option<El>) -> El {
 fn entry(app: &Tint, key: &'static str, prompt: &str, edit: fn(&mut Tint) -> &mut TextEdit, text: &TextEdit, submit: fn(&mut Tint, &mut Tx), take: Take) -> El {
     let s = app.scale();
     let height = s.px(42.0);
-    let mut input = text_input(text, TextStyle::new(s.type_size(14.0), 500.0))
+    let mut input = form::typed(app, text, 14.0)
         .key(key)
         .label(t(prompt))
         .single_line()

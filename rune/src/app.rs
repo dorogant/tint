@@ -311,6 +311,11 @@ impl State {
         self.visible && self.front() && !self.still.get()
     }
 
+    /// A song plays and what goes with it moves: the background, the playhead, the visualizer.
+    pub(crate) fn flows(&self) -> bool {
+        self.watched() && self.player.transport.playback == Playback::Playing
+    }
+
     /// The music is what this page is for: Now Playing, and TV mode over any page.
     pub(crate) fn is_show(&self) -> bool {
         self.nav.surface() == Surface::NowPlaying || self.away()

@@ -36,11 +36,13 @@ use crate::pace::Pace;
 use crate::player::wave;
 use crate::playing::{strip, turn};
 use crate::settings::{Behind, CoverShape, Heading};
-use crate::transport::Playback;
 use rune::compose::{CacheTrim, Compositor, CpuFrame, Frame};
 use rune::render::{EffectPhase, EffectSite, Instance, KIND_EFFECT};
 use rune_fx::{DistortParams, Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, Shape};
 use std::thread::{self, JoinHandle};
+
+/// Lit by less than this the lamp the pointer carries isn't seen, for the pointer has gone elsewhere.
+const DARK: f32 = 0.02;
 
 /// The compositor: every effect slot in the frame gets its material.
 /// `app::window` attaches it; nothing else needs to know it exists.
@@ -58,6 +60,8 @@ pub struct Gfx {
     /// It is wanted as soon as the display takes one. Otherwise `pace` says when.
     hurried: bool,
     pace: Pace,
+    /// What a hand stirred up settles, with the hand gone.
+    settles: bool,
     /// Whether it draws with slow graphics, once it has looked.
     slow: Option<bool>,
     /// The processor has painted the window's first picture.
@@ -90,6 +94,11 @@ impl Gfx {
     /// The pixels the live background behind the window is drawn with.
     pub fn backdrop_size(&self) -> Option<[u32; 2]> {
         self.stage.behind_size()
+    }
+
+    /// How many pictures the live backgrounds have been given so far.
+    pub fn backdrops_drawn(&self) -> u64 {
+        self.stage.drawn_so_far()
     }
 
     /// The live backgrounds something is kept on the GPU for now, besides their shaders.
@@ -150,7 +159,7 @@ impl Gfx {
         let state: &State = &f.rt.state;
         let (visible, still) = (state.visible, state.still.get());
         let watched = state.watched();
-        let alive = watched && state.player.transport.playback == Playback::Playing;
+        let alive = state.flows();
         if alive {
             self.phase += step;
         }
@@ -186,7 +195,7 @@ impl Gfx {
         }
         // A wave crosses the whole window in a second, on whichever page it was sent.
         let ripple = state.ripple.clone();
-        self.hurried = state.hurries() || ripple.is_some() || walking || sheds || dealing || coin.is_some() || self.cache.as_ref().is_some_and(|cache| cache.bands.stirred());
+        self.hurried = state.hurries() || ripple.is_some() || walking || sheds || dealing || coin.is_some() || !self.settles && self.cache.as_ref().is_some_and(|cache| cache.bands.stirred());
         // At this page's own pace they wait for the picture that `Pace` asks for: shown now, they
         // would ask for one at the next refresh. What has come to rest is shown at rest.
         if self.hurried || !(sounding || swaying) {
@@ -206,6 +215,7 @@ impl Gfx {
         let feed = backdrop::Feed {
             dt: step as f32,
             refresh: self.pace.refresh(),
+            asked: self.pace.asked(),
             alive,
             still,
             wanted: wanted.map(|color| color.map(|channel| channel / 255.0)),
@@ -341,12 +351,18 @@ impl Compositor<Tint> for Gfx {
         let stirred = cache.bands.stir(&plan.bands, moment.heading, lamp.filter(|_| moment.over[0]), cover, step, still) && moment.visible;
         let tile = moment.tile.map(|at| at.map(|side| side * plan.scale));
         let stirred = stirred | (cache.tiles.follow(&plan.tiles, tile, step) && moment.visible);
-        self.hurried |= stirred;
+        // Once the hand has gone it settles for a second or more, and goes by the pace of a page that is there to be
+        // watched. A display of 144 had the whole window drawn 144 times a second for it, over the pointer's next errand.
+        self.settles = stirred && moment.lamp.is_none_or(|lamp| lamp.lit < DARK) && !self.pace.has_every_refresh();
+        if self.settles {
+            self.pace.draws(true, slow);
+        }
+        self.hurried |= stirred && !self.settles;
         moving |= stirred;
         moving |= cache.prepare(f, &mut plan, &self.stage, &moment, lamp.filter(|_| moment.over[1]), feed.dusk);
         moving |= cache.draw(f, &plan, &self.stage, step, still) && moment.visible;
         self.flowing = moving || moment.stirring;
-        self.pace.drawn(moment.now, self.flowing && !self.hurried, self.flowing && self.hurried);
+        self.pace.drawn(moment.now, self.flowing && !self.hurried, self.flowing && self.hurried, f64::from(self.stage.since()));
         if let Some(dawn) = &mut self.dawn {
             dawn.lay(f, &mut cache.whole, step);
         }

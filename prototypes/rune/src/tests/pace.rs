@@ -147,20 +147,35 @@ impl Window {
     /// room for one more: just after a refresh. A wake is late by up to a millisecond, and a picture is
     /// drawn in three.
     fn woken(&mut self, seconds: f64, hertz: f64) -> Vec<i64> {
+        self.woken_for(seconds, hertz, |_| true)
+    }
+
+    /// The same of those pictures alone that `counts` says count.
+    fn woken_for(&mut self, seconds: f64, hertz: f64, counts: impl FnMut(&Window) -> bool) -> Vec<i64> {
+        self.woken_by(seconds, hertz, |_, _| false, counts)
+    }
+
+    /// The same with a `hand` at the window, which is told how many seconds have gone. The window is drawn with the
+    /// next refresh for what it does, which it says it did.
+    fn woken_by(&mut self, seconds: f64, hertz: f64, mut hand: impl FnMut(&mut Window, f64) -> bool, mut counts: impl FnMut(&Window) -> bool) -> Vec<i64> {
         let every = 1.0 / hertz;
         let (began, _) = display::NOW.get();
         let (mut now, mut stayed) = (began, Vec::new());
         while now < began + seconds {
+            let touched = hand(self, now - began);
             let wake = self.screen.runtime.next_wake().map_or(f64::MAX, |wait| wait.as_secs_f64());
             let late = 0.0005 + 0.0005 * (now * 6007.0).sin();
-            let next = if self.moves() { ((now / every).floor() + 1.0) * every + 0.0002 } else { display::wakes(now, wake.max(0.0), every) + late };
+            let next = if touched || self.moves() { ((now / every).floor() + 1.0) * every + 0.0002 } else { display::wakes(now, wake.max(0.0), every) + late };
             self.undrawn += next - now;
-            let moves = self.moves();
+            let moves = touched || self.moves();
             display::NOW.set((next, every));
             let drawn = self.wake(next - now);
             now = next;
             if moves || drawn {
                 self.screen.compose(std::mem::take(&mut self.undrawn), false);
+                if !counts(self) {
+                    continue;
+                }
                 let from = ((now + 0.003) / every).ceil() as i64;
                 stayed.extend(self.seen.replace(from).map(|before| from - before));
             }
@@ -607,4 +622,92 @@ fn with_motion_off_the_words_and_the_pages_jump_and_with_it_on_again_they_glide(
     // The seventh line begins 5.5 seconds on, and each of the next ones a few seconds after the last.
     assert!(steps(true, 6.5) <= 3, "the words glide with motion off");
     assert!(steps(false, 8.0) > 10, "the words jump with motion on");
+}
+
+/// Every blink of the caret had the window drawn between two pictures for the music, and the background behind Search
+/// went on unevenly. It blinks while nothing moves, and stands there from the song's first picture on.
+#[test]
+fn the_caret_in_search_keeps_the_background_on_its_usual_beat() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (hertz, stays) in [(60.0, 2), (144.0, 5)] {
+        display::NOW.set((3.0, 1.0 / hertz));
+        let Some(mut window) = Window::playing(open(SIZE, 1.0), Backdrop::Mercury) else { return };
+        // Without the keyboard a window has no caret at all.
+        window.screen.runtime.window_focus(true);
+        window.screen.runtime.state.watch_display(display::refresh);
+        window.out_of_step();
+        for size in [(1920.0, 1080.0), SIZE] {
+            window.screen.resize(size, 1.0);
+            window.woken(0.5, hertz);
+        }
+        tap(&mut window.screen.runtime, "search-focus");
+        window.woken(1.5, hertz);
+        assert!(window.screen.runtime.state.search.field.focused);
+        let blinks = |window: &Window| window.screen.runtime.core().motion_wake_deadline().is_some();
+        for again in [false, true] {
+            let seen = window.woken(4.0, hertz);
+            assert!(!seen.is_empty() && seen.iter().all(|&gap| gap == stays), "{hertz} Hz, played again: {again}: {seen:?}");
+            let (mut before, _) = (window.screen.gfx.backdrops_drawn(), window.seen.take());
+            let behind = window.woken_for(4.0, hertz, |window| {
+                let now = window.screen.gfx.backdrops_drawn();
+                std::mem::replace(&mut before, now) != now
+            });
+            assert!(!behind.is_empty() && behind.iter().all(|&gap| gap == stays), "{hertz} Hz, the background, played again: {again}: {behind:?}");
+            assert!(!blinks(&window));
+            window.screen.toggle_playback();
+            window.woken(3.0, hertz);
+            assert!(blinks(&window), "it stands still with the song paused");
+            window.screen.toggle_playback();
+            window.woken(1.5, hertz);
+        }
+    }
+}
+
+/// The pointer went from the heading of an album, whose glass it had stirred up, to the bar. The window was drawn at
+/// every refresh until the glass had settled, 1.7 seconds later, and when that was over the background stood still for
+/// 8 refreshes of a display of 144 in place of 5. On a display of 60 it was 3 in place of 2, now and then.
+#[test]
+fn the_background_goes_on_evenly_as_the_pointer_leaves_a_heading_for_the_bar() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Hertz, whether the graphics are slow, the refreshes a picture of the background is there for, and one more only
+    // where what settles has the window drawn at a pace that isn't a multiple of the background's.
+    for (hertz, slow, stays, most) in [(60.0, false, 2, 2), (60.0, true, 2, 2), (144.0, false, 5, 6), (144.0, true, 5, 6)] {
+        for (album, wait) in [(true, 0), (true, 1), (true, 2), (false, 0), (false, 1)] {
+            display::NOW.set((3.0, 1.0 / hertz));
+            let Some(mut window) = Window::playing(open(SIZE, 1.0), Backdrop::Mercury) else { return };
+            // After some moves of the pointer a debug build makes the views again, to see that they are the same.
+            window.screen.runtime.check_live_only(false);
+            window.screen.runtime.state.watch_display(display::refresh);
+            window.screen.gfx.set_slow(slow);
+            window.out_of_step();
+            if album {
+                window.screen.runtime.update(|app, _| _ = app.nav.open("spotify:album:1"));
+            }
+            window.woken(3.0, hertz);
+            let from = (SIZE.0 * 0.6, SIZE.1 * 0.2);
+            window.screen.runtime.pointer_move(from.0, from.1);
+            window.woken(2.0 + f64::from(wait) / hertz, hertz);
+            let [left, top, width, _] = rect(&window.screen.runtime, "bar-song");
+            let to = (left + width / 2.0, top + 4.0);
+            let (mut drawn, mut pictures) = (window.screen.gfx.backdrops_drawn(), 0);
+            window.seen = None;
+            let hand = |window: &mut Window, gone: f64| {
+                let along = (gone / 0.1) as f32;
+                if along < 1.0 {
+                    window.screen.runtime.pointer_move(from.0 + (to.0 - from.0) * along, from.1 + (to.1 - from.1) * along);
+                }
+                along < 1.0
+            };
+            let seen = window.woken_by(3.0, hertz, hand, |window| {
+                pictures += 1;
+                let now = window.screen.gfx.backdrops_drawn();
+                std::mem::replace(&mut drawn, now) != now
+            });
+            let what = format!("{hertz} Hz, slow: {slow}, an album: {album}, {wait}");
+            assert!(seen.len() > 80 && seen.iter().all(|gap| (stays - 1..=most).contains(gap)), "{what}: {seen:?}");
+            assert!(seen[seen.len() - 20..].iter().all(|gap| *gap == stays), "{what}: {seen:?}");
+            // Without what settles there are 90 in three seconds, and with every refresh of the faster display it had 287.
+            assert!(pictures < 230, "{what}: {pictures} pictures in three seconds");
+        }
+    }
 }

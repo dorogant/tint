@@ -20,7 +20,7 @@ use crate::theme::{WHITE, accent};
 use crate::toolbar::WORDS;
 use crate::transport::Playback;
 use crate::words::{fill, relay, t};
-use rune::{Align, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, spacer, text_input};
+use rune::{Align, El, Key, KeyEvent, TextEdit, Tx, col, el, row, spacer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -239,7 +239,7 @@ pub(crate) fn field(app: &Tint, width: f32, height: f32) -> El {
     } else {
         capsule = capsule.help(t("Search (F)"));
     }
-    let input = text_input(field, TextStyle::new(scale.type_size(WORDS), 500.0))
+    let input = form::typed(app, field, WORDS)
         .key("search").label(t("Search")).single_line().max_len(256)
         .placeholder(t("Search"), WHITE.alpha(0.72)).color(WHITE)
         .grow(1.0).shrink().min_w(0.0).h(height).align_y(Align::Center)

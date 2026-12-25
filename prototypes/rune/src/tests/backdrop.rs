@@ -79,6 +79,11 @@ impl Screen {
         Some(Screen { gpu, ui, off, gfx: Gfx::default(), runtime })
     }
 
+    pub(super) fn resize(&mut self, points: (f32, f32), scale: f32) {
+        self.runtime.set_viewport(points, scale);
+        self.off = Offscreen::new(&self.gpu.device, (points.0 * scale) as u32, (points.1 * scale) as u32);
+    }
+
     pub(super) fn render(&mut self, dt: f64, read: bool) -> Vec<u8> {
         self.runtime.frame(dt);
         self.compose(dt, read)

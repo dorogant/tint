@@ -640,6 +640,31 @@ fn logging_out_forgets_the_key_and_whose_player_it_was_and_disconnecting_the_lib
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// Soloist says about once a second where the song is. A poll that reports a change has the whole view built.
+#[test]
+fn a_position_that_agrees_with_the_bar_is_no_change() {
+    let deck = Arc::new(Deck::default());
+    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    deck.says(CONNECTED);
+    deck.plays("Voyager");
+    // Whether it is liked is asked after everything else that a song brings with it.
+    host.until("it plays, and all about it is known", |host| {
+        host.state.player.clock.running && host.session.rests() && host.state.saved.get(&song_uri("Voyager")).is_some()
+    });
+    // The app clock stands still here, and the song on the bar with it.
+    let bar = host.state.player.position_ms(host.state.now);
+    let mut says = |position_ms: f64| {
+        deck.says(CoreEvent::Position { position_ms });
+        host.session.poll(&mut host.state)
+    };
+    let changes = [0.0, 60.0, 30.0, 90.0, 10.0].map(|off| says(bar + off));
+    assert_eq!(changes, [false; 5]);
+    assert!(says(bar + 5_000.0));
+    // The engine's clock is the real one, and has gone on since it was heard.
+    assert!((5_000.0..6_000.0).contains(&(host.state.player.position_ms(host.state.now) - bar)));
+}
+
 #[test]
 fn the_engine_goes_with_the_session() {
     let deck = Arc::new(Deck::default());

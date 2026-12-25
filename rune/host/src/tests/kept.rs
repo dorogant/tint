@@ -272,6 +272,41 @@ fn the_song_tint_was_closed_on_stays_on_the_bar_as_this_computers_engine_takes_o
     assert_eq!(deck.told(), ["transfer"]);
 }
 
+/// The engine connects with the song playing already, all in one poll, and says from then on only
+/// where it is, which the bar agrees with. The next start is to go on from there, not from where
+/// the last one did.
+#[test]
+fn the_song_tint_was_closed_on_is_noted_anew_once_it_plays_here() {
+    use super::here::{CONNECTED, Deck, chosen, finds, open_gate};
+    let runs = Runs::new("engine-plays");
+    let slow = Slow::default();
+    let waits = slow.clone();
+    slow.hold();
+    let spotify = closed_on_voyager(&runs, move |request| {
+        if request.path == "/v1/me/player" {
+            waits.wait();
+        }
+        None
+    });
+    let deck = Arc::new(Deck::default());
+    let mut host = Host::at(spotify, SCOPE, chosen(), finds(&deck, Some("a-key"), runs.vault.clone(), open_gate()), runs.vault.clone());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    assert_eq!(place(&host), (Some("Voyager"), Playback::Paused, 83_000.0));
+    deck.says(CONNECTED);
+    deck.plays("Voyager");
+    host.session.poll(&mut host.state);
+    let (song, playback, at) = place(&host);
+    assert!((song, playback) == (Some("Voyager"), Playback::Playing) && at < 1_000.0, "{song:?} {playback:?} at {at}");
+
+    deck.says(tint_player::CoreEvent::Position { position_ms: 60.0 });
+    host.session.poll(&mut host.state);
+    host.session.keep_song(&host.state, true);
+    runs.vault.flush();
+    let noted = Answers::of(&runs.vault).unwrap().song().map(|song| song.left);
+    assert!(noted.as_ref().is_some_and(|left| left.track.name == "Voyager" && left.position_ms < 1_000.0), "{noted:?}");
+    slow.let_go();
+}
+
 #[test]
 fn the_song_on_the_bar_is_noted_as_it_changes_and_stops_and_goes_with_the_listener() {
     let runs = Runs::new("noted");

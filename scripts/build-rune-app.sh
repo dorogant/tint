@@ -8,7 +8,8 @@
 # Usage: scripts/build-rune-app.sh [--debug] [--public] [--sign]
 #   --debug  a debug build: quicker to make, slower to run
 #   --public the copy handed to others (scripts/release-rune.sh): no Spotify client ID built
-#            in, whatever is set below
+#            in, whatever is set below, and no names of functions, which are kept for crash
+#            reports in build/rune/symbols
 #   --sign   seal it with this Mac's certificate. The seal is ad-hoc otherwise: it is
 #            another one after every build, and macOS asks again for what it had allowed
 #
@@ -139,6 +140,27 @@ CONTENTS="$STAGE/Tint Rune.app/Contents"
 UKRAINIAN="$CONTENTS/Resources/uk.lproj"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources/en.lproj" "$UKRAINIAN"
 cp "$BIN" "$CONTENTS/MacOS/Tint"
+if [[ $PUBLIC == 1 && $CONFIG == release ]]; then
+    # A fifth of the program is the names of its functions, which only a reader of crash reports
+    # needs. The copy others download goes without them, and they stay here, in a list by the
+    # program's UUID, which stripping leaves alone and every report names. Only the copy is
+    # stripped: cargo would go on taking $BIN for what it built. Other builds keep their names.
+    #
+    # To read a report, take a frame's imageOffset in the image Tint, look in the list with that
+    # UUID (the report's slice_uuid), and the function is the last one at or before the address:
+    #   at=$(printf '%016x' $((0x100000000 + imageOffset)))
+    #   gzip -dc <list> | awk -v at="$at" '$1 "" <= at { found = $0 } END { print found }'
+    UUID="$(dwarfdump --uuid "$BIN" | sed -n 's/^UUID: \([0-9A-F-]*\) (arm64) .*/\1/p')"
+    [[ "$UUID" =~ ^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$ ]] || fail "the program has no UUID to find its functions by."
+    nm -n "$BIN" | grep -E ' [tT] ' | gzip -9 > "$STAGE/symbols.txt.gz" \
+        || fail "the program's functions couldn't be listed."
+    SYMBOLS="$OUT/symbols/$VERSION-$UUID.txt.gz"
+    mkdir -p "$OUT/symbols"
+    mv "$STAGE/symbols.txt.gz" "$SYMBOLS"
+    # Before the seal at the end, which would no longer fit.
+    /usr/bin/strip "$CONTENTS/MacOS/Tint"
+    echo "Function names: taken out, and kept in $SYMBOLS"
+fi
 cp "$ICON" "$CONTENTS/Resources/AppIcon.icns"
 cp "$ROOT/LICENSE" "$CONTENTS/Resources/"
 "$ROOT/scripts/third-party-licenses.sh" --rune "$CONTENTS/Resources/THIRD_PARTY_LICENSES.md"

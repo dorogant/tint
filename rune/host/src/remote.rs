@@ -180,8 +180,8 @@ impl Control {
 pub struct Remote {
     agent: ureq::Agent,
     base: Url,
-    /// When Spotify may be asked again after it turned something away. It counts all
-    /// requests together, so every copy of this keeps to it.
+    /// When Spotify may be asked again after it turned something away. Every copy of this
+    /// keeps to it, and only one made by `apart` has a wait of its own.
     retry: Arc<Mutex<Option<Instant>>>,
 }
 
@@ -204,6 +204,13 @@ impl Remote {
     pub fn local(port: u16) -> Self {
         let config = ureq::Agent::config_builder().proxy(None).max_redirects(0).http_status_as_error(false);
         Self { agent: config.build().into(), base: Url::parse(&format!("http://127.0.0.1:{port}/v1/")).unwrap(), retry: Arc::default() }
+    }
+
+    /// Another one with a wait of its own, as `connect::apart` makes of a client. Spotify can refuse
+    /// to say anything of a playlist for hours and still tell what plays and take commands: with
+    /// one wait for all of it, opening a playlist left the other device out of reach for as long.
+    pub fn apart(&self) -> Self {
+        Self { retry: Arc::default(), ..self.clone() }
     }
 
     fn player(&self) -> Url {

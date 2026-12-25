@@ -332,7 +332,8 @@ pub struct Session {
     /// Who asks for the library's answers, one each, and who asks for what is searched for.
     askers: Vec<Client>,
     seeker: Client,
-    /// For what `client` doesn't ask. The worker and the thread that makes changes have their own.
+    /// Asks which version of a playlist Spotify has, and shares its wait with the thread that makes
+    /// changes, which asks the same. The worker's looks and commands have another.
     remote: Remote,
     /// For what an artist put out, with a wait of its own.
     discography: Client,
@@ -491,9 +492,10 @@ impl Session {
         });
         let last = vault.load(DEVICE);
         let (loads, loaded) = mpsc::channel();
+        let versions = remote.apart();
         let mut session = Session {
-            worker: Worker::new(client.clone(), remote.clone(), wake.clone()),
-            edits: Edits::new(apart(&client), remote.clone(), loads.clone(), wake.clone()),
+            worker: Worker::new(client.clone(), remote, wake.clone()),
+            edits: Edits::new(apart(&client), versions.clone(), loads.clone(), wake.clone()),
             albums: Albums::default(),
             albums_seen: (state.now, None),
             albums_moved: None,
@@ -504,7 +506,7 @@ impl Session {
             discography: apart(&client),
             client,
             answers,
-            remote,
+            remote: versions,
             wake,
             loads,
             loaded,

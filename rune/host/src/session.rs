@@ -1747,7 +1747,11 @@ impl Session {
         changed |= self.tell_saved(state);
         // The words of a song that has just come may be on their way as those of the next one:
         // they are taken over before the next one is another.
-        changed |= self.words.poll(&mut state.player);
+        // Behind a hidden window they are looked up only for a page that has them on it. Any other catches up with
+        // the song that is on by then before its next picture.
+        if state.visible || state.has_words() {
+            changed |= self.words.poll(&mut state.player);
+        }
         self.look_ahead(state);
         if self.undecided.is_some() && state.toolbar.open != Some(ConnectSection::Devices) {
             // The list was closed again without an answer.

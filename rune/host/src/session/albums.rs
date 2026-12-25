@@ -6,7 +6,7 @@
 //! until it is listed anew.
 
 use super::Session;
-use super::editing::Change;
+use super::editing::{Change, unix_now};
 use crate::connect;
 use tint_ui::app::State;
 use tint_ui::model::Card;
@@ -17,6 +17,8 @@ use tint_web::{ApiError, LibraryChanges};
 struct Changed {
     card: Card,
     saved: bool,
+    /// When that was, in seconds since 1970.
+    at: i64,
     /// What Spotify agreed to last. None while that is only what it listed.
     agreed: Option<bool>,
     /// Changes to it that haven't been answered.
@@ -30,10 +32,10 @@ struct Changed {
 pub(super) struct Albums(Vec<Changed>);
 
 impl Albums {
-    fn change(&mut self, card: Card, saved: bool) {
+    fn change(&mut self, card: Card, saved: bool, at: i64) {
         let before = self.0.iter().position(|known| known.card.uri == card.uri).map(|at| self.0.remove(at));
         let (agreed, pending) = before.map_or((None, 0), |before| (before.agreed, before.pending));
-        self.0.push(Changed { card, saved, agreed, pending: pending + 1, listed: false });
+        self.0.push(Changed { card, saved, at, agreed, pending: pending + 1, listed: false });
     }
 
     /// Spotify took the change of `album`, or refused it. After the last of several it is
@@ -66,12 +68,16 @@ impl Albums {
         self.0.retain(|known| !known.listed);
     }
 
-    /// The saved albums, of which Spotify listed `cards`: the newest first, as there.
-    pub(super) fn over(&self, mut cards: Vec<Card>) -> Vec<Card> {
+    /// The saved albums, of which the library has `cards`: the one saved or `used` last first, as there.
+    pub(super) fn over(&self, mut cards: Vec<Card>, used: impl Fn(&str) -> Option<i64>) -> Vec<Card> {
         for known in &self.0 {
             let at = cards.iter().position(|card| card.uri == known.card.uri);
             match (at, known.saved) {
-                (None, true) => cards.insert(0, known.card.clone()),
+                (None, true) => {
+                    let last = used(&known.card.uri).max(Some(known.at));
+                    let before = cards.iter().position(|card| used(&card.uri) <= last).unwrap_or(cards.len());
+                    cards.insert(before, known.card.clone());
+                }
                 (Some(at), false) => drop(cards.remove(at)),
                 _ => {}
             }
@@ -88,7 +94,7 @@ impl Session {
             return;
         }
         let Some(card) = tint_ui::library::album(state, album) else { return };
-        self.albums.change(card, saved);
+        self.albums.change(card, saved, unix_now());
         self.publish(state, LibraryChanges::SAVED_ALBUMS);
         let said = fill(if saved { "Added to %@" } else { "Removed from %@" }, &[t("Albums")]);
         self.edits.send(Change::Album { uri: album.to_owned(), saved }, Some(said), Default::default());

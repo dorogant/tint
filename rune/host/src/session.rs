@@ -28,11 +28,11 @@ use crate::vault::Vault;
 use ahead::Ahead;
 use albums::Albums;
 pub use ahead::Queued;
-use editing::{Edits, Made};
+use editing::{Edits, Made, unix_now};
 use pages::{Known, Listed, Version};
 use releases::{Front, Sight};
 use rune::Waker;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -51,7 +51,7 @@ use tint_ui::welcome::{NOT_LISTED, OWNER_WITHOUT_PREMIUM};
 use tint_web::uri::{self, Kind};
 use tint_web::{
     Album, AlbumPage, AlbumRef, ApiError, Client, LibraryChanges, LibraryLoaded, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem, PlaylistRef,
-    PopularSongs, SavedAlbumsState, SavedTrack, TopRange, play_rows,
+    PopularSongs, SavedAlbum, SavedAlbumsState, SavedTrack, TopRange, play_rows,
 };
 
 #[path = "youtube/aside.rs"]
@@ -206,6 +206,8 @@ enum Loaded {
     /// was opened again rather than something liked.
     Newest(u64, bool, Result<Paging<SavedTrack>, ApiError>),
     LikedCount(Result<Option<u32>, ApiError>),
+    /// The album saved last, and how many there are.
+    NewestAlbum(Result<Paging<SavedAlbum>, ApiError>),
     /// All the songs of a playlist, and the version they are of.
     Songs(String, Option<String>, Result<Vec<String>, ApiError>),
     /// A change to the library, what is said if it worked, and whether something
@@ -376,6 +378,12 @@ pub struct Session {
     edits: Edits,
     /// The albums saved or taken out here, which the library doesn't know of.
     albums: Albums,
+    /// When the saved albums were last asked about, on the app clock, and how many Spotify said
+    /// there are where so many were shown.
+    albums_seen: (f64, Option<(u32, usize)>),
+    /// The list of albums that is on screen is in another order now. It is put in that once the
+    /// listener has left it: a cover that was just pressed isn't gone from under the pointer.
+    albums_moved: Option<Route>,
     /// The song whose album was asked for, and the page it was asked on.
     asked_album: Option<(String, Route)>,
     panel: Panel,
@@ -484,6 +492,8 @@ impl Session {
             worker: Worker::new(client.clone(), remote.clone(), wake.clone()),
             edits: Edits::new(apart(&client), remote.clone(), loads.clone(), wake.clone()),
             albums: Albums::default(),
+            albums_seen: (state.now, None),
+            albums_moved: None,
             words: Words::new(lyrics, wake.clone()),
             history,
             askers: Vec::new(),
@@ -707,6 +717,7 @@ impl Session {
     fn load(&mut self, parts: Vec<tint_web::LibraryLoad>, now: f64) {
         self.parts = parts.len();
         self.albums.asked();
+        self.albums_seen.0 = now;
         self.refreshed = (now, tint_history::now());
         // They come in the same order each time.
         for (place, part) in parts.into_iter().enumerate() {
@@ -1468,13 +1479,14 @@ impl Session {
         }
     }
 
-    /// Music plays from a playlist: it goes to the top of the ones used last.
+    /// Music plays from a playlist or an album: it goes to the top of the ones used last.
     fn date(&mut self, state: &mut State) {
         let player = &state.player;
         if self.dated == Some(player.generation) || self.aside.is_some() || player.transport.playback != Playback::Playing {
             return;
         }
-        let Some(id) = player.context.as_deref().and_then(|context| uri::id(context, Kind::Playlist)).map(str::to_owned) else { return };
+        let context = player.context.as_deref();
+        let Some(id) = context.and_then(|context| uri::id(context, Kind::Playlist).or_else(|| uri::id(context, Kind::Album))).map(str::to_owned) else { return };
         self.dated = Some(player.generation);
         self.used(state, &id);
     }
@@ -1484,7 +1496,20 @@ impl Session {
     fn arrived(&mut self, state: &mut State, loaded: Loaded) -> bool {
         match loaded {
             Loaded::Part(part) => {
+                let known: HashSet<String> = self.library.playlists().iter().map(|playlist| playlist.id.clone()).collect();
+                let used = self.library.recents().clone();
                 let changes = self.library.apply(part);
+                // Made or followed somewhere else since: Spotify doesn't say when, and it would stand
+                // under all that were ever played.
+                if !known.is_empty() && changes.intersects(LibraryChanges::PLAYLISTS) {
+                    let new = self.library.playlists().iter().filter(|playlist| !known.contains(&playlist.id));
+                    for id in new.map(|playlist| playlist.id.clone()).collect::<Vec<_>>() {
+                        self.library.note_used(&id, unix_now());
+                    }
+                }
+                if *self.library.recents() != used {
+                    self.vault.save_later(RECENTS, self.library.recents());
+                }
                 if changes.intersects(LibraryChanges::SAVED_ALBUMS) && self.library.saved_albums_state() == SavedAlbumsState::Loaded {
                     self.albums.arrived();
                 }
@@ -1520,6 +1545,7 @@ impl Session {
                 self.library.set_liked_total(count.ok().flatten());
                 return self.place(state);
             }
+            Loaded::NewestAlbum(newest) => self.compare_albums(state, newest),
             Loaded::Songs(id, version, songs) => return self.read(state, id, version, songs),
             Loaded::Made(made, said, together) => self.made(state, *made, said, &together),
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
@@ -1607,8 +1633,10 @@ impl Session {
         }
         let shown = &mut state.library;
         if changes.intersects(LibraryChanges::SAVED_ALBUMS) {
+            self.albums_moved = None;
+            let used = |album: &str| self.library.album_used(uri::id(album, Kind::Album)?);
             shown.albums = match self.library.saved_albums_state() {
-                SavedAlbumsState::Loaded => Loadable::Ready(self.albums.over(catalog::saved_albums(&self.library))),
+                SavedAlbumsState::Loaded => Loadable::Ready(self.albums.over(catalog::saved_albums(&self.library), used)),
                 SavedAlbumsState::Failed => Loadable::Failed(NO_ALBUMS.into()),
                 SavedAlbumsState::Loading => Loadable::Loading,
             };
@@ -1656,9 +1684,11 @@ impl Session {
         let back = state.visible && !self.visible;
         self.visible = state.visible;
         // Home may have been left open for days.
-        let mut changed = back && state.nav.current() == &Route::Home;
-        if changed {
-            self.show(state, &Route::Home);
+        // And an album may have been saved on a phone meanwhile.
+        let left = back.then(|| state.nav.current().clone()).filter(|route| matches!(route, Route::Home | Route::Albums));
+        let mut changed = left.is_some();
+        if let Some(route) = left {
+            self.show(state, &route);
         }
         if self.visible && let Some(request) = self.queries.poll(state.now) {
             self.search(request);
@@ -1683,6 +1713,10 @@ impl Session {
         changed |= self.follow_engine(state);
         self.follow(state);
         self.date(state);
+        if self.albums_moved.as_ref().is_some_and(|on| on != state.nav.current()) {
+            self.publish(state, LibraryChanges::SAVED_ALBUMS);
+            changed = true;
+        }
         changed |= self.tell_saved(state);
         // The words of a song that has just come may be on their way as those of the next one:
         // they are taken over before the next one is another.

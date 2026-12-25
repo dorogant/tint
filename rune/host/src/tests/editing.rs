@@ -559,7 +559,113 @@ fn a_new_list_has_the_last_word_but_not_one_asked_for_before_the_change() {
     assert_eq!(saved(&host), ["Discovery"]);
 }
 
+#[test]
+fn an_album_that_is_opened_goes_first_and_is_there_in_the_next_run() {
+    let folder = std::env::temp_dir().join(format!("tint-rune-albums-{}", std::process::id()));
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let api = || shop(Arc::default(), Arc::new(Mutex::new(vec!["Discovery", "Homework", "Alive"])));
+    let vault = Vault::at(folder.clone());
+    let mut host = Host::open(api(), State::default(), nobody(), vault.clone());
+    host.until("Home", |host| host.state.library.home.ready().is_some());
+    assert_eq!(saved(&host), ["Discovery", "Homework", "Alive"]);
+    host.state.nav.select(Route::Albums);
+    host.show(Route::Albums);
+    host.state.nav.push(Route::Album(id("Alive")));
+    host.show(Route::Album(id("Alive")));
+    host.rest();
+    assert_eq!(saved(&host), ["Alive", "Discovery", "Homework"]);
+    vault.flush();
+    drop(host);
+
+    let vault = Vault::at(folder.clone());
+    let mut host = Host::open(api(), State::default(), nobody(), vault.clone());
+    host.rest();
+    assert_eq!(saved(&host), ["Alive", "Discovery", "Homework"]);
+    vault.flush();
+    drop(host);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn an_album_played_from_the_list_stays_under_the_pointer_until_the_list_is_left() {
+    let shop = shop(Arc::default(), Arc::new(Mutex::new(vec!["Discovery", "Homework"])));
+    let plays = Arc::new(AtomicBool::new(false));
+    let plays_now = plays.clone();
+    let mut host = Host::start(move |request| {
+        if !request.is("GET", "/v1/me/player") {
+            return shop(request);
+        }
+        if !plays_now.load(Ordering::SeqCst) {
+            return Reply::empty();
+        }
+        let mut now: Value = serde_json::from_str(&playing(&track("Fresh", "DaftPunk", "Homework"), true, 1_000).unwrap().body).unwrap();
+        now["context"] = serde_json::json!({ "type": "album", "uri": album_uri("Homework") });
+        Reply::json(now.to_string())
+    });
+    host.state.nav.select(Route::Albums);
+    host.until("the library", |host| host.session.rests() && host.settled() && host.state.library.home.ready().is_some());
+    plays.store(true, Ordering::SeqCst);
+    host.state.now += 60.0;
+    host.until("what plays", |host| host.state.player.track.as_ref().is_some_and(|track| track.name == "Fresh") && host.settled());
+    assert_eq!(saved(&host), ["Discovery", "Homework"]);
+    host.state.nav.select(Route::Stats);
+    assert!(host.session.poll(&mut host.state), "it isn't drawn");
+    assert_eq!(saved(&host), ["Homework", "Discovery"]);
+}
+
+#[test]
+fn an_album_saved_on_a_phone_is_there_when_the_list_is_opened_and_goes_first() {
+    let listed = Arc::new(Mutex::new(vec!["Discovery", "Homework"]));
+    let mut host = Host::start(shop(Arc::default(), listed.clone()));
+    host.rest();
+    let asked = |host: &Host| host.to("GET", "/v1/me/albums").len();
+    host.state.nav.select(Route::Albums);
+    host.show(Route::Albums);
+    host.rest();
+    assert_eq!(asked(&host), 1, "it has only just been asked for");
+    // One small question where nothing has changed.
+    host.state.now += 60.0;
+    host.show(Route::Albums);
+    host.rest();
+    assert_eq!((asked(&host), host.to("GET", "/v1/me/albums")[1].param("limit")), (2, Some("1")));
+    // Wherever Spotify lists it.
+    listed.lock().unwrap().push("Alive");
+    host.state.now += 60.0;
+    host.show(Route::Albums);
+    host.rest();
+    assert_eq!((asked(&host), saved(&host).len()), (4, 3));
+    assert!(saved(&host).contains(&"Alive"));
+    // Taken out again there.
+    listed.lock().unwrap().retain(|name| *name != "Homework");
+    host.state.now += 60.0;
+    host.show(Route::Albums);
+    host.rest();
+    assert_eq!((asked(&host), saved(&host)), (6, vec!["Discovery", "Alive"]));
+}
+
 // MARK: The sidebar
+
+#[test]
+fn a_playlist_made_somewhere_else_goes_on_top() {
+    let made = Arc::new(AtomicBool::new(false));
+    let there = made.clone();
+    let mut host = Host::start(move |request| {
+        if !request.is("GET", "/v1/me/playlists") {
+            return None;
+        }
+        let mut lists = vec![playlist("Mine", "me"), playlist("Radar", "spotify")];
+        if there.load(Ordering::SeqCst) {
+            lists.push(playlist("Phone", "me"));
+        }
+        Reply::json(page(&lists, lists.len(), 0, false))
+    });
+    host.rest();
+    assert_eq!(titles(host.state.library.playlists.ready().unwrap()), ["Mine", "Radar"]);
+    made.store(true, Ordering::SeqCst);
+    host.send(Intent::LoadLibrary);
+    host.rest();
+    assert_eq!(titles(host.state.library.playlists.ready().unwrap()), ["Phone", "Mine", "Radar"]);
+}
 
 #[test]
 fn a_pin_and_when_a_playlist_was_last_played_from_are_there_in_the_next_run() {

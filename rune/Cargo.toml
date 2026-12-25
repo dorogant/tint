@@ -6,10 +6,10 @@ resolver = "3"
 [workspace.dependencies]
 # Rune's window to pick a file is asked for by name: without it that only ever answers with an error.
 rune = { git = "https://github.com/anomalyco/rune", rev = "ab5a2f676af782a31cf1d5cdfdda019628855315", features = ["native-file-dialog"] }
-tint-player = { git = "https://github.com/dorogant/tint", rev = "4273f73cba7f003123e3bf5c660d35d182dd1b13" }
-tint-web = { git = "https://github.com/dorogant/tint", rev = "4273f73cba7f003123e3bf5c660d35d182dd1b13" }
-tint-artwork = { git = "https://github.com/dorogant/tint", rev = "4273f73cba7f003123e3bf5c660d35d182dd1b13" }
-tint-history = { git = "https://github.com/dorogant/tint", rev = "4273f73cba7f003123e3bf5c660d35d182dd1b13" }
+tint-player = { git = "https://github.com/dorogant/tint", rev = "10f4d6c058d098bf0cbf8c924caed3c6e5c29fe0" }
+tint-web = { git = "https://github.com/dorogant/tint", rev = "10f4d6c058d098bf0cbf8c924caed3c6e5c29fe0" }
+tint-artwork = { git = "https://github.com/dorogant/tint", rev = "10f4d6c058d098bf0cbf8c924caed3c6e5c29fe0" }
+tint-history = { git = "https://github.com/dorogant/tint", rev = "10f4d6c058d098bf0cbf8c924caed3c6e5c29fe0" }
 
 [package]
 name = "tint-ui"

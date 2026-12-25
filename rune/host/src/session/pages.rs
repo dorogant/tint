@@ -18,7 +18,7 @@ use tint_ui::app::State;
 use tint_ui::model::{Collection, CollectionKind, Entry, Kept, Library as Shown, Loadable, Play};
 use tint_ui::navigation::{Route, Service};
 use tint_web::uri::{self, Kind};
-use tint_web::{Album, ApiError, Artist, PageRequest, Paging, PlaylistItem, PlaylistRef, PopularSongs, SavedTrack, TrackEntry, TrackList};
+use tint_web::{Album, ApiError, Artist, PageRequest, Paging, PlaylistItem, PlaylistRef, PopularSongs, SavedAlbum, SavedTrack, TrackEntry, TrackList};
 
 /// Pages kept once left, so going back shows them at once. A long playlist is
 /// a few megabytes of rows; the oldest page goes when a thirteenth is opened.
@@ -27,6 +27,9 @@ const PAGES_KEPT: usize = 12;
 /// Home is asked for again when it is opened this many seconds after it was
 /// last loaded: what was played since belongs on it.
 const HOME_KEEPS: f64 = 600.0;
+
+/// So long Spotify isn't asked again whether another album was saved.
+const ALBUMS_KEEP: f64 = 30.0;
 
 /// So is Spotify's ranking on Stats. Spotify works it out about once a day.
 const RANKING_KEEPS: f64 = 3600.0;
@@ -182,11 +185,42 @@ impl Session {
             }
             Route::Songs => self.open_songs(state),
             Route::Playlist(id) => self.open_playlist(state, id),
-            Route::Album(id) => self.open_album(state, id),
+            Route::Album(id) => {
+                self.used(state, id);
+                self.open_album(state, id);
+            }
             Route::Artist(id) | Route::Releases(id) => self.open_artist(state, id),
             Route::Stats => self.rank(state),
             Route::Albums if matches!(state.library.albums, Loadable::Failed(_)) => self.reload(state),
-            Route::Albums | Route::Search => {}
+            Route::Albums => self.look_at_albums(state),
+            Route::Search => {}
+        }
+    }
+
+    /// Asks which album was saved last: one saved on a phone is looked for here at once, and all of
+    /// them are a request for each fifty.
+    fn look_at_albums(&mut self, state: &State) {
+        if self.parts > 0 || state.now - self.albums_seen.0 < ALBUMS_KEEP || state.library.albums.ready().is_none() {
+            return;
+        }
+        self.albums_seen.0 = state.now;
+        self.run(|client| Loaded::NewestAlbum(client.newest_saved_album()));
+    }
+
+    /// Asks for the list where it isn't the one that is shown.
+    pub(super) fn compare_albums(&mut self, state: &mut State, newest: Result<Paging<SavedAlbum>, ApiError>) {
+        let newest = match newest {
+            Ok(newest) => newest,
+            // The list that is shown is as good as it was.
+            Err(error) => return self.heard(&error),
+        };
+        let Some(shown) = state.library.albums.ready() else { return };
+        let new = newest.items.first().is_some_and(|saved| shown.iter().all(|card| card.uri != saved.album.uri));
+        // Spotify may count some it doesn't list. Asked for once, they aren't looked for again.
+        let counted = newest.total.map(|total| (total, shown.len())).filter(|(total, shown)| *total as usize != *shown);
+        if new || counted.is_some() && counted != self.albums_seen.1 {
+            self.albums_seen.1 = counted;
+            self.reload(state);
         }
     }
 

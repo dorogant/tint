@@ -21,9 +21,10 @@ use std::time::Instant;
 use tint_ui::app::State;
 use tint_ui::library::Action;
 use tint_ui::model::{ConnectSection, Kept, Library as Shown, Loadable, Place};
+use tint_ui::navigation::Route;
 use tint_ui::words::{fill, number, t};
 use tint_web::uri::{self, Kind};
-use tint_web::{ApiError, Client, LikeChange, PlaylistRef, Reorder, Timestamp, TrackListCheckpoint, new_playlist_name};
+use tint_web::{ApiError, Client, LibraryChanges, LikeChange, PlaylistRef, Reorder, Timestamp, TrackListCheckpoint, new_playlist_name};
 
 /// Playlists read at once while the sheet finds where a song is. Spotify turns
 /// away bursts, and other requests go on beside these.
@@ -712,11 +713,17 @@ impl Session {
         state.library.pinned = catalog::pinned(&self.library);
     }
 
-    /// A playlist was played from or added to: it is the one used last.
+    /// A playlist was played from or added to, or an album played from or opened: it is the one
+    /// used last.
     pub(super) fn used(&mut self, state: &mut State, id: &str) {
         let (changes, fresh) = self.library.note_used(id, unix_now());
         if fresh {
             self.vault.save_later(RECENTS, self.library.recents());
+        }
+        let on = state.nav.current();
+        if changes == LibraryChanges::SAVED_ALBUMS && matches!(on, Route::Home | Route::Albums) {
+            self.albums_moved = Some(on.clone());
+            return;
         }
         self.publish(state, changes);
     }

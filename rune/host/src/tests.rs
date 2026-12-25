@@ -38,6 +38,7 @@ mod here;
 mod kept;
 mod looks;
 mod media;
+mod packed;
 mod pages;
 mod releases;
 mod search;
@@ -54,6 +55,8 @@ struct Request {
     method: String,
     path: String,
     query: Vec<(String, String)>,
+    /// How the answer may come packed, where the request says.
+    packing: Option<String>,
     body: Vec<u8>,
 }
 
@@ -110,10 +113,13 @@ impl Reply {
 type Handler = dyn Fn(&Request) -> Option<Reply> + Send + Sync;
 
 /// An HTTP server on a port of the system's choosing: one request a connection,
-/// each on its own thread, so an answer held back doesn't hold the others.
+/// each on its own thread, so an answer held back doesn't hold the others. It
+/// packs an answer for whoever says they can unpack it, as servers do.
 struct Spotify {
     port: u16,
     requests: Arc<Mutex<Vec<Request>>>,
+    /// The bytes of all answers so far as they went over the wire, without their headers.
+    sent: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
 }
 
@@ -123,18 +129,19 @@ impl Spotify {
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (log, stopped) = (requests.clone(), stop.clone());
+        let sent = Arc::new(AtomicUsize::new(0));
+        let (log, count, stopped) = (requests.clone(), sent.clone(), stop.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if stopped.load(Ordering::Acquire) {
                     break;
                 }
                 let Ok(stream) = stream else { continue };
-                let (handler, log) = (handler.clone(), log.clone());
-                std::thread::spawn(move || serve(stream, &*handler, &log));
+                let (handler, log, count) = (handler.clone(), log.clone(), count.clone());
+                std::thread::spawn(move || serve(stream, &*handler, &log, &count));
             }
         });
-        Spotify { port, requests, stop }
+        Spotify { port, requests, sent, stop }
     }
 }
 
@@ -146,7 +153,7 @@ impl Drop for Spotify {
     }
 }
 
-fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
+fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>, sent: &AtomicUsize) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
@@ -156,14 +163,17 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
     let mut words = line.split_whitespace();
     let (Some(method), Some(target)) = (words.next(), words.next()) else { return };
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let mut length = 0;
+    let (mut length, mut packing) = (0, None);
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
             break;
         }
-        if let Some((_, value)) = header.split_once(':').filter(|(name, _)| name.trim().eq_ignore_ascii_case("content-length")) {
-            length = value.trim().parse().unwrap_or(0);
+        let Some((name, value)) = header.split_once(':') else { continue };
+        match name.trim().to_ascii_lowercase().as_str() {
+            "content-length" => length = value.trim().parse().unwrap_or(0),
+            "accept-encoding" => packing = Some(value.trim().to_owned()),
+            _ => {}
         }
     }
     let mut body = vec![0; length];
@@ -171,14 +181,38 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
         return;
     }
     let query = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
-    let request = Request { method: method.to_owned(), path: path.to_owned(), query, body };
+    let request = Request { method: method.to_owned(), path: path.to_owned(), query, packing, body };
     log.lock().unwrap().push(request.clone());
     let reply = handler(&request).or_else(|| anything(&request)).expect("an answer for every request");
     let wait = if reply.wait > 0 { format!("Retry-After: {}\r\n", reply.wait) } else { String::new() };
-    let head = format!("HTTP/1.1 {} Test\r\nContent-Length: {}\r\n{wait}Content-Type: application/json\r\nConnection: close\r\n\r\n", reply.status, reply.body.len());
+    let packs = request.packing.as_deref() == Some("gzip") && !reply.body.is_empty();
+    let body = if packs { gzip(reply.body.as_bytes()) } else { reply.body.into_bytes() };
+    let packed = if packs { "Content-Encoding: gzip\r\n" } else { "" };
+    let head = format!(
+        "HTTP/1.1 {} Test\r\nContent-Length: {}\r\n{packed}{wait}Content-Type: application/json\r\nConnection: close\r\n\r\n",
+        reply.status,
+        body.len()
+    );
+    sent.fetch_add(body.len(), Ordering::Relaxed);
     let mut stream = &stream;
     let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(reply.body.as_bytes());
+    let _ = stream.write_all(&body);
+}
+
+/// `bytes` as a gzip file: a bare header, the packed bytes, then their sum and their length.
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let header = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    let end = [rune_deflate::crc32(bytes).to_le_bytes(), (bytes.len() as u32).to_le_bytes()].concat();
+    [&header[..], &rune_deflate::compress_raw(bytes, 6), &end].concat()
+}
+
+/// How `ask` lets the server at the address it is given pack its answer: None for not at all.
+pub(crate) fn packing_of(ask: impl FnOnce(&str)) -> Option<String> {
+    let server = Spotify::start(Arc::new(|_| Reply::json("{}")));
+    ask(&format!("http://127.0.0.1:{}/", server.port));
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    requests[0].packing.clone()
 }
 
 /// An answer held back until the test lets it go, to put a reply behind

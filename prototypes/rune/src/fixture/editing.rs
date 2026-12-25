@@ -8,7 +8,7 @@ use tint_ui::app::State;
 use tint_ui::library::Action;
 use tint_ui::model::{Card, Collection, CollectionKind, Entry, Kept, Library, Loadable, Place, Places, Track};
 use tint_ui::navigation::Route;
-use tint_ui::words::fill;
+use tint_ui::words::{fill, t};
 
 /// The song at `uri`, one of the study's.
 pub(super) fn song(uri: &str) -> Option<Track> {
@@ -103,6 +103,15 @@ impl Fixture {
                 if pinned {
                     state.library.pinned.push(playlist);
                 }
+            }
+            Action::Save { album, saved } => {
+                let card = tint_ui::library::album(state, &album);
+                let Loadable::Ready(albums) = &mut state.library.albums else { return };
+                albums.retain(|known| known.uri != album);
+                if let Some(card) = card.filter(|_| saved) {
+                    albums.insert(0, card);
+                }
+                state.say(fill(if saved { "Added to %@" } else { "Removed from %@" }, &[t("Albums")]), false);
             }
             Action::Add { playlist, song } => {
                 let name = title(state, &playlist);

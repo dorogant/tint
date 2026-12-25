@@ -37,6 +37,8 @@ pub enum Action {
     /// After the song that plays, and what was put there before.
     Queue { song: String },
     Pin { playlist: String, pinned: bool },
+    /// Keep an album among the saved ones, or take it out.
+    Save { album: String, saved: bool },
     Add { playlist: String, song: String },
     /// Links to songs, dropped on a playlist from elsewhere. The host reads them.
     AddLinks { playlist: String, text: String },
@@ -334,6 +336,25 @@ fn pinned(app: &State, uri: &str) -> Option<bool> {
     (pinned || listed()).then_some(pinned)
 }
 
+/// Whether the album at `uri` is among the saved ones. None for what is no album of Spotify's,
+/// and while nobody knows: the list of them hasn't come, or nothing is known of the album to
+/// list it by.
+fn saved(app: &State, uri: &str) -> Option<bool> {
+    let Some((Service::Spotify, Route::Album(_))) = Route::of(uri) else { return None };
+    let saved = app.library.albums.ready()?.iter().any(|album| album.uri == uri);
+    (saved || album(app, uri).is_some()).then_some(saved)
+}
+
+/// The album at `uri` as the page of saved ones lists it, from whatever is known of it.
+pub fn album(app: &State, uri: &str) -> Option<Card> {
+    let library = &app.library;
+    if let Some(page) = library.collection(uri).ready() {
+        let artists: Vec<&str> = page.artists.iter().map(|artist| artist.name.as_str()).collect();
+        return Some(Card { uri: uri.into(), title: page.title.clone(), subtitle: Some(artists.join(", ")), art: page.art.clone() });
+    }
+    known(app, uri).cloned()
+}
+
 /// Whether the artist at `uri` is on Home's shelf of them. One of Home's tiles can be of
 /// an artist who isn't, whom there is nothing to hide from.
 fn is_ranked(app: &State, uri: &str) -> bool {
@@ -344,7 +365,10 @@ fn is_ranked(app: &State, uri: &str) -> bool {
 /// Opens the menu of a playlist, an album or an artist, wherever it is drawn.
 pub(crate) fn answers(app: &Tint, tx: &mut Tx, uri: &str, at: impl Into<PopupAnchor>) {
     let mut menu = PopupMenu::new().item(PopupItem::new("play", t("Play"))).item(PopupItem::new("shuffle", t("Shuffle")));
-    let pinned = pinned(app, uri);
+    let (pinned, saved) = (pinned(app, uri), saved(app, uri));
+    if let Some(saved) = saved {
+        menu = menu.separator().item(PopupItem::new("save", t(if saved { "Remove from Library" } else { "Save to Library" })));
+    }
     match (Route::of(uri), pinned) {
         (Some((Service::Spotify, Route::Playlist(_))), Some(pinned)) => {
             menu = menu.separator().item(PopupItem::new("pin", t(if pinned { "Unpin" } else { "Pin to Sidebar" })));
@@ -359,6 +383,7 @@ pub(crate) fn answers(app: &Tint, tx: &mut Tx, uri: &str, at: impl Into<PopupAnc
     tx.popup_menu(menu, at, move |app: &mut Tint, picked: Option<&str>, tx: &mut Tx| match picked {
         Some(play @ ("play" | "shuffle")) => app.send(tx, Intent::Play(Play::Context { uri, shuffled: play == "shuffle" })),
         Some("pin") => app.send(tx, Intent::Library(Action::Pin { playlist: uri, pinned: pinned == Some(false) })),
+        Some("save") => app.send(tx, Intent::Library(Action::Save { album: uri, saved: saved == Some(false) })),
         Some("hide") => app.send(tx, Intent::HideArtist { uri, hidden: true }),
         _ => {}
     });

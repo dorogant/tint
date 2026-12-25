@@ -15,9 +15,9 @@ use crate::backdrop::band::RIB;
 use crate::components::{coin, cover, swapped, waits};
 use crate::form;
 use crate::fx;
-use crate::icons::{ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PIN, PLAY, SHUFFLE, SORT};
+use crate::icons::{ADD, ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PIN, PLAY, SAVED, SHUFFLE, SORT};
 use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play, ReleaseKind};
-use crate::motion::{BOUNCE, KICK, answers};
+use crate::motion::{BOUNCE, KICK, answers, replaces};
 use crate::navigation::Route;
 use crate::theme::{BLACK, WHITE, accent, accent_hex, duration, selection};
 use crate::transport::{Command, Playback};
@@ -335,7 +335,8 @@ fn about(app: &Tint, collection: &Collection, width: f32) -> El {
     row().w_full().center_y().child(names).child(line(dot)).child(line(&rest))
 }
 
-/// Play, Shuffle and, for a playlist, a place of its own in the sidebar.
+/// Play, Shuffle and what keeps it: for an album a place among the saved ones, for a
+/// playlist one of its own in the sidebar.
 fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collection>) -> El {
     let s = app.scale();
     // A playlist, an album or an artist starts by its address, whether or not its
@@ -386,6 +387,18 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
         .center_y()
         .child(play)
         .child(start("collection-shuffle", "Shuffle", true, shuffle).ml(s.px(4.0)));
+    // The plus and the tick that keep a song. An album is in one place alone, so the tick takes it out again.
+    if let Some(saved) = super::saved(app, uri) {
+        let name = t(if saved { "Remove from Library" } else { "Save to Library" });
+        let glyph = if saved { icon(&SAVED, s.px(18.0)).color(accent()) } else { s.symbol(&ADD, 18.0, 0.78) };
+        let glyph = replaces(if saved { &SAVED } else { &ADD }, answers(app, "collection-save", BOUNCE, glyph));
+        let album = uri.to_owned();
+        let save = round().key("collection-save").role("button").label(name).help(name).focusable(true).checked(saved).child(glyph);
+        buttons = buttons.child(pressed(app, save, 0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            app.answer(tx, "collection-save");
+            app.send(tx, Intent::Library(Action::Save { album: album.clone(), saved: !saved }));
+        }));
+    }
     if let Some(pinned) = super::pinned(app, uri).filter(|_| kind == CollectionKind::Playlist) {
         let name = t(if pinned { "Unpin" } else { "Pin to Sidebar" });
         let glyph = icon(&PIN, s.px(18.0)).color(if pinned { accent() } else { WHITE.alpha(0.78) });

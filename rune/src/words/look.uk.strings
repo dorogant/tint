@@ -27,3 +27,5 @@
 "Removed from %@" = "Видалено з «%@»";
 "Saved %@ changes" = "Збережено змін: %@";
 "Compilation" = "Збірка";
+"Save to Library" = "Зберегти в медіатеці";
+"Remove from Library" = "Видалити з медіатеки";

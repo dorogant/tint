@@ -740,3 +740,45 @@ fn liking_a_song_puts_it_on_top_of_liked_songs() {
 fn says(runtime: &Runtime<Tint>, name: &str) -> bool {
     runtime.accessibility_tree().nodes.iter().any(|(_, node)| node.label() == Some(name))
 }
+
+#[test]
+fn an_album_is_saved_from_its_page_and_from_its_menu() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "albums-link");
+    let album = "spotify:album:2";
+    let saved = |runtime: &Runtime<Tint>| runtime.state.library.albums.ready().unwrap().iter().any(|card| card.uri == album);
+    right(&mut runtime, "album-2");
+    assert_eq!(offered(&runtime), ["play", "shuffle", "save"]);
+    log(&mut runtime);
+    pick(&mut runtime, "save");
+    assert_eq!(edits(&mut runtime), [Action::Save { album: album.into(), saved: false }]);
+    assert!(!saved(&runtime));
+    // Its page can put it back, on top of the others, and take it out again.
+    runtime.update(|app, _| _ = app.nav.open(album));
+    settle(&mut runtime);
+    log(&mut runtime);
+    turn(&mut runtime, "collection-save");
+    assert_eq!(edits(&mut runtime), [Action::Save { album: album.into(), saved: true }]);
+    assert_eq!(runtime.state.library.albums.ready().unwrap()[0].uri, album);
+    turn(&mut runtime, "collection-save");
+    assert!(!saved(&runtime));
+    // While nobody knows whether it is, nothing says so.
+    runtime.update(|app, _| app.library.albums = Loadable::Loading);
+    runtime.frame(FRAME);
+    assert!(runtime.find("collection-save").is_none());
+    // A playlist is no album.
+    turn(&mut runtime, "playlist-1");
+    assert!(runtime.find("collection-save").is_none());
+}
+
+#[test]
+fn a_release_saved_on_its_artists_page_is_listed_with_whose_it_is() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| _ = app.nav.open("spotify:artist:0"));
+    settle(&mut runtime);
+    let page = runtime.state.library.collection("spotify:artist:0").ready().expect("an artist's page");
+    let (artist, release) = (page.title.clone(), page.releases.all().next().expect("a release").card.clone());
+    runtime.update(|app, tx| app.send(tx, Intent::Library(Action::Save { album: release.uri.clone(), saved: true })));
+    let first = &runtime.state.library.albums.ready().unwrap()[0];
+    assert_eq!((&first.uri, first.subtitle.as_deref()), (&release.uri, Some(artist.as_str())));
+}

@@ -10,6 +10,7 @@
 //! `poll`.
 
 mod ahead;
+mod albums;
 mod editing;
 mod pages;
 mod releases;
@@ -25,6 +26,7 @@ use crate::search::Queries;
 use crate::shelf::{Answers, Song};
 use crate::vault::Vault;
 use ahead::Ahead;
+use albums::Albums;
 pub use ahead::Queued;
 use editing::{Edits, Made};
 use pages::{Known, Listed, Version};
@@ -372,6 +374,8 @@ pub struct Session {
     /// The one that was asked for as the press that opens it began, and when, on the app clock.
     expected: Option<(String, f64)>,
     edits: Edits,
+    /// The albums saved or taken out here, which the library doesn't know of.
+    albums: Albums,
     /// The song whose album was asked for, and the page it was asked on.
     asked_album: Option<(String, Route)>,
     panel: Panel,
@@ -479,6 +483,7 @@ impl Session {
         let mut session = Session {
             worker: Worker::new(client.clone(), remote.clone(), wake.clone()),
             edits: Edits::new(apart(&client), remote.clone(), loads.clone(), wake.clone()),
+            albums: Albums::default(),
             words: Words::new(lyrics, wake.clone()),
             history,
             askers: Vec::new(),
@@ -701,6 +706,7 @@ impl Session {
 
     fn load(&mut self, parts: Vec<tint_web::LibraryLoad>, now: f64) {
         self.parts = parts.len();
+        self.albums.asked();
         self.refreshed = (now, tint_history::now());
         // They come in the same order each time.
         for (place, part) in parts.into_iter().enumerate() {
@@ -1479,6 +1485,9 @@ impl Session {
         match loaded {
             Loaded::Part(part) => {
                 let changes = self.library.apply(part);
+                if changes.intersects(LibraryChanges::SAVED_ALBUMS) && self.library.saved_albums_state() == SavedAlbumsState::Loaded {
+                    self.albums.arrived();
+                }
                 self.parts = self.parts.saturating_sub(1);
                 self.dusty &= !changes.intersects(LibraryChanges::RECENT);
                 self.publish(state, changes);
@@ -1599,7 +1608,7 @@ impl Session {
         let shown = &mut state.library;
         if changes.intersects(LibraryChanges::SAVED_ALBUMS) {
             shown.albums = match self.library.saved_albums_state() {
-                SavedAlbumsState::Loaded => Loadable::Ready(catalog::saved_albums(&self.library)),
+                SavedAlbumsState::Loaded => Loadable::Ready(self.albums.over(catalog::saved_albums(&self.library))),
                 SavedAlbumsState::Failed => Loadable::Failed(NO_ALBUMS.into()),
                 SavedAlbumsState::Loading => Loadable::Loading,
             };
@@ -1620,7 +1629,9 @@ impl Session {
         }
         // Only an account that didn't answer at all leaves nothing to build Home from.
         let refused = trouble.filter(|_| self.library.profile().is_none());
-        let mut home = if refused.is_some() { Home { note: refused, ..Home::default() } } else { catalog::home(&self.library) };
+        let mut home = if refused.is_some() { Home { note: refused, ..Home::default() } } else {
+            catalog::home(&self.library, shown.albums.ready().map_or(&[], Vec::as_slice))
+        };
         // The library doesn't tell songs it was refused from there being none.
         if home.recent.is_empty() {
             let Loadable::Ready(before) = &mut shown.home else {

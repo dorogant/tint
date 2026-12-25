@@ -81,9 +81,10 @@ struct Edit {
     together: Together,
 }
 
-enum Change {
+pub(super) enum Change {
     /// With how many songs were liked before.
     Like(LikeChange, Option<u32>),
+    Album { uri: String, saved: bool },
     Create { name: String, song: String },
     Songs(Songs),
 }
@@ -113,6 +114,7 @@ enum How {
 /// A change and what Spotify made of it.
 pub(super) enum Made {
     Like(LikeChange, Option<u32>, Result<(), ApiError>),
+    Album { uri: String, saved: bool, result: Result<(), ApiError> },
     /// The playlist for a song, and why the song isn't in it, if it isn't.
     Playlist(String, Result<(PlaylistRef, Option<ApiError>), ApiError>),
     Songs {
@@ -138,6 +140,11 @@ impl Edit {
             Change::Like(change, total) => {
                 let result = change.run(client);
                 Made::Like(change, total, result)
+            }
+            Change::Album { uri, saved } => {
+                let album = slice::from_ref(&uri);
+                let result = if saved { client.save_to_library(album) } else { client.remove_from_library(album) };
+                Made::Album { uri, saved, result }
             }
             Change::Create { name, song } => {
                 let made = client.create_playlist(&name).map(|mut playlist| {
@@ -228,7 +235,7 @@ impl Edits {
         }
     }
 
-    fn send(&mut self, change: Change, said: Option<String>, together: Together) {
+    pub(super) fn send(&mut self, change: Change, said: Option<String>, together: Together) {
         if let Some(lane) = &self.lane {
             self.pending += 1;
             let _ = lane.send(Edit { change, said, together });
@@ -274,6 +281,7 @@ impl Session {
         match action {
             Action::Queue { song } => self.line_up(state, song),
             Action::Pin { playlist, pinned } => self.pin(state, &playlist, pinned),
+            Action::Save { album, saved } => self.save_album(state, &album, saved),
             Action::Add { playlist, song } => self.put(state, playlist, vec![song]),
             Action::AddLinks { playlist, text } => match catalog::songs_in(&text) {
                 songs if songs.is_empty() => state.say(NOT_SONGS, true),
@@ -459,6 +467,7 @@ impl Session {
         self.edits.pending -= 1;
         match made {
             Made::Like(change, total, result) => self.liked(state, change, total, result, said, together),
+            Made::Album { uri, saved, result } => self.album_saved(state, &uri, saved, result, said),
             Made::Playlist(song, made) => self.created(state, &song, made),
             Made::Songs { songs, version, elsewhere } => self.edited(state, songs, version, elsewhere, said, together),
         }

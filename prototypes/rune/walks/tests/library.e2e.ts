@@ -78,6 +78,14 @@ describe('the library', () => {
     await expect(screen.getByRole('row', 'Dissolve')).toBeVisible();
   });
 
+  test('an album is taken out of the library on its page and saved again', async ({ screen }) => {
+    await screen.getByRole('switch', 'Albums').tap();
+    await screen.getByTestId('album-0').tap();
+    await screen.getByRole('switch', 'Remove from Library').tap();
+    await screen.getByRole('switch', 'Save to Library').tap();
+    await expect(screen.getByRole('switch', 'Remove from Library')).toBeVisible();
+  });
+
   test('a search leads to an artist, and Back to what was found', async ({ screen }) => {
     await screen.getByRole('textbox', 'Search').fill('Vale');
     await screen.getByRole('button', 'Mira Vale').tap();

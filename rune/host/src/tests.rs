@@ -410,11 +410,16 @@ impl Host {
     }
 
     /// The same at a Spotify that is there already.
-    fn at(spotify: Spotify, scope: &str, mut state: State, finder: Finder, vault: Vault) -> Host {
+    fn at(spotify: Spotify, scope: &str, state: State, finder: Finder, vault: Vault) -> Host {
+        Host::covered(Pictures::default(), spotify, scope, state, finder, vault)
+    }
+
+    /// The same with its covers from `source`.
+    fn covered(source: impl Fetch, spotify: Spotify, scope: &str, mut state: State, finder: Finder, vault: Vault) -> Host {
         let (wake, woken) = waker();
         let history = Keeper::new(vault.clone());
         let setup = Setup::among(client(&spotify, scope), Remote::local(spotify.port), Source::local(spotify.port), finder, vault, history);
-        let covers = Covers::new(Pictures::default, wake.clone());
+        let covers = Covers::new(|| source, wake.clone());
         let session = Session::open(setup, covers, &mut state, wake);
         Host { spotify, session, state, woken }
     }

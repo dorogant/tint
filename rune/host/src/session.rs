@@ -38,6 +38,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
+use tint_artwork::Fetch;
 use tint_player::PlayRequest;
 use tint_ui::app::{Backend, Intent, State};
 use tint_ui::model::{Account, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, ReleaseKind, Secret, Stage, Track};
@@ -634,6 +635,11 @@ impl Session {
     #[cfg(test)]
     pub fn taken(&self) -> usize {
         self.taken
+    }
+
+    /// Where the window's covers come from.
+    pub fn cover_source(&self) -> Arc<dyn Fetch> {
+        self.covers.source()
     }
 
     /// Every page and every change that was asked for has been answered.

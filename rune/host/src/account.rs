@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use std::{env, fs, thread};
+use tint_artwork::Fetch;
 use tint_ui::app::{Backend, Farewell, Intent, Keyboard, State, Tint};
 use tint_ui::model::{Account, Connect, DeveloperApp, Library, Secret, Stage};
 use tint_ui::navigation::{Route, Service};
@@ -468,6 +469,13 @@ impl Live {
         self.youtube.sounds() || self.session.as_ref().is_some_and(Session::plays_here)
     }
 
+    /// Where the window has the cover of the song on the bar from, the site's too: `catch_up` leaves it to
+    /// the session while there is one. Asked for anew each time, for a sign-in brings another.
+    fn cover_source(&self) -> Option<Arc<dyn Fetch>> {
+        let beside = || self.company.as_ref().map(|(covers, _)| covers.source());
+        self.session.as_ref().map(Session::cover_source).or_else(beside)
+    }
+
     /// Follows what plays on this computer into its listening history. What another
     /// device plays is Spotify's to count. `now` is the time of day, in seconds since 1970.
     pub fn record(&mut self, state: &State, now: f64) {
@@ -691,9 +699,9 @@ impl Backend for Live {
         let changed = self.keys(state) | self.catch_up(state) | self.updates.poll(state, now);
         // Last, so that all three are told of a song that has just started.
         self.record(state, now);
-        let here = self.plays_here();
+        let (here, covers) = (self.plays_here(), self.cover_source());
         if let Some(media) = &mut self.media {
-            media.follow(state, here);
+            media.follow_from(state, here, covers);
         }
         let changed = changed | self.light(state);
         self.looks.poll(state);

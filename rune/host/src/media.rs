@@ -19,6 +19,7 @@ use rune::Waker;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
+use tint_artwork::Fetch;
 use tint_ui::app::{Intent, State};
 use tint_ui::model::Track;
 use tint_ui::transport::{Command, Playback};
@@ -129,9 +130,17 @@ impl Media {
         Media { computer, keys, pressed, panel: None, shown: None, told: None, cover: None, address: None }
     }
 
-    /// Tells the system of what has changed. `here` is whether the song on the
-    /// player is one that this computer plays.
+    /// With no window whose covers it could share.
+    #[cfg(test)]
     pub fn follow(&mut self, state: &State, here: bool) {
+        self.follow_from(state, here, None);
+    }
+
+    /// Tells the system of what has changed. `here` is whether the song on the
+    /// player is one that this computer plays. `covers` is where the window has its
+    /// cover from, and so the panel too: the window asks for the same address in the
+    /// same poll, and what it has kept needn't be downloaded.
+    pub fn follow_from(&mut self, state: &State, here: bool, covers: Option<Arc<dyn Fetch>>) {
         let player = &state.player;
         let track = player.track.as_ref().filter(|_| here);
         if self.shown.as_ref() != track {
@@ -146,7 +155,7 @@ impl Media {
                 let address = song.and_then(|song| song.cover).filter(|_| panel.wants_covers());
                 // The rest of a song may become known after its cover, and the next one may share it.
                 if self.address != address {
-                    self.cover = address.clone().map(|address| self.fetch(address));
+                    self.cover = address.clone().map(|address| self.fetch(address, covers));
                     self.address = address;
                 }
             }
@@ -172,11 +181,14 @@ impl Media {
         }
     }
 
-    fn fetch(&self, address: String) -> Receiver<Vec<u8>> {
+    fn fetch(&self, address: String, covers: Option<Arc<dyn Fetch>>) -> Receiver<Vec<u8>> {
         let (sender, cover) = mpsc::channel();
         let (computer, wake) = (self.computer.clone(), self.keys.wake.clone());
         thread::spawn(move || {
-            let file = computer.fetch(&address);
+            let file = match covers {
+                Some(covers) => covers.fetch(&address).ok(),
+                None => computer.fetch(&address),
+            };
             if file.is_some_and(|file| sender.send(file).is_ok()) {
                 wake();
             }
@@ -258,6 +270,10 @@ pub mod tests {
         pub fn told(&self) -> Vec<String> {
             std::mem::take(&mut self.told.lock().unwrap())
         }
+        /// The covers it had to download by itself.
+        pub fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
         pub fn press(&self, key: Key) {
             self.keys.lock().unwrap().as_ref().expect("a panel that was joined").press(key);
         }
@@ -275,7 +291,9 @@ pub mod tests {
             true
         }
         fn cover(&mut self, file: Vec<u8>) {
-            self.told.lock().unwrap().push(String::from_utf8(file).unwrap());
+            // This computer's are a line of words. The window's own source brings pictures.
+            let line = String::from_utf8(file).unwrap_or_else(|file| format!("the picture, {} bytes", file.as_bytes().len()));
+            self.told.lock().unwrap().push(line);
         }
     }
 

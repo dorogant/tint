@@ -371,7 +371,9 @@ impl Live {
     fn accompany(&mut self, state: &mut State) -> bool {
         let Some(wake) = self.wake.as_ref().filter(|_| self.youtube.sounds()) else { return false };
         let (covers, words) = self.company.get_or_insert_with(|| (self.find_company)(wake));
-        words.poll(&mut state.player) | covers.poll(state)
+        // As in the session: nobody reads the words behind a hidden window.
+        let read = state.visible || state.has_words();
+        (read && words.poll(&mut state.player)) | covers.poll(state)
     }
 
     fn clear(&mut self, state: &mut State, error: Option<String>) {

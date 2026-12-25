@@ -34,10 +34,19 @@ impl Deck {
     }
 
     pub(super) fn plays(&self, name: &str) {
+        self.plays_by(name, Vec::new());
+    }
+
+    /// A song whose artist is known. No words are looked for without one.
+    fn sings(&self, name: &str) {
+        self.plays_by(name, vec![tint_player::Artist { name: "DaftPunk".into(), uri: None }]);
+    }
+
+    fn plays_by(&self, name: &str, artists: Vec<tint_player::Artist>) {
         self.says(CoreEvent::Track(TrackInfo {
             uri: song_uri(name),
             name: name.into(),
-            artists: Vec::new(),
+            artists,
             album: None,
             duration_ms: 200_000.0,
             explicit: false,
@@ -705,6 +714,102 @@ fn behind(host: &mut Host) {
     host.state.toolbar.open = Some(tint_ui::model::ConnectSection::Devices);
     host.send(Intent::RefreshConnect(tint_ui::model::ConnectSection::Devices));
     host.until("the devices", |host| !host.state.connect.loading);
+}
+
+/// An engine that plays at a window in front, and LRCLIB, which knows words for every song. It answers once `hold` is open.
+fn sung(hold: Gate) -> (Arc<Deck>, Host) {
+    let deck = Arc::new(Deck::default());
+    let words = move |request: &Request| {
+        if request.path != "/api/get" {
+            return None;
+        }
+        hold.wait();
+        Reply::json(format!(r#"{{"syncedLyrics":"[00:02]{}"}}"#, request.param("track_name").unwrap()))
+    };
+    let mut host = Host::open(words, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    deck.says(CONNECTED);
+    (deck, host)
+}
+
+/// `name` comes on, and what was asked about its words is answered. A question shows at once as `Loading`.
+fn sing(deck: &Deck, host: &mut Host, name: &str) {
+    deck.sings(name);
+    host.until("the song", |host| shown(host) == Some(name));
+    host.until("its words, if they were asked for", |host| host.state.player.lyrics != Lyrics::Loading);
+}
+
+fn words(host: &Host) -> Option<&str> {
+    match &host.state.player.lyrics {
+        Lyrics::Synced(lines) => lines.first().map(|line| line.text.as_str()),
+        _ => None,
+    }
+}
+
+/// The songs whose words were asked for.
+fn looked_up(host: &Host) -> Vec<String> {
+    host.to("GET", "/api/get").iter().map(|request| request.param("track_name").unwrap().to_owned()).collect()
+}
+
+/// Music goes on for hours behind a hidden window, and nobody reads the words there. Back in view, those of the
+/// song that plays by then are looked up, and of none that came and went.
+#[test]
+fn no_words_are_looked_up_behind_a_hidden_window_whose_page_has_none() {
+    for surface in [Surface::Library, Surface::NowPlaying] {
+        let (deck, mut host) = sung(open_gate());
+        host.state.settings.split_lyrics = false;
+        host.state.nav.show(surface);
+        sing(&deck, &mut host, "Voyager");
+        assert_eq!((words(&host), looked_up(&host)), (Some("Voyager"), vec!["Voyager".to_owned()]));
+
+        host.state.visible = false;
+        for name in ["Aerodynamic", "Teardrop", "Angel"] {
+            sing(&deck, &mut host, name);
+        }
+        assert_eq!(looked_up(&host), ["Voyager"], "nobody reads the others, on {surface:?}");
+
+        host.state.visible = true;
+        host.session.poll(&mut host.state);
+        assert_eq!(host.state.player.lyrics, Lyrics::Loading, "the words of the first song are not those of the last");
+        host.until("the words of the last one", |host| words(host) == Some("Angel"));
+        assert_eq!(looked_up(&host), ["Voyager", "Angel"]);
+    }
+}
+
+/// A page with the words on it has them there when it comes back.
+#[test]
+fn a_hidden_page_with_the_words_on_it_looks_each_of_them_up() {
+    for surface in [Surface::Lyrics, Surface::NowPlaying] {
+        let (deck, mut host) = sung(open_gate());
+        host.state.nav.show(surface);
+        host.state.visible = false;
+        let songs = ["Voyager", "Aerodynamic", "Teardrop", "Angel"];
+        for name in songs {
+            sing(&deck, &mut host, name);
+            assert_eq!(words(&host), Some(name), "on {surface:?}");
+        }
+        assert_eq!(looked_up(&host), songs);
+    }
+}
+
+#[test]
+fn words_that_come_while_the_window_is_hidden_are_there_on_return() {
+    let gate = Gate::default();
+    let (deck, mut host) = sung(gate.clone());
+    deck.sings("Voyager");
+    host.until("the question", |host| looked_up(host) == ["Voyager"]);
+    host.until("whether it is liked", |host| host.state.saved.get(&song_uri("Voyager")).is_some());
+    host.state.visible = false;
+    behind(&mut host);
+    host.rest();
+    while host.woken.try_recv().is_ok() {}
+    gate.open();
+    host.woken.recv_timeout(Duration::from_secs(10)).expect("the answer wakes the window");
+    host.session.poll(&mut host.state);
+
+    host.state.visible = true;
+    host.until("the words", |host| words(host) == Some("Voyager"));
+    assert_eq!(looked_up(&host), ["Voyager"]);
 }
 
 #[test]

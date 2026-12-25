@@ -324,7 +324,7 @@ impl State {
     }
 
     /// The song's words are on the page.
-    pub(crate) fn has_words(&self) -> bool {
+    pub fn has_words(&self) -> bool {
         match self.nav.surface() {
             Surface::Lyrics => true,
             Surface::NowPlaying => self.settings.split_lyrics,

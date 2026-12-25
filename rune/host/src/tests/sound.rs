@@ -773,6 +773,38 @@ fn leaving_spotify_leaves_the_sites_song_on_with_a_cover_and_words() {
     assert_eq!(window.bar(), SITES);
 }
 
+/// With nobody signed in the words come from elsewhere than the session, and are nobody's to read all the same.
+#[test]
+fn the_sites_songs_have_no_words_looked_up_behind_a_hidden_window_with_nobody_signed_in() {
+    let (_deck, mut window) = plays_here("unread", |request| match request.path.as_str() {
+        "/api/get" => Reply::json(format!(r#"{{"syncedLyrics":"[00:02]{}"}}"#, request.param("track_name").unwrap())),
+        _ => None,
+    });
+    window.send(Intent::DisconnectAccount);
+    assert_eq!((&window.state.library.account, window.state.nav.surface()), (&Some(Account::SignedOut(None)), Surface::Library));
+    // Until what was asked about its words, if anything, is answered. A question shows at once as `Loading`.
+    let plays = |window: &mut Window, turn: u64, title: &str| {
+        window.reports(json!({ "turn": turn, "id": format!("01234abc-_{turn}"), "title": title }));
+        window.until(title, |window| window.bar().1 == Some(title) && window.state.player.lyrics != Lyrics::Loading);
+    };
+    let looked_up = |window: &Window| -> Vec<String> {
+        let requests = window.spotify.requests.lock().unwrap();
+        requests.iter().filter(|request| request.path == "/api/get").map(|request| request.param("track_name").unwrap().to_owned()).collect()
+    };
+    plays(&mut window, 1, "One");
+    assert_eq!(looked_up(&window), ["One"]);
+    window.state.visible = false;
+    for (turn, title) in [(2, "Two"), (3, "Three"), (4, "Four")] {
+        plays(&mut window, turn, title);
+    }
+    assert_eq!(looked_up(&window), ["One"], "nobody reads the others");
+    window.state.visible = true;
+    window.until("the words of the last one", |window| {
+        matches!(&window.state.player.lyrics, Lyrics::Synced(lines) if lines.first().is_some_and(|line| line.text == "Four"))
+    });
+    assert_eq!(looked_up(&window), ["One", "Four"]);
+}
+
 #[test]
 fn the_site_ends_with_the_program() {
     let (deck, mut window) = plays_here("ends", |_| None);

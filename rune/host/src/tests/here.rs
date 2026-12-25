@@ -665,6 +665,48 @@ fn a_position_that_agrees_with_the_bar_is_no_change() {
     assert!((5_000.0..6_000.0).contains(&(host.state.player.position_ms(host.state.now) - bar)));
 }
 
+/// Music goes on for hours behind a hidden window, and nobody sees there whether a song is liked.
+/// Back in view, the one that plays by then is asked about, and none that came and went.
+#[test]
+fn songs_that_come_and_go_behind_a_hidden_window_are_not_asked_about() {
+    let deck = Arc::new(Deck::default());
+    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    deck.says(CONNECTED);
+    // The devices are asked for on the same thread, behind whatever the song had asked: once they are back, so is that.
+    let plays = |host: &mut Host, name: &str| {
+        deck.plays(name);
+        host.until("the song", |host| shown(host) == Some(name));
+        behind(host);
+    };
+    let asked = |host: &Host| -> Vec<String> {
+        host.to("GET", "/v1/me/library/contains").iter().map(|request| request.param("uris").unwrap().to_owned()).collect()
+    };
+    plays(&mut host, "Voyager");
+    host.until("whether it is liked", |host| host.state.saved.get(&song_uri("Voyager")).is_some());
+    assert_eq!(asked(&host), [song_uri("Voyager")]);
+
+    host.state.visible = false;
+    for name in ["Aerodynamic", "Teardrop", "Angel"] {
+        plays(&mut host, name);
+    }
+    assert_eq!(asked(&host).len(), 1, "nobody sees whether they are liked: {:?}", asked(&host));
+    assert_eq!(host.session.wake_at(), None, "nor is anything put off that would wake the window");
+
+    host.state.visible = true;
+    host.until("whether the last one is liked", |host| host.state.saved.get(&song_uri("Angel")).is_some());
+    behind(&mut host);
+    assert_eq!(asked(&host), [song_uri("Voyager"), song_uri("Angel")]);
+}
+
+/// Until all that was sent to Spotify's player thread before now has been answered.
+fn behind(host: &mut Host) {
+    host.state.connect.available = true;
+    host.state.toolbar.open = Some(tint_ui::model::ConnectSection::Devices);
+    host.send(Intent::RefreshConnect(tint_ui::model::ConnectSection::Devices));
+    host.until("the devices", |host| !host.state.connect.loading);
+}
+
 #[test]
 fn the_engine_goes_with_the_session() {
     let deck = Arc::new(Deck::default());

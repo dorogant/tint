@@ -1471,6 +1471,11 @@ impl Session {
 
     /// A song has started. It has no company to wait for: whether it is liked is asked at once.
     fn follow(&mut self, state: &State) {
+        // Nobody sees it in a hidden window. The song isn't marked as looked up either: the one that is on
+        // when the window comes back is asked about then.
+        if !self.visible {
+            return;
+        }
         // The one Tint was closed on waits until it is known what is on now: that is asked first, and
         // one question waits for the other.
         if self.followed == Some(state.player.generation) || self.was.is_some() && !self.told {

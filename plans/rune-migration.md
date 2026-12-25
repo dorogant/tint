@@ -817,7 +817,11 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   site's name, its search and its sign-in; nothing is read off the pages but the song that plays; nothing is pressed that
   the listener didn't press. A missing menu, search field or content area gives the site its own look back (`strange`).
   Playback never changes the look: a bar without Next stays visible until its controls arrive (`site_bar`), with Now Playing
-  in the sidebar. A sheet for a new part of the site is tried on the real one signed out, muted, in a web view that
+  in the sidebar. **The site has two bars**: since December 2026 some accounts get `ytmusic-miniplayer` in the place of
+  `ytmusic-player-bar`, by the flag `music_web_enable_wiz_miniplayer`, and Tint's Next pressed nothing there. `page.js`
+  knows both, finds the newer one's buttons by the site's own numbers (`client-ve-type`), and has its advertisements from
+  the player (`ad-showing`). Any other bar in that place stays visible. Set in `ytcfg` before the site's script runs, the
+  flag brings the newer bar up signed out as well. A sheet for a new part of the site is tried on the real one signed out, muted, in a web view that
   keeps nothing: on a playlist's page there is no player bar until something plays, which no made-up page had shown.
   **Signing in** is one press: `Action::SignIn` goes to Google's own page (`address::sign_in`), which leads on to the site.
   A strip above the page asks for one thing at a time (`step`): to sign in, and then, once, whether Tint shall redraw the

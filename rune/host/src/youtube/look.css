@@ -45,7 +45,7 @@ html[tint-look] :is(body, button, input, yt-formatted-string, .title, .subtitle,
 /* What Tint's window has instead. The site's name, its search and the way to sign in stay. While an
    advertisement plays its own bar does too, with whatever the advertisement has on it. */
 html[tint-look] :is(#nav-bar-background, #nav-bar-divider, #guide, #mini-guide, #mini-guide-background, #guide-button),
-html[tint-look]:not([tint-site-bar]) :is(ytmusic-player-bar:not([is-advertisement]), ytmusic-app-layout:not(:has(ytmusic-player-bar[is-advertisement])) #player-bar-background) {
+html[tint-look]:not([tint-site-bar]) :is(ytmusic-player-bar:not([is-advertisement]), ytmusic-app-layout > [slot="player-bar"]:not(ytmusic-player-bar), ytmusic-app-layout:not(:has(ytmusic-player-bar[is-advertisement])) #player-bar-background) {
     display: none !important;
 }
 html[tint-look] ytmusic-nav-bar { position: absolute !important; left: 0 !important; width: 100% !important; height: 56px !important; padding: 0 !important; background: transparent !important; }

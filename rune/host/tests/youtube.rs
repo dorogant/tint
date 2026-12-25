@@ -92,6 +92,37 @@ mod mac {
         typeof window.tintControl;
     ";
 
+    /// The site's newer bar, which some accounts have in the other's place since December 2026: read off the site, with
+    /// the numbers it finds its own buttons by. None of the older one's names are in it.
+    const NEWER: &str = r#"
+        bar.remove();
+        const layout = document.querySelector('ytmusic-app-layout'), film = document.querySelector('#movie_player');
+        layout.insertAdjacentHTML('beforeend', `<ytmusic-miniplayer slot="player-bar" class="ytMusicMiniPlayerHost">
+            <div class="ytMusicMiniPlayerProgressBarWrapper"><input type="range" class="ytMusicMiniPlayerProgressBar" aria-valuetext="0:09 of 3:34"></div>
+            <div class="ytmusicTrackInfoTitle"><span>Test song</span></div><div class="ytmusicTrackInfoByline"><a>Singer</a></div>
+            <div client-ve-type="45468"><button aria-pressed="false" aria-label="Losowo"></button></div>
+            <div client-ve-type="36840"><button aria-label="Wstecz"></button></div>
+            <div client-ve-type="54213"><button aria-label="Pauza"></button></div>
+            <div client-ve-type="36841"><button aria-label="Dalej"></button></div>
+            <div client-ve-type="51548"><button aria-pressed="false" aria-label="Bez powtarzania" aria-disabled="false"></button></div>
+            <like-button-view-model><button aria-pressed="false"></button></like-button-view-model>
+            <dislike-button-view-model><button aria-pressed="false"></button></dislike-button-view-model>
+            <div class="ytMusicMiniPlayerVolumePopup"><input type="range" value="100" aria-valuenow="100"></div></ytmusic-miniplayer>`);
+        const mini = layout.querySelector('ytmusic-miniplayer'), at = number => mini.querySelector(`[client-ve-type="${number}"] button`);
+        at(36841).onclick = () => document.title = 'next';
+        at(36840).onclick = () => document.title = 'previous';
+        at(45468).onclick = () => at(45468).ariaPressed = String(at(45468).ariaPressed !== 'true');
+        const modes = ['Bez powtarzania', 'Powtarzaj wszystko', 'Powtarzaj jeden'];
+        at(51548).onclick = () => {
+            const next = (modes.indexOf(at(51548).ariaLabel) + 1) % 3;
+            Object.assign(at(51548), {ariaLabel: modes[next], ariaPressed: String(next > 0)});
+        };
+        const heart = mini.querySelector('like-button-view-model button');
+        heart.onclick = () => heart.ariaPressed = String(heart.ariaPressed !== 'true');
+        // The bar itself opens the song's page, wherever none of its buttons is.
+        mini.onclick = event => { if (!event.target.closest('button, input')) layout.toggleAttribute('player-page-open'); };
+    "#;
+
     struct Bench {
         youtube: YouTube,
         state: State,
@@ -507,6 +538,63 @@ mod mac {
         bench.state.settings.youtube_original = true;
         bench.rest();
         println!("ok: starting a song on Home before Next arrives keeps Tint's look");
+
+        // The bar that some accounts have since December 2026.
+        bench.load("https://music.youtube.com/");
+        assert_eq!(bench.script(PLAYER), "function");
+        bench.script(&format!("{NEWER} video.play(); ''"));
+        bench.state.settings.youtube_original = false;
+        bench.until("a song on the newer bar", |bench| bench.youtube.sounds() && bench.state.youtube.place == Some(Place::Home));
+        let shown = "[document.documentElement.hasAttribute('tint-look'), getComputedStyle(layout.querySelector('[slot=player-bar]')).display !== 'none'].join()";
+        assert_eq!(bench.script(shown), "true,false", "Tint's bar is there instead");
+        for (command, title) in [(Command::Next, "next"), (Command::Previous, "previous")] {
+            bench.script("document.title = ''; video.currentTime = 1; fire('seeked'); ''");
+            bench.rest();
+            bench.press(command);
+            assert_eq!(bench.script("document.title"), title);
+        }
+        bench.press(Command::Shuffle);
+        assert_eq!(bench.script("at(45468).ariaPressed"), "true");
+        for repeat in [Repeat::Context, Repeat::Track, Repeat::Off, Repeat::Context, Repeat::Off] {
+            if repeat == Repeat::Off && bench.state.player.transport.repeat == Repeat::Context {
+                bench.press(Command::CycleRepeat);
+                bench.until("one song again", |bench| bench.state.player.transport.repeat == Repeat::Track);
+            }
+            bench.press(Command::CycleRepeat);
+            bench.until("the newer bar's repeat", |bench| bench.state.player.transport.repeat == repeat);
+        }
+        assert_eq!(bench.state.player.liked, Some(false));
+        let uri = bench.song().0.to_owned();
+        bench.send(Intent::SetLiked { uri, liked: true });
+        bench.until("the newer bar's like", |bench| bench.state.player.liked == Some(true));
+        assert_eq!(bench.script("heart.ariaPressed"), "true");
+        bench.script("mini.querySelector('.ytMusicMiniPlayerVolumePopup input').setAttribute('aria-valuenow', '20'); ''");
+        bench.until("the newer bar's volume", |bench| bench.state.player.volume < 0.85);
+        bench.script("tintControl('page', 0); ''");
+        assert_eq!(bench.script("String(layout.hasAttribute('player-page-open'))"), "true");
+        println!("ok: the site's newer bar is pressed and read as the older one is, in any language");
+
+        bench.script("document.title = ''; film.classList.add('ad-showing'); fire('durationchange'); ''");
+        bench.until("its advertisement", |bench| bench.youtube.advert());
+        assert_eq!(bench.script(shown), "true,true", "with whatever the advertisement has on the site's bar");
+        let before = bench.script("String(video.currentTime)");
+        let generation = bench.state.player.generation;
+        bench.send(Intent::Seek { generation, position_ms: 99_000.0 });
+        bench.press(Command::Next);
+        bench.script("for (let song = 1; song < 30; song++) { tintControl('next', 0, song); tintControl('seek', 99, song); } ''");
+        assert_eq!(bench.script("[video.currentTime, document.title].join()"), format!("{before},"));
+        bench.script("film.classList.remove('ad-showing'); fire('durationchange'); ''");
+        bench.until("the song after its advertisement", |bench| !bench.youtube.advert() && !bench.state.youtube.site_bar);
+        assert_eq!(bench.script(shown), "true,false");
+        println!("ok: an advertisement on the newer bar is told from a song and can't be passed");
+
+        // And one that nobody has seen yet: better the site's own than a Next that does nothing.
+        bench.script("mini.remove(); layout.insertAdjacentHTML('beforeend', '<ytmusic-next-year slot=\"player-bar\">Next</ytmusic-next-year>'); fire('playing'); ''");
+        bench.until("a bar unknown to Tint", |bench| bench.state.youtube.site_bar);
+        assert_eq!(bench.script(shown), "true,true");
+        bench.state.settings.youtube_original = true;
+        bench.rest();
+        println!("ok: a bar that Tint doesn't know stays in sight");
 
         // Windows' web view has one world, and `chrome.webview` for words both ways. A
         // stand-in for that in the page's own world has the script take the way it takes there.

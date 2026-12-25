@@ -22,9 +22,10 @@ pub enum SaveTarget {
 
 // MARK: Recency
 
-/// When each playlist was last used, in seconds since 1970: played from in
-/// Tint, added to through Tint, or played from anywhere as Spotify's recently
-/// played list says. Kept in a small file of its own between runs.
+/// When each playlist and album was last used, in seconds since 1970: played from
+/// in Tint, added to through Tint, or played from anywhere as Spotify's recently
+/// played list says. Kept in a small file of its own between runs, by Spotify's ID,
+/// which no playlist shares with an album.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recents {
     #[serde(default)]
@@ -32,7 +33,7 @@ pub struct Recents {
 }
 
 impl Recents {
-    /// Files never grow past this many playlists; the oldest go first.
+    /// Files never grow past this many of them; the oldest go first.
     pub const MOST: usize = 2000;
 
     pub fn latest(&self, id: &str) -> Option<i64> {
@@ -55,15 +56,17 @@ impl Recents {
     }
 
     /// Takes in the contexts of `me/player/recently-played`. Returns whether
-    /// any playlist got a newer time.
+    /// any playlist or album got a newer time.
     pub fn note_history(&mut self, history: &[PlayHistory]) -> bool {
         let mut changed = false;
         for item in history {
             let (Some(context), Some(at)) = (&item.context, item.played_at) else { continue };
-            if context.kind != "playlist" {
-                continue;
-            }
-            if let Some(id) = crate::uri::id(&context.uri, crate::uri::Kind::Playlist) {
+            let kind = match context.kind.as_str() {
+                "playlist" => crate::uri::Kind::Playlist,
+                "album" => crate::uri::Kind::Album,
+                _ => continue,
+            };
+            if let Some(id) = crate::uri::id(&context.uri, kind) {
                 changed |= self.note(id, at.unix_seconds());
             }
         }
@@ -352,11 +355,12 @@ mod tests {
     }
 
     #[test]
-    fn recently_played_dates_only_playlist_contexts() {
+    fn recently_played_dates_playlist_and_album_contexts() {
         let mut recents = Recents::default();
         let history = [
             played(Some(("playlist", "spotify:playlist:p1")), 50),
             played(Some(("album", "spotify:album:x")), 60),
+            played(Some(("artist", "spotify:artist:y")), 65),
             played(None, 70),
             played(Some(("playlist", "spotify:playlist:p1")), 40),
             played(Some(("playlist", "spotify:playlist:p2")), 30),
@@ -364,7 +368,7 @@ mod tests {
         assert!(recents.note_history(&history));
         assert_eq!(recents.latest("p1"), Some(50));
         assert_eq!(recents.latest("p2"), Some(30));
-        assert_eq!(recents.latest("x"), None);
+        assert_eq!((recents.latest("x"), recents.latest("y")), (Some(60), None));
         assert!(!recents.note_history(&history), "the same answer again is nothing new");
         let saved = serde_json::to_string(&recents).unwrap();
         assert_eq!(serde_json::from_str::<Recents>(&saved).unwrap(), recents);

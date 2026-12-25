@@ -427,9 +427,14 @@ impl Client {
 
     /// Every saved album, newest first; an album is about 1 KB here.
     /// `GET me/albums?limit=50`, all pages
-    pub fn saved_albums(&self) -> Result<Vec<AlbumRef>, ApiError> {
-        let saved: Vec<SavedAlbum> = self.all(&["me", "albums"], &[("limit", "50")], usize::MAX)?;
-        Ok(saved.into_iter().map(|saved| saved.album).collect())
+    pub fn saved_albums(&self) -> Result<Vec<SavedAlbum>, ApiError> {
+        self.all(&["me", "albums"], &[("limit", "50")], usize::MAX)
+    }
+
+    /// The album saved last and how many there are, by which a list that has changed is told
+    /// without asking for all of it. `GET me/albums?limit=1`
+    pub fn newest_saved_album(&self) -> Result<Paging<SavedAlbum>, ApiError> {
+        self.get(&["me", "albums"], &[("limit", "1")])
     }
 
     /// The last fifty songs played, newest first. `GET me/player/recently-played?limit=50`

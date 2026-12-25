@@ -390,6 +390,9 @@ pub struct SavedTrack {
 /// One saved album, as `me/albums` wraps it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct SavedAlbum {
+    /// When it was saved. With when it was last played from, what orders the albums.
+    #[serde(default, deserialize_with = "lossy")]
+    pub added_at: Option<Timestamp>,
     pub album: AlbumRef,
 }
 

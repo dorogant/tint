@@ -391,8 +391,13 @@ fn saved_albums_are_unwrapped_from_every_page() {
     let (client, _, _) = common::client(&server);
     let albums = client.saved_albums().unwrap();
     assert_eq!(albums.len(), 120);
-    assert_eq!((albums[0].name.as_str(), albums[119].name.as_str()), ("a0", "a119"));
+    assert_eq!((albums[0].album.name.as_str(), albums[119].album.name.as_str()), ("a0", "a119"));
+    assert!(albums.iter().all(|saved| saved.added_at.is_some()));
     assert_eq!(server.lines().len(), 3);
+    server.forget();
+    let newest = client.newest_saved_album().unwrap();
+    assert_eq!((newest.items[0].album.name.as_str(), newest.total), ("a0", Some(120)));
+    assert_eq!(server.lines(), ["GET /v1/me/albums?limit=1"]);
 }
 
 #[test]
@@ -816,6 +821,40 @@ fn a_library_is_filled_in_from_what_was_kept_and_an_answer_that_fails_takes_noth
     }
     assert_eq!(here(&library), kept);
     assert_eq!(library.load_error().and_then(ApiError::status), Some(500));
+}
+
+/// The album used last is first, whether it was saved or played from then, and whatever order Spotify lists them in.
+#[test]
+fn saved_albums_go_by_when_they_were_saved_or_played_from() {
+    let saved = |name: &str, day: u32| format!(r#"{{"added_at":"2026-01-{day:02}T00:00:00Z","album":{}}}"#, album(name, "Artist", &[], 0, false));
+    let (server, _) = spotify(move |request| match request.path.as_str() {
+        "/v1/me/playlists" => Reply::json(page(&[playlist("Mix", "fake-user", 3)], 1, 0, false)),
+        "/v1/me/albums" => Reply::json(page(&[saved("Old", 1), saved("New", 20), saved("Played", 2), saved("Older", 1)], 4, 0, false)),
+        "/v1/me/player/recently-played" => {
+            let context = format!(r#"{{"type":"album","uri":"{}"}}"#, serde_json::from_str::<serde_json::Value>(&album("Played", "Artist", &[], 0, false)).unwrap()["uri"].as_str().unwrap());
+            Reply::json(page(&[format!(r#"{{"track":{},"played_at":"2026-01-10T00:00:00Z","context":{context}}}"#, track("Song", "Artist", "Played"))], 1, 0, false))
+        }
+        _ => anything(request),
+    });
+    let (client, _, _) = common::client(&server);
+    let names = |library: &Library| library.saved_albums().iter().map(|album| album.name.clone()).collect::<Vec<_>>();
+    // In whichever order the answers come.
+    for turned in [false, true] {
+        let mut library = Library::new(LibraryPrefs::default());
+        let mut loads = library.start(true);
+        if turned {
+            loads.reverse();
+        }
+        for load in loads {
+            library.apply(load.run(&client));
+        }
+        assert_eq!(names(&library), ["New", "Played", "Old", "Older"]);
+        let old = library.saved_albums()[2].id.clone();
+        let now = 1_780_000_000;
+        assert_eq!(library.note_used(&old, now), (LibraryChanges::SAVED_ALBUMS, true));
+        assert_eq!((names(&library), library.album_used(&old)), (vec!["Old".into(), "New".into(), "Played".into(), "Older".into()], Some(now)));
+        assert_eq!(library.note_used(&old, now + 1), (LibraryChanges::NONE, true));
+    }
 }
 
 // MARK: Starting playback

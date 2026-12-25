@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::client::Client;
 use crate::editing::{Membership, Recents};
 use crate::error::{ApiError, SignInError};
-use crate::models::{AlbumRef, Artist, HiddenArtist, PlayHistory, PlaylistRef, UserProfile};
+use crate::models::{AlbumRef, Artist, HiddenArtist, PlayHistory, PlaylistRef, SavedAlbum, UserProfile};
 use crate::uri;
 
 /// Where the connection to the listener's library stands.
@@ -154,7 +154,7 @@ enum Answer {
     Account { profile: Result<UserProfile, ApiError>, playlists: Result<Vec<PlaylistRef>, ApiError> },
     Recent(Result<Vec<PlayHistory>, ApiError>),
     TopArtists(Result<Vec<Artist>, ApiError>),
-    SavedAlbums(Result<Vec<AlbumRef>, ApiError>),
+    SavedAlbums(Result<Vec<SavedAlbum>, ApiError>),
 }
 
 impl LibraryLoad {
@@ -245,6 +245,8 @@ pub struct Library {
     recent: Vec<PlayHistory>,
     top_artists: Vec<Artist>,
     saved_albums: Vec<AlbumRef>,
+    /// When each of them was saved, by its ID, in seconds since 1970.
+    saved_at: HashMap<String, i64>,
     saved_albums_state: SavedAlbumsState,
     load_error: Option<ApiError>,
     liked_revision: u64,
@@ -293,6 +295,7 @@ impl Library {
             recent: Vec::new(),
             top_artists: Vec::new(),
             saved_albums: Vec::new(),
+            saved_at: HashMap::new(),
             saved_albums_state: SavedAlbumsState::Loading,
             load_error: None,
             liked_revision: 0,
@@ -334,7 +337,7 @@ impl Library {
         &self.top_artists
     }
 
-    /// Every saved album, newest first.
+    /// Every saved album, the one played from or saved last first (`album_used`).
     pub fn saved_albums(&self) -> &[AlbumRef] {
         &self.saved_albums
     }
@@ -411,6 +414,7 @@ impl Library {
         self.recent.clear();
         self.top_artists.clear();
         self.saved_albums.clear();
+        self.saved_at.clear();
         self.saved_albums_state = SavedAlbumsState::Loading;
         self.liked.clear();
         self.liked_order.clear();
@@ -489,10 +493,8 @@ impl Library {
                     self.recent = recent;
                 }
                 // Where the listener played from elsewhere counts toward the order too.
-                if self.recents.note_history(&self.recent) && self.recents.sort(&mut self.playlists) {
-                    return LibraryChanges::RECENT | LibraryChanges::PLAYLISTS;
-                }
-                LibraryChanges::RECENT
+                let moved = if self.recents.note_history(&self.recent) { self.sort() } else { LibraryChanges::NONE };
+                LibraryChanges::RECENT | moved
             }
             Answer::TopArtists(artists) => {
                 // Those that are shown stay, as the albums do: the ranking is about the same.
@@ -502,7 +504,10 @@ impl Library {
                 LibraryChanges::TOP_ARTISTS
             }
             Answer::SavedAlbums(Ok(albums)) => {
-                self.saved_albums = albums;
+                let when = |saved: &SavedAlbum| Some((saved.album.id.clone(), saved.added_at?.unix_seconds()));
+                self.saved_at = albums.iter().filter_map(when).collect();
+                self.saved_albums = albums.into_iter().map(|saved| saved.album).collect();
+                self.sort_albums();
                 self.saved_albums_state = SavedAlbumsState::Loaded;
                 LibraryChanges::SAVED_ALBUMS
             }
@@ -537,7 +542,7 @@ impl Library {
 
     // MARK: Recency
 
-    /// When each playlist was last used. Save it after `note_used` says so.
+    /// When each playlist and album was last used. Save it after `note_used` says so.
     pub fn recents(&self) -> &Recents {
         &self.recents
     }
@@ -545,18 +550,42 @@ impl Library {
     /// What was saved in an earlier run, before the playlists arrive.
     pub fn set_recents(&mut self, recents: Recents) {
         self.recents = recents;
-        self.recents.sort(&mut self.playlists);
+        self.sort();
     }
 
-    /// The listener played from a playlist, or added to it, at `at` (seconds
-    /// since 1970). Returns `PLAYLISTS` when the order changed, and whether
-    /// the time is new (and worth saving).
+    /// When an album was last played from or saved, whichever is later: one that was
+    /// just saved is as much to hand as one that was just played.
+    pub fn album_used(&self, id: &str) -> Option<i64> {
+        self.saved_at.get(id).copied().max(self.recents.latest(id))
+    }
+
+    /// The saved albums, the one used last first. Those of the same time, or of none, keep
+    /// the order they had, which began as Spotify's. Returns whether anything moved.
+    fn sort_albums(&mut self) -> bool {
+        let mut albums = std::mem::take(&mut self.saved_albums);
+        let used: Vec<_> = albums.iter().map(|album| self.album_used(&album.id)).collect();
+        let moved = !used.is_sorted_by(|one, next| one >= next);
+        if moved {
+            albums.sort_by_cached_key(|album| std::cmp::Reverse(self.album_used(&album.id)));
+        }
+        self.saved_albums = albums;
+        moved
+    }
+
+    /// Both lists by when each was last used, and which of them changed by that.
+    fn sort(&mut self) -> LibraryChanges {
+        let playlists = if self.recents.sort(&mut self.playlists) { LibraryChanges::PLAYLISTS } else { LibraryChanges::NONE };
+        playlists | if self.sort_albums() { LibraryChanges::SAVED_ALBUMS } else { LibraryChanges::NONE }
+    }
+
+    /// The listener played from a playlist or an album, or added to a playlist, at `at`
+    /// (seconds since 1970). Returns `PLAYLISTS` or `SAVED_ALBUMS` when the order of those
+    /// changed, and whether the time is new (and worth saving).
     pub fn note_used(&mut self, id: &str, at: i64) -> (LibraryChanges, bool) {
         if !self.recents.note(id, at) {
             return (LibraryChanges::NONE, false);
         }
-        let moved = self.recents.sort(&mut self.playlists);
-        (if moved { LibraryChanges::PLAYLISTS } else { LibraryChanges::NONE }, true)
+        (self.sort(), true)
     }
 
     // MARK: Editing

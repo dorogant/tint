@@ -765,8 +765,9 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
 - **What an artist put out** (`session/releases.rs`). Asked for albums and singles together, Spotify tells all the albums
   before the first single, ten at a time to a developer app. Thirty were asked for, as the Swift app still does: of an artist
   with thirty albums no single ever came, and of others only the newest. Now each kind is asked for by itself, the first ten
-  with the page (six questions, as many as before), further tens as far as they are looked at. The page of all of them puts
-  the kinds together by their day, and ends where one that is still to come may be newer. A release's songs are a question
+  with the page (six questions, as many as before, or five for one of Home's top artists), further tens as far as
+  they are looked at. The page of all of them puts the kinds together by their day, and ends where one that is still to come
+  may be newer. A release's songs are a question
   too: asked once it has been in sight for 0.2 s, two at a time, by a client of their own, so that a refusal there never holds
   up Play. Finding by name and sorting by it need all, and get ten at a time of each kind; after three hundred of a kind
   (`TENS`) the page says how many it has looked through and asks whether to go on. A refusal of up to 15 s is waited out

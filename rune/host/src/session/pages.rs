@@ -309,10 +309,20 @@ impl Session {
             Loadable::Ready(_) => self.complete(state, &key),
             Loadable::Idle | Loadable::Failed(_) => {
                 state.library.collections.insert(key.clone(), Loadable::Loading);
-                let id = id.to_owned();
-                self.run_both(move |client, discography| Loaded::Artist(key.clone(), Front::ask(client, discography, &id).map(Box::new)));
+                // Looked for once: what was kept and what Spotify answers are compared, and have to be of the same artist.
+                let (id, known) = (id.to_owned(), self.ranked(id));
+                self.run_both(move |client, discography| {
+                    Loaded::Artist(key.clone(), Front::ask(client, discography, &id, known.as_ref()).map(Box::new))
+                });
             }
         }
+    }
+
+    /// One of Home's top artists. Spotify says the same of them there as by themselves, and they are
+    /// kept for the next run as their page is. What a search found isn't: an artist who was only taken
+    /// from there would have no page then until Spotify answers. By their ID, as others have the same name.
+    fn ranked(&self, id: &str) -> Option<Artist> {
+        self.library.top_artists().iter().find(|artist| artist.id == id).cloned()
     }
 
     pub(super) fn artist(&mut self, state: &mut State, key: String, front: Result<Box<Front>, ApiError>) -> bool {

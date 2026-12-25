@@ -157,6 +157,9 @@ impl Web {
             // Wherever it is sent on to as well: GitHub's files come from another address.
             .https_only(true)
             .http_status_as_error(false)
+            // Nothing says that a file may come packed. One that did would come without its length, which
+            // the progress is counted by and too large an archive refused by, and a zip is packed already.
+            .accept_encoding("")
             .user_agent(format!("Tint/{version}"))
             .timeout_connect(Some(PATIENCE))
             .timeout_recv_response(Some(PATIENCE))
@@ -275,4 +278,21 @@ fn release(answer: &[u8]) -> Result<Option<Release>, Problem> {
     let at = |name| Address::parse(&assets.iter().find(|asset| asset.name == name)?.browser_download_url);
     let files = at(ARCHIVE).zip(at(SIGNATURE)).map(|(archive, signature)| Files { archive, signature });
     Ok(Some(Release { version, page: answer.html_url, files }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_is_asked_for_as_it_is() {
+        let web = Web::new(&Version::parse("0.5.24").unwrap());
+        let packing = crate::tests::packing_of(|address| {
+            // The agent every copy uses, let through to a server on this machine.
+            let answer = web.0.get(address).config().https_only(false).proxy(None).build().call().unwrap();
+            // How far a download has come is told by it, and one too large is refused by it.
+            assert_eq!(answer.body().content_length(), Some(2));
+        });
+        assert_eq!(packing, None);
+    }
 }

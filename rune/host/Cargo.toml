@@ -22,7 +22,9 @@ base64 = "0.23"
 chrono = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
-ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+# With `gzip` long lists and lyrics come packed, for `tint-web` and `tint-artwork` too: Cargo builds
+# one ureq for all.
+ureq = { version = "3", default-features = false, features = ["gzip", "native-tls-no-default"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 url = "2"
 webbrowser = "1"

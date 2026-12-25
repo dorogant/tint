@@ -3,7 +3,7 @@
 //! holds, and what a click asks is what the engine is told.
 #![cfg(feature = "spotify")]
 
-use rune::{App, AppSpec, Env, Runtime};
+use rune::{App, AppSpec, Cx, El, Env, Runtime};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
@@ -85,6 +85,17 @@ impl Engine for Deck {
 thread_local! {
     /// What `init`, a plain function, hands the window: this test's engine and event channel.
     static WIRING: Cell<Option<(Deck, std::sync::mpsc::Receiver<CoreEvent>, Instant)>> = const { Cell::new(None) };
+    /// View builds on this test's thread.
+    static BUILDS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
+    BUILDS.with(|builds| builds.set(builds.get() + 1));
+    app::view(app, cx)
+}
+
+fn builds() -> usize {
+    BUILDS.with(Cell::get)
 }
 
 fn init() -> Tint {
@@ -107,7 +118,7 @@ fn open() -> Bench {
     let (deck, origin) = (Deck::default(), Instant::now());
     let (events, arriving) = channel();
     WIRING.set(Some((deck.clone(), arriving, origin)));
-    let spec = AppSpec { poll: Some(app::poll), on_key: Some(app::on_key), ..AppSpec::new("test", app::SIZE, init, app::view) };
+    let spec = AppSpec { poll: Some(app::poll), on_key: Some(app::on_key), ..AppSpec::new("test", app::SIZE, init, view) };
     let mut runtime = App::new(spec).on_key_capture(app::on_key_capture).headless_runtime(app::SIZE, Env { system_dark: true, scale: 1.0 });
     runtime.frame(0.0);
     assert_eq!(deck.told(), ["start"]);
@@ -133,6 +144,18 @@ impl Bench {
         self.runtime.pointer_down(x + w / 2.0, y + h / 2.0);
         self.runtime.pointer_up(x + w / 2.0, y + h / 2.0);
         self.runtime.frame(FRAME);
+    }
+
+    /// The engine says where the song is, `off` milliseconds from where the bar would have it by then.
+    fn places(&mut self, off: f64) {
+        let at = self.runtime.state.now + FRAME;
+        self.hear([CoreEvent::Position { position_ms: self.shown().position_ms(at) + off }]);
+    }
+
+    /// How far the bar is from where the player crate has the song.
+    fn off(&mut self) -> f64 {
+        let held = self.held();
+        (self.shown().position_ms(self.runtime.state.now) - held).abs()
     }
 
     fn shown(&self) -> &tint_ui::player::Player {
@@ -517,4 +540,71 @@ fn an_expired_soloist_is_not_a_refused_login_and_is_not_tried_again() {
     bench.deck.told();
     bench.run(2.5);
     assert!(bench.deck.told().is_empty(), "the same build will not start later either");
+}
+
+/// Soloist says where the song is about once a second, and a playing song is to cost no view build.
+#[test]
+fn a_position_that_agrees_with_the_bar_builds_no_view() {
+    let mut bench = open();
+    bench.hear(start("a", 1_000.0));
+    let began = bench.runtime.state.now;
+    bench.run(1.0);
+    let before = builds();
+    for off in [0.0, 60.0, -60.0, 25.0, -40.0, 60.0, 60.0, -60.0, 10.0, -5.0] {
+        let truth = 1_000.0 + (bench.runtime.state.now + FRAME - began) * 1_000.0;
+        bench.hear([CoreEvent::Position { position_ms: truth + off }]);
+        assert!(bench.off() < 61.0, "{} ms off after a word {off} ms off", bench.off());
+        bench.run(1.0);
+    }
+    assert_eq!(builds() - before, 0, "views built for ten positions that agree");
+    assert!(bench.shown().clock.running && bench.runtime.wake_deadline().is_some(), "the bar goes on by itself");
+}
+
+/// Each is near the one before it. What counts is how far the bar is, so that small steps never add up.
+#[test]
+fn positions_that_drift_away_bit_by_bit_are_followed() {
+    let mut bench = open();
+    bench.hear(start("a", 1_000.0));
+    let began = bench.runtime.state.now;
+    let before = builds();
+    for step in 1..=20 {
+        bench.run(1.0);
+        let truth = 1_000.0 + (bench.runtime.state.now + FRAME - began) * 1_000.0 + 60.0 * f64::from(step);
+        bench.hear([CoreEvent::Position { position_ms: truth }]);
+        assert!((bench.held() - truth).abs() < 1.0, "the player takes in every word");
+        assert!(bench.off() <= 100.0, "{} ms off at step {step}", bench.off());
+    }
+    assert!(builds() > before, "a second and more was made up for without a picture of it");
+}
+
+#[test]
+fn what_is_more_than_a_position_that_agrees_shows_at_once_and_exactly() {
+    let playing = || {
+        let mut bench = open();
+        bench.hear(start("a", 20_000.0));
+        bench.run(1.0);
+        bench
+    };
+    // Moved from a phone, on or back.
+    for off in [5_000.0, -5_000.0] {
+        let mut bench = playing();
+        let before = builds();
+        bench.places(off);
+        assert!(bench.off() < 1.0 && builds() > before, "{} ms off", bench.off());
+    }
+
+    // A pause says where it is to the millisecond, and so does a position while the song stands.
+    let mut bench = playing();
+    let place = bench.shown().position_ms(bench.runtime.state.now + FRAME) + 60.0;
+    bench.hear([CoreEvent::Paused { position_ms: place }]);
+    assert_eq!(bench.shown().position_ms(bench.runtime.state.now), place);
+    bench.hear([CoreEvent::Position { position_ms: place + 60.0 }]);
+    assert_eq!(bench.shown().position_ms(bench.runtime.state.now), place + 60.0);
+
+    // Whatever comes with it brings it along.
+    let mut bench = playing();
+    let place = bench.shown().position_ms(bench.runtime.state.now + FRAME) + 60.0;
+    bench.hear([CoreEvent::Position { position_ms: place }, CoreEvent::Volume { volume: 6_554 }]);
+    assert!((bench.shown().volume - 0.1).abs() < 0.01, "volume {}", bench.shown().volume);
+    assert!(bench.off() < 1.0, "{} ms off", bench.off());
 }

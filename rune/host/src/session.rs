@@ -974,7 +974,7 @@ impl Session {
             }
         }
         let Some(here) = &mut self.here else { return changed };
-        let news = here.hear(state.now);
+        let news = here.hear(state);
         let told = here.player().state();
         let (stage, up) = (stage(&told.session), told.is_connected() || told.has_connected);
         if state.engine.stage != stage {
@@ -1004,13 +1004,16 @@ impl Session {
             here.show(state);
             self.catch_up(state);
             changed = true;
-        } else if self.playing_here && news && self.waiting.is_none() {
+        } else if self.playing_here && self.waiting.is_none() {
             // While a picked song waits, this would be about the one before it.
-            here.show(state);
+            if news {
+                here.show(state);
+                changed = true;
+            }
+            // Whether or not there was news: a song that played as the engine connected may have none.
             if state.player.clock.running {
                 self.was = None;
             }
-            changed = true;
         }
         if let Some(volume) = self.here.as_mut().and_then(Spotify::moved_volume).filter(|_| self.playing_here) {
             state.settings.volume = volume;

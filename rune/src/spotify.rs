@@ -115,6 +115,12 @@ fn notice(state: &PlayerState) -> Option<Notice> {
 /// All of one report is here within this. Two things somebody does on a phone are further apart.
 const AT_ONCE: Duration = Duration::from_millis(100);
 
+/// A playing bar no further than this from where the engine has the song is left as it is, in
+/// milliseconds. Where a song starts is a guess that the engine's next word puts right, and lyrics
+/// that stay further off than this are seen to be. Much less, and the time a word takes to get here
+/// and to the next picture would pass for a jump.
+const AGREES_MS: f64 = 100.0;
+
 /// Where the account was: the song, what it plays from and where in it that is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Left {
@@ -238,9 +244,10 @@ impl<E: Engine + 'static> Spotify<E> {
         self.restlessly(app_now, now);
     }
 
-    /// Takes in what the engine has reported. True when `show` has news to write.
-    pub fn hear(&mut self, app_now: f64) -> bool {
-        let now = (self.time)(app_now);
+    /// Takes in what the engine has reported. True when `show` has something to write that `state`
+    /// doesn't show already.
+    pub fn hear(&mut self, state: &State) -> bool {
+        let now = (self.time)(state.now);
         let mut changes = Changes::NONE;
         while let Ok(event) = self.events.try_recv() {
             // The engine names the song each time one starts, the same song again included.
@@ -275,10 +282,21 @@ impl<E: Engine + 'static> Spotify<E> {
         if self.player.next_deadline().is_some_and(|due| due <= now) {
             changes |= self.player.tick(now);
         }
-        self.restlessly(app_now, now);
+        self.restlessly(state.now, now);
         // The first poll has news whatever happened: until then the snapshot is
         // the interface's empty default, not the player's state.
-        !changes.is_empty() || self.restarted || !self.published
+        if self.restarted || !self.published {
+            return true;
+        }
+        !changes.is_empty() && !(changes == Changes::POSITION && self.agrees(state, now))
+    }
+
+    /// The song plays on where the bar has it. Soloist says about once a second where it is, and any
+    /// word a hair off would have the whole view built. The bar's own clock is what it is held
+    /// against, not the word before: small steps the same way would add up unseen.
+    fn agrees(&self, state: &State, now: Instant) -> bool {
+        let off = self.player.position_ms(now) - state.player.position_ms(state.now);
+        state.player.clock.running && self.player.state().is_playing && off.abs() <= AGREES_MS
     }
 
     /// Writes the player's state into the snapshot, anchored at this moment.
@@ -501,7 +519,7 @@ impl<E: Engine + 'static> Backend for Spotify<E> {
     }
 
     fn poll(&mut self, state: &mut State) -> bool {
-        let news = self.hear(state.now);
+        let news = self.hear(state);
         if news {
             self.show(state);
         }

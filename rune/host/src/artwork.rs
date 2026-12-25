@@ -8,6 +8,7 @@ use crate::vault::Vault;
 use rune::{Pixels, Waker};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use tint_artwork::{ArtworkCache, CoverColorExtractor, CoverPalette, DiskCache, Fetch, FetchError, HttpFetcher, Image, Limits, Request, Rgb};
 use tint_ui::app::State;
 use tint_ui::model::{ArtId, Palette};
@@ -46,6 +47,79 @@ impl Fetch for Source {
             Source::Kept(kept) => kept.fetch(url),
             Source::Fetched(fetched) => fetched.fetch(url),
         }
+    }
+}
+
+/// One source for the covers and for their colours. The address of a song Soloist plays is the same for
+/// both, and both are asked for in the same poll: with a source each, every new cover was downloaded
+/// twice, over two connections. Whoever asks for an address that is on its way waits for that answer.
+/// So a download that fails now fails for both, and both leave it alone for `RETRY`.
+struct Shared<F>(Arc<Once<F>>);
+
+struct Once<F> {
+    source: F,
+    /// What is being fetched now. Held for a look only, never while fetching: other addresses don't wait.
+    flights: Mutex<HashMap<String, Arc<Flight>>>,
+}
+
+/// One address on its way, and what came of it.
+#[derive(Default)]
+struct Flight {
+    landed: Mutex<Option<Result<Vec<u8>, FetchError>>>,
+    news: Condvar,
+}
+
+/// Hands on what came and takes the flight off the list, when it goes: also when the source panics.
+/// `tint-artwork` catches that, and whoever waits here would otherwise wait for ever.
+struct Landing<'a, F> {
+    once: &'a Once<F>,
+    url: &'a str,
+    flight: Arc<Flight>,
+    came: Result<Vec<u8>, FetchError>,
+}
+
+/// Nothing panics while it holds one of these, and what is in them would be whole if it did.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl<F> Drop for Landing<'_, F> {
+    fn drop(&mut self) {
+        let came = std::mem::replace(&mut self.came, Ok(Vec::new()));
+        *lock(&self.flight.landed) = Some(came);
+        self.flight.news.notify_all();
+        // By now the file is on the disk, for whoever asks from here on.
+        lock(&self.once.flights).remove(self.url);
+    }
+}
+
+impl<F> Shared<F> {
+    fn new(source: F) -> Shared<F> {
+        Shared(Arc::new(Once { source, flights: Mutex::default() }))
+    }
+}
+
+impl<F> Clone for Shared<F> {
+    fn clone(&self) -> Shared<F> {
+        Shared(self.0.clone())
+    }
+}
+
+impl<F: Fetch> Fetch for Shared<F> {
+    fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        let mut flights = lock(&self.0.flights);
+        if let Some(flight) = flights.get(url).cloned() {
+            drop(flights);
+            let landed = flight.news.wait_while(lock(&flight.landed), |landed| landed.is_none());
+            let landed = landed.unwrap_or_else(PoisonError::into_inner);
+            return landed.clone().unwrap_or_else(|| Err(FetchError::Failed("nothing came".into())));
+        }
+        let flight = Arc::<Flight>::default();
+        flights.insert(url.to_owned(), flight.clone());
+        drop(flights);
+        let mut landing = Landing { once: &self.0, url, flight, came: Err(FetchError::Failed("the source panicked".into())) };
+        landing.came = self.0.source.fetch(url);
+        landing.came.clone()
     }
 }
 
@@ -133,18 +207,19 @@ fn swatch(image: &Image) -> Option<Palette> {
 }
 
 impl Covers {
-    /// `fetch` makes a fetcher for each of the two caches.
-    pub fn new<F: Fetch>(fetch: impl Fn() -> F, wake: Waker) -> Covers {
+    /// `fetch` makes the fetcher the two caches share.
+    pub fn new<F: Fetch>(fetch: impl FnOnce() -> F, wake: Waker) -> Covers {
+        let source = Shared::new(fetch());
         let (arrivals, arrived) = mpsc::channel();
         // It hands them over and keeps none: the window's own store knows what is on screen. While both
         // kept 48 MB, by other rules and so other covers, they came to 113 MB after fourteen pages.
         let none = Limits { memory_bytes: 0, covers: 0, ..Limits::default() };
         // A JPEG is opaque, so its premultiplied pixels are the straight ones Rune takes.
-        let covers = ArtworkCache::with_conversion(fetch(), none, |image| {
+        let covers = ArtworkCache::with_conversion(source.clone(), none, |image| {
             let image = square(image);
             Pixels::from_rgba(image.width, image.height, image.pixels)
         });
-        let palettes = ArtworkCache::with_conversion(fetch(), Limits { workers: 1, ..Limits::default() }, |image| swatch(&image));
+        let palettes = ArtworkCache::with_conversion(source, Limits { workers: 1, ..Limits::default() }, |image| swatch(&image));
         Covers {
             covers,
             palettes,
@@ -345,6 +420,62 @@ mod tests {
         assert_eq!(square(image(4, 2, &[0, 1, 2, 3, 4, 5, 6, 7])), image(2, 2, &[1, 2, 5, 6]));
         assert_eq!(square(image(2, 5, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9])), image(2, 2, &[2, 3, 4, 5]));
         assert_eq!(square(image(2, 2, &[0, 1, 2, 3])), image(2, 2, &[0, 1, 2, 3]));
+    }
+
+    /// What somebody who asked was told, and `None` if the fetch panicked.
+    type Told = Option<Result<Vec<u8>, FetchError>>;
+
+    /// Two ask for `url` while it is on its way: what each was told, and how often the source was asked.
+    fn both(url: &'static str) -> ([Told; 2], usize) {
+        struct Held(Mutex<Receiver<()>>, Arc<Mutex<usize>>);
+        impl Fetch for Held {
+            fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+                if url == "another" {
+                    return Ok(b"another".to_vec());
+                }
+                *lock(&self.1) += 1;
+                let _ = lock(&self.0).recv_timeout(std::time::Duration::from_secs(10));
+                match url {
+                    "fails" => Err(FetchError::Status(404)),
+                    "panics" => panic!("made up"),
+                    _ => Ok(url.into()),
+                }
+            }
+        }
+        let (open, held) = mpsc::channel();
+        let asked = Arc::new(Mutex::new(0));
+        let shared = Shared::new(Held(Mutex::new(held), asked.clone()));
+        let ask = || {
+            let shared = shared.clone();
+            std::thread::spawn(move || shared.fetch(url))
+        };
+        // The list has the flight, the one who fetches has it, and then the one who waits.
+        let known = |by: usize| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while lock(&shared.0.flights).get(url).map_or(0, Arc::strong_count) < by {
+                assert!(std::time::Instant::now() < deadline, "{url} was never known by {by}");
+                std::thread::yield_now();
+            }
+        };
+        let first = ask();
+        known(2);
+        let second = ask();
+        known(3);
+        assert_eq!(shared.fetch("another"), Ok(b"another".to_vec()), "it waits for nobody");
+        open.send(()).unwrap();
+        let told = [first, second].map(|asker| asker.join().ok());
+        assert!(lock(&shared.0.flights).is_empty(), "the next to ask starts anew");
+        let asked = *lock(&asked);
+        (told, asked)
+    }
+
+    #[test]
+    fn whoever_asks_for_a_cover_on_its_way_is_told_what_came_of_it() {
+        assert_eq!(both("comes"), ([Some(Ok(b"comes".to_vec())), Some(Ok(b"comes".to_vec()))], 1));
+        assert_eq!(both("fails"), ([Some(Err(FetchError::Status(404))), Some(Err(FetchError::Status(404)))], 1));
+        // `tint-artwork` makes a failure of the panic for the one, and the other is told of one.
+        let ([first, second], asked) = both("panics");
+        assert!(first.is_none() && matches!(second, Some(Err(FetchError::Failed(_)))) && asked == 1);
     }
 
     #[test]

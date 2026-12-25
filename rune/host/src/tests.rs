@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tint_artwork::{Fetch, FetchError};
+use tint_artwork::{DiskCache, Fetch, FetchError};
 use tint_ui::app::{Intent, State};
 use tint_ui::library::Action;
 use tint_ui::model::{Account, ArtId, ArtistRef, Card, Collection, CollectionKind, ConnectSection, Kept, Library, Loadable, Lyrics, Play};
@@ -2133,6 +2133,69 @@ fn covers_that_were_got_ready_are_in_the_first_picture_and_the_ones_it_has_no_us
     }
     assert_eq!(pictures.asked().len(), 3, "nothing is asked for twice");
     pictures.hold.open();
+}
+
+/// Both are read from the one address the engine names, and both are asked for in the same poll.
+#[test]
+fn the_playing_songs_cover_and_its_colours_come_of_one_download() {
+    let folder = std::env::temp_dir().join(format!("tint-rune-one-download-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let (wake, woken) = waker();
+    let pictures = Pictures::default();
+    // Kept on the disk, as the app keeps them.
+    let (source, kept) = (pictures.clone(), folder.clone());
+    let mut covers = Covers::new(move || DiskCache::new(source.clone(), kept.clone()), wake);
+    let mut state = State::default();
+    let cover = ArtId::from("https://covers.test/slow");
+    state.player.track = Some(tint_ui::model::Track { art: Some(cover.clone()), ..here::song("Voyager") });
+    assert!(state.art.get(&cover, 48.0).is_none());
+    covers.poll(&mut state);
+    until(&woken, "the download has begun", || !pictures.asked().is_empty());
+    // Time for a second one to begin as well.
+    std::thread::sleep(Duration::from_millis(200));
+    pictures.hold.open();
+    until(&woken, "the cover and its colours", || {
+        covers.poll(&mut state);
+        state.art.side(&cover) == Some(48) && state.art.palette(&cover).is_some()
+    });
+    assert_eq!(pictures.asked(), ["https://covers.test/slow"]);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The cover and the colours wait for one download, and neither may be left waiting for it.
+#[test]
+fn a_download_that_fails_or_panics_leaves_neither_the_cover_nor_its_colours_waiting() {
+    struct Bad(Pictures);
+    impl Fetch for Bad {
+        fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+            let came = self.0.fetch(url);
+            // The first two come to nothing, so whether both shared a download or had one each.
+            if self.0.asked().len() > 2 {
+                return Ok(PICTURE.to_vec());
+            }
+            if url.contains("panics") { panic!("made up") } else { came }
+        }
+    }
+    for name in ["slow-broken", "slow-panics"] {
+        let (wake, woken) = waker();
+        let pictures = Pictures::default();
+        let source = pictures.clone();
+        let mut covers = Covers::new(move || Bad(source), wake);
+        let mut state = State::default();
+        let cover = ArtId::from(format!("https://covers.test/{name}").as_str());
+        state.player.track = Some(tint_ui::model::Track { art: Some(cover.clone()), ..here::song("Voyager") });
+        assert!(state.art.get(&cover, 48.0).is_none());
+        covers.poll(&mut state);
+        until(&woken, "the download has begun", || !pictures.asked().is_empty());
+        pictures.hold.open();
+        // Both are told, and after the pause both are tried again.
+        until(&woken, "the cover and its colours", || {
+            state.now += 31.0;
+            let _ = state.art.get(&cover, 48.0);
+            covers.poll(&mut state);
+            state.art.side(&cover) == Some(48) && state.art.palette(&cover).is_some()
+        });
+    }
 }
 
 /// A dropped connection says nothing about the colours a cover has.

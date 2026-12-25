@@ -9,6 +9,7 @@
 use crate::artwork::{self, Covers};
 use crate::computer::{Computer, Errands, News};
 use crate::history::{Keeper, Recorder};
+use crate::lamps::Lamps;
 use crate::looks::{self, Looks};
 use crate::lyrics::{self, Words};
 use crate::media::Media;
@@ -117,6 +118,8 @@ pub struct Live {
     reliefs: Reliefs,
     /// What the system shows of the song here, and its media keys.
     media: Option<Media>,
+    /// The keyboard's, on a computer that lets them be changed.
+    lamps: Option<Box<dyn Lamps>>,
     /// Whether a newer Tint is out.
     updates: Updates,
     /// What was played in Tint on this computer, whoever was signed in.
@@ -317,6 +320,7 @@ impl Live {
             sound: None,
             hush: None,
             media: None,
+            lamps: None,
             recorder: Recorder::default(),
             counts_at: None,
             turns_at: None,
@@ -570,6 +574,8 @@ impl Backend for Live {
             }));
         }
         self.media = Some(Media::new(self.errands.computer.clone(), wake.clone()));
+        self.lamps = self.errands.computer.lamps(wake.clone());
+        state.keyboard.can = self.lamps.is_some();
         self.updates.start(state, wake.clone());
         self.wake = Some(wake);
         self.restore(state, None);
@@ -689,6 +695,7 @@ impl Backend for Live {
         if let Some(media) = &mut self.media {
             media.follow(state, here);
         }
+        let changed = changed | self.light(state);
         self.looks.poll(state);
         self.reliefs.follow(state, self.wake.as_ref());
         self.listen(state) | changed
@@ -709,6 +716,7 @@ impl Backend for Live {
         self.sound = None;
         self.reliefs.close();
         self.media = None;
+        self.lamps = None;
         self.youtube.close(state);
         if self.keep_at.take().is_some() || self.seen != state.settings {
             self.vault.save_later(SETTINGS, &state.settings);
@@ -744,6 +752,13 @@ impl Backend for Live {
 }
 
 impl Live {
+    /// Has the keyboard lit in the cover's colour while Tint is in front, where Windows lets it.
+    fn light(&mut self, state: &mut State) -> bool {
+        let Some(lamps) = &mut self.lamps else { return false };
+        let found = lamps.show(state.lamp().filter(|_| state.leads));
+        std::mem::replace(&mut state.keyboard.found, found) != found
+    }
+
     /// Takes in what other threads brought.
     fn catch_up(&mut self, state: &mut State) -> bool {
         self.keep(state);

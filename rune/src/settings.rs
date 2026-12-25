@@ -744,6 +744,8 @@ pub struct Settings {
     pub accent_from_cover: bool,
     #[serde(deserialize_with = "known")]
     pub accent: Accent,
+    /// The keyboard's lights take a colour from the playing cover, on a computer that lets them be changed.
+    pub light_keyboard: bool,
     /// What the interface's round faces are cast in.
     #[serde(deserialize_with = "known")]
     pub metal: Metal,
@@ -843,6 +845,7 @@ impl Default for Settings {
             size: Size::Standard,
             accent_from_cover: true,
             accent: Accent::Blue,
+            light_keyboard: false,
             metal: Metal::Chrome,
             glass: Self::DEFAULT_GLASS,
             reduce_motion: false,

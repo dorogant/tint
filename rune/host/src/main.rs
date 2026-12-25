@@ -17,6 +17,7 @@ mod front;
 #[cfg(target_os = "macos")]
 mod heap;
 mod history;
+mod lamps;
 mod looks;
 mod lyrics;
 mod media;

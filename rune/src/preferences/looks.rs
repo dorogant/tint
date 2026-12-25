@@ -109,11 +109,14 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
             "Accent",
             "",
             [
-                switch(app, "settings-accent-from-cover", "Accent from cover", "", settings.accent_from_cover, true, |app, on| {
+                Some(switch(app, "settings-accent-from-cover", "Accent from cover", "", settings.accent_from_cover, true, |app, on| {
                     app.settings.accent_from_cover = on
-                }),
-                line(app, "Fixed accent", "", accents(app)),
-            ],
+                })),
+                Some(line(app, "Fixed accent", "", accents(app))),
+                crate::appearance::keyboard(app, "settings-light-keyboard"),
+            ]
+            .into_iter()
+            .flatten(),
         ),
         group(
             app,

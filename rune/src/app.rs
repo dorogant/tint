@@ -213,6 +213,8 @@ pub struct State {
     pub(crate) ripple: Option<(String, f64)>,
     /// The button whose picture answers the press it took.
     pub(crate) answered: Option<crate::motion::Answered>,
+    /// The keyboard's lights.
+    pub keyboard: Keyboard,
     /// What the live backgrounds and the visualizer hear. A host that analyses its playback feeds it.
     pub hearing: crate::backdrop::Hearing,
     /// What is known of how loud the parts of the playing song are. A host that hears it writes it down.
@@ -398,6 +400,13 @@ impl State {
         self.colours().filter(|_| self.settings.accent_from_cover).map_or(self.settings.accent.color(), |palette| palette.accent)
     }
 
+    /// The colour the keyboard is to light up in, where the listener asked for that: the cover's
+    /// accent, and white for a cover without a colour. None with no song.
+    pub fn lamp(&self) -> Option<u32> {
+        let palette = self.colours().filter(|_| self.settings.light_keyboard)?;
+        Some(if palette.neutral { 0xff_ff_ff } else { vivid(palette.accent) })
+    }
+
     /// The cover the player shows: the playing song's as soon as it is decoded, and the last one's
     /// until then. None for a song that has none.
     pub(crate) fn cover(&self) -> Option<&ArtId> {
@@ -411,6 +420,27 @@ impl State {
         let playing = self.player.track.as_ref()?.art.as_ref()?;
         self.art.palette(playing).or_else(|| self.art.palette(self.stands.colours.as_ref()?))
     }
+}
+
+/// What the host knows of the keyboard's lights.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Keyboard {
+    /// The system lets them be changed at all.
+    pub can: bool,
+    /// Whether there is a keyboard it can do that with. Nothing before it was looked for.
+    pub found: Option<bool>,
+}
+
+/// A colour for lamps. An accent is light, to be read on dark glass, and lamps show a light colour
+/// as white: most of the white in it is taken out, and it is as bright as it can be.
+fn vivid(color: u32) -> u32 {
+    let parts = [16, 8, 0].map(|shift| ((color >> shift) & 0xff) as f32);
+    let (low, high) = parts.iter().fold((f32::MAX, 0.0_f32), |(low, high), part| (low.min(*part), high.max(*part)));
+    if high <= low {
+        return 0xff_ff_ff;
+    }
+    let white = low * 0.85;
+    parts.iter().fold(0, |color, part| color << 8 | ((part - white) / (high - white) * 255.0).round() as u32)
 }
 
 impl Default for State {
@@ -443,6 +473,7 @@ impl Default for State {
             pace: Default::default(),
             ripple: None,
             answered: None,
+            keyboard: Default::default(),
             hearing: Default::default(),
             relief: Default::default(),
             looks: Default::default(),

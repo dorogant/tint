@@ -29,3 +29,6 @@
 "Compilation" = "Збірка";
 "Save to Library" = "Зберегти в медіатеці";
 "Remove from Library" = "Видалити з медіатеки";
+"Light up the keyboard" = "Підсвічувати клавіатуру";
+"In the playing cover's colour, while Tint is in front." = "Кольором обкладинки, поки Tint на передньому плані.";
+"Windows finds no keyboard whose lights it can change." = "Windows не знаходить клавіатури, підсвіткою якої може керувати.";

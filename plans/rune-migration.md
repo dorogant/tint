@@ -707,10 +707,11 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   `%LOCALAPPDATA%\Tint\Rune` (`Vault::cache`). `Answers` holds what Spotify said (`shelf.rs`), 64 MB of it, one file to an
   address, for the listener's eyes alone and gone when they sign out: the library, a page that was open before and the first
   screen of a playlist or of Liked Songs are there before Spotify has said a word, and are asked for once for what has
-  changed. What doesn't change, an album's songs, isn't asked for again for a while. What was searched for and what plays
-  where is never kept there. `Covers` holds 150 MB of pictures. Which of them Home was drawn with, and how large, is noted
-  among the answers (`shelf::first_page`): the next start decodes them while the window is made, so they are in its first
-  picture and don't come after it.
+  changed. What doesn't change, an album's songs, isn't asked for again for a while, and of the saved albums, some 3 MB for
+  each fifty, only the first page is while that is as it was, but all of them after a day, a change made here or
+  "Reload Library". What was searched for and what plays where is never kept there. `Covers` holds 150 MB of pictures. Which
+  of them Home was drawn with, and how large, is noted among the answers (`shelf::first_page`): the next start decodes them
+  while the window is made, so they are in its first picture and don't come after it.
 - **A page is asked for as the press begins** (`leads` in `library.rs`, `Intent::Expect`), not when it ends: that is about a
   tenth of a second of the two or three an answer takes. A press that ends elsewhere has asked for a page that is only kept.
 - **A new default** reaches nobody who has a `settings.json`, which holds every setting, also those nobody touched. For one

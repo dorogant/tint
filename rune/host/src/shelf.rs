@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, SystemTime};
 use tint_ui::model::{ArtId, Palette};
 use tint_ui::spotify::Left;
@@ -51,6 +51,56 @@ fn keeps(address: &str) -> Option<Duration> {
     }
 }
 
+/// The saved albums, which `tint_web` asks for in pages of fifty: the first, and with its answer in
+/// hand those behind it.
+const ALBUMS: &str = "/v1/me/albums?limit=50";
+
+fn is_first_albums(address: &str) -> bool {
+    address.ends_with(ALBUMS)
+}
+
+fn is_later_albums(address: &str) -> bool {
+    address.split_once(ALBUMS).is_some_and(|(_, rest)| rest.starts_with("&offset="))
+}
+
+/// What the first page of the saved albums says of all of them: how many there are, and which were
+/// saved last and when.
+#[derive(Serialize, Deserialize)]
+struct FirstAlbums {
+    total: u32,
+    items: Vec<Option<SavedAlbum>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedAlbum {
+    added_at: Option<String>,
+    album: Option<AlbumId>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AlbumId {
+    id: Option<String>,
+}
+
+/// That and nothing else, to tell one first page from another by. None where Spotify doesn't say how
+/// many there are.
+fn digest(first: &[u8]) -> Option<String> {
+    serde_json::to_string(&serde_json::from_slice::<FirstAlbums>(first).ok()?).ok()
+}
+
+/// Whether the later pages of the saved albums that are kept are still Spotify's. The disk is written
+/// to later than this is changed, so what counts in a run is here.
+#[derive(Default)]
+struct Albums {
+    /// The digest of the first page they belong to, as it is noted on the disk. None when they don't
+    /// all belong to one.
+    noted: Option<String>,
+    /// That of the first page that came last.
+    first: Option<String>,
+    /// It was the one noted, so they needn't be asked for.
+    same: bool,
+}
+
 /// The same address has the same name in every version: FNV-1a, unlike the standard hasher.
 fn name(address: &str) -> String {
     let hash = |seed: u64| address.bytes().fold(seed, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3));
@@ -63,13 +113,18 @@ pub struct Answers {
     swept: Arc<Once>,
     /// The listener has signed out, or in as somebody else.
     closed: Arc<AtomicBool>,
+    albums: Mutex<Albums>,
 }
 
 impl Answers {
-    /// None where nothing is kept.
+    /// None where nothing is kept. Reads a file.
     pub fn of(vault: &Vault) -> Option<Arc<Answers>> {
         let folder = vault.cache(ANSWERS)?;
-        Some(Arc::new(Answers { vault: vault.clone(), folder, swept: Arc::new(Once::new()), closed: Arc::default() }))
+        let (swept, closed, albums) = (Arc::new(Once::new()), Arc::default(), Mutex::default());
+        let mut answers = Answers { vault: vault.clone(), folder, swept, closed, albums };
+        let noted = answers.find(FIRST_ALBUMS).and_then(|(noted, _)| String::from_utf8(noted).ok());
+        answers.albums = Mutex::new(Albums { noted, ..Albums::default() });
+        Some(Arc::new(answers))
     }
 
     /// What was kept at `address`, and how long ago.
@@ -119,11 +174,55 @@ impl Answers {
         let address = version_of(playlist);
         match version {
             Some(version) => self.put(&address, version.as_bytes()),
-            None => {
-                let path = self.folder.join(name(&address));
-                self.vault.later(move || _ = fs::remove_file(path));
-            }
+            None => self.remove(&address),
         }
+    }
+
+    fn remove(&self, address: &str) {
+        let path = self.folder.join(name(address));
+        self.vault.later(move || _ = fs::remove_file(path));
+    }
+
+    fn albums(&self) -> MutexGuard<'_, Albums> {
+        self.albums.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The first page of the saved albums has come. Those behind it are asked for after this, on
+    /// the same thread or on others it starts.
+    fn first_albums_came(&self, answer: &[u8]) {
+        let first = digest(answer);
+        let mut albums = self.albums();
+        albums.same = first.is_some() && first == albums.noted;
+        // Some of the later ones may come now and others fail, and then they belong to no first page,
+        // also not to this one should it be the same again one day.
+        if !albums.same && albums.noted.take().is_some() {
+            self.remove(FIRST_ALBUMS);
+        }
+        albums.first = first;
+    }
+
+    /// All of the saved albums have come, and nothing was changed here since they were asked for:
+    /// the later pages belong to the first.
+    pub fn albums_are_whole(&self) {
+        let mut albums = self.albums();
+        if albums.first == albums.noted {
+            return;
+        }
+        if let Some(first) = &albums.first {
+            self.put(FIRST_ALBUMS, first.as_bytes());
+        }
+        albums.noted = albums.first.clone();
+    }
+
+    /// The saved albums are asked for to the last the next time, whatever their first page says:
+    /// they are changed here, or the listener wants to see what changed elsewhere. True if the later
+    /// pages were taken from here until now.
+    pub fn doubt_albums(&self) -> bool {
+        let before = std::mem::take(&mut *self.albums());
+        if before.noted.is_some() {
+            self.remove(FIRST_ALBUMS);
+        }
+        before.same
     }
 
     /// Notes the covers the first page is drawn with, each with its side in pixels.
@@ -157,11 +256,17 @@ impl Shelf for Answers {
     }
 
     fn good(&self, address: &str) -> Option<Vec<u8>> {
-        let lasts = keeps(address).filter(|lasts| !lasts.is_zero())?;
+        // Those behind an unchanged first page are as they were, but for as many added as taken out
+        // further down: that shows after a day at the latest.
+        let unchanged = is_later_albums(address) && self.albums().same;
+        let lasts = if unchanged { DAY } else { keeps(address).filter(|lasts| !lasts.is_zero())? };
         self.find(address).filter(|(_, age)| *age < lasts).map(|(answer, _)| answer)
     }
 
     fn keep(&self, address: &str, answer: Vec<u8>) {
+        if is_first_albums(address) {
+            self.first_albums_came(&answer);
+        }
         if keeps(address).is_some() {
             self.put(address, &answer);
         }
@@ -194,6 +299,9 @@ pub struct Song {
     /// None where it couldn't be changed.
     pub volume: Option<f32>,
 }
+
+/// Nor this: which first page the later pages of the saved albums belong to.
+const FIRST_ALBUMS: &str = "first page of the saved albums";
 
 /// Nor is what this gives.
 fn version_of(playlist: &str) -> String {
@@ -308,6 +416,52 @@ mod tests {
         // Its name is all that a file of another address would have in common with it.
         fs::write(answers.folder.join(name(ALBUM)), b"https://api.spotify.com/v1/albums/b\n{}").unwrap();
         assert!(answers.last(ALBUM).is_none());
+    }
+
+    #[test]
+    fn the_later_saved_albums_are_as_good_as_new_behind_the_first_page_they_came_with() {
+        let folder = Folder::new("albums");
+        let (first, later) = (spotify("me/albums?limit=50"), spotify("me/albums?limit=50&offset=50"));
+        let page = |total: &str, id: &str, added: &str| {
+            let saved = format!(r#"{{"added_at":"{added}","album":{{"id":"{id}","name":"n"}}}}"#);
+            format!(r#"{{{total}"items":[null,{saved}]}}"#).into_bytes()
+        };
+        let known = page(r#""total":60,"#, "a", "2026");
+        let answers = folder.answers();
+        answers.keep(&first, known.clone());
+        answers.keep(&later, b"{}".to_vec());
+        answers.albums_are_whole();
+        assert!(answers.good(&later).is_none(), "nobody has said yet that they are");
+        answers.vault.flush();
+        let others = [
+            page(r#""total":61,"#, "a", "2026"),
+            page(r#""total":60,"#, "b", "2026"),
+            page(r#""total":60,"#, "a", "2025"),
+            page("", "a", "2026"),
+        ];
+        for (first_page, good) in [(&known, true)].into_iter().chain(others.iter().map(|other| (other, false))) {
+            // Each in a run of its own, and none of them written to the disk.
+            let answers = folder.answers();
+            assert!(answers.good(&later).is_none(), "the first page hasn't come");
+            answers.first_albums_came(first_page);
+            assert_eq!(answers.good(&later).is_some(), good, "{}", String::from_utf8_lossy(first_page));
+            assert!(answers.good(&first).is_none() && answers.good(&spotify("me/playlists?limit=50&offset=50")).is_none());
+            answers.doubt_albums();
+            assert!(answers.good(&later).is_none());
+            answers.vault.flush();
+            // The note is gone from the disk with that.
+            assert!(folder.answers().albums().noted.is_none());
+            answers.first_albums_came(&known);
+            answers.albums_are_whole();
+            answers.vault.flush();
+        }
+        // Without their number one first page can't be told from another.
+        let answers = folder.answers();
+        for _ in 0..2 {
+            answers.first_albums_came(&others[3]);
+            answers.albums_are_whole();
+            assert!(answers.good(&later).is_none());
+        }
     }
 
     #[cfg(unix)]

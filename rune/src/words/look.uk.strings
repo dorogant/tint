@@ -31,4 +31,7 @@
 "Remove from Library" = "Видалити з медіатеки";
 "Light up the keyboard" = "Підсвічувати клавіатуру";
 "In the playing cover's colour, while Tint is in front." = "Кольором обкладинки, поки Tint на передньому плані.";
-"Windows finds no keyboard whose lights it can change." = "Windows не знаходить клавіатури, підсвіткою якої може керувати.";
+"In the playing cover's colour." = "Кольором обкладинки.";
+"In the playing cover's colour, through OpenRGB." = "Кольором обкладинки, через OpenRGB.";
+"Windows can't light your keyboard. OpenRGB may: open it, and press Start Server under SDK Server." = "Windows не може підсвітити вашу клавіатуру. Можливо, зможе OpenRGB: відкрийте його й натисніть Start Server на вкладці SDK Server.";
+"OpenRGB is open, and finds no keyboard it can light." = "OpenRGB відкрито, але він не знаходить клавіатури, яку може підсвітити.";

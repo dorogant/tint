@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use std::{env, fs, thread};
-use tint_ui::app::{Backend, Farewell, Intent, State, Tint};
+use tint_ui::app::{Backend, Farewell, Intent, Keyboard, State, Tint};
 use tint_ui::model::{Account, Connect, DeveloperApp, Library, Secret, Stage};
 use tint_ui::navigation::{Route, Service};
 use tint_ui::preferences::Section;
@@ -575,7 +575,7 @@ impl Backend for Live {
         }
         self.media = Some(Media::new(self.errands.computer.clone(), wake.clone()));
         self.lamps = self.errands.computer.lamps(wake.clone());
-        state.keyboard.can = self.lamps.is_some();
+        state.keyboard = if self.lamps.is_some() { Keyboard::Unknown } else { Keyboard::Dark };
         self.updates.start(state, wake.clone());
         self.wake = Some(wake);
         self.restore(state, None);
@@ -752,11 +752,11 @@ impl Backend for Live {
 }
 
 impl Live {
-    /// Has the keyboard lit in the cover's colour while Tint is in front, where Windows lets it.
+    /// Has the keyboard lit in the cover's colour, where there is a way to it.
     fn light(&mut self, state: &mut State) -> bool {
         let Some(lamps) = &mut self.lamps else { return false };
-        let found = lamps.show(state.lamp().filter(|_| state.leads));
-        std::mem::replace(&mut state.keyboard.found, found) != found
+        let known = lamps.show(state.lamp(), state.leads);
+        std::mem::replace(&mut state.keyboard, known) != known
     }
 
     /// Takes in what other threads brought.

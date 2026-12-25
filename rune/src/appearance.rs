@@ -1,7 +1,7 @@
 //! The Appearance popover: what the interface's round faces are cast in, and the
 //! switches the Mac keeps behind the same button (`RootView`'s Appearance menu).
 
-use crate::app::Tint;
+use crate::app::{Keyboard, Tint};
 use crate::controls::{Kit, Segment, segmented};
 use crate::form::{line, segment, switch};
 use crate::fx::Metal;
@@ -48,11 +48,14 @@ pub fn panel(app: &Tint) -> El {
 /// there is no keyboard to do that with: nothing else would tell.
 pub(crate) fn keyboard(app: &Tint, key: &'static str) -> Option<El> {
     let lit = app.settings.light_keyboard;
-    let about = match app.keyboard.found {
-        Some(false) if lit => "Windows finds no keyboard whose lights it can change.",
-        _ => "In the playing cover's colour, while Tint is in front.",
+    let about = match app.keyboard {
+        Keyboard::Missing if lit => "Windows can't light your keyboard. OpenRGB may: open it, and press Start Server under SDK Server.",
+        Keyboard::UnknownToOpenRgb if lit => "OpenRGB is open, and finds no keyboard it can light.",
+        Keyboard::OpenRgb if lit => "In the playing cover's colour, through OpenRGB.",
+        Keyboard::Windows if lit => "In the playing cover's colour, while Tint is in front.",
+        _ => "In the playing cover's colour.",
     };
-    app.keyboard.can.then(|| switch(app, key, "Light up the keyboard", about, lit, true, |app, on| app.settings.light_keyboard = on))
+    (app.keyboard != Keyboard::Dark).then(|| switch(app, key, "Light up the keyboard", about, lit, true, |app, on| app.settings.light_keyboard = on))
 }
 
 /// The metals, a coin of each before its name.

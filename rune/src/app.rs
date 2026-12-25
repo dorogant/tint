@@ -424,11 +424,20 @@ impl State {
 
 /// What the host knows of the keyboard's lights.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Keyboard {
-    /// The system lets them be changed at all.
-    pub can: bool,
-    /// Whether there is a keyboard it can do that with. Nothing before it was looked for.
-    pub found: Option<bool>,
+pub enum Keyboard {
+    /// This system has no way to them.
+    #[default]
+    Dark,
+    /// Nobody has looked for a keyboard yet.
+    Unknown,
+    /// None that Windows can light, and OpenRGB doesn't run or doesn't listen.
+    Missing,
+    /// OpenRGB listens, and knows no keyboard.
+    UnknownToOpenRgb,
+    /// Lit by Windows, while Tint is in front.
+    Windows,
+    /// Lit through OpenRGB, whoever is in front.
+    OpenRgb,
 }
 
 /// A colour for lamps. An accent is light, to be read on dark glass, and lamps show a light colour

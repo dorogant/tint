@@ -361,6 +361,9 @@ pub struct Session {
     searches: u64,
     /// Parts of the library still to answer before Home is whole.
     parts: usize,
+    /// The listener asked for the library while it was being loaded in part from this computer: it is
+    /// asked for once more after that.
+    again: bool,
     /// When the library was last asked for: on the app clock, which stands still while the
     /// computer sleeps, and in seconds since 1970.
     refreshed: (f64, f64),
@@ -522,6 +525,7 @@ impl Session {
             queries: Queries::new(),
             searches: state.search.history.revision(),
             parts: 0,
+            again: false,
             refreshed: (state.now, tint_history::now()),
             failed: None,
             rankings: Default::default(),
@@ -889,7 +893,12 @@ impl Session {
                 self.leave(state, Stage::Off);
                 self.vault.set_soloist_key_later(None);
             }
-            Intent::LoadLibrary => self.reload(state),
+            Intent::LoadLibrary => {
+                // One that is on its way is as good as another, unless albums that are kept here were taken for it.
+                let kept = self.doubt_albums();
+                self.again |= kept && self.parts > 0;
+                self.reload(state);
+            }
             Intent::LoadRanking => self.rank(state),
             Intent::FindLyrics => self.words.again(&mut state.player),
             // What is on screen is from before the computer slept.
@@ -1542,8 +1551,10 @@ impl Session {
                 if *self.library.recents() != used {
                     self.vault.save_later(RECENTS, self.library.recents());
                 }
-                if changes.intersects(LibraryChanges::SAVED_ALBUMS) && self.library.saved_albums_state() == SavedAlbumsState::Loaded {
+                // The list itself, and not the songs played last, which can put it in another order.
+                if changes == LibraryChanges::SAVED_ALBUMS && self.library.saved_albums_state() == SavedAlbumsState::Loaded {
                     self.albums.arrived();
+                    self.judge_albums();
                 }
                 self.parts = self.parts.saturating_sub(1);
                 self.dusty &= !changes.intersects(LibraryChanges::RECENT);
@@ -1555,6 +1566,9 @@ impl Session {
                 if changes.intersects(LibraryChanges::PLAYLISTS | LibraryChanges::PROFILE) {
                     self.renamed(state);
                     self.review_all(state);
+                }
+                if self.parts == 0 && std::mem::take(&mut self.again) {
+                    self.reload(state);
                 }
             }
             Loaded::Playlist(key, playlist) => return self.looked_up(state, key, playlist),

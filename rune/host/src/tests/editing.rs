@@ -559,6 +559,40 @@ fn a_new_list_has_the_last_word_but_not_one_asked_for_before_the_change() {
     assert_eq!(saved(&host), ["Discovery"]);
 }
 
+/// The songs played last came before the list did and put the albums in another order, and that was
+/// taken for the list: the album that was just saved was gone until it came.
+#[test]
+fn a_saved_album_stays_while_the_list_is_on_its_way_and_the_songs_played_last_are_here() {
+    let listed = Arc::new(Mutex::new(vec!["Discovery", "Homework"]));
+    let (held, gate) = (Arc::new(AtomicBool::new(false)), Gate::default());
+    let (shop, holds, waits) = (shop(Arc::default(), listed.clone()), held.clone(), gate.clone());
+    let mut host = Host::start(move |request| {
+        if holds.load(Ordering::SeqCst) {
+            match request.path.as_str() {
+                "/v1/me/albums" => waits.wait(),
+                "/v1/me/player/recently-played" => {
+                    let fresh = played(&track("Fresh", "DaftPunk", "Homework"), Some(("album", album_uri("Homework"))));
+                    return Reply::json(page(&[fresh.replace("2026-11-30", "2099-11-30")], 1, 0, false));
+                }
+                _ => {}
+            }
+        }
+        shop(request)
+    });
+    host.show(Route::Album(id("Alive")));
+    host.rest();
+    host.act(Action::Save { album: album_uri("Alive"), saved: true });
+    host.rest();
+    listed.lock().unwrap().insert(0, "Alive");
+    held.store(true, Ordering::SeqCst);
+    host.send(Intent::LoadLibrary);
+    host.until("the songs played last", |host| saved(host)[0] == "Homework");
+    assert_eq!(saved(&host), ["Homework", "Alive", "Discovery"]);
+    gate.open();
+    host.rest();
+    assert!(saved(&host).contains(&"Alive"));
+}
+
 #[test]
 fn an_album_that_is_opened_goes_first_and_is_there_in_the_next_run() {
     let folder = std::env::temp_dir().join(format!("tint-rune-albums-{}", std::process::id()));

@@ -8,6 +8,7 @@
 use super::Session;
 use super::editing::{Change, unix_now};
 use crate::connect;
+use std::collections::HashSet;
 use tint_ui::app::State;
 use tint_ui::model::Card;
 use tint_ui::words::{fill, t};
@@ -68,6 +69,11 @@ impl Albums {
         self.0.retain(|known| !known.listed);
     }
 
+    /// The list has all that was changed here.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The saved albums, of which the library has `cards`: the one saved or `used` last first, as there.
     pub(super) fn over(&self, mut cards: Vec<Card>, used: impl Fn(&str) -> Option<i64>) -> Vec<Card> {
         for known in &self.0 {
@@ -87,6 +93,26 @@ impl Albums {
 }
 
 impl Session {
+    /// The next time all of the list is read, and not only its first page. True if the rest of it
+    /// was taken from this computer until now.
+    pub(super) fn doubt_albums(&self) -> bool {
+        self.answers.as_ref().is_some_and(|answers| answers.doubt_albums())
+    }
+
+    /// The list has come. Its pages are kept as one list only if they are: not if it may be from before
+    /// a change made here, and not if one was saved elsewhere while they were read. All behind that one
+    /// moves on by a place, so that an album comes twice, at the end of one page and on top of the next,
+    /// and the last of all may not come at all.
+    pub(super) fn judge_albums(&self) {
+        let Some(answers) = &self.answers else { return };
+        let mut met = HashSet::new();
+        if self.albums.is_empty() && self.library.saved_albums().iter().all(|album| met.insert(&album.id)) {
+            answers.albums_are_whole();
+        } else {
+            answers.doubt_albums();
+        }
+    }
+
     pub(super) fn save_album(&mut self, state: &mut State, album: &str, saved: bool) {
         // Pressed twice before the first was drawn, or in a window that is behind.
         let shown = state.library.albums.ready().map(|albums| albums.iter().any(|card| card.uri == album));
@@ -96,6 +122,7 @@ impl Session {
         let Some(card) = tint_ui::library::album(state, album) else { return };
         self.albums.change(card, saved, unix_now());
         self.publish(state, LibraryChanges::SAVED_ALBUMS);
+        self.doubt_albums();
         let said = fill(if saved { "Added to %@" } else { "Removed from %@" }, &[t("Albums")]);
         self.edits.send(Change::Album { uri: album.to_owned(), saved }, Some(said), Default::default());
     }

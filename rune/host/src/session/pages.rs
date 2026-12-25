@@ -225,6 +225,7 @@ impl Session {
         let counted = newest.total.map(|total| (total, shown.len())).filter(|(total, shown)| *total as usize != *shown);
         if new || counted.is_some() && counted != self.albums_seen.1 {
             self.albums_seen.1 = counted;
+            self.doubt_albums();
             self.reload(state);
         }
     }

@@ -1,5 +1,6 @@
 //! LRCLIB's two questions: the exact song first, then a search whose best
-//! match is taken. It waits between them, and for as long as the service asks.
+//! match is taken. It rests before each, but for a song that comes after a quiet
+//! moment, and for as long as the service asks.
 
 use super::{Signature, lrc};
 use chrono::{DateTime, Utc};
@@ -54,7 +55,14 @@ impl Source {
         }
     }
 
-    pub(super) fn load(&mut self, song: Signature<'_>, current: impl Fn() -> bool) -> Result<Lyrics, Failure> {
+    /// The same with a rest of `pause` before each question.
+    #[cfg(test)]
+    pub fn resting(self, pause: Duration) -> Self {
+        Self { pause, ..self }
+    }
+
+    /// `at_once` spares the exact song its rest. The search always has one: it is a second question.
+    pub(super) fn load(&mut self, song: Signature<'_>, at_once: bool, current: impl Fn() -> bool) -> Result<Lyrics, Failure> {
         let mut exact = self.base.join("get").unwrap();
         exact.query_pairs_mut().append_pair("track_name", song.title).append_pair("artist_name", song.artist);
         if let Some(album) = song.album {
@@ -63,7 +71,8 @@ impl Source {
         if let Some(duration) = song.duration {
             exact.query_pairs_mut().append_pair("duration", &duration.to_string());
         }
-        let record = self.get::<Record>(exact, 10, &current)?;
+        let rest = if at_once { Duration::ZERO } else { self.pause };
+        let record = self.get::<Record>(exact, 10, rest, &current)?;
         let answer = record.filter(|record| record.distance(song).is_none_or(|delta| delta <= EXACT_TOLERANCE))
             .map_or(Lyrics::Missing, Record::content);
         if !matches!(answer, Lyrics::Missing | Lyrics::Plain(_)) {
@@ -72,7 +81,7 @@ impl Source {
 
         let mut search = self.base.join("search").unwrap();
         search.query_pairs_mut().append_pair("track_name", clean_title(song.title)).append_pair("artist_name", song.artist);
-        let records = match self.get::<Vec<Record>>(search, 6, &current) {
+        let records = match self.get::<Vec<Record>>(search, 6, self.pause, &current) {
             Ok(records) => records.unwrap_or_default(),
             Err(Failure::Cancelled) => return Err(Failure::Cancelled),
             Err(_) if matches!(answer, Lyrics::Plain(_)) => return Ok(answer),
@@ -81,11 +90,17 @@ impl Source {
         Ok(best_match(records, song).filter(|found| rank(found) > rank(&answer)).unwrap_or(answer))
     }
 
-    fn get<Data: DeserializeOwned>(&mut self, url: Url, seconds: u64, current: &impl Fn() -> bool) -> Result<Option<Data>, Failure> {
+    fn get<Data: DeserializeOwned>(
+        &mut self,
+        url: Url,
+        seconds: u64,
+        rest: Duration,
+        current: &impl Fn() -> bool,
+    ) -> Result<Option<Data>, Failure> {
         if self.backoff.lock().unwrap().is_some_and(|(since, delay)| since.elapsed() < delay) {
             return Err(Failure::Busy);
         }
-        thread::sleep(self.pause);
+        thread::sleep(rest);
         if !current() {
             return Err(Failure::Cancelled);
         }

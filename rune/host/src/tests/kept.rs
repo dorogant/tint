@@ -912,6 +912,57 @@ fn an_artists_page_that_was_kept_stays_when_spotify_wont_answer() {
     assert!(matches!(host.state.library.collection(&format!("spotify:artist:{}", id("AphexTwin"))), Loadable::Failed(_)));
 }
 
+/// An artist is opened, from Home's top artists (`ranked`) or from what a search found, and again in
+/// the next run, on a day on which Spotify refuses everything and nothing has been searched for.
+fn opened_in_both_runs(name: &str, ranked: bool) {
+    let runs = Runs::new(name);
+    let (slow, refuses) = (Slow::default(), Arc::new(AtomicBool::new(false)));
+    let (waits, silent) = (slow.clone(), refuses.clone());
+    let mut host = runs.first(move |request| {
+        waits.wait();
+        match request.path.as_str() {
+            _ if silent.load(SeqCst) && about(request) => Reply::status(500),
+            "/v1/me/top/artists" => Reply::json(page(&[artist(if ranked { "DaftPunk" } else { "MassiveAttack" })], 1, 0, false)),
+            "/v1/search" if request.param("type") != Some("track") => Reply::json(format!(r#"{{"artists":{}}}"#, page(&[artist("DaftPunk")], 1, 0, false))),
+            _ => discography(request, 12),
+        }
+    });
+    host.until("home", |host| host.state.library.home.ready().is_some() && host.settled());
+    if !ranked {
+        host.state.search.field = rune::TextEdit::new("daft");
+        host.send(Intent::Search(tint_ui::search::Action::Whole));
+        host.until("what was found", |host| host.state.search.results.ready().is_some());
+    }
+    let uri = meet(&mut host);
+    let page = host.collection(&uri).unwrap().clone();
+    assert_eq!(page.entries.len(), 10);
+
+    // Long enough for the songs and the releases to be asked for again.
+    runs.pass(2);
+    refuses.store(true, SeqCst);
+    let mut host = runs.next(host);
+    host.rest();
+    slow.hold();
+    host.show(Route::Artist(id("DaftPunk")));
+    host.until("the page as it was", |host| host.collection(&uri).is_some());
+    assert_eq!(host.collection(&uri), Some(&page));
+    slow.let_go();
+    host.rest();
+    assert_eq!(host.collection(&uri), Some(&page), "a refusal says nothing of what is on it");
+}
+
+/// What was searched for isn't kept, so who they are has to be kept with their page.
+#[test]
+fn an_artist_opened_from_search_is_there_at_once_in_the_next_run() {
+    opened_in_both_runs("artist-found", false);
+}
+
+/// Who they are is kept with the top artists.
+#[test]
+fn a_top_artist_opened_once_is_there_at_once_in_the_next_run() {
+    opened_in_both_runs("artist-ranked", true);
+}
+
 #[test]
 fn spotifys_ranking_is_there_at_once() {
     let runs = Runs::new("ranking");

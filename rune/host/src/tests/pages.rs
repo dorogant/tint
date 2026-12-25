@@ -717,6 +717,73 @@ fn an_artists_page_that_came_in_part_is_asked_for_the_rest() {
     assert_eq!(host.lines().len(), asked);
 }
 
+/// Home's top artists come with what Spotify says of them by themselves. It was asked for all the same.
+#[test]
+fn a_top_artist_is_not_asked_for_on_their_page() {
+    let itself = || format!("/v1/artists/{}", id("DaftPunk"));
+    let open = |ranked: bool| {
+        let who = |name: &str| artist(name).replacen(r#""genres":[]"#, r#""genres":["house"]"#, 1);
+        let mut host = Host::start(move |request| match request.path.as_str() {
+            // Somebody else has the same name.
+            "/v1/me/top/artists" if !ranked => Reply::json(page(&[who("DaftPunk").replace(&id("DaftPunk"), &id("Namesake"))], 1, 0, false)),
+            "/v1/me/top/artists" => Reply::json(page(&[who("MassiveAttack"), who("DaftPunk")], 2, 0, false)),
+            path if path == itself() => Reply::json(who("DaftPunk")),
+            _ => discography(request, 20),
+        });
+        host.until("home", |host| host.state.library.home.ready().is_some() && host.settled());
+        let before = host.lines().len();
+        let uri = meet(&mut host);
+        let asked = host.lines().split_off(before).into_iter().filter(|line| line.contains("/v1/artists/") || line.contains("/v1/search")).count();
+        (asked, host.to("GET", &itself()).len(), host.collection(&uri).unwrap().clone())
+    };
+    let (asked, alone, stranger) = open(false);
+    assert_eq!((asked, alone, stranger.genres.len(), stranger.entries.len()), (6, 1, 1, 10));
+    let (asked, alone, shown) = open(true);
+    assert_eq!((asked, alone), (5, 0));
+    assert_eq!(shown, stranger);
+}
+
+/// Their songs were asked for only once Spotify had said who they are.
+#[test]
+fn the_page_of_a_top_artist_waits_for_no_word_of_them() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let mut host = Host::start(move |request| {
+        if request.path == format!("/v1/artists/{}", id("DaftPunk")) {
+            held.wait();
+        }
+        discography(request, 20)
+    });
+    host.until("home", |host| host.state.library.home.ready().is_some() && host.settled());
+    host.show(Route::Artist(id("DaftPunk")));
+    let uri = format!("spotify:artist:{}", id("DaftPunk"));
+    host.until("the page", |host| host.collection(&uri).is_some_and(|page| page.entries.len() == 10));
+    gate.open();
+}
+
+/// Who they are is known without an answer. That none came is said all the same, and not an empty page shown.
+#[test]
+fn a_top_artist_has_no_page_while_spotify_refuses_all_of_it() {
+    let refuses = Arc::new(AtomicUsize::new(2));
+    let refusing = refuses.clone();
+    let mut host = Host::start(move |request| {
+        let (songs, releases) = (request.path == "/v1/search", request.path.contains("/v1/artists/"));
+        match refusing.load(Ordering::SeqCst) {
+            2 if songs || releases => Reply::status(500),
+            1 if songs => Reply::status(500),
+            _ => discography(request, 20),
+        }
+    });
+    host.until("home", |host| host.state.library.home.ready().is_some() && host.settled());
+    let uri = meet(&mut host);
+    assert_eq!(host.state.library.collection(&uri), &Loadable::Failed("Spotify returned HTTP 500. Try again.".into()));
+    // Opened again it is asked for again, and what comes of it is shown.
+    refuses.store(1, Ordering::SeqCst);
+    meet(&mut host);
+    let page = host.collection(&uri).unwrap();
+    assert_eq!((page.title.as_str(), page.entries.len(), page.note.is_some(), page.releases.kinds[0].items.len()), ("DaftPunk", 0, true, 2));
+}
+
 /// A playlist Spotify makes is hidden from developer apps, its name with it. It plays all the same.
 #[test]
 fn a_playlist_spotify_wont_tell_of_can_still_be_played() {

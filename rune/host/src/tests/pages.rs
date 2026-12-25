@@ -1056,7 +1056,51 @@ fn the_album_of_a_song_opens_unless_the_listener_has_gone_on() {
     host.rest();
     assert_eq!((host.state.nav.current(), host.state.saying()), (&Route::Albums, Some("Spotify returned HTTP 500. Try again.")));
 
-    host.send(Intent::OpenAlbumOf(song_uri("Voyager")));
+    host.send(Intent::OpenAlbumOf(song_uri("Orbit")));
     host.rest();
     assert_eq!(host.state.nav.current(), &Route::Album(id("Homework")));
+}
+
+/// Songs that were read with a list, whose album came with them.
+#[test]
+fn the_album_of_a_song_that_was_listed_opens_without_a_question() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let mut host = Host::start(move |request| {
+        if request.path == format!("/v1/tracks/{}", id("Slow")) {
+            held.wait();
+            return Reply::json(track("Slow", "DaftPunk", "Homework"));
+        }
+        if request.path == format!("/v1/tracks/{}", id("Only")) {
+            return Reply::json(track("Only", "DaftPunk", "Discovery"));
+        }
+        one_song(request)
+    });
+    host.rest();
+    let asked = |host: &Host, song: &str| host.to("GET", &format!("/v1/tracks/{}", id(song))).len();
+    let home = host.state.nav.current().clone();
+
+    // The answer about the one pressed before it comes late, and is no longer wanted.
+    host.send(Intent::OpenAlbumOf(song_uri("Slow")));
+    host.send(Intent::OpenAlbumOf(song_uri("Teardrop")));
+    let opened = host.state.nav.current().clone();
+    host.state.nav.back();
+    gate.open();
+    host.rest();
+    assert_eq!((opened, asked(&host, "Teardrop")), (Route::Album(id("Mezzanine")), 0));
+    assert_eq!((host.state.nav.current(), asked(&host, "Slow")), (&home, 1));
+
+    // An album's own songs come without it.
+    host.show(Route::Album(id("Homework")));
+    host.rest();
+    host.send(Intent::OpenAlbumOf(song_uri("Only")));
+    host.rest();
+    assert_eq!((host.state.nav.current(), asked(&host, "Only")), (&Route::Album(id("Discovery")), 1));
+
+    // Nobody is taken out of YouTube Music's pages.
+    host.state.nav.show_service(Service::YouTubeMusic);
+    let site = host.state.nav.current().clone();
+    host.send(Intent::OpenAlbumOf(song_uri("Teardrop")));
+    host.rest();
+    assert_eq!((host.state.nav.service(), host.state.nav.current()), (Service::YouTubeMusic, &site));
 }

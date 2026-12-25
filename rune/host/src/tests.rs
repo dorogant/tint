@@ -45,6 +45,7 @@ mod sound;
 mod stats;
 mod updates;
 mod welcome;
+mod words;
 
 // MARK: The stand-in
 

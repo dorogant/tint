@@ -176,9 +176,14 @@ impl Session {
             Route::Home => {
                 state.hour = super::hour();
                 // What is up then is from another day, or only what this computer remembers.
-                let failed = self.library.load_error().is_some();
                 let (awake, dated) = self.refreshed;
                 let age = (state.now - awake).max(tint_history::now() - dated);
+                // Told to wait, the account isn't asked before then, and the parts that did answer would be
+                // asked for again at every visit.
+                let failed = match &self.failed {
+                    Some(ApiError::RateLimited { retry_after }) => age >= *retry_after,
+                    failed => failed.is_some(),
+                };
                 if failed || age > HOME_KEEPS {
                     self.reload(state);
                 }

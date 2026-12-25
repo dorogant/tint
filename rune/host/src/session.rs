@@ -363,6 +363,8 @@ pub struct Session {
     /// When the library was last asked for: on the app clock, which stands still while the
     /// computer sleeps, and in seconds since 1970.
     refreshed: (f64, f64),
+    /// Why the library didn't load then. The library's own error is also that of a like Spotify refused.
+    failed: Option<ApiError>,
     rankings: [Ranked; Range::ALL.len()],
     lists: HashMap<String, Listed>,
     /// The artists whose pages are kept, to find more of their songs and releases by.
@@ -520,6 +522,7 @@ impl Session {
             searches: state.search.history.revision(),
             parts: 0,
             refreshed: (state.now, tint_history::now()),
+            failed: None,
             rankings: Default::default(),
             lists: HashMap::new(),
             artists: HashMap::new(),
@@ -725,6 +728,7 @@ impl Session {
         self.albums.asked();
         self.albums_seen.0 = now;
         self.refreshed = (now, tint_history::now());
+        self.failed = None;
         // They come in the same order each time.
         for (place, part) in parts.into_iter().enumerate() {
             if place == self.askers.len() {
@@ -1518,6 +1522,9 @@ impl Session {
                 let known: HashSet<String> = self.library.playlists().iter().map(|playlist| playlist.id.clone()).collect();
                 let used = self.library.recents().clone();
                 let changes = self.library.apply(part);
+                if changes.intersects(LibraryChanges::ERROR) {
+                    self.failed = self.library.load_error().cloned();
+                }
                 // Made or followed somewhere else since: Spotify doesn't say when, and it would stand
                 // under all that were ever played.
                 if !known.is_empty() && changes.intersects(LibraryChanges::PLAYLISTS) {

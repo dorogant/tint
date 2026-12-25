@@ -704,6 +704,53 @@ fn a_library_that_failed_is_asked_for_again_and_says_so_while_it_loads() {
     assert_eq!(titles(library.albums.ready().unwrap()), ["Discovery", "Homework"]);
 }
 
+/// Each visit to Home sent the three parts that Spotify does answer once more, and it counts them.
+#[test]
+fn an_account_refused_for_hours_doesnt_make_every_visit_to_home_ask_for_the_rest() {
+    let mut host = Host::start(|request| if request.path == "/v1/me" { Reply::in_hours(10) } else { None });
+    host.rest();
+    let asked = |host: &Host| host.to("GET", "/v1/me/top/artists").len();
+    for _ in 0..3 {
+        host.show(Route::Home);
+        host.rest();
+    }
+    let visited = asked(&host);
+    // What did answer grows old all the same.
+    host.state.now += 601.0;
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!((visited, asked(&host)), (1, 2));
+}
+
+#[test]
+fn home_asks_for_a_refused_account_again_once_the_wait_is_over() {
+    let in_a_minute = || Reply::status(429).map(|reply| Reply { wait: 60, ..reply });
+    let mut host = Host::start(move |request| if request.path == "/v1/me" { in_a_minute() } else { None });
+    host.rest();
+    let asked = |host: &Host| host.to("GET", "/v1/me/top/artists").len();
+    host.state.now += 50.0;
+    host.show(Route::Home);
+    host.rest();
+    let early = asked(&host);
+    host.state.now += 11.0;
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!((early, asked(&host)), (1, 2));
+}
+
+/// The library notes both in one place, and Home is no older for a like that failed.
+#[test]
+fn a_like_spotify_refuses_doesnt_make_home_ask_for_the_library_again() {
+    let mut host = Host::start(|request| if request.method == "PUT" { Reply::status(500) } else { None });
+    host.rest();
+    host.send(Intent::SetLiked { uri: song_uri("One"), liked: true });
+    host.rest();
+    assert_eq!(host.to("PUT", "/v1/me/library").len(), 1);
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!(host.to("GET", "/v1/me/top/artists").len(), 1);
+}
+
 #[test]
 fn playlists_that_fail_alone_are_not_waited_for_and_home_is_still_built() {
     let up = Arc::new(AtomicBool::new(false));

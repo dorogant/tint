@@ -53,7 +53,8 @@ pub enum Access {
     /// All of the above, asked for at the first sign-in: starting a song
     /// inside its playlist or album goes through the Web API and needs the
     /// playback scopes, so without them every song started alone and Spotify
-    /// queued recommendations after it.
+    /// queued recommendations after it. With following artists as well, which
+    /// no sign-in from before 2026-12-26 has.
     Everything,
 }
 
@@ -69,6 +70,8 @@ impl Access {
     ];
     const PLAYBACK: [&'static str; 3] = ["user-read-playback-state", "user-read-currently-playing", "user-modify-playback-state"];
     const EDITING: [&'static str; 2] = ["playlist-modify-public", "playlist-modify-private"];
+    /// Reading whom the listener follows is in `LIBRARY`; this is for changing it.
+    const FOLLOWING: [&'static str; 1] = ["user-follow-modify"];
 
     /// The scopes, in the order the Mac sends them.
     pub fn scopes(self) -> Vec<&'static str> {
@@ -80,12 +83,13 @@ impl Access {
             Access::Everything => {
                 scopes.extend(Self::PLAYBACK);
                 scopes.extend(Self::EDITING);
+                scopes.extend(Self::FOLLOWING);
             }
         }
         scopes
     }
 
-    /// These scopes, and those of the extras (`PLAYBACK`, `EDITING`) that
+    /// These scopes, and those of the extras (`PLAYBACK`, `EDITING`, `FOLLOWING`) that
     /// `granted` already has. A new consent replaces the old grant, so asking
     /// for editing must not drop the queue and the devices, nor the reverse.
     pub(crate) fn scopes_keeping(self, granted: Option<&str>) -> Vec<&'static str> {
@@ -95,6 +99,9 @@ impl Access {
         }
         if grants_editing(granted) {
             scopes.extend(Self::EDITING.iter().filter(|scope| !scopes.contains(scope)).collect::<Vec<_>>());
+        }
+        if grants_following(granted) {
+            scopes.extend(Self::FOLLOWING.iter().filter(|scope| !scopes.contains(scope)).collect::<Vec<_>>());
         }
         scopes
     }
@@ -111,6 +118,11 @@ pub(crate) fn grants_playback(scope: Option<&str>) -> bool {
 pub(crate) fn grants_editing(scope: Option<&str>) -> bool {
     let has = |wanted: &str| scope.unwrap_or("").split(' ').any(|granted| granted == wanted);
     has("playlist-modify-public") && has("playlist-modify-private")
+}
+
+/// Whether a granted scope string lets Tint follow artists and stop following them.
+pub(crate) fn grants_following(scope: Option<&str>) -> bool {
+    scope.unwrap_or("").split(' ').any(|granted| granted == "user-follow-modify")
 }
 
 /// The addresses Tint talks to. Spotify's, or a server on this machine for the
@@ -351,7 +363,24 @@ mod tests {
         // The first sign-in asks for everything, so songs start inside their playlist.
         let everything = Access::Everything.scopes().join(" ");
         assert!(grants_playback(Some(&everything)) && grants_editing(Some(&everything)));
-        assert_eq!(Access::Everything.scopes_keeping(Some(&everything)).len(), 12);
+        assert_eq!(Access::Everything.scopes_keeping(Some(&everything)).len(), 13);
+    }
+
+    #[test]
+    fn a_sign_in_from_before_following_keeps_what_it_can_do() {
+        // All that a first sign-in asked for until then.
+        let mut old = Access::Everything.scopes();
+        old.retain(|scope| *scope != "user-follow-modify");
+        assert_eq!(old.len(), 12);
+        let old = old.join(" ");
+        assert!(!grants_following(Some(&old)) && !grants_following(None));
+        assert!(!grants_following(Some("user-follow-read user-follow-modify-x")));
+        assert!(grants_playback(Some(&old)) && grants_editing(Some(&old)));
+        // Asking once more takes nothing away, and a narrower sign-in later doesn't either.
+        let wider = Access::Everything.scopes_keeping(Some(&old)).join(" ");
+        assert!(grants_following(Some(&wider)) && grants_playback(Some(&wider)) && grants_editing(Some(&wider)));
+        assert!(grants_following(Some(&Access::LibraryAndPlayback.scopes_keeping(Some(&wider)).join(" "))));
+        assert!(!Access::LibraryAndEditing.scopes().contains(&"user-follow-modify"));
     }
 
     #[test]

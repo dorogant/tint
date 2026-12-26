@@ -17,7 +17,7 @@ use url::Url;
 
 use crate::error::ApiError;
 use crate::http::{Method, describe, lock};
-use crate::models::{Album, AlbumRef, Artist, Paging, PlayHistory, PlaylistItem, PlaylistRef, SavedAlbum, SavedTrack, SearchResults, Track, UserProfile};
+use crate::models::{Album, AlbumRef, Artist, FollowedArtists, Paging, PlayHistory, PlaylistItem, PlaylistRef, SavedAlbum, SavedTrack, SearchResults, Track, UserProfile};
 use crate::playback::{ConnectDevice, PlaybackQueue, PlaybackStart};
 use crate::tokens::Tokens;
 use crate::tracks::TrackEntry;
@@ -538,6 +538,22 @@ impl Client {
         self.get(&["artists", id, "albums"], &[("include_groups", group), ("limit", "10"), ("offset", &offset.to_string())])
     }
 
+    /// One page of the artists the account follows, fifty at most, from the one after the artist
+    /// whose ID is `after` on. Spotify pages these by artist and not by offset, so a page can't be
+    /// asked for before the one in front of it has come.
+    /// `GET me/following?after=…&limit=50&type=artist`
+    pub fn followed_artists(&self, after: Option<&str>) -> Result<FollowedArtists, ApiError> {
+        let mut query = vec![("type", "artist"), ("limit", "50")];
+        query.extend(after.map(|after| ("after", after)));
+        self.get(&["me", "following"], &query)
+    }
+
+    /// Whether the sign-in may follow artists. Without it `save_to_library` and
+    /// `remove_from_library` answer 403 to an artist; sign in again with `Access::Everything`.
+    pub fn has_following_permission(&self) -> bool {
+        self.inner.tokens.has_following()
+    }
+
     /// Which of these URIs are in the library, in the order asked.
     /// `GET me/library/contains?uris=…`, forty a call
     pub fn library_contains(&self, uris: &[String]) -> Result<Vec<(String, bool)>, ApiError> {
@@ -549,7 +565,7 @@ impl Client {
         Ok(result)
     }
 
-    /// Likes songs (or saves albums). `PUT me/library?uris=…`
+    /// Likes songs (or saves albums, or follows artists). `PUT me/library?uris=…`
     pub fn save_to_library(&self, uris: &[String]) -> Result<(), ApiError> {
         self.send(Method::Put, &self.url(&["me", "library"], &[("uris", &uris.join(","))]), None).map(drop)
     }

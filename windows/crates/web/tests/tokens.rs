@@ -292,6 +292,68 @@ fn playback_is_covered_only_by_both_of_its_scopes() {
     assert!(!with(None));
 }
 
+/// A sign-in that covers `scope`, with this refresh token.
+fn held(server: &Server, client: &str, refresh: &str, scope: &str) -> (Tokens, Arc<MemoryGrantStore>) {
+    let grant = Grant { client_id: client.into(), refresh_token: refresh.into(), scope: Some(scope.into()) };
+    let store = Arc::new(MemoryGrantStore::holding(grant));
+    (Tokens::new(server.endpoints(), store.clone()), store)
+}
+
+#[test]
+fn a_wider_sign_in_takes_the_place_of_the_one_in_use() {
+    let server = accounts(3600);
+    let (tokens, store) = held(&server, CLIENT_ID, "old", LIBRARY_SCOPE);
+    assert!(!tokens.has_following());
+    let other = tokens.another();
+    assert!(!other.is_authorized(), "it starts with nobody signed in");
+    assert!(!tokens.go_on_with(&other), "nor is there anything to go on with");
+    assert_eq!(store.current().unwrap().refresh_token, "old");
+
+    let (wider, _) = held(&server, CLIENT_ID, "new", &format!("{LIBRARY_SCOPE} user-follow-modify"));
+    let token = wider.access_token().unwrap();
+    assert!(tokens.go_on_with(&wider));
+    assert!(tokens.has_following());
+    assert_eq!(store.current().unwrap().refresh_token, "new");
+    assert_eq!(tokens.access_token(), Ok(token), "the token that came with it serves");
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn nobody_is_signed_back_in_and_no_other_app_taken_over() {
+    let server = accounts(3600);
+    let (wider, _) = held(&server, CLIENT_ID, "new", "user-follow-modify");
+    let (tokens, store) = held(&server, CLIENT_ID, "old", LIBRARY_SCOPE);
+    tokens.sign_out();
+    assert!(!tokens.go_on_with(&wider));
+    assert_eq!((store.current(), tokens.is_authorized()), (None, false));
+
+    let (tokens, store) = held(&server, "fedcba9876543210fedcba9876543210", "old", LIBRARY_SCOPE);
+    assert!(!tokens.go_on_with(&wider));
+    assert_eq!(store.current().unwrap().refresh_token, "old");
+}
+
+/// Everything that waits for the refresh has its token, and what the refresh brings doesn't put the old sign-in back.
+#[test]
+fn a_refresh_on_the_wire_ends_before_a_wider_sign_in_takes_over() {
+    let server = Server::start(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        Reply::json(r#"{"access_token":"access-late","token_type":"Bearer","expires_in":3600,"refresh_token":"rotated"}"#)
+    });
+    let (tokens, store) = held(&server, CLIENT_ID, "old", LIBRARY_SCOPE);
+    let waiting = {
+        let tokens = tokens.clone();
+        std::thread::spawn(move || tokens.access_token())
+    };
+    while server.requests().is_empty() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (wider, _) = held(&server, CLIENT_ID, "new", &format!("{LIBRARY_SCOPE} user-follow-modify"));
+    assert!(tokens.go_on_with(&wider));
+    assert_eq!(waiting.join().unwrap().as_deref(), Ok("access-late"));
+    assert_eq!(store.current().unwrap().refresh_token, "new");
+    assert!(tokens.has_following());
+}
+
 #[test]
 fn a_grant_is_stored_as_three_fields_and_never_printed_whole() {
     let saved = serde_json::to_value(grant()).unwrap();

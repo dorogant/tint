@@ -184,6 +184,40 @@ impl Tokens {
         auth::grants_editing(self.loaded().grant.as_ref().and_then(|grant| grant.scope.as_deref()))
     }
 
+    /// Whether the sign-in lets Tint follow artists and stop following them.
+    pub fn has_following(&self) -> bool {
+        auth::grants_following(self.loaded().grant.as_ref().and_then(|grant| grant.scope.as_deref()))
+    }
+
+    /// Nobody signed in yet, at the same addresses. For asking Spotify for more while this
+    /// sign-in goes on as it is: whatever becomes of the other one, nothing of this changes
+    /// until `go_on_with`.
+    pub fn another(&self) -> Tokens {
+        Tokens::new(self.inner.endpoints.clone(), MemoryGrantStore::new())
+    }
+
+    /// Goes on with the sign-in that `other` holds, and saves it in place of this one's. That it
+    /// is the same account's is for the caller to have made sure of. False, with nothing
+    /// changed, when nobody is signed in here any more or `other` has no sign-in through the
+    /// same developer app. Every request that is under way comes to its end: the token it was
+    /// sent with is still good.
+    pub fn go_on_with(&self, other: &Tokens) -> bool {
+        let (grant, access) = {
+            let mut other = other.loaded();
+            (other.grant.clone(), other.access.take())
+        };
+        let mut state = self.loaded();
+        // A refresh on the wire would put the old grant back when it answers.
+        while state.refreshing {
+            state = self.inner.refreshed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+        let Some(grant) = grant.filter(|new| state.grant.as_ref().is_some_and(|old| old.client_id == new.client_id)) else { return false };
+        self.inner.store.save(&grant);
+        state.grant = Some(grant);
+        state.access = access;
+        true
+    }
+
     /// The Client ID of the sign-in in use.
     pub fn client_id(&self) -> Option<String> {
         self.loaded().grant.as_ref().map(|grant| grant.client_id.clone())

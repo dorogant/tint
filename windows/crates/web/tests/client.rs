@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use common::{Meter, PLAYBACK_SCOPE, LIBRARY_SCOPE, CLIENT_ID, REFRESH_TOKEN, Reply, Request, Server, album, album_track, artist, id, page, playlist, profile, slice, spotify, track};
 use tint_web::{
-    ApiError, Artist, Client, Grant, Library, LibraryChanges, LibraryPrefs, MemoryGrantStore, PlaybackStart, PlaybackStarter, PopularSongs, SavedAlbumsState, Shelf, StartError, Tokens, TopRange,
+    ApiError, Artist, Client, FollowedArtists, Grant, Library, LibraryChanges, LibraryPrefs, MemoryGrantStore, PlaybackStart, PlaybackStarter, PopularSongs, SavedAlbumsState, Shelf, StartError, Tokens, TopRange,
 };
 
 /// Something valid for every endpoint, so a test of the asking has an answer.
@@ -23,6 +23,7 @@ fn anything(request: &Request) -> Reply {
         ["me"] => Reply::json(profile("fake-user", "Fake User")),
         ["search"] => Reply::json(format!(r#"{{"tracks":{0},"artists":{0},"albums":{0},"playlists":{0}}}"#, page(&[], 0, 0, false))),
         ["me", "library", "contains"] => Reply::json("[true,false]"),
+        ["me", "following"] => Reply::json(following(&[], None, 0)),
         ["me", "library"] | ["me", "player"] | ["me", "player", "play"] => Reply::empty(),
         ["me", "player", "queue"] => Reply::json(r#"{"currently_playing":null,"queue":[]}"#),
         ["me", "player", "devices"] => Reply::json(r#"{"devices":[]}"#),
@@ -32,6 +33,15 @@ fn anything(request: &Request) -> Reply {
         ["artists", _] => Reply::json(artist("Artist")),
         _ => Reply::json(page(&[], 0, 0, false)),
     }
+}
+
+/// The artists an account follows as Spotify answers it: a page inside a page, by cursor.
+fn following(items: &[String], after: Option<&str>, total: usize) -> String {
+    let quoted = |text: Option<String>| text.map_or("null".into(), |text| format!(r#""{text}""#));
+    let next = quoted(after.map(|after| format!("https://api.spotify.com/v1/me/following?type=artist&after={after}&limit=50")));
+    let after = quoted(after.map(str::to_owned));
+    let items = items.join(",");
+    format!(r#"{{"artists":{{"href":"https://api.spotify.com/v1/me/following","items":[{items}],"limit":50,"next":{next},"cursors":{{"after":{after}}},"total":{total}}}}}"#)
 }
 
 fn an_artist(name: &str) -> Artist {
@@ -63,6 +73,8 @@ fn every_call_asks_what_the_mac_asks() {
     client.songs_by(&an_artist("Daft Punk"), 20).unwrap();
     client.artist_albums("ARTIST").unwrap();
     client.artist_releases("ARTIST", "single", 20).unwrap();
+    client.followed_artists(None).unwrap();
+    client.followed_artists(Some("LAST")).unwrap();
     client.library_contains(&uris).unwrap();
     client.save_to_library(&uris).unwrap();
     client.remove_from_library(&uris[..1]).unwrap();
@@ -91,6 +103,8 @@ fn every_call_asks_what_the_mac_asks() {
         "GET /v1/search?limit=10&offset=20&q=artist:\"Daft Punk\"&type=track",
         "GET /v1/artists/ARTIST/albums?include_groups=album,single&limit=10",
         "GET /v1/artists/ARTIST/albums?include_groups=single&limit=10&offset=20",
+        "GET /v1/me/following?limit=50&type=artist",
+        "GET /v1/me/following?after=LAST&limit=50&type=artist",
         "GET /v1/me/library/contains?uris=spotify:track:a,spotify:track:b",
         "PUT /v1/me/library?uris=spotify:track:a,spotify:track:b",
         "DELETE /v1/me/library?uris=spotify:track:a",
@@ -659,6 +673,35 @@ fn liked_state_is_asked_forty_uris_a_call() {
     assert_eq!(sizes, [40, 40, 15]);
     assert!(client.library_contains(&[]).unwrap().is_empty());
     assert_eq!(server.to("/v1/me/library/contains").len(), 3, "nothing to ask, nothing sent");
+}
+
+#[test]
+fn followed_artists_come_a_page_at_a_time_by_cursor() {
+    let (server, _) = spotify(|request| match request.param("after") {
+        // Spotify has null where an artist is gone, and one without a portrait has no pictures.
+        None => {
+            let bare = format!(r#"{{"id":"{0}","images":[],"name":"Bare","type":"artist","uri":"spotify:artist:{0}"}}"#, id("Bare"));
+            Reply::json(following(&[artist("Air"), "null".into(), bare], Some(&id("Bare")), 4))
+        }
+        Some(after) => {
+            assert_eq!(after, id("Bare"));
+            Reply::json(following(&[artist("Zaz")], None, 4))
+        }
+    });
+    let (client, _, _) = common::client(&server);
+    let names = |page: &FollowedArtists| page.artists.iter().map(|artist| artist.name.clone()).collect::<Vec<_>>();
+    let first = client.followed_artists(None).unwrap();
+    assert_eq!((names(&first), first.after.clone(), first.total), (vec!["Air".into(), "Bare".into()], Some(id("Bare")), Some(4)));
+    let last = client.followed_artists(first.after.as_deref()).unwrap();
+    assert_eq!((names(&last), last.after, last.total), (vec!["Zaz".into()], None, Some(4)));
+    assert_eq!(server.lines().len(), 2);
+}
+
+#[test]
+fn an_answer_that_is_no_list_of_artists_is_an_error() {
+    let (server, _) = spotify(|_| Reply::json(page(&[], 0, 0, false)));
+    let (client, _, _) = common::client(&server);
+    assert!(matches!(client.followed_artists(None), Err(ApiError::Decode(_))), "nobody followed is not what it says");
 }
 
 #[test]

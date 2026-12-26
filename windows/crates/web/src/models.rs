@@ -521,6 +521,46 @@ impl<T> Default for Paging<T> {
     }
 }
 
+/// One page of the artists an account follows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FollowedArtists {
+    /// Without the entries that couldn't be read.
+    pub artists: Vec<Artist>,
+    /// What to ask for the next page with. None on the last.
+    pub after: Option<String>,
+    /// How many the account follows.
+    pub total: Option<u32>,
+}
+
+impl<'de> Deserialize<'de> for FollowedArtists {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<FollowedArtists, D::Error> {
+        #[derive(Default, Deserialize)]
+        struct Cursors {
+            #[serde(default)]
+            after: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Page {
+            #[serde(default, deserialize_with = "lossy_list")]
+            items: Vec<Artist>,
+            #[serde(default)]
+            next: Option<String>,
+            #[serde(default)]
+            cursors: Option<Cursors>,
+            #[serde(default)]
+            total: Option<u32>,
+        }
+        #[derive(Deserialize)]
+        struct Answer {
+            artists: Page,
+        }
+        let Page { items, next, cursors, total } = Answer::deserialize(deserializer)?.artists;
+        // Both are null at the end of the list. Either is enough to stop at.
+        let after = cursors.and_then(|cursors| cursors.after).filter(|after| next.is_some() && !after.is_empty());
+        Ok(FollowedArtists { artists: items, after, total })
+    }
+}
+
 /// What a search found, a page of each kind that was asked for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct SearchResults {

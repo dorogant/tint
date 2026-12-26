@@ -111,7 +111,7 @@ pub use genres::{ArtistGenres, GenreAnswer};
 pub use home::{Greeting, Home, HomeShelf, Shortcut, ShortcutKind};
 pub use library::{Connection, ConnectionFailure, Library, LibraryChanges, LibraryLoad, LibraryLoaded, LibraryPrefs, LikeChange, LikedCheck, SavedAlbumsState};
 pub use models::{
-    Album, AlbumRef, Artist, ArtistRef, HiddenArtist, Image, Paging, PlayContext, PlayHistory, PlaylistItem, PlaylistOwner, PlaylistRef, SavedAlbum, SavedTrack,
+    Album, AlbumRef, Artist, ArtistRef, FollowedArtists, HiddenArtist, Image, Paging, PlayContext, PlayHistory, PlaylistItem, PlaylistOwner, PlaylistRef, SavedAlbum, SavedTrack,
     SearchResults, Timestamp, Track, UserProfile, best_image,
 };
 pub use playback::{ConnectDevice, Offset, PlaybackQueue, PlaybackStart, PlaybackStarter, StartError};

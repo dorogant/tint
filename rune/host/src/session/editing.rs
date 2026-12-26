@@ -514,6 +514,8 @@ impl Session {
                 }
                 if let Some(listed) = self.lists.get_mut(&key) {
                     listed.stale |= elsewhere || matches!(how, How::Add { unseen: true, .. });
+                    // It may have been opened since, before the disk had forgotten the version of before.
+                    listed.settled = false;
                     if let Some(playlist) = &mut listed.playlist {
                         playlist.snapshot_id = Some(version);
                     }

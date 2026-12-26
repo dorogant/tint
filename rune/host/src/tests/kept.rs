@@ -1161,6 +1161,518 @@ fn a_long_playlist_goes_on_from_what_was_kept() {
     assert_eq!(offsets, [100, 200]);
 }
 
+// MARK: The later songs of a playlist
+
+/// Opens the playlist called Long and sorts it, which takes all of it.
+fn sort(host: &mut Host, list: &Stored) {
+    host.show(Route::Playlist(id("Long")));
+    host.act(Action::More { list: list.uri(), all: true });
+}
+
+/// The same in a run that has its library, to the end.
+fn sorted(host: &mut Host, list: &Stored) {
+    host.rest();
+    sort(host, list);
+    host.rest();
+}
+
+/// Only opens it, which takes its first hundred.
+fn looked_at(host: &mut Host, list: &Stored) {
+    host.rest();
+    host.show(Route::Playlist(list.uri().rsplit(':').next().unwrap().into()));
+    host.rest();
+}
+
+/// From where on its songs were asked for, in order.
+fn asked_from(host: &Host, list: &Stored) -> Vec<usize> {
+    let mut offsets: Vec<usize> = host.to("GET", &list.items()).iter().map(Request::offset).collect();
+    offsets.sort_unstable();
+    offsets
+}
+
+/// It is asked which version of the playlist Spotify has.
+fn for_version(request: &Request, list: &Stored) -> bool {
+    request.is("GET", &list.path()) && request.param("fields") == Some("snapshot_id")
+}
+
+fn put_in_front(list: &Stored, song: &str) {
+    list.change(|songs| songs.insert(0, Some(song.into())));
+}
+
+impl Runs {
+    /// Tint is opened again an hour later. Until then Spotify has got over every change.
+    fn later(&self, host: Host) -> Host {
+        let spotify = self.closed(host);
+        self.pass_hours(1);
+        self.start(spotify)
+    }
+}
+
+/// The first run notes its version, the next one is sure of that and keeps the songs behind the first.
+#[test]
+fn a_long_playlist_that_hasnt_changed_is_sorted_without_asking_for_a_song() {
+    let runs = Runs::new("sorted");
+    let list = Stored::long("Long", 1000);
+    let mut host = runs.first(account(&[&list], |_| None));
+    sorted(&mut host, &list);
+    let before = rows(&host, &list.uri());
+    assert_eq!((&before, asked_from(&host, &list).len()), (&list.songs(), 10));
+    // Kept for fourteen days, and not a moment longer for having been read.
+    for (hours, asked) in [(1, 9), (0, 0), (13 * 24, 0), (24, 9), (0, 0)] {
+        let spotify = runs.closed(host);
+        runs.pass_hours(hours);
+        host = runs.start(spotify);
+        sorted(&mut host, &list);
+        assert_eq!(rows(&host, &list.uri()), before);
+        let questions = (asked_from(&host, &list).len(), host.to("GET", &list.path()).len());
+        assert_eq!(questions, (asked, 1), "after {hours} hours more");
+    }
+}
+
+/// Only the top of it is looked at after it has changed, so the songs behind that are still those of before.
+#[test]
+fn the_later_songs_of_a_playlist_arent_taken_for_those_of_another_version() {
+    let runs = Runs::new("versions");
+    let list = Stored::long("Long", 250);
+    let mut host = runs.first(account(&[&list], |_| None));
+    sorted(&mut host, &list);
+    let mut host = runs.later(host);
+    sorted(&mut host, &list);
+    put_in_front(&list, "New");
+    let mut host = runs.next(host);
+    looked_at(&mut host, &list);
+    assert_eq!(asked_from(&host, &list), [0]);
+    let mut host = runs.later(host);
+    sorted(&mut host, &list);
+    assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (list.songs(), vec![100, 200]));
+}
+
+/// Spotify can go on naming the version before for up to a minute after a change.
+#[test]
+fn a_song_put_in_on_a_phone_is_there_once_spotify_names_the_new_version() {
+    for whole in [true, false] {
+        let runs = Runs::new(&format!("behind-{whole}"));
+        let list = Stored::long("Long", 250);
+        let (behind, asked) = (Arc::new(AtomicBool::new(false)), list.clone());
+        let late = behind.clone();
+        let mut host = runs.first(account(&[&list], move |request| {
+            (late.load(SeqCst) && for_version(request, &asked)).then(|| Reply::json(r#"{"snapshot_id":"v0"}"#)).flatten()
+        }));
+        looked_at(&mut host, &list);
+        let mut host = runs.later(host);
+        looked_at(&mut host, &list);
+        host.act(Action::More { list: list.uri(), all: whole });
+        host.rest();
+        let before = list.songs();
+        put_in_front(&list, "New");
+        behind.store(true, SeqCst);
+        let mut host = runs.next(host);
+        sorted(&mut host, &list);
+        if whole {
+            // All of it is as it was, and nothing of it as it is now.
+            assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (before, vec![]));
+        } else {
+            // The last are Spotify's of now, and all that is known is the version of before.
+            assert_eq!(asked_from(&host, &list), [200]);
+        }
+        behind.store(false, SeqCst);
+        let mut host = runs.next(host);
+        sorted(&mut host, &list);
+        let now = (rows(&host, &list.uri()), asked_from(&host, &list));
+        assert_eq!(now, (list.songs(), vec![0, 100, 200]), "whole: {whole}");
+    }
+}
+
+/// How a playlist comes to have a version that is new here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum New {
+    /// Changed on a phone, and known here from the run before.
+    Elsewhere,
+    /// Changed on a phone, and never opened here.
+    Unseen,
+    /// Changed from here, while it is open or not.
+    Open,
+    Closed,
+}
+
+/// For a moment after a change Spotify may name the new version and still have the songs of the one before.
+/// Kept under that version they would stay, also where Tint is closed and opened again in that moment.
+#[test]
+fn songs_from_before_a_change_arent_kept_under_the_new_version() {
+    for how in [New::Elsewhere, New::Unseen, New::Open, New::Closed] {
+        let runs = Runs::new(&format!("new-{how:?}"));
+        let (list, before) = (Stored::long("Long", 250), Stored::long("Long", 250));
+        let (behind, items) = (Arc::new(AtomicBool::new(false)), list.items());
+        let late = behind.clone();
+        let mut host = runs.first(account(&[&list], move |request| {
+            let old = late.load(SeqCst) && request.is("GET", &items) && request.offset() > 0;
+            if old { before.answer(request) } else { None }
+        }));
+        host.rest();
+        if how != New::Unseen {
+            sorted(&mut host, &list);
+            host = runs.later(host);
+            sorted(&mut host, &list);
+            host = runs.next(host);
+            host.rest();
+        }
+        if how == New::Open {
+            sorted(&mut host, &list);
+        }
+        behind.store(true, SeqCst);
+        match how {
+            New::Elsewhere | New::Unseen => list.change(|songs| _ = songs.remove(5)),
+            // Nobody here knows the song, so an open list is read again for it.
+            New::Open | New::Closed => host.act(Action::Add { playlist: list.uri(), song: song_uri("New") }),
+        }
+        for _ in 0..3 {
+            looked_at(&mut host, &list);
+            sorted(&mut host, &list);
+            assert_ne!(rows(&host, &list.uri()), list.songs(), "{how:?}: nothing says yet that these are old");
+            host = runs.next(host);
+        }
+        behind.store(false, SeqCst);
+        host = runs.later(host);
+        for asked in [vec![100, 200], vec![]] {
+            sorted(&mut host, &list);
+            let now = (rows(&host, &list.uri()), asked_from(&host, &list));
+            assert_eq!(now, (list.songs(), asked), "{how:?}");
+            host = runs.next(host);
+        }
+    }
+}
+
+/// The clock was put back, and nobody can say how long ago the version was noted.
+#[test]
+fn a_version_noted_in_the_future_has_no_later_songs() {
+    let runs = Runs::new("future");
+    let list = Stored::long("Long", 250);
+    let mut host = runs.first(account(&[&list], |_| None));
+    sorted(&mut host, &list);
+    let mut host = runs.later(host);
+    sorted(&mut host, &list);
+    let spotify = runs.closed(host);
+    for file in fs::read_dir(runs.vault.cache("Answers").unwrap()).unwrap().flatten() {
+        let ahead = std::time::SystemTime::now() + Duration::from_secs(24 * 3600);
+        File::options().write(true).open(file.path()).unwrap().set_modified(ahead).unwrap();
+    }
+    let mut host = runs.start(spotify);
+    for _ in 0..2 {
+        sorted(&mut host, &list);
+        assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (list.songs(), vec![100, 200]));
+        host = runs.next(host);
+    }
+}
+
+/// A move counts places, in the version it names.
+#[test]
+fn a_song_is_moved_in_a_playlist_that_was_kept_by_the_places_spotify_counts() {
+    let runs = Runs::new("moved");
+    let list = Stored::long("Long", 350);
+    let mut host = runs.first(account(&[&list], |_| None));
+    looked_at(&mut host, &list);
+    let mut host = runs.later(host);
+    looked_at(&mut host, &list);
+    host.act(Action::More { list: list.uri(), all: false });
+    host.rest();
+    let mut host = runs.next(host);
+    // The first two hundred are from here, and the rest from Spotify.
+    sorted(&mut host, &list);
+    assert_eq!(asked_from(&host, &list), [200, 300]);
+    let moves = [("Song150", 3, 150, 3), ("Song320", 120, 320, 120)];
+    for (nth, (song, gap, from, to)) in moves.into_iter().enumerate() {
+        let id = host.collection(&list.uri()).unwrap().entries.iter().find(|entry| entry.track.name == song).unwrap().id;
+        host.act(Action::Move { playlist: list.uri(), id, gap });
+        host.rest();
+        let sent = host.to("PUT", &list.items())[nth].json();
+        let (places, version) = ((&sent["range_start"], &sent["insert_before"]), format!("v{nth}"));
+        assert_eq!((places, &sent["snapshot_id"]), ((&from.into(), &to.into()), &version.into()));
+        assert_eq!(rows(&host, &list.uri()), list.songs());
+        assert_eq!(list.songs()[gap], song);
+    }
+}
+
+/// With nobody to say that it has changed, all of it is as it was, and not a part.
+#[test]
+fn a_playlist_whose_version_is_refused_for_hours_is_all_from_the_run_before() {
+    let runs = Runs::new("version-refused");
+    let list = Stored::long("Long", 250);
+    let (refuses, asked) = (Arc::new(AtomicBool::new(false)), list.clone());
+    let refused = refuses.clone();
+    let mut host = runs.first(account(&[&list], move |request| {
+        (refused.load(SeqCst) && for_version(request, &asked)).then(|| Reply::in_hours(10)).flatten()
+    }));
+    sorted(&mut host, &list);
+    let mut host = runs.later(host);
+    sorted(&mut host, &list);
+    let before = list.songs();
+    put_in_front(&list, "New");
+    refuses.store(true, SeqCst);
+    let mut host = runs.next(host);
+    sorted(&mut host, &list);
+    assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (before, vec![]));
+    refuses.store(false, SeqCst);
+    let mut host = runs.next(host);
+    sorted(&mut host, &list);
+    assert_eq!(rows(&host, &list.uri()), list.songs());
+}
+
+/// A page is refused behind some that were kept. Read again from the top, none of the list is from before.
+#[test]
+fn a_kept_playlist_that_broke_off_is_read_again_from_spotify_alone() {
+    let runs = Runs::new("halfway");
+    let list = Stored::long("Long", 350);
+    let (refuses, slow, asked) = (Arc::new(AtomicBool::new(false)), Slow::default(), list.clone());
+    let (refused, waits) = (refuses.clone(), slow.clone());
+    let mut host = runs.first(account(&[&list], move |request| {
+        if for_version(request, &asked) {
+            waits.wait();
+        }
+        (refused.load(SeqCst) && request.is("GET", &asked.items())).then(|| Reply::status(500)).flatten()
+    }));
+    looked_at(&mut host, &list);
+    let mut host = runs.later(host);
+    looked_at(&mut host, &list);
+    host.act(Action::More { list: list.uri(), all: false });
+    host.rest();
+    refuses.store(true, SeqCst);
+    let mut host = runs.next(host);
+    sorted(&mut host, &list);
+    assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (list.songs()[..200].to_vec(), vec![200]));
+    assert!(host.collection(&list.uri()).unwrap().note.is_some());
+
+    put_in_front(&list, "New");
+    refuses.store(false, SeqCst);
+    host.show(Route::Home);
+    // Which version it is of now is said last.
+    slow.hold();
+    sort(&mut host, &list);
+    host.until("all of it", |host| rows(host, &list.uri()).len() == 351);
+    assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (list.songs(), vec![0, 100, 200, 200, 300]));
+    slow.let_go();
+    host.rest();
+    assert_eq!(rows(&host, &list.uri()), list.songs());
+}
+
+/// The version of a playlist that is read again is still the old one until Spotify has named the new one.
+#[test]
+fn a_playlist_that_is_read_again_takes_none_of_its_songs_from_before() {
+    let runs = Runs::new("read-again");
+    let list = Stored::long("Long", 250);
+    let (slow, asked, count) = (Slow::default(), list.clone(), Arc::new(Mutex::new(0)));
+    let (waits, counts) = (slow.clone(), count.clone());
+    let mut host = runs.first(account(&[&list], move |request| {
+        if for_version(request, &asked) {
+            let nth = {
+                let mut count = counts.lock().unwrap();
+                *count += 1;
+                *count
+            };
+            // The one that is asked for as the songs are read again.
+            if nth == 2 {
+                waits.wait();
+            }
+        }
+        None
+    }));
+    sorted(&mut host, &list);
+    let mut host = runs.later(host);
+    sorted(&mut host, &list);
+    put_in_front(&list, "New");
+    let mut host = runs.next(host);
+    *count.lock().unwrap() = 0;
+    slow.hold();
+    host.rest();
+    sort(&mut host, &list);
+    host.until("the songs as they are now", |host| rows(host, &list.uri()).len() == 251);
+    assert_eq!(asked_from(&host, &list), [0, 100, 200]);
+    slow.let_go();
+    host.rest();
+    assert_eq!(rows(&host, &list.uri()), list.songs());
+}
+
+#[test]
+fn a_playlist_changed_from_here_is_read_from_spotify_in_the_next_run_and_kept_again() {
+    let runs = Runs::new("edited");
+    let list = Stored::long("Long", 250);
+    let mut host = runs.first(account(&[&list], |_| None));
+    sorted(&mut host, &list);
+    let mut host = runs.later(host);
+    sorted(&mut host, &list);
+    let mut host = runs.next(host);
+    sorted(&mut host, &list);
+    assert!(asked_from(&host, &list).is_empty());
+    host.act(Action::Remove { playlist: list.uri(), song: song_uri("Song5") });
+    host.rest();
+    assert_eq!((rows(&host, &list.uri()), list.songs().len()), (list.songs(), 249));
+    let mut host = runs.next(host);
+    // The run after it, another one at once, and two an hour later.
+    for (hours, asked) in [(0, vec![0, 100, 200]), (1, vec![100, 200]), (0, vec![100, 200]), (0, vec![])] {
+        sorted(&mut host, &list);
+        assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (list.songs(), asked));
+        let spotify = runs.closed(host);
+        runs.pass_hours(hours);
+        host = runs.start(spotify);
+    }
+}
+
+/// Spotify makes a change and the word of it gets lost, so here it counts as refused and the version stays.
+#[test]
+fn a_playlist_changed_from_here_takes_none_of_its_songs_from_before_even_if_that_seems_refused() {
+    let runs = Runs::new("lost");
+    let list = Stored::long("Long", 250);
+    let asked = list.clone();
+    let mut host = runs.first(account(&[&list], move |request| {
+        if request.is("POST", &asked.items()) {
+            asked.answer(request);
+            return Reply::status(500);
+        }
+        None
+    }));
+    sorted(&mut host, &list);
+    let mut host = runs.later(host);
+    sorted(&mut host, &list);
+    let mut host = runs.next(host);
+    looked_at(&mut host, &list);
+    host.act(Action::Add { playlist: list.uri(), song: song_uri("New") });
+    host.rest();
+    // The page stays open: opened anew, it would ask for the version again.
+    host.act(Action::More { list: list.uri(), all: true });
+    host.rest();
+    assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (list.songs(), vec![100, 200]));
+    assert_eq!(list.songs().last().unwrap(), "New");
+}
+
+/// A song is put into a playlist, which is opened before the disk has heard that its version doesn't count
+/// any more. The version that change makes is new all the same.
+#[test]
+fn a_playlist_opened_while_it_is_changed_keeps_no_songs_under_the_version_that_makes() {
+    let runs = Runs::new("opened-meanwhile");
+    let (list, before) = (Stored::long("Long", 250), Stored::long("Long", 250));
+    let (behind, change, version) = (Arc::new(AtomicBool::new(false)), Slow::default(), Slow::default());
+    let (late, waits, asked) = (behind.clone(), (change.clone(), version.clone()), list.clone());
+    let mut host = runs.first(account(&[&list], move |request| {
+        if request.is("POST", &asked.items()) {
+            waits.0.wait();
+        } else if for_version(request, &asked) {
+            waits.1.wait();
+        }
+        let old = late.load(SeqCst) && request.is("GET", &asked.items()) && request.offset() > 0;
+        if old { before.answer(request) } else { None }
+    }));
+    looked_at(&mut host, &list);
+    let mut host = runs.later(host);
+    host.rest();
+    let disk = Gate::default();
+    let busy = disk.clone();
+    runs.vault.later(move || busy.wait());
+    behind.store(true, SeqCst);
+    change.hold();
+    host.act(Action::Add { playlist: list.uri(), song: song_uri("New") });
+    host.until("the change", |host| host.to("POST", &list.items()).len() == 1);
+    version.hold();
+    host.show(Route::Playlist(id("Long")));
+    host.until("the first songs", |host| rows(host, &list.uri()).len() == 100);
+    change.let_go();
+    host.until("word of the change", |host| host.state.saying().is_some());
+    version.let_go();
+    sorted(&mut host, &list);
+    assert_eq!(asked_from(&host, &list), [100, 200]);
+    disk.open();
+    behind.store(false, SeqCst);
+    let mut host = runs.next(host);
+    looked_at(&mut host, &list);
+    let mut host = runs.later(host);
+    sorted(&mut host, &list);
+    assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (list.songs(), vec![100, 200]));
+}
+
+/// What `list` answers, with the address of the next page in it, which the sheet follows: the very one
+/// that page is asked for at. The program at `port` is this Spotify.
+fn with_next(list: &Stored, port: &Mutex<u16>, request: &Request) -> Option<Reply> {
+    let (port, items, offset) = (port.lock().unwrap(), list.items(), request.offset() + 100);
+    let next = format!("http://127.0.0.1:{port}{items}?additional_types=track&limit=100&offset={offset}");
+    let reply = list.answer(request)?;
+    Some(Reply { body: reply.body.replace("https://api.spotify.com/v1/next", &next), ..reply })
+}
+
+/// The sheet's first page would stand before later ones of the version that was noted for another.
+#[test]
+fn add_to_playlist_puts_no_new_songs_before_kept_ones() {
+    let runs = Runs::new("sheet-first");
+    let list = Stored::long("Long", 250);
+    let (behind, port, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(0)), list.clone());
+    let (late, there) = (behind.clone(), port.clone());
+    let mut host = runs.first(account(&[&list], move |request| {
+        if late.load(SeqCst) && for_version(request, &asked) {
+            return Reply::json(r#"{"snapshot_id":"v0"}"#);
+        }
+        if request.is("GET", &asked.items()) { with_next(&asked, &there, request) } else { None }
+    }));
+    *port.lock().unwrap() = host.spotify.port;
+    sorted(&mut host, &list);
+    let mut host = runs.later(host);
+    sorted(&mut host, &list);
+    let before = list.songs();
+    put_in_front(&list, "New");
+    behind.store(true, SeqCst);
+    let mut host = runs.next(host);
+    host.rest();
+    host.act(Action::Locate { song: song_uri("Song5") });
+    host.rest();
+    assert_eq!(asked_from(&host, &list), [0, 100, 200]);
+    let mut host = runs.next(host);
+    sorted(&mut host, &list);
+    assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (before, vec![]));
+    behind.store(false, SeqCst);
+    let mut host = runs.next(host);
+    sorted(&mut host, &list);
+    assert_eq!(rows(&host, &list.uri()), list.songs());
+}
+
+/// The sheet reads every playlist to its end to say where a song is. Kept, that would be all of them.
+#[test]
+fn add_to_playlist_keeps_none_of_the_songs_it_reads() {
+    let runs = Runs::new("sheet-none");
+    let (list, other) = (Stored::long("Long", 250), Stored::of("Other", &["Elsewhere"]));
+    let (broken, port, asked) = (Arc::new(AtomicBool::new(true)), Arc::new(Mutex::new(0)), list.clone());
+    let (fails, there) = (broken.clone(), port.clone());
+    let mut host = runs.first(account(&[&list, &other], move |request| {
+        if !request.is("GET", &asked.items()) {
+            return None;
+        }
+        if request.offset() > 0 && fails.load(SeqCst) {
+            return Reply::status(500);
+        }
+        with_next(&asked, &there, request)
+    }));
+    *port.lock().unwrap() = host.spotify.port;
+    looked_at(&mut host, &list);
+    let mut host = runs.later(host);
+    // The page asks for the next hundred, and they don't come.
+    sorted(&mut host, &list);
+    assert_eq!(asked_from(&host, &list), [100]);
+    broken.store(false, SeqCst);
+    host.act(Action::Locate { song: song_uri("Song5") });
+    host.rest();
+    assert_eq!(asked_from(&host, &list), [0, 100, 100, 200]);
+    let holds = host.state.library.places.list.iter().find(|place| place.uri == list.uri()).and_then(|place| place.holds);
+    assert_eq!(holds, Some(true));
+    runs.vault.flush();
+    // A song as a page has it, with its name.
+    let kept = |song: &str| {
+        let files = fs::read_dir(runs.vault.cache("Answers").unwrap()).unwrap().flatten();
+        let name = format!(r#""name":"{song}""#);
+        files.filter(|file| String::from_utf8_lossy(&fs::read(file.path()).unwrap()).contains(&name)).count()
+    };
+    // The first are kept, as the page asked for them too. Nobody has opened the other playlist.
+    assert_eq!((kept("Song50"), kept("Song150"), kept("Song249")), (1, 0, 0));
+    assert_eq!((asked_from(&host, &other), kept("Elsewhere")), (vec![0], 0));
+    let mut host = runs.next(host);
+    sorted(&mut host, &list);
+    assert_eq!((rows(&host, &list.uri()), asked_from(&host, &list)), (list.songs(), vec![100, 200]));
+}
+
 #[test]
 fn liked_songs_are_there_at_once_and_only_what_spotify_lists_counts_as_liked() {
     let runs = Runs::new("liked");

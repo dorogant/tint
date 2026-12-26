@@ -73,6 +73,10 @@ pub(super) struct Listed {
     /// Where the first of them are kept for the next run, the version they are of is noted as
     /// well. Or they have been changed here since, and none is until they are read again.
     noted: bool,
+    /// The first of them are those that were kept, of a version noted long enough ago that Spotify has no
+    /// songs from before it any more, and nothing was changed in them here. Only then the ones behind
+    /// them are kept, and looked for before Spotify is asked (`Answers::note`).
+    pub(super) settled: bool,
     /// Liked Songs may have songs at its top that aren't here, and is to be asked.
     renew: bool,
     /// It has been asked.
@@ -394,6 +398,7 @@ impl Session {
             asking: false,
             sure: false,
             noted: false,
+            settled: false,
             renew: false,
             renewing: false,
         };
@@ -459,8 +464,11 @@ impl Session {
             Some(id) => {
                 let key = key.to_owned();
                 self.run(move |client| {
-                    let version = answers.version(&id).zip(client.recalling());
-                    let songs = version.and_then(|(version, kept)| Some((version, kept.playlist_items(&id, first.offset).ok()?)));
+                    let note = answers.note(&id).zip(client.recalling());
+                    let songs = note.and_then(|((version, settled), kept)| {
+                        let songs = kept.playlist_items(&id, first.offset).ok()?;
+                        Some((version, settled, songs))
+                    });
                     Loaded::KeptItems(key, serial, first, songs)
                 });
             }
@@ -478,22 +486,46 @@ impl Session {
         let Some(listed) = self.lists.get(key) else { return };
         let (list, serial) = (key.to_owned(), listed.serial);
         match listed.playlist.as_ref().map(|playlist| playlist.id.clone()) {
-            Some(id) => self.run(move |client| Loaded::Items(list, serial, page, client.playlist_items(&id, page.offset))),
+            Some(id) => {
+                // The version as it is now, see `Answers::keeping`.
+                let version = listed.playlist.as_ref().and_then(|playlist| playlist.snapshot_id.clone());
+                let (answers, settled) = (self.answers.clone(), listed.settled);
+                self.run(move |client| {
+                    let ask = || client.playlist_items(&id, page.offset);
+                    let songs = match (answers, version) {
+                        (Some(answers), _) if page.offset == 0 => answers.keeping_first(ask),
+                        (Some(answers), Some(version)) if settled => {
+                            let kept = answers.page(&id, page.offset, &version);
+                            kept.map_or_else(|| answers.keeping(&id, page.offset, version, ask), Ok)
+                        }
+                        _ => ask(),
+                    };
+                    Loaded::Items(list, serial, page, songs)
+                });
+            }
             None => self.run(move |client| Loaded::Saved(serial, page, client.saved_tracks(page.offset))),
         }
     }
 
     /// The first songs of a playlist as they were kept, and the version they are of, or that none were.
-    pub(super) fn recalled_items(&mut self, state: &mut State, key: String, serial: u64, first: PageRequest, kept: Option<(String, Paging<PlaylistItem>)>) -> bool {
+    pub(super) fn recalled_items(
+        &mut self,
+        state: &mut State,
+        key: String,
+        serial: u64,
+        first: PageRequest,
+        kept: Option<(String, bool, Paging<PlaylistItem>)>,
+    ) -> bool {
         let Some(listed) = self.awaited(&key, serial) else { return false };
-        let Some((version, songs)) = kept else {
+        let Some((version, settled, songs)) = kept else {
             self.ask_first(&key, first);
             return false;
         };
         if let Some(playlist) = &mut listed.playlist {
             playlist.snapshot_id = Some(version);
         }
-        listed.noted = true;
+        // Noted is noted: written again, the note would be as new as this run, and never long enough ago.
+        (listed.noted, listed.settled) = (true, settled);
         let added = listed.list.finish_playlist(first, Ok(songs));
         self.ask_version(&key, true);
         self.landed(state, &key, added);
@@ -534,7 +566,7 @@ impl Session {
             answers.set_version(playlist, None);
         }
         if let Some(listed) = self.lists.get_mut(key) {
-            listed.noted = true;
+            (listed.noted, listed.settled) = (true, false);
         }
     }
 
@@ -593,6 +625,7 @@ impl Session {
             asking: false,
             sure: false,
             noted: false,
+            settled: false,
             renew: false,
             renewing: false,
         };

@@ -234,8 +234,9 @@ enum Loaded {
     Ranking(Range, Result<(Vec<tint_web::Artist>, Vec<tint_web::Track>), ApiError>),
     /// What was kept of an answer that Spotify is asked for as well, to be shown until it has come.
     Kept(Box<Loaded>),
-    /// The first songs of a playlist as they were kept, and the version they are of.
-    KeptItems(String, u64, PageRequest, Option<(String, Paging<PlaylistItem>)>),
+    /// The first songs of a playlist as they were kept, the version they are of, and whether that was
+    /// noted long enough ago for the songs behind them (`Answers::note`).
+    KeptItems(String, u64, PageRequest, Option<(String, bool, Paging<PlaylistItem>)>),
     /// The first of Liked Songs as they were kept.
     KeptSaved(u64, PageRequest, Option<Paging<SavedTrack>>),
 }

@@ -140,7 +140,6 @@ impl Peer {
         }
     }
 
-    /// The names of the next `count` commands.
     async fn commands(&mut self, count: usize) -> Vec<Value> {
         let mut commands = Vec::new();
         for _ in 0..count {
@@ -372,15 +371,8 @@ async fn every_command_reaches_soloist_in_order() {
     // Nothing to play sends nothing: the next command to arrive is the one after.
     assert!(!backend.load(&PlayRequest::default()));
     assert!(!backend.load(&PlayRequest { tracks: Some(vec![]), context_uri: Some(String::new()), ..PlayRequest::default() }));
-    backend.prepare(&PlayRequest { shuffle: true, repeat_mode: 2, ..PlayRequest::default() });
-    assert_eq!(
-        peer.commands(3).await,
-        [
-            with("set_shuffle", json!({"enabled": true})),
-            with("set_repeat_context", json!({"enabled": false})),
-            with("set_repeat_track", json!({"enabled": true})),
-        ]
-    );
+    backend.pause();
+    assert_eq!(peer.command().await, command("pause"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -396,7 +388,6 @@ async fn without_a_key_or_a_binary_nothing_is_started() {
 
     let mut rig = Rig::with("hold={hold}\n", |config| config.binary = Some(PathBuf::from("no-such-folder").join("soloist"))).await;
     assert_eq!(rig.backend.config().find_binary(), None);
-    assert_eq!(rig.backend.config().installed_version().await, None);
     rig.backend.start(KEY, 65535);
     assert_eq!(
         rig.event().await,
@@ -771,12 +762,6 @@ async fn a_soloist_that_wont_quit_is_killed_and_its_data_cleared_only_then() {
         sleep(Duration::from_millis(10)).await;
     }
     panic!("the data folder is still there");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_installed_version_is_the_first_line_soloist_prints() {
-    let rig = Rig::new("").await;
-    assert_eq!(rig.backend.config().installed_version().await.as_deref(), Some("soloist 0.0.0-stub"));
 }
 
 // MARK: Starting through the Web API

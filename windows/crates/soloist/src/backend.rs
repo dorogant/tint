@@ -28,9 +28,6 @@ use crate::paths::{self, Environment, Layout};
 use crate::process::{self, ApiKey, KillOnClose, Launch};
 use crate::protocol;
 
-pub const DOWNLOADS_URL: &str = "https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates";
-pub const DASHBOARD_URL: &str = "https://developer.spotify.com/dashboard";
-
 /// Soloist's exit code for a build past its 90 days.
 pub const EXPIRED_EXIT_CODE: i32 = 10;
 
@@ -100,17 +97,6 @@ impl SoloistConfig {
 
     pub fn cache_directory(&self) -> Option<PathBuf> {
         self.cache_dir.clone().or_else(|| paths::cache_directory(Layout::HOST, &self.environment))
-    }
-
-    /// The first line of `soloist --version`, or `None` when it isn't installed or
-    /// doesn't answer.
-    pub async fn installed_version(&self) -> Option<String> {
-        let mut command = process::hidden(&self.find_binary()?);
-        command.arg("--version").stdin(std::process::Stdio::null());
-        let output = timeout(HANDSHAKE_TIMEOUT, command.output()).await.ok()?.ok()?;
-        let text = [output.stdout, output.stderr].concat();
-        let text = String::from_utf8_lossy(&text);
-        text.trim().lines().next().map(str::to_owned)
     }
 }
 
@@ -182,10 +168,6 @@ struct Inner {
     /// started under and does nothing once it differs: whatever it was waiting on
     /// belongs to a soloist that has been replaced.
     generation: u64,
-    /// Set by a stop and cleared by the next start. A stop also moves the
-    /// generation on, which the same checks look at first; this is kept so they
-    /// read as they do in Swift.
-    stopping: bool,
     protocol: protocol::State,
     stderr_tail: String,
     /// What is written here goes out on the WebSocket, in order.
@@ -220,7 +202,6 @@ impl SoloistBackend {
         let inner = Inner {
             events,
             generation: 0,
-            stopping: false,
             protocol: protocol::State::default(),
             stderr_tail: String::new(),
             socket: None,
@@ -261,7 +242,6 @@ impl SoloistBackend {
 
         inner.generation += 1;
         let generation = inner.generation;
-        inner.stopping = false;
         inner.protocol = protocol::State::default();
         inner.stderr_tail.clear();
         inner.emit(CoreEvent::Connecting);
@@ -317,11 +297,6 @@ impl SoloistBackend {
     /// Logged in, so commands are heard.
     pub fn is_ready(&self) -> bool {
         self.shared.lock().is_ready()
-    }
-
-    /// Shuffle and repeat as the request wants them, ahead of whatever starts it.
-    pub fn prepare(&self, request: &PlayRequest) {
-        self.shared.lock().prepare(request);
     }
 
     /// Where requests Soloist's one-URI `play` can't say are started from now
@@ -454,7 +429,6 @@ impl Inner {
     }
 
     fn stop(&mut self) {
-        self.stopping = true;
         self.generation += 1;
         if let Some(task) = self.remote_start.take() {
             task.abort();
@@ -598,7 +572,7 @@ impl Shared {
 
     fn handle_termination(&self, generation: u64, status: i32) {
         let inner = self.lock();
-        if inner.generation != generation || inner.stopping {
+        if inner.generation != generation {
             return;
         }
 
@@ -754,7 +728,7 @@ async fn connection(shared: Arc<Shared>, generation: u64, data_dir: PathBuf, key
         let Some(reason) = socket(&shared, generation, request, &key).await else { return };
         {
             let mut inner = shared.lock();
-            if inner.generation != generation || inner.stopping {
+            if inner.generation != generation {
                 return;
             }
             log::info!("Soloist WebSocket closed: {reason}");

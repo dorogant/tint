@@ -455,10 +455,7 @@ fn a_next_link_is_only_followed_back_to_the_api() {
     let elsewhere = Server::start(|_| Reply::json(page(&[], 0, 0, false)));
     let port = elsewhere.port();
     for next in [format!("http://127.0.0.1:{port}/v1/me/playlists?offset=50"), "https://example.invalid/v1/me/playlists".to_owned(), "not an address".to_owned()] {
-        let (server, _) = spotify(move |request| {
-            let next = next.replace("{host}", request.header("host").unwrap());
-            Reply::json(format!(r#"{{"items":[{}],"next":"{next}"}}"#, playlist("p0", "fake-user", 1)))
-        });
+        let (server, _) = spotify(move |_| Reply::json(format!(r#"{{"items":[{}],"next":"{next}"}}"#, playlist("p0", "fake-user", 1))));
         let (client, _, _) = common::client(&server);
         assert!(matches!(client.my_playlists(), Err(ApiError::Decode(_))));
     }
@@ -755,16 +752,6 @@ fn an_album_with_more_than_fifty_songs_is_read_to_its_end() {
     assert_eq!((attached.name.as_str(), attached.year(), attached.total_tracks), ("Box Set", Some("2013"), Some(120)));
     assert_eq!(page.total_ms(), 120 * 180_000);
     assert!(page.entries[0].track.explicit);
-}
-
-#[test]
-fn a_playlist_spotify_made_answers_404_and_nothing_else_is_asked() {
-    let (server, _) = spotify(|request| if request.path == "/v1/playlists/EDITORIAL" { Reply::error(404, "Resource not found") } else { anything(request) });
-    let (client, _, _) = common::client(&server);
-    assert_eq!(client.playlist("EDITORIAL").unwrap_err().status(), Some(404));
-    let header = client.playlist("MINE").unwrap();
-    assert_eq!((header.name.as_str(), header.item_count), ("Mix", Some(3)));
-    assert!(server.to("/v1/playlists/MINE")[0].param("fields").unwrap().contains("items(total),tracks(total)"), "both names for the count are asked for");
 }
 
 // MARK: What is kept

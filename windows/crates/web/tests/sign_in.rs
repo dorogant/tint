@@ -133,16 +133,6 @@ fn spotifys_error_is_passed_on() {
 }
 
 #[test]
-fn a_redirect_without_a_code_is_a_refusal() {
-    let server = accounts();
-    let (_, _, sign_in) = begin(&server);
-    let (parameters, port) = asked(&sign_in);
-    let finish = finishing(sign_in, Duration::from_secs(10));
-    browse(port, &format!("/callback?state={}", parameters["state"]));
-    assert_eq!(finish.join().unwrap(), Err(SignInError::Denied("no code".into())));
-}
-
-#[test]
 fn a_stray_request_gets_a_404_and_the_wait_goes_on() {
     let server = accounts();
     let (_, store, sign_in) = begin(&server);

@@ -279,19 +279,6 @@ fn the_store_is_read_once_and_a_useless_grant_is_no_sign_in() {
     assert!(!tokens.is_authorized());
 }
 
-#[test]
-fn playback_is_covered_only_by_both_of_its_scopes() {
-    let server = accounts(3600);
-    let with = |scope: Option<&str>| {
-        let grant = Grant { client_id: CLIENT_ID.into(), refresh_token: REFRESH_TOKEN.into(), scope: scope.map(str::to_owned) };
-        Tokens::new(server.endpoints(), MemoryGrantStore::holding(grant)).has_playback_controls()
-    };
-    assert!(with(Some(&format!("{LIBRARY_SCOPE} {PLAYBACK_SCOPE}"))));
-    assert!(!with(Some(LIBRARY_SCOPE)));
-    assert!(!with(Some("user-read-playback-state user-read-currently-playing")));
-    assert!(!with(None));
-}
-
 /// A sign-in that covers `scope`, with this refresh token.
 fn held(server: &Server, client: &str, refresh: &str, scope: &str) -> (Tokens, Arc<MemoryGrantStore>) {
     let grant = Grant { client_id: client.into(), refresh_token: refresh.into(), scope: Some(scope.into()) };

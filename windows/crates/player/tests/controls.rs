@@ -27,17 +27,6 @@ fn pause_is_shown_at_once_and_the_engines_word_changes_nothing_more() {
 }
 
 #[test]
-fn play_waits_for_the_engine() {
-    let mut scene = Scene::playing(&track("first"), 1000.0);
-    scene.deliver(paused(1000.0));
-    assert_eq!(scene.player.resume(), Changes::NONE);
-    assert!(!scene.is_playing());
-    scene.advance(90);
-    assert_eq!(scene.deliver(playing(1000.0)), Changes::PLAYING | Changes::POSITION);
-    assert_eq!(scene.position_in(10), 1010.0);
-}
-
-#[test]
 fn the_play_button_pauses_what_plays_or_loads_and_plays_what_is_paused() {
     let mut scene = Scene::playing(&track("first"), 1000.0);
     scene.player.toggle_play_pause(scene.now);

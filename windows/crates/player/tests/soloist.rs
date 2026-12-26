@@ -9,29 +9,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use tint_player::{Changes, CoreEvent, DEFAULT_VOLUME, Engine, PlayRequest, Player, PlayerError, soloist_echo};
-use tint_soloist::protocol::{self, State};
+use tint_player::{Changes, CoreEvent, DEFAULT_VOLUME, PlayRequest, Player, PlayerError};
 use tint_soloist::{SoloistBackend, SoloistConfig};
-
-// `soloist_echo` repeats arithmetic that is private to tint-soloist. This holds
-// it to the real thing: the volume Soloist is sent, read back as Soloist says it.
-#[test]
-fn the_echo_is_what_soloists_protocol_reports_back() {
-    let reported: Vec<u16> = (0..=100)
-        .map(|percent| {
-            let message = format!(r#"{{"type":"volume_changed","volume":{percent}}}"#);
-            let decoded = protocol::decode(message.as_bytes(), &mut State::default(), 0.0);
-            match decoded.events.as_slice() {
-                [CoreEvent::Volume { volume }] => *volume,
-                other => panic!("volume_changed must decode to one volume event, not {other:?}"),
-            }
-        })
-        .collect();
-    for volume in 0..=u16::MAX {
-        assert_eq!(soloist_echo(volume), reported[usize::from(protocol::percent(volume))], "sent {volume}");
-    }
-    assert_eq!(soloist_echo(46202), 45875);
-}
 
 #[test]
 fn a_backend_without_soloist_takes_no_load_and_keeps_its_echo() {
@@ -64,14 +43,4 @@ fn a_backend_without_soloist_takes_no_load_and_keeps_its_echo() {
     player.set_volume(0.705);
     assert_eq!(player.apply(CoreEvent::Volume { volume: 45875 }, now), Changes::NONE);
     assert_eq!(player.state().volume, 0.705);
-}
-
-#[test]
-fn borrowed_and_shared_engines_are_engines() {
-    fn engine<E: Engine>() {}
-    engine::<SoloistBackend>();
-    engine::<&SoloistBackend>();
-    engine::<Arc<SoloistBackend>>();
-    engine::<Arc<dyn Engine>>();
-    engine::<&dyn Engine>();
 }

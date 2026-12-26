@@ -58,11 +58,11 @@ fn the_session_follows_the_engine() {
     assert_eq!(scene.deliver(CoreEvent::AwaitingPairing { device_name: "Tint".into() }), Changes::SESSION);
     assert_eq!(scene.player.state().session, Session::AwaitingPairing { device_name: "Tint".into() });
     assert_eq!(scene.deliver(CoreEvent::AwaitingPairing { device_name: "Tint".into() }), Changes::NONE);
-    assert!(!scene.player.state().has_connected && scene.player.state().username().is_none());
+    assert!(!scene.player.state().has_connected);
 
     assert_eq!(scene.deliver(connected()), Changes::SESSION);
     assert!(scene.player.state().is_connected() && scene.player.state().has_connected);
-    assert_eq!(scene.player.state().username(), Some("Synthetic listener"));
+    assert_eq!(scene.player.state().session, Session::Connected { username: "Synthetic listener".into() });
     assert_eq!(scene.deliver(connected()), Changes::NONE, "Soloist says so again with every auth_state");
     assert_eq!(scene.deliver(CoreEvent::Connecting), Changes::NONE, "A session that is up is not hidden");
     assert!(scene.player.state().is_connected());

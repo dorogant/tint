@@ -11,7 +11,7 @@ use tint_soloist::{PlayRequest, RepeatMode, SoloistBackend, protocol};
 ///
 /// The methods take `&self` because `SoloistBackend`'s do: one backend can be
 /// shared with whatever else needs it (the audio tap asks it for Soloist's
-/// process), through `&E` or `Arc<E>`, which are engines too.
+/// process), through `Arc<E>`, which is an engine too.
 pub trait Engine {
     /// Starts the engine afresh with this key, stopping the one that was running.
     /// `volume` is Spotify's 0…65535.
@@ -93,69 +93,61 @@ impl Engine for SoloistBackend {
 }
 
 /// What Soloist reports after being told `volume`. It keeps whole percents, so
-/// 46202 (70.5%) is sent as 70 and comes back as 45875. The arithmetic is
-/// `spotify_volume` in tint-soloist's protocol, which tests/soloist.rs holds this to.
+/// 46202 (70.5%) is sent as 70 and comes back as 45875.
 pub fn soloist_echo(volume: u16) -> u16 {
-    (f64::from(protocol::percent(volume)) / 100.0 * 65535.0).round().clamp(0.0, 65535.0) as u16
+    protocol::spotify_volume(f64::from(protocol::percent(volume)))
 }
 
-macro_rules! forward_engine {
-    ($pointer:ty) => {
-        impl<E: Engine + ?Sized> Engine for $pointer {
-            fn start(&self, api_key: &str, volume: u16) {
-                (**self).start(api_key, volume);
-            }
+impl<E: Engine + ?Sized> Engine for Arc<E> {
+    fn start(&self, api_key: &str, volume: u16) {
+        (**self).start(api_key, volume);
+    }
 
-            fn log_out(&self) {
-                (**self).log_out();
-            }
+    fn log_out(&self) {
+        (**self).log_out();
+    }
 
-            fn load(&self, request: &PlayRequest) -> bool {
-                (**self).load(request)
-            }
+    fn load(&self, request: &PlayRequest) -> bool {
+        (**self).load(request)
+    }
 
-            fn play(&self) {
-                (**self).play();
-            }
+    fn play(&self) {
+        (**self).play();
+    }
 
-            fn pause(&self) {
-                (**self).pause();
-            }
+    fn pause(&self) {
+        (**self).pause();
+    }
 
-            fn next(&self) {
-                (**self).next();
-            }
+    fn next(&self) {
+        (**self).next();
+    }
 
-            fn previous(&self) {
-                (**self).previous();
-            }
+    fn previous(&self) {
+        (**self).previous();
+    }
 
-            fn seek(&self, position_ms: u32) {
-                (**self).seek(position_ms);
-            }
+    fn seek(&self, position_ms: u32) {
+        (**self).seek(position_ms);
+    }
 
-            fn set_shuffle(&self, on: bool) {
-                (**self).set_shuffle(on);
-            }
+    fn set_shuffle(&self, on: bool) {
+        (**self).set_shuffle(on);
+    }
 
-            fn set_repeat(&self, mode: RepeatMode) {
-                (**self).set_repeat(mode);
-            }
+    fn set_repeat(&self, mode: RepeatMode) {
+        (**self).set_repeat(mode);
+    }
 
-            fn set_volume(&self, volume: u16) -> u16 {
-                (**self).set_volume(volume)
-            }
+    fn set_volume(&self, volume: u16) -> u16 {
+        (**self).set_volume(volume)
+    }
 
-            fn transfer_playback(&self) {
-                (**self).transfer_playback();
-            }
+    fn transfer_playback(&self) {
+        (**self).transfer_playback();
+    }
 
-            fn add_to_queue(&self, uri: &str) -> bool {
-                (**self).add_to_queue(uri)
-            }
-        }
-    };
+    fn add_to_queue(&self, uri: &str) -> bool {
+        (**self).add_to_queue(uri)
+    }
 }
-
-forward_engine!(&E);
-forward_engine!(Arc<E>);

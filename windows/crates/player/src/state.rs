@@ -99,13 +99,6 @@ impl PlayerState {
         matches!(self.session, Session::Connected { .. })
     }
 
-    pub fn username(&self) -> Option<&str> {
-        match &self.session {
-            Session::Connected { username } => Some(username),
-            _ => None,
-        }
-    }
-
     /// Unknown until the engine reports history for the loaded track.
     pub fn has_previous_track(&self) -> Option<bool> {
         let navigation = self.navigation.as_ref()?;

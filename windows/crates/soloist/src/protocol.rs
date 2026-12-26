@@ -292,7 +292,8 @@ fn strings(value: &Value) -> Option<Vec<&str>> {
     value.as_array()?.iter().map(Value::as_str).collect()
 }
 
-fn spotify_volume(percent: f64) -> u16 {
+/// Spotify's 0…65535 for a percentage Soloist reports.
+pub fn spotify_volume(percent: f64) -> u16 {
     (percent / 100.0 * 65535.0).round().clamp(0.0, 65535.0) as u16
 }
 

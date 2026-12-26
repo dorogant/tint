@@ -491,22 +491,7 @@ pub struct TrackListCheckpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn song(name: &str) -> Track {
-        Track {
-            id: Some(name.into()),
-            uri: format!("spotify:track:{name}"),
-            name: name.into(),
-            duration_ms: 1000,
-            explicit: false,
-            artists: Vec::new(),
-            album: None,
-            track_number: None,
-            disc_number: None,
-            is_local: false,
-            is_playable: None,
-        }
-    }
+    use crate::models::song;
 
     fn loaded(names: &[Option<&str>]) -> TrackList {
         let mut list = TrackList::playlist();

@@ -301,7 +301,7 @@ impl Reorder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{PlayContext, PlaylistOwner, Timestamp, Track};
+    use crate::models::{PlayContext, PlaylistOwner, Timestamp, song};
 
     fn playlist(id: &str, snapshot: &str) -> PlaylistRef {
         PlaylistRef {
@@ -319,19 +319,7 @@ mod tests {
 
     fn played(context: Option<(&str, &str)>, at: i64) -> PlayHistory {
         PlayHistory {
-            track: Track {
-                id: Some("t".into()),
-                uri: "spotify:track:t".into(),
-                name: "An Invented Song".into(),
-                duration_ms: 1000,
-                explicit: false,
-                artists: Vec::new(),
-                album: None,
-                track_number: None,
-                disc_number: None,
-                is_local: false,
-                is_playable: None,
-            },
+            track: song("t"),
             context: context.map(|(kind, uri)| PlayContext { kind: kind.into(), uri: uri.into() }),
             played_at: Some(Timestamp::from_unix_seconds(at)),
         }

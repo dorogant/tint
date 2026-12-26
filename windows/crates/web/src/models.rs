@@ -582,6 +582,24 @@ pub struct SearchResults {
     pub playlists: Option<Paging<PlaylistRef>>,
 }
 
+/// A song for tests, called `name` everywhere it has one.
+#[cfg(test)]
+pub(crate) fn song(name: &str) -> Track {
+    Track {
+        id: Some(name.into()),
+        uri: format!("spotify:track:{name}"),
+        name: name.into(),
+        duration_ms: 1000,
+        explicit: false,
+        artists: Vec::new(),
+        album: None,
+        track_number: None,
+        disc_number: None,
+        is_local: false,
+        is_playable: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

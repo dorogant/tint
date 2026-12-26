@@ -375,8 +375,14 @@ impl TrackList {
         self.total = newest.total;
         let before = self.entries.len();
         let known: HashSet<&str> = self.entries.iter().map(|entry| entry.track.uri.as_str()).filter(|uri| is_liked(uri) != Some(false)).collect();
+        // A song that left lets the next one up onto the end of the page. It isn't new: it comes with the
+        // page after this one, so what the list lacks is only new above the last song it has.
+        let new = match newest.items.iter().rposition(|saved| known.contains(saved.track.uri.as_str())) {
+            Some(last) if self.next_offset.is_some() => last,
+            _ => newest.items.len(),
+        };
         // Spotify's list can trail an unlike by a moment; don't bring that song back.
-        let fresh: Vec<SavedTrack> = newest.items.into_iter().filter(|saved| !known.contains(saved.track.uri.as_str()) && is_liked(&saved.track.uri) != Some(false)).collect();
+        let fresh: Vec<SavedTrack> = newest.items.into_iter().take(new).filter(|saved| !known.contains(saved.track.uri.as_str()) && is_liked(&saved.track.uri) != Some(false)).collect();
         let removed = before - self.entries.iter().filter(|entry| is_liked(&entry.track.uri) != Some(false)).count();
         if removed == 0 && fresh.is_empty() {
             return None;
@@ -572,6 +578,28 @@ mod tests {
         assert_eq!(list.positions(), [0, 1], "after the last song Tint shows");
         let mut partial = TrackList::playlist();
         assert!(!partial.append(song("b"), None));
+    }
+
+    #[test]
+    fn a_song_that_moves_up_as_another_leaves_is_not_a_new_one() {
+        let page = |songs: std::ops::Range<usize>, without: &str| {
+            let items = songs.map(|place| song(&place.to_string())).filter(|track| track.name != without).take(50);
+            Paging { items: items.map(|track| SavedTrack { added_at: None, track }).collect(), next: Some("more".into()), total: None, offset: None }
+        };
+        let mut list = TrackList::liked_songs();
+        let request = list.begin_page().unwrap();
+        list.finish_saved(request, Ok(page(0..120, "")));
+
+        // The fourth is unliked, and Spotify's first page ends with the one that was 51st.
+        let is_liked = |uri: &str| (uri == "spotify:track:3").then_some(false);
+        assert_eq!(list.reconcile(page(0..120, "3"), is_liked), Some(Vec::new()));
+        assert_eq!((names(&list).len(), &names(&list)[..4]), (49, &["0", "1", "2", "4"][..]));
+
+        // It comes in its place, with the next page.
+        let request = list.begin_page().unwrap();
+        assert_eq!(request.offset, 49);
+        list.finish_saved(request, Ok(page(50..120, "")));
+        assert_eq!(names(&list)[48..51], ["49", "50", "51"]);
     }
 
     #[test]

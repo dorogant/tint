@@ -6,6 +6,7 @@ use super::{Fixture, art, playlist_card, track};
 use crate::catalog::{PLAYLISTS, SONGS};
 use tint_ui::app::State;
 use tint_ui::library::Action;
+use tint_ui::library::order::natural;
 use tint_ui::model::{Card, Collection, CollectionKind, Entry, Kept, Library, Loadable, Place, Places, Track};
 use tint_ui::navigation::Route;
 use tint_ui::words::{fill, t};
@@ -105,7 +106,7 @@ impl Fixture {
                 }
             }
             Action::Save { album, saved } => {
-                let card = tint_ui::library::album(state, &album);
+                let card = tint_ui::library::listed(state, &album);
                 let Loadable::Ready(albums) = &mut state.library.albums else { return };
                 albums.retain(|known| known.uri != album);
                 if let Some(card) = card.filter(|_| saved) {
@@ -113,6 +114,22 @@ impl Fixture {
                 }
                 state.say(fill(if saved { "Added to %@" } else { "Removed from %@" }, &[t("Albums")]), false);
             }
+            Action::Follow { artist, followed } => {
+                let card = tint_ui::library::listed(state, &artist);
+                let Loadable::Ready(artists) = &mut state.library.artists else { return };
+                artists.retain(|known| known.uri != artist);
+                if let Some(card) = card.filter(|_| followed) {
+                    artists.push(card);
+                    artists.sort_by(|a, b| natural(&a.title, &b.title));
+                }
+                state.library.following.insert(artist, followed);
+                state.say(fill(if followed { "Added to %@" } else { "Removed from %@" }, &[t("Artists")]), false);
+            }
+            // There is no browser to ask in, so it stays asked.
+            Action::Allow(true) => state.library.consent.iter_mut().for_each(|consent| consent.asking = true),
+            Action::Allow(false) => state.library.consent = None,
+            // Everybody the listener follows is here from the start.
+            Action::Artists => {}
             Action::Add { playlist, song } => {
                 let name = title(state, &playlist);
                 if list(state, &playlist).is_some_and(|list| holds(list, &song)) {

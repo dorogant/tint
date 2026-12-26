@@ -11,13 +11,13 @@ use tint_ui::settings::Range;
 use tint_ui::transport::{Command, Playback};
 
 /// One computer, on which Tint is started more than once.
-struct Runs {
+pub(super) struct Runs {
     folder: PathBuf,
-    vault: Vault,
+    pub(super) vault: Vault,
 }
 
 impl Runs {
-    fn new(name: &str) -> Runs {
+    pub(super) fn new(name: &str) -> Runs {
         let folder = std::env::temp_dir().join(format!("tint-rune-kept-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         Runs { vault: Vault::at(folder.clone()), folder }
@@ -33,14 +33,27 @@ impl Runs {
     }
 
     /// Tint is closed. What it asked for until then is forgotten.
-    fn closed(&self, host: Host) -> Spotify {
+    pub(super) fn closed(&self, host: Host) -> Spotify {
         self.vault.flush();
         host.spotify.requests.lock().unwrap().clear();
         host.spotify
     }
 
     fn start(&self, spotify: Spotify) -> Host {
-        Host::at(spotify, SCOPE, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), self.vault.clone())
+        self.start_with(SCOPE, spotify)
+    }
+
+    /// The same three for a sign-in that covers `scope`.
+    pub(super) fn first_with(&self, scope: &str, api: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> Host {
+        self.start_with(scope, Spotify::start(Arc::new(api)))
+    }
+
+    pub(super) fn next_with(&self, scope: &str, host: Host) -> Host {
+        self.start_with(scope, self.closed(host))
+    }
+
+    pub(super) fn start_with(&self, scope: &str, spotify: Spotify) -> Host {
+        Host::at(spotify, scope, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), self.vault.clone())
     }
 
     /// So many days pass for what is kept.

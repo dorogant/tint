@@ -7,6 +7,7 @@
 //! are kept as the sign-in is, for their eyes alone, and go when they sign out. What they search
 //! for and what plays where is never put here, but for the song the bar begins the next run with.
 
+use crate::session::Followed;
 use crate::vault::{self, Vault};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -301,6 +302,18 @@ impl Answers {
         serde_json::from_slice(&self.find(SONG)?.0).ok()
     }
 
+    /// Notes whom the listener follows.
+    pub fn set_followed(&self, followed: &Followed) {
+        if let Ok(followed) = serde_json::to_vec(followed) {
+            self.put(FOLLOWED, &followed);
+        }
+    }
+
+    /// Whom they followed when that was last noted.
+    pub fn followed(&self) -> Option<Followed> {
+        serde_json::from_slice(&self.find(FOLLOWED)?.0).ok()
+    }
+
     /// Nothing is put here any more, whatever is still on its way.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
@@ -357,6 +370,10 @@ pub struct Song {
     /// None where it couldn't be changed.
     pub volume: Option<f32>,
 }
+
+/// Nor this. Their pages aren't kept: each names the place of the next, and only all of them together say who
+/// isn't followed.
+const FOLLOWED: &str = "artists the listener follows";
 
 /// Nor this: which first page the later pages of the saved albums belong to.
 const FIRST_ALBUMS: &str = "first page of the saved albums";

@@ -50,7 +50,7 @@ fn page(page: &mut Collection) {
 /// Gives everything that is listed, played or found such a name.
 fn lengthen(app: &mut Tint) {
     let State { library, player, connect, search, stats, .. } = &mut **app;
-    for cards in [&mut library.albums, &mut library.playlists] {
+    for cards in [&mut library.albums, &mut library.artists, &mut library.playlists] {
         if let Loadable::Ready(cards) = cards {
             cards.iter_mut().for_each(card);
         }
@@ -115,8 +115,8 @@ fn written(scene: &str, size: (f32, f32), scale: f32) -> Vec<ElementInfo> {
 }
 
 /// Wherever songs, albums, artists and playlists are listed.
-const LISTS: [&str; 18] = [
-    "home", "large", "albums", "songs", "playlist", "playlist-long", "playlist-own", "album", "artist", "releases", "releases-covers", "releases-failed",
+const LISTS: [&str; 19] = [
+    "home", "large", "albums", "artists", "songs", "playlist", "playlist-long", "playlist-own", "album", "artist", "releases", "releases-covers", "releases-failed",
     "search", "search-recent", "stats", "queue", "queue-shown", "card",
 ];
 

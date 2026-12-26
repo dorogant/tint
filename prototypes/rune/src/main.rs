@@ -13,7 +13,7 @@ use tint_ui::app::{self, Tint};
 use tint_ui::backdrop::Backdrop;
 use tint_ui::faces::Face;
 use tint_ui::fx::Metal;
-use tint_ui::model::{Account, ArtistRef, Collection, CollectionKind, ConnectSection, Home, Library, Loadable, Lyrics, Shaping, Stage};
+use tint_ui::model::{Account, ArtistRef, Collection, CollectionKind, ConnectSection, Consent, Home, Library, Loadable, Lyrics, Shaping, Stage};
 use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::preferences::Section;
 use tint_ui::player::notice::NO_DEVICE;
@@ -226,7 +226,26 @@ const SCENES: &[app::Scene] = &[
     ("album", |app| app.nav.select(Route::Album("0".into()))),
     ("songs", |app| app.nav.select(Route::Songs)),
     ("albums", |app| app.nav.select(Route::Albums)),
+    // Everybody the listener follows, while they load, when they couldn't be had, and with nobody yet.
+    ("artists", |app| app.nav.select(Route::Artists)),
+    ("artists-loading", |app| {
+        app.library.artists = Loadable::Loading;
+        app.nav.select(Route::Artists);
+    }),
+    ("artists-failed", |app| {
+        app.library.artists = Loadable::Failed("Couldn't reach Spotify. Check the connection and try again.".into());
+        app.nav.select(Route::Artists);
+    }),
+    ("artists-empty", |app| {
+        app.library.artists = Loadable::Ready(Vec::new());
+        app.nav.select(Route::Artists);
+    }),
+    // One the listener follows and one they don't, and what stands there where the sign-in is from before Tint could
+    // change that: with the press that asks Spotify, and while the browser has it.
     ("artist", |app| app.nav.select(Route::Artist("0".into()))),
+    ("artist-unfollowed", |app| app.nav.select(Route::Artist(fixture::STRANGER.to_string()))),
+    ("artist-consent", |app| consent(app, false)),
+    ("artist-consent-browser", |app| consent(app, true)),
     // Everything an artist put out: with its songs, as covers alone, while the first of it loads, and when the next
     // of it couldn't be had.
     ("releases", |app| app.nav.select(Route::Releases("0".into()))),
@@ -674,6 +693,13 @@ fn sought(app: &mut Tint, text: &str, results: Loadable<tint_ui::search::Results
 fn waiting(app: &mut Tint, songs: Loadable<Collection>) {
     app.library.collections.insert("spotify:playlist:1".into(), songs);
     app.nav.select(Route::Playlist("1".into()));
+}
+
+/// An artist nobody follows, pressed with a sign-in that doesn't let Tint change that.
+fn consent(app: &mut Tint, asking: bool) {
+    let artist = format!("spotify:artist:{}", fixture::STRANGER);
+    app.library.consent = Some(Consent { artist, followed: true, asking });
+    app.nav.select(Route::Artist(fixture::STRANGER.to_string()));
 }
 
 /// Now Playing over the quiet gradient, so the visualizer is what moves.

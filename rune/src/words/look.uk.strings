@@ -35,3 +35,9 @@
 "In the playing cover's colour, through OpenRGB." = "Кольором обкладинки, через OpenRGB.";
 "Windows can't light your keyboard. OpenRGB may: open it, and press Start Server under SDK Server." = "Windows не може підсвітити вашу клавіатуру. Можливо, зможе OpenRGB: відкрийте його й натисніть Start Server на вкладці SDK Server.";
 "OpenRGB is open, and finds no keyboard it can light." = "OpenRGB відкрито, але він не знаходить клавіатури, яку може підсвітити.";
+"Follow" = "Стежити";
+"Following" = "Ви стежите";
+"No artists yet" = "Виконавців ще немає";
+"You don't follow any artists yet. Open an artist's page and press Follow." = "Ви ще не стежите за жодним виконавцем. Відкрийте сторінку виконавця й натисніть «Стежити».";
+"Tint needs Spotify's permission once more to change which artists you follow." = "Щоб змінювати, за якими виконавцями ви стежите, Tint потрібен ще один дозвіл Spotify.";
+"Ask Spotify" = "Запитати Spotify";

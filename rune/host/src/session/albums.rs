@@ -119,7 +119,7 @@ impl Session {
         if shown != Some(!saved) {
             return;
         }
-        let Some(card) = tint_ui::library::album(state, album) else { return };
+        let Some(card) = tint_ui::library::listed(state, album) else { return };
         self.albums.change(card, saved, unix_now());
         self.publish(state, LibraryChanges::SAVED_ALBUMS);
         self.doubt_albums();

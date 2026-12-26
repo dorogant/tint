@@ -14,6 +14,7 @@ use rune::NativeView;
 use std::collections::HashSet;
 use tint_ui::app::{Backend, Intent, State, Tint};
 use tint_ui::backdrop::{MusicLayers, MusicalTheme, Partials, Section, SpectrumFrame};
+use tint_ui::library::order::natural;
 use tint_ui::model::{
     Account, AlbumRef, ArtId, ArtistRef, Card, Collection, CollectionKind, Connect, ConnectSection, DeveloperApp, Device, Engine, Entry, HiddenArtist,
     Home, Library, Line, Loadable, Lyrics, Play, Profile, Recent, Shelf, ShelfKind, Stage, Track,
@@ -31,6 +32,9 @@ pub type Answer = Box<dyn FnOnce(&mut State)>;
 
 /// The same, brought by the study itself at a time of its own.
 type Later = Box<dyn FnOnce(&mut Fixture, &mut State)>;
+
+/// The one of the `ARTISTS` the listener doesn't follow.
+pub const STRANGER: usize = 3;
 
 #[derive(Default)]
 pub struct Fixture {
@@ -721,12 +725,12 @@ pub fn app() -> Tint {
     app.stats.rankings = [0, 3, 5].map(|turn| Loadable::Ready(ranking(turn)));
     let playlists: Vec<Card> = (0..PLAYLISTS.len()).map(playlist_card).collect();
     let liked = Card { uri: Library::SONGS.into(), title: "Liked Songs".into(), subtitle: None, art: None };
-    let artists = ARTISTS.iter().enumerate().map(|(index, &(name, photo))| Card {
+    let artists: Vec<Card> = ARTISTS.iter().enumerate().map(|(index, &(name, photo))| Card {
         uri: format!("spotify:artist:{index}"),
         title: name.into(),
         subtitle: None,
         art: Some(art(photo)),
-    });
+    }).collect();
     let albums: Vec<Card> = SONGS
         .iter()
         .enumerate()
@@ -743,12 +747,16 @@ pub fn app() -> Tint {
         shortcuts: playlists[..6].iter().cloned().chain([liked, playlists[PLAYLISTS.len() - 1].clone()]).collect(),
         recent: (0..SONGS.len()).map(|index| Recent { track: track(index), context: Some("spotify:playlist:0".into()) }).collect(),
         shelves: vec![
-            Shelf { title: "Your top artists".into(), kind: ShelfKind::Artists, cards: artists.collect(), more: None },
+            Shelf { title: "Your top artists".into(), kind: ShelfKind::Artists, cards: artists.clone(), more: None },
             Shelf { title: "Saved albums".into(), kind: ShelfKind::Covers, cards: albums.clone(), more: Some(Route::Albums) },
         ],
         note: None,
     });
     app.library.albums = Loadable::Ready(albums);
+    app.library.following = artists.iter().enumerate().map(|(index, card)| (card.uri.clone(), index != STRANGER)).collect();
+    let mut followed: Vec<Card> = artists.into_iter().enumerate().filter(|(index, _)| *index != STRANGER).map(|(_, card)| card).collect();
+    followed.sort_by(|a, b| natural(&a.title, &b.title));
+    app.library.artists = Loadable::Ready(followed);
     app.library.playlists = Loadable::Ready(playlists);
     app.library.editable = editing::OWN.map(|index| format!("spotify:playlist:{index}")).into();
     // An address nobody has, so a link copied here leads nowhere.

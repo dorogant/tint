@@ -537,6 +537,12 @@ pub enum Account {
 pub struct Library {
     pub account: Option<Account>,
     pub albums: Loadable<Vec<Card>>,
+    /// Everybody the listener follows, by name. Asked for once their page is opened.
+    pub artists: Loadable<Vec<Card>>,
+    /// Whether the listener follows an artist, by address, for those anybody has asked about.
+    pub following: HashMap<String, bool>,
+    /// What waits for Spotify to be asked once more.
+    pub consent: Option<Consent>,
     pub profile: Option<Profile>,
     /// The sidebar's playlists.
     pub playlists: Loadable<Vec<Card>>,
@@ -550,6 +556,17 @@ pub struct Library {
     pub editable: Vec<String>,
     /// What the open "Add to playlist" sheet lists.
     pub places: Places,
+}
+
+/// An artist to follow, or not to, that Spotify hasn't let Tint change yet: a sign-in from before
+/// Tint could do it doesn't allow it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Consent {
+    /// The artist's address.
+    pub artist: String,
+    pub followed: bool,
+    /// Spotify is asking, in the browser.
+    pub asking: bool,
 }
 
 /// Where one song is kept, and where it could be.

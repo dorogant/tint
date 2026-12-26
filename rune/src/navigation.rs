@@ -11,6 +11,8 @@ pub enum Route {
     Search,
     Songs,
     Albums,
+    /// Everybody the listener follows.
+    Artists,
     Stats,
     Playlist(String),
     Album(String),

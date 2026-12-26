@@ -601,7 +601,9 @@ impl<E: Engine> Player<E> {
     }
 
     fn remember_playback(&mut self, now: Instant) {
-        if self.pending_playback.is_some() {
+        // A phone's song is on show here too, but starting it would take it from the phone.
+        let is_here = self.is_active_device || self.state.is_loading;
+        if self.pending_playback.is_some() || !is_here {
             return;
         }
         let Some(track) = self.state.display_track() else { return };

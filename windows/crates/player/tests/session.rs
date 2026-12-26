@@ -240,6 +240,33 @@ fn a_song_still_loading_when_the_session_drops_comes_back_playing() {
 }
 
 #[test]
+fn what_the_phone_plays_stays_there_when_the_session_comes_back() {
+    let on_the_phone = || {
+        let mut scene = Scene::connected();
+        // What the engine says of a song another device plays: all of it, and then whose it is.
+        scene.deliver(CoreEvent::Track(track("first")));
+        scene.deliver(playing(5000.0));
+        scene.deliver(CoreEvent::DeviceInactive);
+        assert!(scene.is_playing());
+        scene
+    };
+
+    let mut scene = on_the_phone();
+    scene.deliver(CoreEvent::Disconnected);
+    scene.advance(2000);
+    scene.player.tick(scene.now);
+    scene.deliver(connected());
+    assert_eq!(scene.starts().len(), 2);
+    assert!(scene.loads().is_empty(), "A dropped session took the music from the phone");
+
+    let mut scene = on_the_phone();
+    scene.player.reconnect_playback(scene.now);
+    scene.deliver(connected());
+    assert_eq!(scene.starts().len(), 2);
+    assert!(scene.loads().is_empty(), "Reconnecting took the music from the phone");
+}
+
+#[test]
 fn logging_out_forgets_the_key_and_empties_the_state() {
     let first = track("first");
     let mut scene = Scene::connected();

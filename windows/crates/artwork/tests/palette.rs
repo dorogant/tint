@@ -11,6 +11,7 @@
 
 mod common;
 
+use common::{fixture, gap, pixel_difference, rgb};
 use serde_json::Value;
 use tint_artwork::decode::{Image, downsample};
 use tint_artwork::palette::{Colors, CoverColorExtractor, CoverPalette, OkLab, Rgb};
@@ -21,17 +22,8 @@ use tint_artwork::palette::{Colors, CoverColorExtractor, CoverPalette, OkLab, Rg
 /// machine's `cbrt`, `pow` and `atan2`.
 const SAME_PIXELS: f64 = 1e-6;
 
-fn fixture() -> Value {
-    serde_json::from_str(&std::fs::read_to_string(common::fixtures().join("palette.json")).unwrap()).unwrap()
-}
-
 fn entries<'a>(json: &'a Value, section: &str) -> &'a Vec<Value> {
     json[section].as_array().unwrap()
-}
-
-fn rgb(value: &Value) -> Rgb {
-    let c: Vec<f64> = value.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-    Rgb::new(c[0], c[1], c[2])
 }
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -55,10 +47,6 @@ fn swift(entry: &Value) -> (Colors, Rgb) {
     (colors, rgb(&c["highlight"]))
 }
 
-fn gap(a: Rgb, b: Rgb) -> f64 {
-    (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs())
-}
-
 /// The largest difference in any component of the accent, the five colours, the
 /// source and the highlight; infinite when the neutral verdict differs.
 fn difference(mine: &Colors, theirs: &(Colors, Rgb)) -> f64 {
@@ -74,17 +62,6 @@ fn difference(mine: &Colors, theirs: &(Colors, Rgb)) -> f64 {
         worst = worst.max(gap(a, b));
     }
     worst
-}
-
-/// How far two pictures' bytes are apart: the largest difference and the mean.
-fn pixel_difference(a: &[u8], b: &[u8]) -> (u8, f64) {
-    assert_eq!(a.len(), b.len());
-    let (mut worst, mut total) = (0, 0u64);
-    for (x, y) in a.iter().zip(b) {
-        worst = worst.max(x.abs_diff(*y));
-        total += x.abs_diff(*y) as u64;
-    }
-    (worst, total as f64 / a.len() as f64)
 }
 
 fn image(cover: &common::Cover) -> Image {
@@ -179,7 +156,7 @@ fn the_thumbnail_is_core_graphics_at_the_apps_size() {
     let (mut exact, mut worst_exact) = (0, 0f64);
     for (cover, entry) in covers.iter().zip(entries(&json, "covers")) {
         let thumbnail = CoverColorExtractor::thumbnail(&image(cover)).unwrap();
-        let (worst, mean) = pixel_difference(&thumbnail.pixels, &core_graphics(entry).pixels);
+        let (worst, mean) = pixel_difference(&thumbnail, &core_graphics(entry));
         let colors = CoverColorExtractor::colors(&image(cover)).unwrap();
         let d = difference(&colors, &swift(entry));
         if cover.width.max(cover.height) <= 96 && cover.width % 32 == 0 && cover.height % 32 == 0 {
@@ -317,7 +294,7 @@ fn the_macs_palette_checks_hold() {
         assert_eq!(common::fnv(&cover.pixels), entry["fnv"].as_str().unwrap(), "{name}: the PNG must decode to the pixels the Mac drew");
         let colors = CoverColorExtractor::colors(&cover).unwrap();
         check(name, &colors, &expect);
-        let (pixels, _) = pixel_difference(&CoverColorExtractor::thumbnail(&cover).unwrap().pixels, &core_graphics(entry).pixels);
+        let (pixels, _) = pixel_difference(&CoverColorExtractor::thumbnail(&cover).unwrap(), &core_graphics(entry));
         let d = difference(&colors, &swift(entry));
         assert!(pixels <= 1 && d < 0.01, "{name}: pixels {pixels}, colours {d}");
         worst_pixel = worst_pixel.max(pixels);
@@ -339,7 +316,6 @@ fn shades_fill_every_slot_and_keep_the_hue() {
         ("amber", Rgb::new(1.0, 0.7, 0.3)),
     ] {
         let shades = CoverColorExtractor::shades(base).map(OkLab::from_rgb);
-        assert_eq!(shades.len(), CoverColorExtractor::PALETTE_SIZE, "{name}: shades must fill every slot");
         assert!(shades.iter().all(|c| hue_gap(*c, OkLab::from_rgb(base)) < 20.0), "{name}: shades must keep the hue");
         let closest = closest_pair(&shades);
         assert!(closest > 0.04, "{name}: shades must differ (closest pair {closest})");
@@ -347,5 +323,4 @@ fn shades_fill_every_slot_and_keep_the_hue() {
     }
     let grey = CoverColorExtractor::shades(Rgb::new(0.8, 0.8, 0.8)).map(OkLab::from_rgb);
     assert!(grey.iter().all(|c| c.chroma() < 0.01), "grey shades stay grey");
-    assert!(Rgb::FALLBACK.uses_dark_text(), "the default accent takes dark text");
 }

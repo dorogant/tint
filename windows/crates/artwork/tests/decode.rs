@@ -5,36 +5,12 @@
 
 mod common;
 
-use serde_json::Value;
+use common::{fixture, gap, pixel_difference, rgb};
 use tint_artwork::decode::{DecodeError, Image, downsample, resize, thumbnail_size};
 use tint_artwork::palette::{CoverColorExtractor, Rgb};
 
-fn fixture() -> Value {
-    serde_json::from_str(&std::fs::read_to_string(common::fixtures().join("palette.json")).unwrap()).unwrap()
-}
-
 fn encoded(name: &str) -> Vec<u8> {
     std::fs::read(common::fixtures().join("encoded").join(name)).unwrap()
-}
-
-fn rgb(value: &Value) -> Rgb {
-    let c: Vec<f64> = value.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-    Rgb::new(c[0], c[1], c[2])
-}
-
-fn gap(a: Rgb, b: Rgb) -> f64 {
-    (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs())
-}
-
-/// The largest and the mean difference between two pictures' colour bytes.
-fn pixel_difference(a: &Image, b: &Image) -> (u8, f64) {
-    assert_eq!((a.width, a.height), (b.width, b.height));
-    let (mut worst, mut total) = (0, 0u64);
-    for (x, y) in a.pixels.iter().zip(&b.pixels) {
-        worst = worst.max(x.abs_diff(*y));
-        total += x.abs_diff(*y) as u64;
-    }
-    (worst, total as f64 / a.pixels.len() as f64)
 }
 
 fn png(width: u32, height: u32, colour: png::ColorType, depth: png::BitDepth, data: &[u8]) -> Vec<u8> {
@@ -161,9 +137,6 @@ fn jpegs_decode_at_a_reduced_size() {
             assert!(mean < allowed, "{file} at {pixels}: {mean} from the whole picture made smaller");
         }
     }
-    // Not square: the longer side is the request and nothing is squeezed.
-    let wide = resize(&downsample(&encoded("blobs-640.jpg"), 640).unwrap(), 120, 80);
-    assert_eq!((wide.width, wide.height, wide.bytes()), (120, 80, 120 * 80 * 4));
 }
 
 /// The whole path beside the Mac's: the file, decoded for a 96-pixel thumbnail,

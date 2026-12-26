@@ -4,6 +4,10 @@
 //! (tests/fixtures/palette.json, which records a hash of each) stay comparable.
 #![allow(dead_code)]
 
+use serde_json::Value;
+use tint_artwork::decode::Image;
+use tint_artwork::palette::Rgb;
+
 pub struct Cover {
     pub name: String,
     pub width: u32,
@@ -296,4 +300,29 @@ pub fn fnv(bytes: &[u8]) -> String {
 
 pub fn fixtures() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+/// What the Mac gave (tests/fixtures/palette.json).
+pub fn fixture() -> Value {
+    serde_json::from_str(&std::fs::read_to_string(fixtures().join("palette.json")).unwrap()).unwrap()
+}
+
+pub fn rgb(value: &Value) -> Rgb {
+    let c: Vec<f64> = value.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    Rgb::new(c[0], c[1], c[2])
+}
+
+pub fn gap(a: Rgb, b: Rgb) -> f64 {
+    (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs())
+}
+
+/// The largest and the mean difference between two pictures' colour bytes.
+pub fn pixel_difference(a: &Image, b: &Image) -> (u8, f64) {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let (mut worst, mut total) = (0, 0u64);
+    for (x, y) in a.pixels.iter().zip(&b.pixels) {
+        worst = worst.max(x.abs_diff(*y));
+        total += x.abs_diff(*y) as u64;
+    }
+    (worst, total as f64 / a.pixels.len() as f64)
 }

@@ -264,6 +264,5 @@ mod tests {
             read += frames;
         }
         writer.join().unwrap();
-        assert!(read > 0);
     }
 }

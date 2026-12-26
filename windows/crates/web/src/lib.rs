@@ -104,7 +104,7 @@ pub use client::{AlbumPage, ArtistPage, Client, PopularSongs, Shelf, TopRange};
 pub use editing::{Membership, Recents, Reorder, SaveSheet, SaveTarget, new_playlist_name};
 pub use connect::{Connect, ConnectError, ConnectLoaded, ConnectRequest, ConnectSection, TransferRequest};
 pub use error::{ApiError, SignInError, TokenError};
-pub use genres::{ArtistGenres, GenreAnswer};
+pub use genres::ArtistGenres;
 pub use home::{Greeting, Home, HomeShelf, Shortcut, ShortcutKind};
 pub use library::{Connection, ConnectionFailure, Library, LibraryChanges, LibraryLoad, LibraryLoaded, LibraryPrefs, LikeChange, LikedCheck, SavedAlbumsState};
 pub use models::{

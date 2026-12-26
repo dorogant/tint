@@ -15,17 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
 
-/// What is known of a song's genres.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GenreAnswer {
-    /// The first artist (in credit order) with genres.
-    pub artist_id: Option<String>,
-    /// That artist's genres; empty when none of the looked-up artists had any.
-    pub genres: Vec<String>,
-    /// Each artist looked at, and where its genres came from, for a log.
-    pub trail: Vec<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
     genres: Vec<String>,
@@ -52,10 +41,6 @@ impl ArtistGenres {
     /// Only the first few credited artists are worth a look.
     pub const ARTISTS_CONSIDERED: usize = 3;
 
-    pub fn new() -> ArtistGenres {
-        ArtistGenres::default()
-    }
-
     /// What `to_json` saved in an earlier run. Stale answers are dropped:
     /// they'd be asked again anyway, and the file would otherwise hold every
     /// artist ever played. Text that isn't a saved cache gives an empty one.
@@ -76,45 +61,40 @@ impl ArtistGenres {
     }
 
     /// The genres of the first credited artist that has any, asking Spotify
-    /// (through `fetch`, which blocks) about one unknown artist at most.
+    /// (through `fetch`, which blocks) about one unknown artist at most. Empty
+    /// when none of the artists looked at has any.
     /// `now` is seconds since 1970. For `fetch`, pass
     /// `|id| client.artist(id).map(|artist| artist.genres)`.
-    pub fn genres(&mut self, artist_ids: &[&str], now: u64, mut fetch: impl FnMut(&str) -> Result<Vec<String>, ApiError>) -> GenreAnswer {
-        let mut answer = GenreAnswer::default();
+    pub fn genres(&mut self, artist_ids: &[&str], now: u64, mut fetch: impl FnMut(&str) -> Result<Vec<String>, ApiError>) -> Vec<String> {
         let mut asked = false;
         for id in artist_ids.iter().take(Self::ARTISTS_CONSIDERED) {
             if let Some(entry) = self.entries.get(*id).filter(|entry| is_fresh(entry, now)) {
-                answer.trail.push(format!("{id}: cached {:?}", entry.genres));
                 if !entry.genres.is_empty() {
-                    return found(answer, id, entry.genres.clone());
+                    return entry.genres.clone();
                 }
                 continue;
             }
             if asked {
-                answer.trail.push(format!("{id}: not asked (one request per song)"));
                 continue;
             }
             if now < self.paused_until {
-                answer.trail.push(format!("{id}: not asked (paused after an error)"));
                 break;
             }
             asked = true;
             match fetch(id) {
                 Ok(genres) => {
                     self.store(id, genres.clone(), now);
-                    answer.trail.push(format!("{id}: Spotify returned {genres:?}"));
                     if !genres.is_empty() {
-                        return found(answer, id, genres);
+                        return genres;
                     }
                 }
                 Err(error) => {
-                    answer.trail.push(format!("{id}: {error}"));
                     self.pause(&error, now);
                     break;
                 }
             }
         }
-        answer
+        Vec::new()
     }
 
     /// Rate limits wait as long as Spotify asks (at least a minute); a
@@ -147,10 +127,4 @@ impl ArtistGenres {
 
 fn is_fresh(entry: &Entry, now: u64) -> bool {
     now.saturating_sub(entry.fetched) < if entry.genres.is_empty() { ArtistGenres::EMPTY_LIFETIME } else { ArtistGenres::LIFETIME }
-}
-
-fn found(mut answer: GenreAnswer, id: &str, genres: Vec<String>) -> GenreAnswer {
-    answer.artist_id = Some(id.to_owned());
-    answer.genres = genres;
-    answer
 }

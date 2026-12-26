@@ -3,6 +3,8 @@
 # behind to see what a change did. A push builds the program and no more. The tests take one to two
 # hours here, without a graphics card, and most runs were called off by the next push before they had
 # ended, so they run when asked for (gh workflow run rune-windows.yml --ref tint-rune):
+# A push with [skip ci] in its message starts nothing, and the next one without it that changes a file
+# named below builds everything that has come since.
 #
 #   Tint.exe                        the program, all in one file, with its licences and a quick start. A release
 #                                   hands on this very one (scripts/release-rune.sh)

@@ -72,7 +72,6 @@ pub fn track(id: &str, name: Option<&str>, artist: &str) -> Track {
         artists: vec![ArtistRef { id: Some("artist".into()), uri: Some("spotify:artist:artist".into()), name: artist.into() }],
         album: None,
         track_number: Some(1),
-        disc_number: Some(1),
         is_local: false,
         is_playable: Some(true),
     }

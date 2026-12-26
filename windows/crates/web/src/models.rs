@@ -63,7 +63,7 @@ where
 
 /// One size of a cover. The address stays text until the cover is asked for.
 /// Sizes are `null` for covers a person uploaded and for playlist mosaics.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub struct Image {
     pub url: String,
     #[serde(default)]
@@ -175,7 +175,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// The account, for the greeting and the sidebar.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct UserProfile {
     pub id: String,
     #[serde(default)]
@@ -186,7 +186,7 @@ pub struct UserProfile {
 
 /// An artist as a song or an album credits it. A local file's artist has a
 /// name and nothing else.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub struct ArtistRef {
     #[serde(default)]
     pub id: Option<String>,
@@ -196,7 +196,7 @@ pub struct ArtistRef {
 }
 
 /// An album as a song, a shelf or a search result carries it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub struct AlbumRef {
     pub id: String,
     pub uri: String,
@@ -229,7 +229,7 @@ impl AlbumRef {
 }
 
 /// A song.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub struct Track {
     /// `None` for a local file.
     #[serde(default)]
@@ -246,8 +246,6 @@ pub struct Track {
     pub album: Option<AlbumRef>,
     #[serde(default)]
     pub track_number: Option<u32>,
-    #[serde(default)]
-    pub disc_number: Option<u32>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub is_local: bool,
     /// Only stated when Spotify relinked the song for the account's market.
@@ -286,7 +284,7 @@ fn artist_line(artists: &[ArtistRef]) -> String {
 }
 
 /// Who a playlist belongs to.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub struct PlaylistOwner {
     pub id: String,
     #[serde(default)]
@@ -594,7 +592,6 @@ pub(crate) fn song(name: &str) -> Track {
         artists: Vec::new(),
         album: None,
         track_number: None,
-        disc_number: None,
         is_local: false,
         is_playable: None,
     }

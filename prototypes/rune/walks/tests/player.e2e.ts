@@ -52,6 +52,18 @@ describe('the player', () => {
     await expect(screen.getByTestId('play')).toBeVisible();
     await expect(screen.getByRole('button', 'Back to Home')).toBeVisible();
   });
+
+  test('goes on to TV mode with Up, and Down leaves it', async ({ desktop, screen }) => {
+    await desktop.keyboard.press('ArrowUp');
+    await expect(screen.getByRole('button', 'Back to Home')).toBeVisible();
+    await desktop.keyboard.press('ArrowUp');
+    await screen.getByTestId('play').waitFor({ state: 'hidden' });
+    await desktop.keyboard.press('ArrowDown');
+    await expect(screen.getByTestId('play')).toBeVisible();
+    await expect(screen.getByRole('button', 'Back to Home')).toBeVisible();
+    await desktop.keyboard.press('ArrowDown');
+    await expect(screen.getByTestId('bar-open')).toBeVisible();
+  });
 });
 
 describe('the bar', () => {

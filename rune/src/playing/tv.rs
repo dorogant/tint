@@ -1,6 +1,6 @@
-//! TV mode: Now Playing or Lyrics with the controls put away (⇧⌘H), to look at
-//! from across a room. Escape, Down and ⇧⌘H bring them back, and so does the
-//! pointer when it goes down to where they normally are; while it moves at all,
+//! TV mode: Now Playing or Lyrics with the controls put away (⇧⌘H, and Up on Now
+//! Playing), to look at from across a room. Escape, Down and ⇧⌘H bring them back, and
+//! so does the pointer when it goes down to where they normally are; while it moves at all,
 //! a button in the corner says so (`TVMode` and `HiddenControlsChrome` on the Mac).
 
 use crate::app::{State, Tint};
@@ -85,7 +85,8 @@ pub(crate) fn tick(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     true
 }
 
-/// The keys of Now Playing and Lyrics, and Up, which opens the one as Down leaves it.
+/// The keys of Now Playing and Lyrics. Up goes from the library to Now Playing and on to TV mode,
+/// and Down the same way back, a step at a press.
 pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     let surface = app.nav.surface();
     if surface == Surface::Library {
@@ -99,21 +100,26 @@ pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
         app.settings.split_lyrics ^= true;
         return true;
     }
-    if !matches!(event.key, Key::Escape | Key::Down) || event.mods != Mods::NONE || tx.text_focused() {
+    if !matches!(event.key, Key::Escape | Key::Down | Key::Up) || event.mods != Mods::NONE || tx.text_focused() {
         return false;
     }
     if covered(app, tx) {
         return false;
     }
-    // Down leaves Now Playing only: on Lyrics the list may want the arrows.
-    if !app.away() && event.key == Key::Down && surface == Surface::Lyrics {
+    // The arrows are Now Playing's only: on Lyrics the list may want them.
+    if !app.away() && event.key != Key::Escape && surface == Surface::Lyrics {
         return false;
     }
     // A held key's repeats are taken and do nothing more.
     if tx.key_repeat() {
         return true;
     }
-    if app.away() { app.put_away(false, tx) } else { app.go_back(tx) }
+    match (event.key == Key::Up, app.away()) {
+        (true, true) => {}
+        (true, false) => app.put_away(true, tx),
+        (false, true) => app.put_away(false, tx),
+        (false, false) => app.go_back(tx),
+    }
     true
 }
 

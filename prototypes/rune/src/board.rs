@@ -20,7 +20,7 @@ pub fn backdrop() -> App<Tint> {
     fn playing() -> Tint {
         let mut app = fixture::app();
         let named = std::env::var("TINT_BACKDROP").unwrap_or_default();
-        app.settings.background.now.kind = Backdrop::ALL.into_iter().find(|kind| kind.name().eq_ignore_ascii_case(&named)).unwrap_or_default();
+        app.settings.background.now.kind = Backdrop::ALL.into_iter().find(|kind| kind.name().replace(' ', "-").eq_ignore_ascii_case(&named)).unwrap_or_default();
         app.send_at(0.0, Intent::Transport(Command::TogglePlayPause));
         // `TINT_STILL=1`: with Reduce Motion on, the one picture a kind shows then.
         app.settings.reduce_motion = std::env::var_os("TINT_STILL").is_some();

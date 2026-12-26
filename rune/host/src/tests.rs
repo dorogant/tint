@@ -3,8 +3,8 @@
 //! the server is made up. `Tokens`, `Client`, the session and the interface's
 //! state are the ones the app runs, and nothing leaves this machine.
 //!
-//! Every name, ID and token here is invented. No test signs in, opens a
-//! browser, plays sound or reads anybody's library.
+//! Every name, ID and token here is invented. No test signs in to Spotify, opens
+//! a browser, plays sound or reads anybody's library.
 
 use crate::artwork::Covers;
 use crate::catalog;
@@ -22,11 +22,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tint_artwork::{Fetch, FetchError};
+use tint_artwork::{DiskCache, Fetch, FetchError};
 use tint_ui::app::{Intent, State};
 use tint_ui::library::Action;
 use tint_ui::model::{Account, ArtId, ArtistRef, Card, Collection, CollectionKind, ConnectSection, Kept, Library, Loadable, Lyrics, Play};
-use tint_ui::navigation::{Route, Service};
+use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::player::Notice;
 use tint_ui::transport::{Command, Playback};
 use tint_web::{Client, Endpoints, Grant, MemoryGrantStore, Tokens};
@@ -34,10 +34,12 @@ use tint_web::{Client, Endpoints, Grant, MemoryGrantStore, Tokens};
 mod ahead;
 mod asleep;
 mod editing;
+mod following;
 mod here;
 mod kept;
 mod looks;
 mod media;
+mod packed;
 mod pages;
 mod releases;
 mod search;
@@ -45,6 +47,7 @@ mod sound;
 mod stats;
 mod updates;
 mod welcome;
+mod words;
 
 // MARK: The stand-in
 
@@ -53,6 +56,8 @@ struct Request {
     method: String,
     path: String,
     query: Vec<(String, String)>,
+    /// How the answer may come packed, where the request says.
+    packing: Option<String>,
     body: Vec<u8>,
 }
 
@@ -101,6 +106,11 @@ impl Reply {
         Reply::status(429).map(|reply| Reply { wait: hours * 3600, ..reply })
     }
 
+    /// Whatever became of the request, its answer never comes.
+    fn lost() -> Option<Reply> {
+        Some(Reply { status: 0, body: String::new(), wait: 0 })
+    }
+
     fn empty() -> Option<Reply> {
         Some(Reply { status: 204, body: String::new(), wait: 0 })
     }
@@ -109,10 +119,13 @@ impl Reply {
 type Handler = dyn Fn(&Request) -> Option<Reply> + Send + Sync;
 
 /// An HTTP server on a port of the system's choosing: one request a connection,
-/// each on its own thread, so an answer held back doesn't hold the others.
+/// each on its own thread, so an answer held back doesn't hold the others. It
+/// packs an answer for whoever says they can unpack it, as servers do.
 struct Spotify {
     port: u16,
     requests: Arc<Mutex<Vec<Request>>>,
+    /// The bytes of all answers so far as they went over the wire, without their headers.
+    sent: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
 }
 
@@ -122,18 +135,19 @@ impl Spotify {
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (log, stopped) = (requests.clone(), stop.clone());
+        let sent = Arc::new(AtomicUsize::new(0));
+        let (log, count, stopped) = (requests.clone(), sent.clone(), stop.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if stopped.load(Ordering::Acquire) {
                     break;
                 }
                 let Ok(stream) = stream else { continue };
-                let (handler, log) = (handler.clone(), log.clone());
-                std::thread::spawn(move || serve(stream, &*handler, &log));
+                let (handler, log, count) = (handler.clone(), log.clone(), count.clone());
+                std::thread::spawn(move || serve(stream, &*handler, &log, &count));
             }
         });
-        Spotify { port, requests, stop }
+        Spotify { port, requests, sent, stop }
     }
 }
 
@@ -145,7 +159,7 @@ impl Drop for Spotify {
     }
 }
 
-fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
+fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>, sent: &AtomicUsize) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
@@ -155,14 +169,17 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
     let mut words = line.split_whitespace();
     let (Some(method), Some(target)) = (words.next(), words.next()) else { return };
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let mut length = 0;
+    let (mut length, mut packing) = (0, None);
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
             break;
         }
-        if let Some((_, value)) = header.split_once(':').filter(|(name, _)| name.trim().eq_ignore_ascii_case("content-length")) {
-            length = value.trim().parse().unwrap_or(0);
+        let Some((name, value)) = header.split_once(':') else { continue };
+        match name.trim().to_ascii_lowercase().as_str() {
+            "content-length" => length = value.trim().parse().unwrap_or(0),
+            "accept-encoding" => packing = Some(value.trim().to_owned()),
+            _ => {}
         }
     }
     let mut body = vec![0; length];
@@ -170,14 +187,41 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
         return;
     }
     let query = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
-    let request = Request { method: method.to_owned(), path: path.to_owned(), query, body };
+    let request = Request { method: method.to_owned(), path: path.to_owned(), query, packing, body };
     log.lock().unwrap().push(request.clone());
     let reply = handler(&request).or_else(|| anything(&request)).expect("an answer for every request");
+    if reply.status == 0 {
+        return;
+    }
     let wait = if reply.wait > 0 { format!("Retry-After: {}\r\n", reply.wait) } else { String::new() };
-    let head = format!("HTTP/1.1 {} Test\r\nContent-Length: {}\r\n{wait}Content-Type: application/json\r\nConnection: close\r\n\r\n", reply.status, reply.body.len());
+    let packs = request.packing.as_deref() == Some("gzip") && !reply.body.is_empty();
+    let body = if packs { gzip(reply.body.as_bytes()) } else { reply.body.into_bytes() };
+    let packed = if packs { "Content-Encoding: gzip\r\n" } else { "" };
+    let head = format!(
+        "HTTP/1.1 {} Test\r\nContent-Length: {}\r\n{packed}{wait}Content-Type: application/json\r\nConnection: close\r\n\r\n",
+        reply.status,
+        body.len()
+    );
+    sent.fetch_add(body.len(), Ordering::Relaxed);
     let mut stream = &stream;
     let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(reply.body.as_bytes());
+    let _ = stream.write_all(&body);
+}
+
+/// `bytes` as a gzip file: a bare header, the packed bytes, then their sum and their length.
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let header = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    let end = [rune_deflate::crc32(bytes).to_le_bytes(), (bytes.len() as u32).to_le_bytes()].concat();
+    [&header[..], &rune_deflate::compress_raw(bytes, 6), &end].concat()
+}
+
+/// How `ask` lets the server at the address it is given pack its answer: None for not at all.
+pub(crate) fn packing_of(ask: impl FnOnce(&str)) -> Option<String> {
+    let server = Spotify::start(Arc::new(|_| Reply::json("{}")));
+    ask(&format!("http://127.0.0.1:{}/", server.port));
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    requests[0].packing.clone()
 }
 
 /// An answer held back until the test lets it go, to put a reply behind
@@ -323,6 +367,7 @@ fn anything(request: &Request) -> Option<Reply> {
         ["me", "player"] => Reply::empty(),
         ["me", "player", "devices"] => devices(&[]),
         ["me", "player", "queue"] => Reply::json(r#"{"currently_playing":null,"queue":[]}"#),
+        ["me", "following"] => Reply::json(r#"{"artists":{"items":[],"next":null,"cursors":{"after":null},"total":0,"limit":50}}"#),
         ["me", "library", "contains"] => Reply::json("[false]"),
         _ => Reply::json(page(&[], 0, 0, false)),
     }
@@ -409,11 +454,16 @@ impl Host {
     }
 
     /// The same at a Spotify that is there already.
-    fn at(spotify: Spotify, scope: &str, mut state: State, finder: Finder, vault: Vault) -> Host {
+    fn at(spotify: Spotify, scope: &str, state: State, finder: Finder, vault: Vault) -> Host {
+        Host::covered(Pictures::default(), spotify, scope, state, finder, vault)
+    }
+
+    /// The same with its covers from `source`.
+    fn covered(source: impl Fetch, spotify: Spotify, scope: &str, mut state: State, finder: Finder, vault: Vault) -> Host {
         let (wake, woken) = waker();
         let history = Keeper::new(vault.clone());
         let setup = Setup::among(client(&spotify, scope), Remote::local(spotify.port), Source::local(spotify.port), finder, vault, history);
-        let covers = Covers::new(Pictures::default, wake.clone());
+        let covers = Covers::new(|| source, wake.clone());
         let session = Session::open(setup, covers, &mut state, wake);
         Host { spotify, session, state, woken }
     }
@@ -703,6 +753,53 @@ fn a_library_that_failed_is_asked_for_again_and_says_so_while_it_loads() {
     assert_eq!(titles(library.albums.ready().unwrap()), ["Discovery", "Homework"]);
 }
 
+/// Each visit to Home sent the three parts that Spotify does answer once more, and it counts them.
+#[test]
+fn an_account_refused_for_hours_doesnt_make_every_visit_to_home_ask_for_the_rest() {
+    let mut host = Host::start(|request| if request.path == "/v1/me" { Reply::in_hours(10) } else { None });
+    host.rest();
+    let asked = |host: &Host| host.to("GET", "/v1/me/top/artists").len();
+    for _ in 0..3 {
+        host.show(Route::Home);
+        host.rest();
+    }
+    let visited = asked(&host);
+    // What did answer grows old all the same.
+    host.state.now += 601.0;
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!((visited, asked(&host)), (1, 2));
+}
+
+#[test]
+fn home_asks_for_a_refused_account_again_once_the_wait_is_over() {
+    let in_a_minute = || Reply::status(429).map(|reply| Reply { wait: 60, ..reply });
+    let mut host = Host::start(move |request| if request.path == "/v1/me" { in_a_minute() } else { None });
+    host.rest();
+    let asked = |host: &Host| host.to("GET", "/v1/me/top/artists").len();
+    host.state.now += 50.0;
+    host.show(Route::Home);
+    host.rest();
+    let early = asked(&host);
+    host.state.now += 11.0;
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!((early, asked(&host)), (1, 2));
+}
+
+/// The library notes both in one place, and Home is no older for a like that failed.
+#[test]
+fn a_like_spotify_refuses_doesnt_make_home_ask_for_the_library_again() {
+    let mut host = Host::start(|request| if request.method == "PUT" { Reply::status(500) } else { None });
+    host.rest();
+    host.send(Intent::SetLiked { uri: song_uri("One"), liked: true });
+    host.rest();
+    assert_eq!(host.to("PUT", "/v1/me/library").len(), 1);
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!(host.to("GET", "/v1/me/top/artists").len(), 1);
+}
+
 #[test]
 fn playlists_that_fail_alone_are_not_waited_for_and_home_is_still_built() {
     let up = Arc::new(AtomicBool::new(false));
@@ -787,13 +884,17 @@ fn a_playlist_loads_page_after_page_and_its_second_copy_of_a_song_starts_where_i
 
 #[test]
 fn a_playlist_spotify_wont_list_says_so_and_still_plays() {
-    let mut host = Host::start(|request| if request.path == "/v1/me/player/devices" { devices(&[device("desk", true, false)]) } else { None });
+    let mut host = Host::start(|request| match request.path.as_str() {
+        "/v1/me/player/devices" => devices(&[device("desk", true, false)]),
+        path if path == format!("/v1/playlists/{}/items", id("Radar")) => Reply::status(404),
+        _ => None,
+    });
     host.until("the library", |host| host.state.library.home.ready().is_some());
     let uri = format!("spotify:playlist:{}", id("Radar"));
     host.show(Route::Playlist(id("Radar")));
 
-    // Known without asking: Development Mode lists songs only for the owner.
-    let page = host.collection(&uri).expect("a page at once");
+    host.rest();
+    let page = host.collection(&uri).expect("a page after Spotify refuses the tracks");
     assert!(page.entries.is_empty());
     assert_eq!(page.note.as_deref(), Some(catalog::UNLISTED));
     assert_eq!(page.byline, "spotify");
@@ -801,7 +902,7 @@ fn a_playlist_spotify_wont_list_says_so_and_still_plays() {
     host.send(Intent::Play(Play::Context { uri: uri.clone(), shuffled: true }));
     host.until("the start is sent", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
     let lines = host.lines();
-    assert!(!lines.iter().any(|line| line.contains("/items")), "{lines:#?}");
+    assert_eq!(host.to("GET", &format!("/v1/playlists/{}/items", id("Radar"))).len(), 1);
     // Shuffle is set on the device before the list starts.
     let shuffle = lines.iter().position(|line| line == &format!("PUT /v1/me/player/shuffle?{DESK}&state=true")).expect("shuffle");
     let play = lines.iter().position(|line| line == &format!("PUT /v1/me/player/play?{DESK}")).expect("play");
@@ -1205,6 +1306,114 @@ fn a_home_that_was_left_open_is_read_again_when_the_window_is_back_in_view() {
         host.until("the window back in view", |host| asked(host) == times && host.settled());
         assert!(matches!(host.state.library.home, Loadable::Ready(_)), "what was there stays until then");
     }
+}
+
+/// How often the library was asked for: Home's history is one of its requests, and no other page's.
+fn libraries(host: &Host) -> usize {
+    host.to("GET", "/v1/me/player/recently-played").len()
+}
+
+/// A few frames of the window, long enough for a request that was started to arrive.
+fn frames(host: &mut Host) {
+    for _ in 0..3 {
+        host.session.poll(&mut host.state);
+        host.rest();
+    }
+}
+
+/// The window is out of view for a little longer than Home keeps, and comes back.
+fn away(host: &mut Host) {
+    host.state.visible = false;
+    host.session.poll(&mut host.state);
+    host.state.now += 601.0;
+    host.state.visible = true;
+    frames(host);
+}
+
+/// The library is a request for each fifty albums, and under the player nobody sees it.
+#[test]
+fn a_home_under_the_player_is_read_again_once_it_is_seen() {
+    for over in [Surface::NowPlaying, Surface::Lyrics] {
+        let mut host = Host::start(|_| None);
+        host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+        host.state.nav.show(over);
+        away(&mut host);
+        away(&mut host);
+        assert_eq!(libraries(&host), 1, "read under {over:?}");
+        // Two returns are owed one reading, and it is asked for once.
+        host.state.nav.back();
+        frames(&mut host);
+        assert_eq!(libraries(&host), 2, "{over:?} was closed");
+        frames(&mut host);
+        assert_eq!(libraries(&host), 2, "{over:?} was closed a while ago");
+        // Only a return of the window asks: a player opened and closed is no reason, however old Home is.
+        host.state.now += 601.0;
+        host.state.nav.show(over);
+        frames(&mut host);
+        host.state.nav.back();
+        frames(&mut host);
+        assert_eq!(libraries(&host), 2, "{over:?} was opened and closed in view");
+    }
+}
+
+/// YouTube Music's pages have a Home of their own, which is where that service always is.
+#[test]
+fn a_home_behind_youtube_music_is_read_again_once_it_is_seen() {
+    let mut host = Host::start(|_| None);
+    host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+    host.state.nav.show_service(Service::YouTubeMusic);
+    host.send(Intent::Show { service: Service::YouTubeMusic, route: Route::Home });
+    away(&mut host);
+    away(&mut host);
+    assert_eq!(libraries(&host), 1);
+    host.state.nav.show_service(Service::Spotify);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
+    // The window says which page it shows after the same frame's poll.
+    host.show(Route::Home);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
+}
+
+#[test]
+fn a_home_under_the_player_is_read_again_after_a_sleep_once_it_is_seen() {
+    let mut host = Host::start(|_| None);
+    host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+    let sleep = |host: &mut Host| {
+        host.send(Intent::Sleep(true));
+        host.state.now += 601.0;
+        host.send(Intent::Sleep(false));
+        frames(host);
+    };
+    host.state.nav.show(Surface::NowPlaying);
+    sleep(&mut host);
+    assert_eq!(libraries(&host), 1);
+    host.state.nav.back();
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
+    // In view it is read at once, as before.
+    sleep(&mut host);
+    assert_eq!(libraries(&host), 3);
+}
+
+/// Another page over the one that was owed: Home is read when it is gone to, as an old one always is.
+#[test]
+fn a_home_left_under_the_player_for_another_page_is_read_again_once() {
+    let mut host = Host::start(|_| None);
+    host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+    host.state.nav.show(Surface::NowPlaying);
+    away(&mut host);
+    let list = Route::Playlist(id("Mine"));
+    host.state.nav.push(list.clone());
+    host.session.poll(&mut host.state);
+    host.show(list);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 1);
+    host.state.nav.back();
+    host.session.poll(&mut host.state);
+    host.show(Route::Home);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
 }
 
 /// An account that has played nothing, so that there is no last song to offer.
@@ -2021,6 +2230,69 @@ fn covers_that_were_got_ready_are_in_the_first_picture_and_the_ones_it_has_no_us
     }
     assert_eq!(pictures.asked().len(), 3, "nothing is asked for twice");
     pictures.hold.open();
+}
+
+/// Both are read from the one address the engine names, and both are asked for in the same poll.
+#[test]
+fn the_playing_songs_cover_and_its_colours_come_of_one_download() {
+    let folder = std::env::temp_dir().join(format!("tint-rune-one-download-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let (wake, woken) = waker();
+    let pictures = Pictures::default();
+    // Kept on the disk, as the app keeps them.
+    let (source, kept) = (pictures.clone(), folder.clone());
+    let mut covers = Covers::new(move || DiskCache::new(source.clone(), kept.clone()), wake);
+    let mut state = State::default();
+    let cover = ArtId::from("https://covers.test/slow");
+    state.player.track = Some(tint_ui::model::Track { art: Some(cover.clone()), ..here::song("Voyager") });
+    assert!(state.art.get(&cover, 48.0).is_none());
+    covers.poll(&mut state);
+    until(&woken, "the download has begun", || !pictures.asked().is_empty());
+    // Time for a second one to begin as well.
+    std::thread::sleep(Duration::from_millis(200));
+    pictures.hold.open();
+    until(&woken, "the cover and its colours", || {
+        covers.poll(&mut state);
+        state.art.side(&cover) == Some(48) && state.art.palette(&cover).is_some()
+    });
+    assert_eq!(pictures.asked(), ["https://covers.test/slow"]);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The cover and the colours wait for one download, and neither may be left waiting for it.
+#[test]
+fn a_download_that_fails_or_panics_leaves_neither_the_cover_nor_its_colours_waiting() {
+    struct Bad(Pictures);
+    impl Fetch for Bad {
+        fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+            let came = self.0.fetch(url);
+            // The first two come to nothing, so whether both shared a download or had one each.
+            if self.0.asked().len() > 2 {
+                return Ok(PICTURE.to_vec());
+            }
+            if url.contains("panics") { panic!("made up") } else { came }
+        }
+    }
+    for name in ["slow-broken", "slow-panics"] {
+        let (wake, woken) = waker();
+        let pictures = Pictures::default();
+        let source = pictures.clone();
+        let mut covers = Covers::new(move || Bad(source), wake);
+        let mut state = State::default();
+        let cover = ArtId::from(format!("https://covers.test/{name}").as_str());
+        state.player.track = Some(tint_ui::model::Track { art: Some(cover.clone()), ..here::song("Voyager") });
+        assert!(state.art.get(&cover, 48.0).is_none());
+        covers.poll(&mut state);
+        until(&woken, "the download has begun", || !pictures.asked().is_empty());
+        pictures.hold.open();
+        // Both are told, and after the pause both are tried again.
+        until(&woken, "the cover and its colours", || {
+            state.now += 31.0;
+            let _ = state.art.get(&cover, 48.0);
+            covers.poll(&mut state);
+            state.art.side(&cover) == Some(48) && state.art.palette(&cover).is_some()
+        });
+    }
 }
 
 /// A dropped connection says nothing about the colours a cover has.

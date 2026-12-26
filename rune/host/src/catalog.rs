@@ -9,7 +9,7 @@ use tint_ui::model::{
 use tint_ui::navigation::Route;
 use tint_ui::stats::Ranking;
 use tint_web::format::plain_text;
-use tint_web::home::{HomeShelf, ShortcutKind, resume_context};
+use tint_web::home::{ShortcutKind, resume_context};
 use tint_web::uri::{self, Kind};
 use tint_web::{AlbumPage, Artist, Image, PlaylistRef, PopularSongs, TrackEntry, TrackList, UserProfile};
 
@@ -138,10 +138,11 @@ pub fn hidden(library: &tint_web::Library) -> Vec<HiddenArtist> {
 
 /// Home as `tint-web` works it out from the library, for the widest window: the
 /// page shows as many tiles as its width has columns for. What a narrower window
-/// leaves out of the tiles is therefore missing from the shelves too.
-pub fn home(library: &tint_web::Library) -> Home {
+/// leaves out of the tiles is therefore missing from the shelves too. `albums` are the saved
+/// ones, with what was just saved or taken out here, which the library doesn't know of.
+pub fn home(library: &tint_web::Library, albums: &[Card]) -> Home {
     let home = library.home(4);
-    let shortcuts = home
+    let shortcuts: Vec<Card> = home
         .shortcuts
         .iter()
         .map(|shortcut| match shortcut.kind {
@@ -150,14 +151,12 @@ pub fn home(library: &tint_web::Library) -> Home {
         })
         .collect();
     let recent = home.recent_songs.iter().map(|item| Recent { track: track(&item.track), context: resume_context(item).map(str::to_owned) }).collect();
-    let top = home.top_artists.iter().map(|artist| Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) });
-    let last = match &home.shelf {
-        HomeShelf::SavedAlbums(albums) => {
-            Shelf { title: "Saved albums".into(), kind: ShelfKind::Covers, cards: albums.iter().copied().map(album_card).collect(), more: Some(Route::Albums) }
-        }
-        HomeShelf::Playlists(playlists) => {
-            Shelf { title: "Playlists".into(), kind: ShelfKind::Covers, cards: playlists.iter().copied().map(playlist_card).collect(), more: None }
-        }
+    let top = home.top_artists.iter().map(|artist| portrait(artist));
+    let rest = |cards: &[Card]| cards.iter().filter(|card| shortcuts.iter().all(|tile| tile.uri != card.uri)).cloned().collect();
+    let last = if albums.is_empty() {
+        Shelf { title: "Playlists".into(), kind: ShelfKind::Covers, cards: rest(&playlists(library)), more: None }
+    } else {
+        Shelf { title: "Saved albums".into(), kind: ShelfKind::Covers, cards: rest(albums), more: Some(Route::Albums) }
     };
     let top = Shelf { title: "Your top artists".into(), kind: ShelfKind::Artists, cards: top.collect(), more: None };
     Home { shortcuts, recent, shelves: vec![top, last], note: None }
@@ -188,10 +187,9 @@ fn remembered(play: &Play) -> Track {
 
 /// Spotify's ranking of the account, each song numbered by its place.
 pub fn ranking(artists: &[tint_web::Artist], songs: &[tint_web::Track]) -> Ranking {
-    let card = |artist: &tint_web::Artist| Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) };
     let songs = songs.iter().enumerate().map(|(place, song)| Entry::new(place as u64, track(song)));
     Ranking {
-        artists: Shelf { title: "Top artists".into(), kind: ShelfKind::Artists, cards: artists.iter().map(card).collect(), more: None },
+        artists: Shelf { title: "Top artists".into(), kind: ShelfKind::Artists, cards: artists.iter().map(portrait).collect(), more: None },
         songs: songs.collect(),
     }
 }
@@ -247,6 +245,11 @@ pub fn album(page: &AlbumPage) -> Collection {
         entries: entries(&page.entries),
         ..Collection::new(album.uri.clone(), CollectionKind::Album, album.name.clone())
     }
+}
+
+/// An artist among others.
+pub fn portrait(artist: &Artist) -> Card {
+    Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) }
 }
 
 /// An artist's page: the songs search ranks first for the name, which is what

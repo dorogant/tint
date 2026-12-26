@@ -2057,7 +2057,7 @@ dependencies = [
 [[package]]
 name = "tint-artwork"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=ba1f00c319165d3b7064138ad2237148c934a31d#ba1f00c319165d3b7064138ad2237148c934a31d"
 dependencies = [
  "jpeg-decoder",
  "png",
@@ -2067,7 +2067,7 @@ dependencies = [
 [[package]]
 name = "tint-audio"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=ba1f00c319165d3b7064138ad2237148c934a31d#ba1f00c319165d3b7064138ad2237148c934a31d"
 dependencies = [
  "realfft",
  "rtrb",
@@ -2078,7 +2078,7 @@ dependencies = [
 [[package]]
 name = "tint-history"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=ba1f00c319165d3b7064138ad2237148c934a31d#ba1f00c319165d3b7064138ad2237148c934a31d"
 dependencies = [
  "chrono",
  "serde",
@@ -2088,7 +2088,7 @@ dependencies = [
 [[package]]
 name = "tint-player"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=ba1f00c319165d3b7064138ad2237148c934a31d#ba1f00c319165d3b7064138ad2237148c934a31d"
 dependencies = [
  "tint-soloist",
  "tint-web",
@@ -2122,6 +2122,7 @@ dependencies = [
  "tokio",
  "ureq",
  "url",
+ "wasapi",
  "webbrowser",
  "webview2-com",
  "windows 0.61.3",
@@ -2141,12 +2142,12 @@ dependencies = [
 [[package]]
 name = "tint-signal"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=ba1f00c319165d3b7064138ad2237148c934a31d#ba1f00c319165d3b7064138ad2237148c934a31d"
 
 [[package]]
 name = "tint-soloist"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=ba1f00c319165d3b7064138ad2237148c934a31d#ba1f00c319165d3b7064138ad2237148c934a31d"
 dependencies = [
  "futures-util",
  "libc",
@@ -2184,7 +2185,7 @@ dependencies = [
 [[package]]
 name = "tint-web"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=ba1f00c319165d3b7064138ad2237148c934a31d#ba1f00c319165d3b7064138ad2237148c934a31d"
 dependencies = [
  "base64",
  "getrandom",
@@ -2291,6 +2292,7 @@ checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
 dependencies = [
  "base64",
  "der",
+ "flate2",
  "log",
  "native-tls",
  "percent-encoding",

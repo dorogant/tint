@@ -164,7 +164,7 @@ pub(crate) fn relay(message: &str) -> String {
 
 /// The window speaks Ukrainian: for what is built from a language's own rules
 /// and not looked up, dates above all.
-pub(crate) fn ukrainian() -> bool {
+pub fn ukrainian() -> bool {
     UKRAINIAN.get()
 }
 
@@ -226,6 +226,10 @@ pub fn releases(number: u64) -> String {
 
 pub fn albums(number: u64) -> String {
     count(number, ["album", "albums"], ["альбом", "альбоми", "альбомів"])
+}
+
+pub fn artists(number: u64) -> String {
+    count(number, ["artist", "artists"], ["виконавець", "виконавці", "виконавців"])
 }
 
 #[cfg(test)]

@@ -135,6 +135,11 @@ pub fn pick<T: Copy + PartialEq + 'static>(
     enabled: bool,
     set: impl Fn(&mut Tint, T) + 'static,
 ) -> El {
+    dimmed(line(app, name, "", choice(app, blob, choices, chosen, set)), enabled)
+}
+
+/// `pick`'s switch alone, for a row that says more than its name.
+pub fn choice<T: Copy + PartialEq + 'static>(app: &Tint, blob: u8, choices: &[(T, &str)], chosen: T, set: impl Fn(&mut Tint, T) + 'static) -> El {
     let s = app.scale();
     let segments: Vec<_> = choices
         .iter()
@@ -144,8 +149,7 @@ pub fn pick<T: Copy + PartialEq + 'static>(
             Segment::new(*value, format!("pick-{blob}-{index}"), label, segment(s, label))
         })
         .collect();
-    let switch = segmented(Kit::of(app), blob, s.px(30.0), &segments, chosen, move |app: &mut Tint, value, _: &mut Tx| set(app, value));
-    dimmed(line(app, name, "", switch), enabled)
+    segmented(Kit::of(app), blob, s.px(30.0), &segments, chosen, move |app: &mut Tint, value, _: &mut Tx| set(app, value))
 }
 
 /// One of a few things on a tile of its own: its key, a mark over its name, what it is for those who can't see it,
@@ -248,6 +252,15 @@ pub fn chief(app: &Tint, key: impl Into<String>, name: &str, enabled: bool, pres
     }
 }
 
+/// Where something is typed, in letters of `size`: every field in the window begins with this.
+///
+/// Its caret stands still while a song moves what is behind the page. Each time one comes or goes the window is
+/// drawn, on a time of its own. Between the pictures the music has every thirtieth of a second that is one more,
+/// four times in two seconds, and now and then the background's next came a refresh early and the one after it late.
+pub(crate) fn typed(app: &Tint, text: &TextEdit, size: f32) -> El {
+    text_input(text, TextStyle::new(app.scale().type_size(size), 500.0)).caret_blink(!app.flows())
+}
+
 /// A field for one line of text. `secret` shows dots and keeps the text out of
 /// the clipboard, the accessibility tree and the system's memory of what was typed.
 pub fn field(
@@ -261,7 +274,7 @@ pub fn field(
 ) -> El {
     let s = app.scale();
     let height = s.px(30.0);
-    let mut input = text_input(text, TextStyle::new(s.type_size(12.5), 500.0))
+    let mut input = typed(app, text, 12.5)
         .key(key)
         .label(t(prompt))
         .single_line()
@@ -306,7 +319,7 @@ pub fn finder(
         }
     };
     let (escape, held) = (clear.clone(), edit.clone());
-    let input = text_input(text, TextStyle::new(s.type_size(12.5), 500.0))
+    let input = typed(app, text, 12.5)
         .key(key)
         .label(prompt)
         .single_line()

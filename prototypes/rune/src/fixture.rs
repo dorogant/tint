@@ -10,9 +10,11 @@ pub mod search;
 
 use crate::catalog::{self, ARTISTS, LINES, PLAYLISTS, SONGS};
 use editing::sleeve;
+use rune::NativeView;
 use std::collections::HashSet;
 use tint_ui::app::{Backend, Intent, State, Tint};
 use tint_ui::backdrop::{MusicLayers, MusicalTheme, Partials, Section, SpectrumFrame};
+use tint_ui::library::order::natural;
 use tint_ui::model::{
     Account, AlbumRef, ArtId, ArtistRef, Card, Collection, CollectionKind, Connect, ConnectSection, DeveloperApp, Device, Engine, Entry, HiddenArtist,
     Home, Library, Line, Loadable, Lyrics, Play, Profile, Recent, Shelf, ShelfKind, Stage, Track,
@@ -23,12 +25,16 @@ use tint_ui::settings::{Language, Size};
 use tint_ui::stats::{self, Calendar, FixedZone, Own, Ranking};
 use tint_ui::transport::{Command, Playback, Repeat};
 use tint_ui::updates::{Action, Activity, Offer, Updates};
+use tint_ui::youtube::{self, YouTube};
 
 /// What another thread would have brought: a change to what the window shows.
 pub type Answer = Box<dyn FnOnce(&mut State)>;
 
 /// The same, brought by the study itself at a time of its own.
 type Later = Box<dyn FnOnce(&mut Fixture, &mut State)>;
+
+/// The one of the `ARTISTS` the listener doesn't follow.
+pub const STRANGER: usize = 3;
 
 #[derive(Default)]
 pub struct Fixture {
@@ -475,9 +481,48 @@ impl Fixture {
 /// How long the made-up browser has the listener, in seconds.
 const BROWSER: f64 = 2.5;
 
+/// How long the made-up player takes to be installed, to start, and to be picked in Spotify's menu.
+const INSTALLS: f64 = 2.5;
+const STARTS: f64 = 1.5;
+const PICKED: f64 = 3.0;
+
+impl Fixture {
+    /// A player with a key it hasn't had before. It goes on for as long as nobody calls it off.
+    fn pairs(&mut self, now: f64) {
+        self.due.push((now + STARTS, Box::new(|_, state| {
+            if state.engine.stage == Stage::Starting {
+                state.engine.stage = Stage::Pairing("Tint on Made-up Mac".into());
+            }
+        })));
+        self.due.push((now + STARTS + PICKED, Box::new(|_, state| {
+            if matches!(state.engine.stage, Stage::Pairing(_)) {
+                state.engine.stage = Stage::Ready;
+            }
+        })));
+    }
+}
+
 /// The study opened on its first run. Its session is otherwise one that needs no account.
 fn nobody(state: &State) -> bool {
     matches!(state.library.account, Some(Account::SignedOut(_) | Account::Authorizing))
+}
+
+/// YouTube Music's site as far as Tint's window goes: every page is there at once, and its place stays
+/// empty. Nobody can sign in to nothing, so the way in ends at Google's page.
+fn site(state: &mut State, action: youtube::Action) {
+    let there = |host: &str| YouTube { stage: youtube::Stage::Ready, slot: Some(NativeView::new()), host: Some(host.into()), ..YouTube::default() };
+    match action {
+        youtube::Action::SignIn => state.youtube = YouTube { signing_in: true, ..there("accounts.google.com") },
+        youtube::Action::Open => state.youtube = YouTube { signed_in: Some(false), ..there("music.youtube.com") },
+        youtube::Action::Go(youtube::Place::Explore) if state.player.track.is_none() => {
+            state.player.track = Some(Track { uri: "ytmusic:track:made-up-one".into(), album: None, ..track(0) });
+            state.player.service = Service::YouTubeMusic;
+            state.player.transport.playback = Playback::Playing;
+            state.youtube.site_bar = true;
+        }
+        youtube::Action::Leave | youtube::Action::SignOut => state.youtube = YouTube::default(),
+        _ => {}
+    }
 }
 
 impl Backend for Fixture {
@@ -504,21 +549,32 @@ impl Backend for Fixture {
                 Action::Page => {}
                 Action::Automatic(on) => state.updates.automatic = on,
             },
-            Intent::OpenAlbumOf(_) | Intent::SignIn | Intent::LoadLibrary | Intent::LoadRanking | Intent::Sleep(_) | Intent::YouTube(_) => {}
+            Intent::YouTube(action) => site(state, action),
+            Intent::OpenAlbumOf(_) | Intent::SignIn | Intent::LoadLibrary | Intent::LoadRanking | Intent::Sleep(_) => {}
             Intent::PlayHere(on) => {
                 state.settings.plays_here = on;
                 state.engine.stage = if on && !nobody(state) { Stage::Ready } else { Stage::Off };
             }
             Intent::SoloistKey(key) => {
-                state.engine.has_key = key.is_some();
-                if nobody(state) {
-                    state.settings.plays_here = key.is_some();
+                (state.engine.has_key, state.settings.plays_here) = (key.is_some(), key.is_some());
+                state.engine.stage = if key.is_some() && !nobody(state) { Stage::Starting } else { Stage::Off };
+                if state.engine.stage == Stage::Starting {
+                    self.pairs(state.now);
                 }
             }
             Intent::HideArtist { uri, hidden } => self.hide(state, &uri, hidden),
             Intent::FindLyrics => state.player.lyrics = lyrics(),
             Intent::FindEngine => state.engine.found = (!self.bare).then(|| "Soloist 1.4.2 (made up)".into()),
-            Intent::InstallEngine => state.engine.installing = true,
+            Intent::InstallEngine => {
+                state.engine.installing = true;
+                self.due.push((state.now + INSTALLS, Box::new(|fixture, state| {
+                    // Unless a test had it end some other way.
+                    if std::mem::take(&mut state.engine.installing) {
+                        fixture.bare = false;
+                        state.engine.found = Some("Soloist 1.4.2 (made up)".into());
+                    }
+                })));
+            }
             Intent::Open(_) => {}
             Intent::Genres(question) => {
                 let number = question.artists.first().and_then(|uri| uri.rsplit(':').next()?.parse::<usize>().ok());
@@ -647,6 +703,8 @@ pub fn app() -> Tint {
     // The pages are measured at the Mac's Compact, which is what Windows calls Standard.
     app.settings.size = if cfg!(windows) { Size::Standard } else { Size::Compact };
     app.settings.language = Language::English;
+    // Its own scene has it: put away, Home's first line is the greeting alone.
+    app.settings.offers_here = false;
     app.connect.available = true;
     let output = Some("Made-up Headphones".into());
     app.engine = Engine { stage: Stage::Off, homebrew: true, equalizer: true, output, ..Engine::default() };
@@ -667,12 +725,12 @@ pub fn app() -> Tint {
     app.stats.rankings = [0, 3, 5].map(|turn| Loadable::Ready(ranking(turn)));
     let playlists: Vec<Card> = (0..PLAYLISTS.len()).map(playlist_card).collect();
     let liked = Card { uri: Library::SONGS.into(), title: "Liked Songs".into(), subtitle: None, art: None };
-    let artists = ARTISTS.iter().enumerate().map(|(index, &(name, photo))| Card {
+    let artists: Vec<Card> = ARTISTS.iter().enumerate().map(|(index, &(name, photo))| Card {
         uri: format!("spotify:artist:{index}"),
         title: name.into(),
         subtitle: None,
         art: Some(art(photo)),
-    });
+    }).collect();
     let albums: Vec<Card> = SONGS
         .iter()
         .enumerate()
@@ -689,12 +747,16 @@ pub fn app() -> Tint {
         shortcuts: playlists[..6].iter().cloned().chain([liked, playlists[PLAYLISTS.len() - 1].clone()]).collect(),
         recent: (0..SONGS.len()).map(|index| Recent { track: track(index), context: Some("spotify:playlist:0".into()) }).collect(),
         shelves: vec![
-            Shelf { title: "Your top artists".into(), kind: ShelfKind::Artists, cards: artists.collect(), more: None },
+            Shelf { title: "Your top artists".into(), kind: ShelfKind::Artists, cards: artists.clone(), more: None },
             Shelf { title: "Saved albums".into(), kind: ShelfKind::Covers, cards: albums.clone(), more: Some(Route::Albums) },
         ],
         note: None,
     });
     app.library.albums = Loadable::Ready(albums);
+    app.library.following = artists.iter().enumerate().map(|(index, card)| (card.uri.clone(), index != STRANGER)).collect();
+    let mut followed: Vec<Card> = artists.into_iter().enumerate().filter(|(index, _)| *index != STRANGER).map(|(_, card)| card).collect();
+    followed.sort_by(|a, b| natural(&a.title, &b.title));
+    app.library.artists = Loadable::Ready(followed);
     app.library.playlists = Loadable::Ready(playlists);
     app.library.editable = editing::OWN.map(|index| format!("spotify:playlist:{index}")).into();
     // An address nobody has, so a link copied here leads nowhere.

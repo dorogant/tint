@@ -202,7 +202,7 @@ pub(crate) fn uniform_entry(binding: u32, visibility: g::ShaderStages) -> g::Bin
     g::BindGroupLayoutEntry { binding, visibility, ty, count: None }
 }
 
-fn texture_entry(binding: u32, filterable: bool) -> g::BindGroupLayoutEntry {
+pub(crate) fn texture_entry(binding: u32, filterable: bool) -> g::BindGroupLayoutEntry {
     let ty = g::BindingType::Texture {
         sample_type: g::TextureSampleType::Float { filterable },
         view_dimension: g::TextureViewDimension::D2,
@@ -211,7 +211,7 @@ fn texture_entry(binding: u32, filterable: bool) -> g::BindGroupLayoutEntry {
     g::BindGroupLayoutEntry { binding, visibility: g::ShaderStages::FRAGMENT, ty, count: None }
 }
 
-fn sampler_entry(binding: u32, smooth: bool) -> g::BindGroupLayoutEntry {
+pub(crate) fn sampler_entry(binding: u32, smooth: bool) -> g::BindGroupLayoutEntry {
     let ty = g::BindingType::Sampler(if smooth { g::SamplerBindingType::Filtering } else { g::SamplerBindingType::NonFiltering });
     g::BindGroupLayoutEntry { binding, visibility: g::ShaderStages::FRAGMENT, ty, count: None }
 }
@@ -426,8 +426,8 @@ impl Pass {
     }
 
     /// What one run of a pass made with `given` is given, binding by binding.
-    pub fn with<const N: usize>(&self, device: &g::Device, given: [(u32, g::BindingResource<'_>); N]) -> g::BindGroup {
-        let entries = given.map(|(binding, resource)| g::BindGroupEntry { binding, resource });
+    pub fn with<'a>(&self, device: &g::Device, given: impl IntoIterator<Item = (u32, g::BindingResource<'a>)>) -> g::BindGroup {
+        let entries: Vec<_> = given.into_iter().map(|(binding, resource)| g::BindGroupEntry { binding, resource }).collect();
         device.create_bind_group(&g::BindGroupDescriptor { label: None, layout: &self.layout, entries: &entries })
     }
 

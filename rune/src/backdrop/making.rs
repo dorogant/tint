@@ -1,7 +1,7 @@
 //! Makes a kind's shaders where the window doesn't have to wait for them.
 //!
-//! The first time a computer sees Highway's they take a third of a second on an M3,
-//! and where Direct3D compiles them they can take seconds. So each kind is made on a
+//! The first time a computer sees them they can take a third of a second on an M3, and
+//! where Direct3D compiles them they can take seconds. So each kind is made on a
 //! thread of its own, one at a time, and the stage looks once a frame whether it is
 //! through. A thread for each also means that whatever Metal hands over for the
 //! length of a pool goes with the thread that asked for it. The playhead's designs

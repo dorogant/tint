@@ -14,7 +14,9 @@
 //! to the stage.
 
 pub(crate) mod band;
+pub(crate) mod bars;
 mod behind;
+mod car;
 mod chladni;
 pub(crate) mod clear;
 pub(crate) mod coin;
@@ -25,18 +27,20 @@ pub(crate) mod frost;
 pub(crate) mod gloss;
 pub(crate) mod gpu;
 pub(crate) mod halo;
-mod highway;
 pub(crate) mod making;
 mod mercury;
 pub(crate) mod mesh;
 mod murmur;
+mod outside;
 pub(crate) mod pane;
+pub(crate) mod pill;
 pub(crate) mod playhead;
 mod ported;
 mod prism;
 mod rough;
 pub(crate) mod shed;
 pub(crate) mod tiles;
+mod train;
 
 use crate::app::Tint;
 use crate::looks::sound::{Features, Listener};
@@ -69,8 +73,12 @@ pub enum Backdrop {
     Mercury,
     Fluid,
     Beams,
-    Rain,
-    Highway,
+    /// The side window of a car. It took the place of the Mac's Rain, and whoever had chosen that has this now.
+    #[serde(alias = "rain")]
+    Car,
+    /// It took the place of the Mac's Highway, in the same way.
+    #[serde(alias = "highway")]
+    Train,
     Chladni,
     /// New with this build as well.
     Prism,
@@ -83,8 +91,8 @@ impl Backdrop {
         Backdrop::Prism,
         Backdrop::Fluid,
         Backdrop::Beams,
-        Backdrop::Rain,
-        Backdrop::Highway,
+        Backdrop::Car,
+        Backdrop::Train,
         Backdrop::Chladni,
         Backdrop::Gradient,
     ];
@@ -95,8 +103,8 @@ impl Backdrop {
             Backdrop::Mercury => "Mercury",
             Backdrop::Fluid => "Fluid",
             Backdrop::Beams => "Beams",
-            Backdrop::Rain => "Rain",
-            Backdrop::Highway => "Highway",
+            Backdrop::Car => "Side window",
+            Backdrop::Train => "Train",
             Backdrop::Chladni => "Chladni",
             Backdrop::Prism => "Prism",
         }
@@ -109,8 +117,8 @@ impl Backdrop {
             Backdrop::Mercury => "A slow swell of liquid metal",
             Backdrop::Fluid => "Ink swirling in water",
             Backdrop::Beams => "Stage lights in haze",
-            Backdrop::Rain => "Drops on a night window",
-            Backdrop::Highway => "Traffic on a wet road",
+            Backdrop::Car => "A rainy street from a car window",
+            Backdrop::Train => "The land from a train window",
             Backdrop::Chladni => "Sand dancing on a plate",
             Backdrop::Prism => "A lamp behind glass slats",
         }
@@ -128,8 +136,8 @@ impl Backdrop {
             Backdrop::Mercury => Some(MERCURY),
             Backdrop::Fluid => Some(1),
             Backdrop::Beams => Some(2),
-            Backdrop::Rain => Some(3),
-            Backdrop::Highway => Some(4),
+            Backdrop::Car => Some(3),
+            Backdrop::Train => Some(4),
             Backdrop::Chladni => Some(5),
             Backdrop::Prism => Some(6),
         }
@@ -140,8 +148,8 @@ impl Backdrop {
             1 => Backdrop::Mercury,
             2 => Backdrop::Fluid,
             3 => Backdrop::Beams,
-            4 => Backdrop::Rain,
-            5 => Backdrop::Highway,
+            4 => Backdrop::Car,
+            5 => Backdrop::Train,
             6 => Backdrop::Chladni,
             7 => Backdrop::Prism,
             _ => Backdrop::Gradient,
@@ -154,8 +162,8 @@ impl Backdrop {
             Backdrop::Mercury => 1.0,
             Backdrop::Fluid => 2.0,
             Backdrop::Beams => 3.0,
-            Backdrop::Rain => 4.0,
-            Backdrop::Highway => 5.0,
+            Backdrop::Car => 4.0,
+            Backdrop::Train => 5.0,
             Backdrop::Chladni => 6.0,
             Backdrop::Prism => 7.0,
         }
@@ -168,8 +176,8 @@ const MERCURY: usize = 0;
 const PORTED: [BackgroundKind; LIVE - 1] = [
     BackgroundKind::Fluid,
     BackgroundKind::Beams,
-    BackgroundKind::Rain,
-    BackgroundKind::Highway,
+    BackgroundKind::Car,
+    BackgroundKind::Train,
     BackgroundKind::Chladni,
     BackgroundKind::Prism,
 ];
@@ -189,6 +197,10 @@ fn pixel_budget(kind: usize) -> f64 {
 /// pixels. A page that comes in shows its background on the way, through panes that are
 /// still clear.
 const LANDED: f32 = 0.6;
+
+/// Seconds after which a large painter whose kind is out of sight goes as a whole, shaders and all. Whoever looks
+/// through the picker comes back to it sooner than that.
+const FORGOTTEN: f32 = 25.0;
 
 /// The pixels a kind's picture gets at the most, and how often in a second it is drawn.
 ///
@@ -428,6 +440,8 @@ pub(crate) struct Feed {
     pub dt: f32,
     /// Seconds from one refresh of the display to the next, where a woken window is drawn at once (`Pace`).
     pub refresh: Option<f32>,
+    /// Whether this picture is one that `Pace` asked for, where the window goes by that.
+    pub asked: Option<bool>,
     /// A song is playing in a window somebody can see, with motion allowed.
     pub alive: bool,
     /// Motion is off: one still picture.
@@ -587,11 +601,15 @@ pub(crate) struct Stage {
     /// Seconds panes have lain over it.
     covered: f32,
     fades: [Option<Fade>; LIVE],
+    /// Seconds each kind has been out of sight in a window that showed something else.
+    away: [f32; LIVE],
     pool: mercury::Pool,
     dent: Dent,
     motions: [ported::Motion; LIVE - 1],
     /// Seconds since each kind's picture was drawn.
     waited: [f32; LIVE],
+    /// Seconds that pictures nobody asked for have taken since the last one that was (`Feed::asked`).
+    passed: f32,
     drawn: [Option<Drawn>; LIVE],
     /// Pictures drawn so far, and which of them each kind's is.
     version: u64,
@@ -613,10 +631,12 @@ impl Default for Stage {
             behind: None,
             covered: 0.0,
             fades: [None; LIVE],
+            away: [0.0; LIVE],
             pool: mercury::Pool::default(),
             dent: Dent::default(),
             motions: PORTED.map(ported::Motion::new),
             waited: [0.0; LIVE],
+            passed: 0.0,
             drawn: Default::default(),
             version: 0,
             versions: [0; LIVE],
@@ -835,6 +855,9 @@ impl Stage {
             }
         }
 
+        // The pictures that weren't asked for are no part of how often there is one.
+        let passed = if feed.asked == Some(false) { self.passed + feed.dt } else { 0.0 };
+
         self.covered = if feed.covered { self.covered + feed.dt } else { 0.0 };
         // Mercury has a time of its own for that, with a wave now and then from where it likes.
         let murmur = if feed.alive { self.murmur.instead(heard, feed.dt) } else { None };
@@ -846,9 +869,14 @@ impl Stage {
                 if gpu.pictures[kind].take().is_some() && let Made::Ready(Painter::Ported(painter)) = &mut gpu.painters[kind] {
                     painter.release();
                 }
+                self.away[kind] += feed.dt;
+                if self.away[kind] > FORGOTTEN && matches!(&gpu.painters[kind], Made::Ready(Painter::Ported(painter)) if painter.is_large()) {
+                    gpu.painters[kind] = Made::NotYet;
+                }
                 (self.drawn[kind], self.fades[kind]) = (None, None);
                 continue;
             };
+            self.away[kind] = 0.0;
             let points = largest.map(|side| side / feed.scale);
             let fills = largest.iter().zip(&feed.window).all(|(side, whole)| side + 1.0 >= *whole);
             let (budget, rate) = allowance(kind, fills && self.covered > LANDED, feed.clear, feed.slow);
@@ -885,7 +913,9 @@ impl Stage {
                 veil: fade.map_or(0.0, Fade::veil),
             };
             self.waited[kind] += feed.dt;
-            let is_time = flowing && is_due(self.waited[kind], feed.dt, rate, feed.refresh);
+            // At the window's own pace it takes those pictures alone. Between them there are others, for a pointer that
+            // moves, a button that lights up, a caret: drawn with one of those, it was early once and late the next time.
+            let is_time = flowing && feed.asked.unwrap_or(true) && is_due(self.waited[kind], self.passed + feed.dt, rate, feed.refresh);
             let due = is_time || self.drawn[kind].as_ref().is_none_or(|last| !flowing && *last != drawn);
             if !due {
                 continue;
@@ -942,6 +972,7 @@ impl Stage {
             }
             self.placed.push((slot.index, shown, number, way));
         }
+        self.passed = passed;
         // While one kind fades into the next both fill the window, and the one that leaves is the last.
         match slots.iter().filter(|slot| slot.fills(feed.window)).find_map(|slot| slot.kind.live()) {
             None => self.behind = None,
@@ -958,6 +989,15 @@ impl Stage {
         let shown = if gpu.can_draw(kind) { Some(kind) } else { self.behind };
         let picture = shown.and_then(|kind| gpu.pictures[kind].as_ref().map(|(canvas, _)| (&canvas.view, self.versions[kind], canvas.size)));
         Some(picture.unwrap_or((&gpu.ground.0, 0, [1, 1])))
+    }
+
+    /// Seconds since what fills the window was drawn.
+    pub(crate) fn since(&self) -> f32 {
+        self.behind.map_or(0.0, |kind| self.waited[kind])
+    }
+
+    pub(crate) fn drawn_so_far(&self) -> u64 {
+        self.version
     }
 
     /// The size of that picture for the kind that fills the window now.
@@ -1042,6 +1082,7 @@ mod tests {
             let feed = Feed {
                 dt: Rig::FRAME,
                 refresh: None,
+                asked: None,
                 alive: self.playing,
                 still: false,
                 wanted: self.cover,
@@ -1177,16 +1218,35 @@ mod tests {
     }
 
     #[test]
+    fn a_large_kind_goes_as_a_whole_once_the_window_has_had_another_for_a_while_and_comes_back() {
+        let Some(mut rig) = Rig::new(making::painter) else { return };
+        let [train, beams] = [Backdrop::Train, Backdrop::Beams].map(|kind| kind.live().expect("both are live"));
+        let is_there = |rig: &Rig, kind: usize| rig.stage.gpu.as_ref().is_some_and(|gpu| gpu.can_draw(kind));
+        rig.until(Backdrop::Beams);
+        rig.until(Backdrop::Train);
+        rig.until(Backdrop::Fluid);
+        rig.stage.away.iter_mut().for_each(|away| *away += FORGOTTEN - 1.0);
+        rig.frame(Backdrop::Fluid);
+        assert!(is_there(&rig, train), "it went before anybody could have come back to it");
+        for _ in 0..70 {
+            rig.frame(Backdrop::Fluid);
+        }
+        assert!(!is_there(&rig, train), "its trees are kept for nobody");
+        assert!(is_there(&rig, beams), "a small one was thrown away and has to be made again");
+        rig.until(Backdrop::Train);
+    }
+
+    #[test]
     fn a_kind_that_cannot_be_drawn_is_waited_for_once_and_leaves_the_window_what_it_had() {
         fn broken(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
             // One that is told of, and one that takes its thread with it.
-            assert!(Some(kind) != Backdrop::Rain.live(), "as a driver that gives up would have it");
+            assert!(Some(kind) != Backdrop::Car.live(), "as a driver that gives up would have it");
             if Some(kind) == Backdrop::Beams.live() { None } else { making::painter(card, kind, gone) }
         }
         let Some(mut rig) = Rig::new(broken) else { return };
         rig.until(Backdrop::Mercury);
         rig.playing = false;
-        for kind in [Backdrop::Beams, Backdrop::Rain] {
+        for kind in [Backdrop::Beams, Backdrop::Car] {
             for _ in 0..200 {
                 rig.frame(kind);
             }
@@ -1214,12 +1274,12 @@ mod tests {
         assert_eq!(LET_GO.load(Ordering::Relaxed), 1, "Beams was made to its end for nobody");
         rig.until(Backdrop::Beams);
         // A window that wants none keeps nothing, not even what comes too late.
-        rig.frame(Backdrop::Rain);
+        rig.frame(Backdrop::Car);
         rig.stage.forget();
         // It ends with the shader it is at, which Direct3D may take a second for.
         let began = Instant::now();
         while rig.stage.making.as_ref().is_some_and(|making| !making.is_finished()) {
-            assert!(began.elapsed() < Duration::from_secs(20), "Rain is made for nobody");
+            assert!(began.elapsed() < Duration::from_secs(20), "the car is made for nobody");
             std::thread::sleep(Duration::from_millis(5));
         }
         rig.stage.forget();
@@ -1376,11 +1436,11 @@ mod tests {
         }
         assert_eq!(seen, [true; LIVE]);
         assert_eq!(Backdrop::Mercury.live(), Some(MERCURY));
-        // The Mac's kinds keep the Mac's rates and budgets.
+        // The Mac's kinds keep the Mac's rates and budgets, and the car and the train have their own.
         assert_eq!((frame_rate(1), pixel_budget(1)), (30.0, 600_000.0));
         assert_eq!((frame_rate(2), pixel_budget(2)), (60.0, 1_600_000.0));
-        assert_eq!((frame_rate(3), pixel_budget(3)), (60.0, 1_000_000.0));
-        assert_eq!((frame_rate(4), pixel_budget(4)), (60.0, 750_000.0));
+        assert_eq!((frame_rate(3), pixel_budget(3)), (60.0, 1_200_000.0));
+        assert_eq!((frame_rate(4), pixel_budget(4)), (60.0, 1_200_000.0));
         assert_eq!((frame_rate(5), pixel_budget(5)), (60.0, 1_500_000.0));
     }
 

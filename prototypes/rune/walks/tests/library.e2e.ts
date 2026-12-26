@@ -9,6 +9,7 @@ describe('the library', () => {
   test.each([
     ['Songs', 'Liked Songs'],
     ['Albums', 'Albums'],
+    ['Artists', 'Artists'],
     ['Stats', 'Stats'],
     ['Night Drive', 'Night Drive'],
   ])('%s opens from the sidebar', async (name, heading, { screen }) => {
@@ -30,6 +31,18 @@ describe('the library', () => {
     // Said as well as drawn.
     await expect(screen.getByRole('row', 'After the Rain').getByRole('image', 'Playing')).toBeVisible();
     await expect(screen.getByRole('row', 'After the Rain')).toContainText('Explicit');
+  });
+
+  test('a playlist is paused where it was started, on Home and in the sidebar', async ({ screen }) => {
+    await screen.getByTestId('tile-play-3').tap();
+    await expect(screen.getByTestId('play')).toHaveAccessibleName('Pause');
+    await expect(screen.getByTestId('tile-play-3')).toHaveAccessibleName('Pause On Repeat');
+    await screen.getByTestId('tile-play-3').tap();
+    await expect(screen.getByTestId('play')).toHaveAccessibleName('Play');
+    await screen.getByTestId('playlist-3-play').tap();
+    await expect(screen.getByTestId('play')).toHaveAccessibleName('Pause');
+    // It was only paused: the page is Home still.
+    await expect(screen.getByRole('heading', 'Good evening, Alex')).toBeVisible();
   });
 
   test('a playlist is searched through', async ({ screen }) => {
@@ -64,6 +77,28 @@ describe('the library', () => {
     await screen.getByRole('button', 'Done').tap();
     await screen.getByRole('switch', 'Acoustic').tap();
     await expect(screen.getByRole('row', 'Dissolve')).toBeVisible();
+  });
+
+  test('an album is taken out of the library on its page and saved again', async ({ screen }) => {
+    await screen.getByRole('switch', 'Albums').tap();
+    await screen.getByTestId('album-0').tap();
+    await screen.getByRole('switch', 'Remove from Library').tap();
+    await screen.getByRole('switch', 'Save to Library').tap();
+    await expect(screen.getByRole('switch', 'Remove from Library')).toBeVisible();
+  });
+
+  test('an artist is let go on their page and followed again', async ({ screen }) => {
+    await screen.getByRole('switch', 'Artists').tap();
+    await expect(screen.getByTestId('artists-count')).toContainText('7 artists');
+    await screen.getByRole('button', 'Mira Vale').first().tap();
+    await expect(screen.getByTestId('collection-follow')).toHaveAccessibleName('Following');
+    await screen.getByTestId('collection-follow').tap();
+    await expect(screen.getByTestId('collection-follow')).toHaveAccessibleName('Follow');
+    await screen.getByTestId('collection-follow').tap();
+    await expect(screen.getByTestId('collection-follow')).toHaveAccessibleName('Following');
+    await screen.getByRole('button', 'Back').tap();
+    await expect(screen.getByTestId('artists-count')).toContainText('7 artists');
+    await expect(screen.getByRole('button', 'Mira Vale').first()).toBeVisible();
   });
 
   test('a search leads to an artist, and Back to what was found', async ({ screen }) => {

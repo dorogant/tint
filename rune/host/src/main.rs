@@ -9,12 +9,15 @@ mod catalog;
 mod computer;
 mod connect;
 #[cfg(windows)]
+mod curtain;
+#[cfg(windows)]
 mod display;
 mod engine;
 mod front;
 #[cfg(target_os = "macos")]
 mod heap;
 mod history;
+mod lamps;
 mod looks;
 mod lyrics;
 mod media;
@@ -57,7 +60,10 @@ fn vault() -> Vault {
 fn window() -> tint_ui::app::Tint {
     let app = account::window(vault(), if photographed() { Arc::new(Bare) } else { Arc::new(This) });
     #[cfg(windows)]
-    app.watch_display(display::refresh);
+    {
+        app.watch_display(display::refresh);
+        app.cover_full_screen(curtain::draw);
+    }
     app
 }
 
@@ -80,10 +86,22 @@ fn main() {
     if !photographed() {
         shaders::keep();
     }
-    let app = tint_ui::app::window("Tint", window, &[]).on_window(media::window).on_placement(account::placed);
-    match (account::place(&vault()), place::first()) {
+    let app = tint_ui::app::window("Tint", window, &[])
+        .on_window(|window| {
+            media::window(window);
+            place::opened(window);
+        })
+        .on_placement(|app, now, tx| {
+            let elsewhere = place::moved(&now);
+            if let Some(size) = place::misfit(&now) {
+                tx.resize_window(size);
+                tx.center_window();
+            }
+            account::placed(app, now, tx) | elsewhere
+        });
+    match (account::place(&vault()).inspect(place::returns), place::first()) {
         (Some(last), _) => app.window_placement(last.into()),
-        // The usual size doesn't fit this screen.
+        // The usual size isn't right for this screen.
         (None, Some(size)) => app.window_options(rune::WindowOptions::default().physical_size(size)).centered(),
         (None, None) => app.centered(),
     }

@@ -414,22 +414,21 @@ fn words_opened_again_are_where_the_song_is() {
     follows(&mut runtime, "put away and brought back");
     // With the controls away it is still the same list, and stays where it was put.
     away(&mut runtime);
-    // The column is taller then and has no panel round it, and so a sung line rests elsewhere.
-    let from_rest = |runtime: &Runtime<Tint>, rests: f32| {
+    // The column is taller then, and its middle elsewhere.
+    let from_rest = |runtime: &Runtime<Tint>| {
         let ([_, line, ..], [_, top, _, tall]) = (rect(runtime, "line-6"), rect(runtime, "stage-slab"));
-        line - top - tall * rests
+        line - top - tall / 2.0
     };
-    let strayed = from_rest(&runtime, 0.5);
+    let strayed = from_rest(&runtime);
     press(&mut runtime, TV.0, TV.1);
     settle(&mut runtime);
     assert!(runtime.find("follow-lyrics").is_some());
-    assert!((from_rest(&runtime, 0.4) - strayed).abs() < 2.0);
+    assert!((from_rest(&runtime) - strayed).abs() < 2.0);
 }
 
-/// Above the middle of its panel the glass looked put there by mistake. With the controls away there is no
-/// panel, and more to read ahead than behind.
+/// Above the middle the glass looked put there by mistake, in its panel and, with the controls away, in the window.
 #[test]
-fn the_sung_line_rests_in_the_middle_of_its_panel() {
+fn the_sung_line_rests_in_the_middle_of_its_panel_and_of_the_window() {
     for size in [MIN_SIZE, SIZE, (1728.0, 1080.0)] {
         for (page, panel) in [("open-player", "stage-slab"), ("bar-lyrics", "lyrics-page")] {
             let mut runtime = open(size, 1.0);
@@ -449,8 +448,9 @@ fn the_sung_line_rests_in_the_middle_of_its_panel() {
             if page == "bar-lyrics" {
                 assert_eq!(rect(&runtime, "stage-sung"), glass, "{size:?}");
             } else {
-                let (down, ..) = rests(&runtime);
-                assert!((down - 0.4).abs() < 0.005, "{size:?}: beside the cover alone it rests {down} of the way down");
+                let [_, y, _, h] = rect(&runtime, "stage-sung");
+                let down = (y + h / 2.0) / size.1;
+                assert!((down - 0.5).abs() < 0.005, "{size:?}: beside the cover alone it rests {down} of the way down");
             }
         }
     }
@@ -512,6 +512,47 @@ fn up_opens_now_playing_from_the_library_and_down_goes_back_to_the_same_page() {
     press(&mut runtime, Key::Text("a".into()), Mods::NONE);
     press(&mut runtime, Key::Up, Mods::NONE);
     assert_eq!(at(&runtime), (Surface::Library, Route::Search));
+}
+
+/// One way up and the same way down: the library, Now Playing, TV mode.
+#[test]
+fn up_goes_on_from_now_playing_to_tv_mode_and_down_comes_back_a_step_at_a_time() {
+    let mut runtime = open(SIZE, 1.0);
+    let at = |runtime: &Runtime<Tint>| (runtime.state.nav.surface(), runtime.state.away());
+    for _ in 0..2 {
+        press(&mut runtime, Key::Up, Mods::NONE);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+        // One long press goes one step.
+        hold(&mut runtime, Key::Up, PhysicalKeyCode::ArrowUp);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+        settle(&mut runtime);
+        assert!(runtime.find("play").is_some());
+        press(&mut runtime, Key::Up, Mods::NONE);
+        settle(&mut runtime);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, true));
+        assert!(runtime.find("play").is_none());
+        // There is nothing further up.
+        press(&mut runtime, Key::Up, Mods::NONE);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, true));
+        press(&mut runtime, Key::Down, Mods::NONE);
+        hold(&mut runtime, Key::Down, PhysicalKeyCode::ArrowDown);
+        settle(&mut runtime);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+        assert!(runtime.find("play").is_some());
+        press(&mut runtime, Key::Down, Mods::NONE);
+        assert_eq!(at(&runtime), (Surface::Library, false));
+        settle(&mut runtime);
+    }
+    // With Command it is the volume's, on this page too, and what is open over it keeps the arrows.
+    press(&mut runtime, Key::Up, Mods::NONE);
+    settle(&mut runtime);
+    press(&mut runtime, Key::Up, Mods::CMD);
+    assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+    tap(&mut runtime, "tool-visuals");
+    settle(&mut runtime);
+    press(&mut runtime, Key::Up, Mods::NONE);
+    assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+    assert!(runtime.find("visuals-panel").is_some());
 }
 
 #[test]

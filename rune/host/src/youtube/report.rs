@@ -7,13 +7,13 @@
 use super::address;
 use serde::Deserialize;
 use tint_ui::model::{AlbumRef, ArtId, ArtistRef, Track};
-use tint_ui::transport::Repeat;
+use tint_ui::transport::{Command, Repeat};
 use tint_ui::youtube::Place;
 
 /// A report is under 2 KB. Something far past that isn't one.
 const LONGEST: usize = 64 * 1024;
 
-/// The address of whatever the page plays while it doesn't say which song that is.
+/// The address of whatever the page plays while it says nothing at all of it.
 pub const UNNAMED: &str = "ytmusic:player";
 
 /// A week, as on the Mac: longer than anything the site plays.
@@ -37,7 +37,16 @@ pub enum Said {
     Begun,
     /// Tint's look is on the page, which shows this one of the site's places. None: the site isn't as the
     /// look knows it, and stands as it is.
-    Look { document: String, on: Option<Option<Place>> },
+    Look { document: String, on: Option<Option<Place>>, site_bar: bool },
+    /// All that plays in the page is turned down, as the question with this number wanted to know. It had
+    /// to be a moment ago when `turned`.
+    Hushed { document: String, question: u32, turned: bool },
+    /// One of the window's own keys, pressed while the page had the keyboard.
+    Pressed { document: String, command: Command },
+    /// Whether somebody is signed in there.
+    Signed { document: String, signed: bool },
+    /// Whether the site has a page before the one it shows. Windows' says so, where the web view counts Google's as well.
+    Back { document: String, can: bool },
     Report(Report),
 }
 
@@ -70,6 +79,12 @@ struct Fields {
     ready: bool,
     begun: bool,
     look: Option<bool>,
+    site_bar: bool,
+    hushed: Option<u32>,
+    turned: bool,
+    key: String,
+    signed: Option<bool>,
+    back: Option<bool>,
     place: i64,
     state: Option<Sounding>,
     id: String,
@@ -95,6 +110,12 @@ impl Default for Fields {
             ready: false,
             begun: false,
             look: None,
+            site_bar: false,
+            hushed: None,
+            turned: false,
+            key: String::new(),
+            signed: None,
+            back: None,
             place: -1,
             state: None,
             id: String::new(),
@@ -121,6 +142,13 @@ fn words(text: &str) -> Option<String> {
     Some(text.trim().to_owned()).filter(|text| !text.is_empty())
 }
 
+/// The address of a song the page gives no number for, made of its name: whatever is kept of a song goes by that, and
+/// under one address for all of them the next song would be the last one still.
+fn nameless(title: &str, artist: &str) -> String {
+    let hash = title.bytes().chain([0]).chain(artist.bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    format!("{UNNAMED}:{hash:016x}")
+}
+
 pub fn read(text: &str) -> Option<Said> {
     if text.len() > LONGEST {
         return None;
@@ -135,18 +163,40 @@ pub fn read(text: &str) -> Option<Said> {
     }
     if let Some(on) = fields.look {
         let place = usize::try_from(fields.place).ok().and_then(|at| Place::ALL.get(at).copied());
-        return Some(Said::Look { document, on: on.then_some(place) });
+        return Some(Said::Look { document, on: on.then_some(place), site_bar: fields.site_bar });
+    }
+    if let Some(question) = fields.hushed {
+        return Some(Said::Hushed { document, question, turned: fields.turned });
+    }
+    if let Some(signed) = fields.signed {
+        return Some(Said::Signed { document, signed });
+    }
+    if let Some(can) = fields.back {
+        return Some(Said::Back { document, can });
+    }
+    if !fields.key.is_empty() {
+        let command = match fields.key.as_str() {
+            "next" => Command::Next,
+            "previous" => Command::Previous,
+            _ => return None,
+        };
+        return Some(Said::Pressed { document, command });
     }
     let in_a_song = 0.0..=LONGEST_SONG;
     if !in_a_song.contains(&fields.seconds) || !in_a_song.contains(&fields.length) {
         return None;
     }
-    // A song with no name of its own is still the site's: Tint's bar has to show whose sound it is.
-    let uri = if address::is_video(&fields.id) { format!("ytmusic:track:{}", fields.id) } else { UNNAMED.to_owned() };
+    let (title, artist) = (words(&fields.title), words(&fields.artist));
+    let uri = match &title {
+        _ if address::is_video(&fields.id) => format!("ytmusic:track:{}", fields.id),
+        Some(title) => nameless(title, artist.as_deref().unwrap_or_default()),
+        None => UNNAMED.to_owned(),
+    };
     let track = Track {
         uri,
-        name: words(&fields.title).unwrap_or_else(|| "YouTube Music".to_owned()),
-        artists: words(&fields.artist).map(|name| ArtistRef { name, uri: None }).into_iter().collect(),
+        // A song with no name of its own is still the site's: Tint's bar has to show whose sound it is.
+        name: title.unwrap_or_else(|| "YouTube Music".to_owned()),
+        artists: artist.map(|name| ArtistRef { name, uri: None }).into_iter().collect(),
         album: words(&fields.album).map(|name| AlbumRef { name, uri: None }),
         duration_ms: fields.length * 1000.0,
         explicit: false,
@@ -215,16 +265,48 @@ mod tests {
 
     #[test]
     fn a_song_the_page_cant_name_is_the_sites_and_a_strange_one_is_cut_to_size() {
-        let nameless = report(with("title", json!("  ")));
-        assert_eq!(nameless.track.name, "YouTube Music");
+        let mut nothing = whole();
+        (nothing["title"], nothing["id"]) = (json!("  "), json!(""));
+        let nothing = report(read(&nothing.to_string()));
+        assert_eq!((nothing.track.name.as_str(), nothing.track.uri.as_str()), ("YouTube Music", UNNAMED));
         assert_eq!(report(with("artist", json!(""))).track.artists, []);
         for id in ["", "short", "01234abc-_Z0", "01234abc/_Z", "01234abc:_Z"] {
-            assert_eq!(report(with("id", json!(id))).track.uri, "ytmusic:player", "{id}");
+            assert!(report(with("id", json!(id))).track.uri.starts_with("ytmusic:player:"), "{id}");
         }
         assert_eq!(report(with("title", json!("é".repeat(4000)))).track.name.chars().count(), 512);
         assert_eq!(report(with("art", json!("https://example.com/tracker.gif"))).track.art, None);
         assert_eq!(report(with("volume", json!(7))).slider, None);
         assert_eq!(report(with("volume", Value::Null)).slider, None);
+    }
+
+    /// One address for all of them, and the disc wouldn't turn for the next song nor Ridge know one from another.
+    #[test]
+    fn songs_without_a_number_go_by_their_names() {
+        let address = |title: &str, artist: &str| {
+            let mut song = whole();
+            (song["id"], song["title"], song["artist"]) = (json!(""), json!(title), json!(artist));
+            report(read(&song.to_string())).track.uri
+        };
+        let songs = [address("Song", "Singer"), address("Song", "Another"), address("Other", "Singer"), address("SongS", "inger"), address("Song", "")];
+        for (at, song) in songs.iter().enumerate() {
+            assert!(!songs[at + 1..].contains(song), "{song}");
+        }
+        assert_eq!(address(" Song", "Singer "), songs[0], "the same one, whenever it plays");
+    }
+
+    #[test]
+    fn a_key_and_a_sign_in_are_told_apart_from_a_song() {
+        let read = |text: Value| read(&text.to_string());
+        assert_eq!(read(json!({"document": "a1", "key": "next"})), Some(Said::Pressed { document: "a1".into(), command: Command::Next }));
+        assert_eq!(read(json!({"document": "a1", "key": "previous"})), Some(Said::Pressed { document: "a1".into(), command: Command::Previous }));
+        for key in ["", "Next", "shuffle", "seek"] {
+            assert_eq!(read(json!({"document": "a1", "key": key})), None, "{key}");
+        }
+        for signed in [true, false] {
+            assert_eq!(read(json!({"document": "a1", "signed": signed})), Some(Said::Signed { document: "a1".into(), signed }));
+            assert_eq!(read(json!({"document": "a1", "back": signed})), Some(Said::Back { document: "a1".into(), can: signed }));
+        }
+        assert_eq!(read(json!({"signed": true})), None);
     }
 
     #[test]

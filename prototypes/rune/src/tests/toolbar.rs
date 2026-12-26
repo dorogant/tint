@@ -489,6 +489,41 @@ fn the_toolbar_has_room_for_its_line_on_every_page_at_every_size() {
     }
 }
 
+/// What the toolbars of a Mac's own apps measure: one height for all of the glass, round the line the window's
+/// buttons are on, each glyph in the middle of a place as wide as that, and even room round what is lit on it.
+#[test]
+fn the_toolbars_glass_measures_what_the_systems_does() {
+    for &interface in Size::ALL {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(move |app, _| app.settings.size = interface);
+        settle(&mut runtime);
+        let strip = interface.scale().px(TOOLBAR);
+        let [.., tall] = rect(&runtime, "tools");
+        if cfg!(target_os = "macos") && interface == Size::Standard {
+            assert_eq!(tall, 36.0);
+        }
+        // Each a slot as high, in whole points and with as much over it as under it.
+        let stands = |runtime: &Runtime<Tint>, key: &str| {
+            let [_, y, _, h] = rect(runtime, key);
+            assert!(h == tall && y.fract() == 0.0 && y + h / 2.0 == strip / 2.0, "{interface:?}: {key} is {h} high, {y} down in {strip}");
+        };
+        ["back", "search-field", "tools"].iter().for_each(|key| stands(&runtime, key));
+        let [left, top, wide, _] = rect(&runtime, "tools");
+        let places = ["tool-visuals", "tool-appearance", "tool-settings"].map(|key| rect(&runtime, key));
+        assert_eq!(places, [0.0, 1.0, 2.0].map(|at| [left + at * tall, top, tall, tall]), "{interface:?}");
+        assert_eq!(wide, 3.0 * tall);
+
+        tap(&mut runtime, "open-player");
+        settle(&mut runtime);
+        ["back", "stage-tools", "tools"].iter().for_each(|key| stands(&runtime, key));
+        let ([left, top, wide, _], screen, [x, y, w, h]) = (rect(&runtime, "stage-tools"), rect(&runtime, "tv-mode"), rect(&runtime, "toggle-lyrics"));
+        assert_eq!(screen, [left, top, tall, tall], "{interface:?}");
+        let room = [x - (left + tall), y - top, left + wide - (x + w), top + tall - (y + h)];
+        assert_eq!(room, [0.0, room[1], room[1], room[1]], "{interface:?}: the room round what is lit");
+        assert!((2.0..=5.0).contains(&room[1]), "{interface:?}: {room:?}");
+    }
+}
+
 /// The same line as over the library, so that nothing on it moves as the pages turn.
 #[test]
 fn back_and_the_tools_stay_where_they_are_from_page_to_page() {

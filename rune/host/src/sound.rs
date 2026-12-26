@@ -5,7 +5,8 @@
 //! its own. A tap records what that process plays. On the Mac a tap can also
 //! keep the process quiet for as long as it is read, and then Tint plays its
 //! sound instead, through the equalizer. The quiet ends with the tap: should
-//! Tint stop or crash, the player is simply heard again. Where neither of the two
+//! Tint stop or crash, the player is simply heard again. Windows' can't, and there the
+//! player is turned down for as long, and put right by the next Tint after a crash (`gate`). Where neither of the two
 //! plays, Spotify's own app may, and that is only listened to.
 //!
 //! All of it happens on one thread, which sleeps unless a song plays here and
@@ -15,27 +16,26 @@
 //! second while the equalizer holds the sound. No test makes a tap or opens an
 //! output: they are given a made-up `Desk`.
 
-// Windows can't keep a player quiet, so there is nothing to shape and play again there.
-#[cfg_attr(windows, allow(dead_code))]
 mod effects;
-#[cfg_attr(windows, allow(dead_code))]
 mod filter;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod gate;
 #[cfg(target_os = "macos")]
 mod mac;
 mod pump;
-#[cfg_attr(windows, allow(dead_code))]
 mod ring;
 #[cfg(windows)]
 mod windows;
 
+use crate::youtube::Order;
 use filter::{Curve, Filter};
 use pump::Pump;
 use ring::Reader;
 pub use ring::Ring;
 use rune::Waker;
 use std::any::Any;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tint_audio::Feed;
@@ -70,6 +70,8 @@ pub struct Wants {
     pub seen: bool,
     /// Which song: `Player::generation`. One isn't analysed with another's sound.
     pub song: u64,
+    /// How often the listener has come back to the window. It may be from where Tint is let hear the player.
+    pub returns: u64,
     /// How often a song was jumped in so far. What sounded before a jump says nothing
     /// about what comes after it.
     pub jumps: u64,
@@ -177,10 +179,61 @@ pub struct Output {
 
 pub enum Refused {
     /// The process hasn't opened an audio device yet. It will have by the time
-    /// it plays. Windows taps a process whether or not it has.
-    #[cfg_attr(windows, allow(dead_code))]
+    /// it plays. Windows listens to a process whether or not it has.
     NotYet,
     Failed,
+}
+
+/// The web view as the equalizer has it turned down, where the page has to do that itself: Windows
+/// keeps one volume for all that any program's web view plays. The sound's thread asks, and the
+/// window's tells the page.
+#[derive(Default)]
+pub struct Hush {
+    /// The process that plays for the page. 0 while there is none.
+    process: AtomicU32,
+    wanted: AtomicBool,
+    wake: OnceLock<Waker>,
+    /// What the gate asks, and the page alone can answer.
+    guard: Arc<gate::Guard>,
+}
+
+impl Hush {
+    /// Whom to wake when it is asked for.
+    pub fn wakes(&self, wake: Waker) {
+        let _ = self.wake.set(wake);
+    }
+
+    /// Is told who plays for the page, and says at what share of its volume that is to be.
+    pub fn order(&self, process: Option<u32>) -> Order {
+        self.process.store(process.unwrap_or(0), Ordering::Relaxed);
+        if self.wanted.load(Ordering::Acquire) { Order { share: gate::QUIET.into(), question: self.guard.question() } } else { Order { share: 1.0, question: 0 } }
+    }
+
+    /// The page is turned down, and `turned` when it wasn't until a moment ago.
+    pub fn answer(&self, question: u32, turned: bool) {
+        self.guard.answer(question, turned);
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn is(&self, process: u32) -> bool {
+        self.process.load(Ordering::Relaxed) == process
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn want(&self, on: bool) {
+        if on {
+            self.guard.ask();
+        }
+        self.wanted.store(on, Ordering::Release);
+        self.ring();
+    }
+
+    /// Has the window's thread see to it that the page is told.
+    fn ring(&self) {
+        if let Some(wake) = self.wake.get() {
+            wake();
+        }
+    }
 }
 
 /// The computer's sound, as far as Tint touches it.
@@ -191,6 +244,17 @@ pub trait Desk: Send {
 
     /// Whether a tap can take the sound over at all.
     fn takes_over(&self) -> bool {
+        false
+    }
+
+    /// The web view's part in that, where it has one.
+    fn hush(&self) -> Option<Arc<Hush>> {
+        None
+    }
+
+    /// Gives `process` its voice back, should an earlier Tint have ended without doing so. False
+    /// where that can't have happened.
+    fn mend(&self, _process: u32) -> bool {
         false
     }
 
@@ -227,7 +291,7 @@ pub fn this_computer() -> Option<Box<dyn Desk>> {
     #[cfg(target_os = "macos")]
     return Some(Box::new(mac::Mac));
     #[cfg(windows)]
-    return Some(Box::new(windows::Windows));
+    return Some(Box::new(windows::Windows::default()));
     #[cfg(not(any(target_os = "macos", windows)))]
     None
 }
@@ -244,6 +308,9 @@ const LINGER: Duration = Duration::from_secs(3);
 /// heard to change hands.
 const FLAT: Duration = Duration::from_secs(30);
 const SECOND: Duration = Duration::from_secs(1);
+/// How often a player is put right after it has begun a song, a second apart: it takes a moment to open
+/// an output, and Windows another to give it the volume it had.
+const MENDS: u32 = 3;
 /// How soon a player that wasn't playing yet is looked at again.
 const SOON: Duration = Duration::from_millis(250);
 /// The web view's and Spotify's app are looked for as often for five seconds. By then the one
@@ -321,6 +388,9 @@ struct Keeper {
     rebuilt: u32,
     steady: u32,
     standing: Shaping,
+    /// How often the player is still to be put right, and when next.
+    mends: u32,
+    mend_at: Instant,
     /// The output in use when it last mattered, and when it is looked at again.
     output: Option<Output>,
     output_at: Instant,
@@ -348,6 +418,8 @@ impl Keeper {
             rebuilt: 0,
             steady: 0,
             standing: Shaping::Idle,
+            mends: 0,
+            mend_at: now,
             output: None,
             output_at: now,
         }
@@ -363,7 +435,12 @@ impl Keeper {
     /// Brings what runs in line with what is wanted. Says when it needs to be
     /// asked again if nothing changes before that.
     fn attend(&mut self, wants: &Wants, now: Instant) -> Option<Instant> {
+        if wants.playing && (!self.wants.playing || (wants.source, wants.song) != (self.wants.source, self.wants.song)) {
+            (self.mends, self.mend_at) = (MENDS, now);
+        }
         let again = self.tend(wants, now);
+        let mend = self.mend(now);
+        let again = [again, mend].into_iter().flatten().min();
         if !wants.outputs {
             return again;
         }
@@ -373,6 +450,19 @@ impl Keeper {
             self.output = self.desk.output().or(self.output.take());
         }
         Some(again.map_or(self.output_at, |again| again.min(self.output_at)))
+    }
+
+    /// Nobody but this computer's own player was ever turned down, and while the equalizer has it, it is to be.
+    fn mend(&mut self, now: Instant) -> Option<Instant> {
+        let Some(Source::Process(process)) = self.wants.source.filter(|_| self.wants.playing) else { return None };
+        if self.mends == 0 || self.held.as_ref().is_some_and(|held| held.output.is_some()) {
+            return None;
+        }
+        if now >= self.mend_at {
+            self.mends = if self.desk.mend(process) { self.mends - 1 } else { 0 };
+            self.mend_at = now + SECOND;
+        }
+        (self.mends > 0).then_some(self.mend_at)
     }
 
     fn tend(&mut self, wants: &Wants, now: Instant) -> Option<Instant> {
@@ -393,8 +483,10 @@ impl Keeper {
         }
         // A tap from before the listener let Tint hear the player may stay as deaf as it
         // was, and nothing tells when they have. So each song gets one of its own until
-        // something is heard. Nobody hears it change: such a tap only listens.
-        if wants.song != self.wants.song && self.unheard > 0 && self.held.as_ref().is_some_and(|held| held.output.is_none()) {
+        // something is heard, and so does whoever comes back to the window. Nobody hears it
+        // change: such a tap only listens.
+        let anew = wants.song != self.wants.song || wants.returns != self.wants.returns;
+        if anew && self.unheard > 0 && self.held.as_ref().is_some_and(|held| held.output.is_none()) {
             self.held = None;
         }
         if starts || wants.equalizer.on != self.wants.equalizer.on || wants.source != self.wants.source {

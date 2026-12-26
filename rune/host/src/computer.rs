@@ -6,6 +6,7 @@
 //! with nothing on it.
 
 use crate::engine;
+use crate::lamps::{self, Lamps};
 use crate::media::{self, Keys, Panel};
 use crate::sound::{self, Desk};
 use crate::updates::Source;
@@ -21,7 +22,7 @@ use tint_artwork::{Fetch, HttpFetcher};
 use tint_ui::model::{Engine, Link};
 
 /// Every one of these may take as long as a program does, or the network. Never
-/// call them on the interface's thread, but for the last three.
+/// call them on the interface's thread, but for the last four.
 pub trait Computer: Send + Sync {
     /// The Soloist here: what it says of itself, or where it is when it says nothing.
     fn soloist(&self, _named: Option<PathBuf>) -> Option<String> {
@@ -54,6 +55,11 @@ pub trait Computer: Send + Sync {
 
     /// Where the computer shows the song that is on. It hands its keys to `keys`.
     fn panel(&self, _keys: Keys) -> Option<Box<dyn Panel>> {
+        None
+    }
+
+    /// The keyboard's lights. `wake` is for when it is known whether there are any.
+    fn lamps(&self, _wake: Waker) -> Option<Box<dyn Lamps>> {
         None
     }
 
@@ -110,6 +116,11 @@ impl Computer for This {
     }
 
     fn browse(&self, address: &str) -> bool {
+        // A page of System Settings. `webbrowser` would hand it to the browser, whatever it is an address of.
+        #[cfg(target_os = "macos")]
+        if !address.starts_with("https:") {
+            return Command::new("/usr/bin/open").arg(address).status().is_ok_and(|done| done.success());
+        }
         webbrowser::open(address).is_ok()
     }
 
@@ -123,6 +134,10 @@ impl Computer for This {
 
     fn panel(&self, keys: Keys) -> Option<Box<dyn Panel>> {
         media::this_computer(keys)
+    }
+
+    fn lamps(&self, wake: Waker) -> Option<Box<dyn Lamps>> {
+        lamps::this_computer(wake)
     }
 
     fn updates(&self) -> Option<Source> {
@@ -189,6 +204,8 @@ fn address(link: Link) -> &'static str {
         Link::AboutSoloist => "https://developer.spotify.com/documentation/soloist",
         Link::AboutLyrics => "https://lrclib.net",
         Link::AboutEqualizer => "https://github.com/Davidonchik/rustify",
+        // "Screen & System Audio Recording", at the apps that may record sound.
+        Link::Hearing => "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture",
     }
 }
 

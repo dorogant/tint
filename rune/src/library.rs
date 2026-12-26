@@ -37,6 +37,15 @@ pub enum Action {
     /// After the song that plays, and what was put there before.
     Queue { song: String },
     Pin { playlist: String, pinned: bool },
+    /// Keep an album among the saved ones, or take it out.
+    Save { album: String, saved: bool },
+    /// Follow an artist, or no longer.
+    Follow { artist: String, followed: bool },
+    /// Have Spotify ask the listener whether Tint may, in the browser, and do it then (`Library::consent`).
+    /// False gives that up. Asked for again while it is open, the browser is sent to the same page.
+    Allow(bool),
+    /// Read the list of followed artists again.
+    Artists,
     Add { playlist: String, song: String },
     /// Links to songs, dropped on a playlist from elsewhere. The host reads them.
     AddLinks { playlist: String, text: String },
@@ -77,6 +86,7 @@ pub struct LibraryState {
     left: Vec<(String, f32)>,
     /// How far down the sidebar is scrolled.
     sidebar: f32,
+    song_menu: Option<song::Menu>,
     /// The open "Add to playlist" sheet, and what is typed in its field.
     sheet: Option<sheet::Sheet>,
     sheet_find: TextEdit,
@@ -102,6 +112,10 @@ pub(crate) enum Landing {
 }
 
 impl LibraryState {
+    pub fn song_menu(&self) -> Option<&PopupMenu> {
+        self.song_menu.as_ref().map(|menu| &menu.items)
+    }
+
     /// How many openings and places are remembered. An older page comes back with no flight and at its top.
     const REMEMBERED: usize = 64;
 
@@ -236,6 +250,7 @@ pub(crate) fn called(app: &State) -> &str {
         Route::Home => t("Home"),
         Route::Search => t("Search"),
         Route::Albums => t("Albums"),
+        Route::Artists => t("Artists"),
         Route::Stats => t("Stats"),
         list => list.source(service).and_then(|uri| title(app, &uri)).unwrap_or(t("Library")),
     }
@@ -329,6 +344,34 @@ fn pinned(app: &State, uri: &str) -> Option<bool> {
     (pinned || listed()).then_some(pinned)
 }
 
+/// Whether the album at `uri` is among the saved ones. None for what is no album of Spotify's,
+/// and while nobody knows: the list of them hasn't come, or nothing is known of the album to
+/// list it by.
+fn saved(app: &State, uri: &str) -> Option<bool> {
+    let Some((Service::Spotify, Route::Album(_))) = Route::of(uri) else { return None };
+    let saved = app.library.albums.ready()?.iter().any(|album| album.uri == uri);
+    (saved || listed(app, uri).is_some()).then_some(saved)
+}
+
+/// Whether the listener follows the artist at `uri`. None for who is no artist of Spotify's, while
+/// nobody knows, and until they are known by name: a press could list them nowhere.
+fn followed(app: &State, uri: &str) -> Option<bool> {
+    let Some((Service::Spotify, Route::Artist(_))) = Route::of(uri) else { return None };
+    app.library.following.get(uri).copied().filter(|_| listed(app, uri).is_some())
+}
+
+/// The album or the artist at `uri` as the page of saved albums or of followed artists lists it, from
+/// whatever is known of it.
+pub fn listed(app: &State, uri: &str) -> Option<Card> {
+    let library = &app.library;
+    if let Some(page) = library.collection(uri).ready() {
+        let artists: Vec<&str> = page.artists.iter().map(|artist| artist.name.as_str()).collect();
+        let subtitle = (page.kind != CollectionKind::Artist).then(|| artists.join(", "));
+        return Some(Card { uri: uri.into(), title: page.title.clone(), subtitle, art: page.art.clone() });
+    }
+    known(app, uri).cloned()
+}
+
 /// Whether the artist at `uri` is on Home's shelf of them. One of Home's tiles can be of
 /// an artist who isn't, whom there is nothing to hide from.
 fn is_ranked(app: &State, uri: &str) -> bool {
@@ -339,7 +382,10 @@ fn is_ranked(app: &State, uri: &str) -> bool {
 /// Opens the menu of a playlist, an album or an artist, wherever it is drawn.
 pub(crate) fn answers(app: &Tint, tx: &mut Tx, uri: &str, at: impl Into<PopupAnchor>) {
     let mut menu = PopupMenu::new().item(PopupItem::new("play", t("Play"))).item(PopupItem::new("shuffle", t("Shuffle")));
-    let pinned = pinned(app, uri);
+    let (pinned, saved) = (pinned(app, uri), saved(app, uri));
+    if let Some(saved) = saved {
+        menu = menu.separator().item(PopupItem::new("save", t(if saved { "Remove from Library" } else { "Save to Library" })));
+    }
     match (Route::of(uri), pinned) {
         (Some((Service::Spotify, Route::Playlist(_))), Some(pinned)) => {
             menu = menu.separator().item(PopupItem::new("pin", t(if pinned { "Unpin" } else { "Pin to Sidebar" })));
@@ -354,6 +400,7 @@ pub(crate) fn answers(app: &Tint, tx: &mut Tx, uri: &str, at: impl Into<PopupAnc
     tx.popup_menu(menu, at, move |app: &mut Tint, picked: Option<&str>, tx: &mut Tx| match picked {
         Some(play @ ("play" | "shuffle")) => app.send(tx, Intent::Play(Play::Context { uri, shuffled: play == "shuffle" })),
         Some("pin") => app.send(tx, Intent::Library(Action::Pin { playlist: uri, pinned: pinned == Some(false) })),
+        Some("save") => app.send(tx, Intent::Library(Action::Save { album: uri, saved: saved == Some(false) })),
         Some("hide") => app.send(tx, Intent::HideArtist { uri, hidden: true }),
         _ => {}
     });
@@ -379,7 +426,7 @@ pub(crate) fn is_artist(uri: &str) -> bool {
 pub(crate) fn known<'a>(app: &'a State, uri: &str) -> Option<&'a Card> {
     let (library, found) = (&app.library, app.search.results.ready());
     let home = library.home.ready();
-    let listed = library.playlists.ready().into_iter().chain(library.albums.ready()).flatten();
+    let listed = library.playlists.ready().into_iter().chain(library.albums.ready()).chain(library.artists.ready()).flatten();
     let tiles = home.into_iter().flat_map(|home| &home.shortcuts);
     let shelves = home.into_iter().flat_map(|home| &home.shelves).chain(found.into_iter().flat_map(|found| &found.shelves));
     let before = app.search.history.past().iter().filter_map(|past| if let Past::Card(card) = past { Some(card) } else { None });
@@ -411,7 +458,7 @@ pub(crate) fn standing(app: &State) -> u32 {
         home.and_then(|home| home.shortcuts.first()).map(|card| card.uri.as_str()),
         library.playlists.ready().and_then(|playlists| playlists.first()).map(|card| card.uri.as_str()),
     ];
-    let stages = [stage(&library.home), stage(&library.playlists), stage(&library.albums), page, u32::from(lit)];
+    let stages = [stage(&library.home), stage(&library.playlists), stage(&library.albums), stage(&library.artists), page, u32::from(lit)];
     stages.into_iter().chain(heads.map(|head| head.map_or(0, stamp))).fold(0, |number, part| number.rotate_left(5) ^ part)
 }
 
@@ -482,6 +529,7 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
             Route::Search => crate::search::page(app, content),
             Route::Songs => collection::collection(app, Library::SONGS, content, height - under),
             Route::Albums => home::albums(app, content),
+            Route::Artists => home::artists(app, content),
             Route::Releases(_) => releases::page(app, &route.source(service).expect("releases have an artist"), content),
         }
     };
@@ -527,13 +575,13 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
 
 /// What a page that has nothing to list shows instead: a badge, a title and a
 /// sentence, where a page's heading would be.
-pub(crate) fn standin(app: &Tint, key: &'static str, badge: El, title: &str, words: &str) -> El {
+pub(crate) fn standin(app: &Tint, key: impl Into<String>, badge: El, title: &str, words: &str) -> El {
     let s = app.scale();
     let said = col()
         .gap(s.px(8.0))
         .child(s.label(title, 32.0, 800.0, 0.94).wrap().role("heading"))
         .child(s.label(words, 13.0, 400.0, 0.65).max_w(s.px(460.0)).wrap());
-    col().key(key).gap(s.px(16.0)).child(badge).child(said)
+    col().key(key.into()).gap(s.px(16.0)).child(badge).child(said)
 }
 
 /// What a page shows when loading it failed and nothing is known to head it
@@ -656,6 +704,10 @@ mod tests {
                 app.library.albums = albums;
                 draw(&mut app, &Route::Albums);
             }
+            for artists in [Loadable::Loading, Loadable::Failed(refusal()), Loadable::Ready(Vec::new()), Loadable::Ready(cards())] {
+                app.library.artists = artists;
+                draw(&mut app, &Route::Artists);
+            }
             for (route, uri, kind) in &pages {
                 let (short, closed) = (page(*kind, true, Some("The rest couldn't be loaded.")), page(*kind, false, Some("The rest couldn't be loaded.")));
                 let states = [Loadable::Loading, Loadable::Failed(refusal()), Loadable::Ready(page(*kind, true, None)), Loadable::Ready(page(*kind, false, None)), Loadable::Ready(short), Loadable::Ready(closed)];
@@ -663,6 +715,12 @@ mod tests {
                     app.library.collections.insert((*uri).into(), state);
                     draw(&mut app, route);
                 }
+            }
+            // An artist who is followed or isn't, and what stands there until Spotify lets that be changed.
+            for (followed, asking) in [(false, false), (true, false), (true, true)] {
+                app.library.following.insert("spotify:artist:1".into(), followed);
+                app.library.consent = Some(crate::model::Consent { artist: "spotify:artist:1".into(), followed: !followed, asking });
+                draw(&mut app, &Route::Artist("1".into()));
             }
             // A playlist looked through in every order, all of it here and with more on the way.
             let (playlist, list) = (Route::Playlist("1".into()), "spotify:playlist:1");

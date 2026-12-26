@@ -14,6 +14,7 @@ use std::thread;
 use std::time::Duration;
 use tint_ui::app::State;
 use tint_ui::model::{ConnectSection, Device, Track};
+use tint_ui::player::notice::NO_DEVICE;
 use tint_ui::transport::Transport;
 use tint_web::{ApiError, Client, Connect, ConnectLoaded, ConnectRequest, LikedCheck, Offset, PlaybackQueue, PlaybackStart};
 
@@ -49,7 +50,7 @@ fn limit<Zone: TimeZone>(wait: f64, now: DateTime<Zone>) -> String {
 /// active and its 403 that the account or the device doesn't take commands.
 pub fn player_message(error: &ApiError) -> String {
     match error {
-        ApiError::Http { status: 404, .. } => "No Spotify device is active. Open Spotify on a phone, speaker or computer, then try again.".into(),
+        ApiError::Http { status: 404, .. } => NO_DEVICE.into(),
         ApiError::Http { status: 403, .. } => "Spotify refused that. Controlling playback needs Premium, and some devices don't allow it.".into(),
         other => message(other),
     }

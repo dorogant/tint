@@ -11,12 +11,12 @@ use crate::fx::{self, On};
 use crate::icons::{CAPTION, MUSIC, PLAY};
 use crate::model::{Line, Lyrics};
 use crate::navigation::Surface;
-use crate::player::Player;
+use crate::player::{Player, advert};
 use crate::playing::tint;
 use crate::theme::{BLACK, TERTIARY, WHITE, accent_hex, duration, ink, on_words, snappy};
 use crate::visualizer;
 use crate::words::{relay, t};
-use rune::{Curve, Easing, El, Icon, Live, ScrollPos, ScrollSource, ScrollSpec, Transition, Tx, WakeKey, col, el, icon, row, text};
+use rune::{Align, Curve, Easing, El, Icon, Live, ScrollPos, ScrollSource, ScrollSpec, Transition, Tx, WakeKey, col, el, icon, row, text};
 use std::cell::Cell;
 
 /// How the lyrics follow the song, between view builds.
@@ -110,14 +110,6 @@ fn being_sung(app: &Tint) -> Option<usize> {
     app.player.lyrics.active(app.player.position_ms(app.now))
 }
 
-/// How far down the column the sung line rests. In the middle of a panel, whose edges show where
-/// that is: above it the glass looked put there by mistake. Beside the cover with the controls away
-/// there are no edges, and it rests a little higher, so that there is more to read ahead than behind.
-/// The page of words keeps its place when they go.
-fn rest(app: &Tint) -> f32 {
-    if app.away() && app.nav.surface() == Surface::NowPlaying { 0.4 } else { 0.5 }
-}
-
 /// The words of the playing song in a column `width` by `height`.
 pub(super) fn words(app: &Tint, width: f32, height: f32) -> El {
     let s = app.scale();
@@ -125,6 +117,7 @@ pub(super) fn words(app: &Tint, width: f32, height: f32) -> El {
     // As large as the column allows, in half points as everywhere.
     let size = ((width / 18.0).clamp(s.type_size(22.0), s.type_size(34.0)) * 2.0).round() / 2.0;
     let (kind, words) = match &app.player.lyrics {
+        _ if app.advert() => ("advert", interval(app, width, height)),
         Lyrics::Synced(lines) => ("timed", timed(app, lines, size, width, height)),
         Lyrics::Plain(lines) => ("plain", plain(app, lines, size, width, height)),
         Lyrics::None if app.player.track.is_some() => ("none", el()),
@@ -167,6 +160,24 @@ fn message(app: &Tint, width: f32, height: f32, glyph: &'static Icon, words: &st
         .child(s.label(words, 15.0, 500.0, 0.62).max_w(width - s.px(48.0)).wrap())
 }
 
+/// What is there for as long as an advertisement plays, which has no words of its own. Those of the song it comes
+/// before may be known already: they come with the song, and not on the advertisement's time.
+fn interval(app: &Tint, width: f32, height: f32) -> El {
+    let s = app.scale();
+    let place = col().size(width, height).center().gap(s.px(16.0));
+    // With the controls away the cover beside them has it, and the page of words nothing else.
+    if app.away() && app.nav.surface() != Surface::Lyrics {
+        return place;
+    }
+    let place = place.child(advert::mark("lyrics-advert", s, 24.0, 13.0));
+    if app.away() {
+        return place;
+    }
+    // A sentence to a line. Left to wrap beside the cover, it had its last two words alone under the others.
+    let why = t(advert::WHY).replacen(". ", ".\n", 1);
+    place.child(s.label(why, 15.0, 500.0, 0.62).align(Align::Center).max_w(width - s.px(48.0)).wrap())
+}
+
 /// The same for words that couldn't be had, with the way to ask for them again.
 fn failed(app: &Tint, message: El) -> El {
     if app.away() {
@@ -198,15 +209,13 @@ fn timed(app: &Tint, lines: &[Line], size: f32, width: f32, height: f32) -> El {
     let inset = s.px(12.0);
     let wide = width - inset * 2.0;
 
-    // The list is taller than the column by as much as makes the resting height
-    // its middle: Rune brings a line to the middle of what it scrolls in.
-    let resting = rest(app);
-    let above = height * (1.0 - 2.0 * resting);
-    let half = height * (1.0 - resting);
+    // The sung line rests in the middle, where Rune brings a line to, whatever is round the words. Anywhere
+    // higher the glass looked put there by mistake, in a panel and beside the cover alone.
+    let half = height / 2.0;
     let mut list = col()
         .key(LIST)
-        .absolute(0.0, -above)
-        .size(width, half * 2.0)
+        .absolute(0.0, 0.0)
+        .size(width, height)
         .scroll(ScrollSpec::default())
         .on_scroll_offset_state(|app: &mut Tint, at: ScrollPos, tx: &mut Tx| {
             let by_hand = matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum);
@@ -249,7 +258,7 @@ fn timed(app: &Tint, lines: &[Line], size: f32, width: f32, height: f32) -> El {
             }
             tx.live_only();
         });
-    let rest = [inset, wide, height * resting];
+    let rest = [inset, wide, half];
     if follow.rest.replace(rest) != rest {
         // One line's height until the sung line says how tall it is. What it said last holds until it
         // says it again, which it only does once it has moved by more than half a point.

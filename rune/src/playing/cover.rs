@@ -129,8 +129,9 @@ pub(crate) struct Stands {
     pub colours: Option<ArtId>,
     /// The playing song's cover while something of it is missing, and when to stop waiting.
     waits: Option<(ArtId, f64)>,
-    /// The song the cover was last there for.
+    /// The song the cover was last there for, and which of the player's songs that was.
     song: Option<String>,
+    generation: u64,
     /// When a cover last took another's place, on the app clock.
     turned: Option<f64>,
     /// How large it was last drawn, in points.
@@ -157,7 +158,9 @@ pub(crate) fn follow(app: &mut State, now: f64, tx: &mut Tx) -> bool {
         // Songs of one album wear one cover, and the disc turns over for each of them all the same.
         let song = app.player.track.as_ref().map(|track| &track.uri);
         if held && stands.song.as_ref() != song {
-            next = stands.song.replace(song.cloned().unwrap_or_default()).and(last).map(|last| (last, playing.clone()));
+            // Its address may be found out in the middle of a song (YouTube Music), which is no other for it.
+            let same = std::mem::replace(&mut stands.generation, app.player.generation) == app.player.generation;
+            next = stands.song.replace(song.cloned().unwrap_or_default()).and(last).filter(|_| !same).map(|last| (last, playing.clone()));
         }
         if read && stands.colours.as_ref() != Some(playing) {
             stands.colours = Some(playing.clone());
@@ -461,7 +464,7 @@ pub(crate) fn options(app: &Tint) -> El {
         .px(s.px(18.0))
         .py(s.px(16.0))
         .child(s.label(t("Cover and visualizer"), 18.0, 700.0, 1.0))
-        .children(crate::visuals::unheard(app, "cover-unheard"))
+        .children(crate::visuals::unheard(app, "cover-unheard", false))
         .child(group(app, "", "", looks::cover(app)))
         .child(group(app, "", note, looks::drawing(app)))
         .anchored_fit("cover", Side::Right, Align::Center, s.px(12.0))
@@ -607,6 +610,28 @@ mod tests {
         // Another song of the same record shows the same cover.
         window.update(|app, _| app.player.track = Some(Track { art: Some("two".into()), ..song("three") }));
         assert!(least(&mut window) > 0.999);
+    }
+
+    /// YouTube Music's page doesn't always say which song it plays, and may say so in the middle of it.
+    #[test]
+    fn the_disc_turns_over_for_another_song_and_not_for_another_address_of_the_same() {
+        let mut window = open();
+        let mut turns = |uri: &str, generation: u64| {
+            window.update(|app, tx| {
+                app.turn.can(true);
+                app.player.generation = generation;
+                app.player.track = Some(Track { uri: uri.into(), ..song("one") });
+                let now = app.now;
+                follow(app, now, tx);
+            });
+            let turns = window.state.turn.step(0.0, true).is_some();
+            window.state.turn.step(0.0, false);
+            turns
+        };
+        assert!(turns("ytmusic:player:one", 1));
+        assert!(turns("ytmusic:player:two", 2));
+        assert!(!turns("ytmusic:track:two", 2));
+        assert!(turns("ytmusic:track:three", 3));
     }
 
     #[test]

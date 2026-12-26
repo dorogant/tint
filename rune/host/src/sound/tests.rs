@@ -42,6 +42,9 @@ struct Room {
     /// The name of the output in use, and how often it was asked for.
     output: Mutex<Option<&'static str>>,
     looks: AtomicU64,
+    /// An earlier Tint may have left the player turned down here, and how often that was put right.
+    leaves: AtomicBool,
+    mends: AtomicU64,
 }
 
 #[derive(Clone, Default)]
@@ -84,6 +87,12 @@ impl Desk for Made {
         self.0.open.store(true, Ordering::Relaxed);
         self.0.log.lock().unwrap().push("play".into());
         Some(Box::new(Playing(self.0.clone())))
+    }
+
+    fn mend(&self, _: u32) -> bool {
+        assert!(!self.0.muted.load(Ordering::Relaxed), "the player is to be quiet now");
+        self.0.mends.fetch_add(1, Ordering::Relaxed);
+        self.0.leaves.load(Ordering::Relaxed)
     }
 
     fn place(&self) -> u64 {
@@ -314,6 +323,34 @@ fn the_equalizer_takes_a_player_over_only_once_it_was_heard() {
     assert_eq!(bench.want(&wants(true, true, false)), ["quiet", "end", "listen 7"]);
 }
 
+/// Where a crash can leave the player turned down, it is put right as it plays: a few times, as its
+/// output may come late, with each song, and whether or not anything else is wanted of the sound.
+#[test]
+fn a_player_an_earlier_tint_left_turned_down_is_put_right_as_it_plays() {
+    let mends = |bench: &Bench| bench.room.mends.swap(0, Ordering::Relaxed);
+    let mut bench = Bench::new(true);
+    bench.room.leaves.store(true, Ordering::Relaxed);
+    assert_eq!((bench.want(&wants(false, false, false)), mends(&bench)), (vec![], 0));
+    bench.want(&wants(true, false, false));
+    assert_eq!(mends(&bench), 1, "at once");
+    assert!(bench.pass(60.0).is_empty());
+    assert_eq!((mends(&bench), bench.due), (2, None), "and then nothing runs any more");
+    bench.want(&Wants { song: 2, ..wants(true, false, false) });
+    bench.want(&wants(false, false, false));
+    bench.pass(60.0);
+    assert_eq!((mends(&bench), bench.due), (1, None), "a pause ends it");
+    bench.want(&wants(true, false, false));
+    assert_eq!(mends(&bench), 1);
+    // The equalizer has it now, and turns it up again itself.
+    bench.want(&wants(true, false, true));
+    bench.pass(60.0);
+    assert_eq!(mends(&bench), 0);
+    // Where a tap's quiet ends with the tap there is nothing to put right.
+    let mut bench = Bench::new(true);
+    bench.want(&wants(true, false, false));
+    assert_eq!((mends(&bench), bench.due), (1, None));
+}
+
 /// Every band at nothing changes nothing. The player keeps its voice, with no second output, no
 /// delay and nothing to work out.
 #[test]
@@ -463,9 +500,13 @@ fn a_player_never_heard_is_told_of_and_listened_to_afresh_with_each_song() {
     assert!(bench.pass(4.0).is_empty() && bench.keeper.deaf());
     // The listener may have let Tint hear it meanwhile, which a tap from before doesn't show.
     assert_eq!(bench.want(&song(3, true)), ["end", "listen 7"]);
+    // And where that is, is another program's window.
+    let back = |returns| Wants { returns, ..song(3, true) };
+    assert_eq!(bench.want(&back(1)), ["end", "listen 7"]);
     assert!(bench.keeper.deaf(), "nothing was heard yet");
     bench.sounds = true;
     assert!(bench.pass(2.0).is_empty() && !bench.keeper.deaf());
+    assert!(bench.want(&back(2)).is_empty(), "it hears");
     // Heard once, one tap lasts, through other songs and through a long silence in one.
     bench.sounds = false;
     assert!(bench.pass(60.0).is_empty() && bench.want(&song(4, true)).is_empty());
@@ -794,6 +835,18 @@ fn plays(pump: &mut Pump, feed: &Feed, relief: &mut Relief, song: u64, (from, to
         pump.listen(song, Place { end_ms: at(block) * 1_000.0, length_ms: 64_000.0, volume: 80 }, relief);
         also(pump);
     }
+}
+
+/// A song that is heard from its beginning to its end with nobody looking leaves nothing out: neither the half second that
+/// goes by before anything is written down, nor its last step, which is over only when the song is.
+#[test]
+fn a_song_heard_once_from_its_beginning_to_its_end_is_known_all_through() {
+    let (feed, mut pump, mut relief) = (Feed::new(), Pump::new(), Relief::default());
+    feed.set_enabled(true);
+    plays(&mut pump, &feed, &mut relief, 1, (0.0, 64.0), Pump::UNSEEN.as_secs_f64(), |_| {});
+    let shape = relief.shape(tint_song::relief::bridged(64_000.0));
+    assert!(shape.iter().all(|step| step[3] > 0.0), "{:?} is missing", shape.iter().position(|step| step[3] == 0.0));
+    assert!(!relief.lacks(0, tint_song::relief::bridged(64_000.0)), "it would be listened to once more");
 }
 
 /// What is heard is written down where it is in its song, as often as it is read and whether or not it is analysed.

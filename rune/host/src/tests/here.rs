@@ -34,10 +34,19 @@ impl Deck {
     }
 
     pub(super) fn plays(&self, name: &str) {
+        self.plays_by(name, Vec::new());
+    }
+
+    /// A song whose artist is known. No words are looked for without one.
+    fn sings(&self, name: &str) {
+        self.plays_by(name, vec![tint_player::Artist { name: "DaftPunk".into(), uri: None }]);
+    }
+
+    fn plays_by(&self, name: &str, artists: Vec<tint_player::Artist>) {
         self.says(CoreEvent::Track(TrackInfo {
             uri: song_uri(name),
             name: name.into(),
-            artists: Vec::new(),
+            artists,
             album: None,
             duration_ms: 200_000.0,
             explicit: false,
@@ -499,6 +508,26 @@ fn a_refused_key_says_so_and_trying_again_leaves_the_bar_alone() {
     assert_eq!(host.state.player.notice, None, "the panel says it; the bar is another device's");
 }
 
+/// Spotify gives a player 90 days, and the next one is another program in another folder. The engine that ran the old
+/// one was asked to try again, which it did with the old one, for ever.
+#[test]
+fn after_a_player_that_is_past_its_days_the_newer_one_is_started() {
+    let (old, new) = (Arc::new(Deck::default()), Arc::new(Deck::default()));
+    let finders = [&old, &new].map(|deck| finds(deck, Some("a-key"), Vault::default(), open_gate()));
+    let looks = AtomicUsize::new(0);
+    let finder: Finder = Arc::new(move |client, named, wake| finders[looks.fetch_add(1, Ordering::Relaxed).min(1)](client, named, wake));
+    let mut host = Host::open(|_| None, chosen(), finder, Vault::default());
+    host.until("the old one is started", |_| !old.told().is_empty());
+    old.says(CoreEvent::SoloistExpired);
+    host.until("its days are over", |host| host.state.engine.stage == Stage::Expired);
+    host.session.send(&mut host.state, Intent::Reconnect);
+    assert_eq!(host.state.engine.stage, Stage::Starting);
+    host.until("the newer one is started", |_| !new.told().is_empty());
+    assert!(old.told().iter().all(|told| !told.starts_with("start")), "the old one is left alone");
+    new.says(CONNECTED);
+    host.until("songs play here", |host| host.session.plays_here() && host.state.engine.stage == Stage::Ready);
+}
+
 #[test]
 fn stopping_here_ends_the_engine_and_steers_the_other_device_again() {
     let deck = Arc::new(Deck::default());
@@ -618,6 +647,169 @@ fn logging_out_forgets_the_key_and_whose_player_it_was_and_disconnecting_the_lib
     }
     vault.flush();
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Soloist says about once a second where the song is. A poll that reports a change has the whole view built.
+#[test]
+fn a_position_that_agrees_with_the_bar_is_no_change() {
+    let deck = Arc::new(Deck::default());
+    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    deck.says(CONNECTED);
+    deck.plays("Voyager");
+    // Whether it is liked is asked after everything else that a song brings with it.
+    host.until("it plays, and all about it is known", |host| {
+        host.state.player.clock.running && host.session.rests() && host.state.saved.get(&song_uri("Voyager")).is_some()
+    });
+    // The app clock stands still here, and the song on the bar with it.
+    let bar = host.state.player.position_ms(host.state.now);
+    let mut says = |position_ms: f64| {
+        deck.says(CoreEvent::Position { position_ms });
+        host.session.poll(&mut host.state)
+    };
+    let changes = [0.0, 60.0, 30.0, 90.0, 10.0].map(|off| says(bar + off));
+    assert_eq!(changes, [false; 5]);
+    assert!(says(bar + 5_000.0));
+    // The engine's clock is the real one, and has gone on since it was heard.
+    assert!((5_000.0..6_000.0).contains(&(host.state.player.position_ms(host.state.now) - bar)));
+}
+
+/// Music goes on for hours behind a hidden window, and nobody sees there whether a song is liked.
+/// Back in view, the one that plays by then is asked about, and none that came and went.
+#[test]
+fn songs_that_come_and_go_behind_a_hidden_window_are_not_asked_about() {
+    let deck = Arc::new(Deck::default());
+    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    deck.says(CONNECTED);
+    // The devices are asked for on the same thread, behind whatever the song had asked: once they are back, so is that.
+    let plays = |host: &mut Host, name: &str| {
+        deck.plays(name);
+        host.until("the song", |host| shown(host) == Some(name));
+        behind(host);
+    };
+    let asked = |host: &Host| -> Vec<String> {
+        host.to("GET", "/v1/me/library/contains").iter().map(|request| request.param("uris").unwrap().to_owned()).collect()
+    };
+    plays(&mut host, "Voyager");
+    host.until("whether it is liked", |host| host.state.saved.get(&song_uri("Voyager")).is_some());
+    assert_eq!(asked(&host), [song_uri("Voyager")]);
+
+    host.state.visible = false;
+    for name in ["Aerodynamic", "Teardrop", "Angel"] {
+        plays(&mut host, name);
+    }
+    assert_eq!(asked(&host).len(), 1, "nobody sees whether they are liked: {:?}", asked(&host));
+    assert_eq!(host.session.wake_at(), None, "nor is anything put off that would wake the window");
+
+    host.state.visible = true;
+    host.until("whether the last one is liked", |host| host.state.saved.get(&song_uri("Angel")).is_some());
+    behind(&mut host);
+    assert_eq!(asked(&host), [song_uri("Voyager"), song_uri("Angel")]);
+}
+
+/// Until all that was sent to Spotify's player thread before now has been answered.
+fn behind(host: &mut Host) {
+    host.state.connect.available = true;
+    host.state.toolbar.open = Some(tint_ui::model::ConnectSection::Devices);
+    host.send(Intent::RefreshConnect(tint_ui::model::ConnectSection::Devices));
+    host.until("the devices", |host| !host.state.connect.loading);
+}
+
+/// An engine that plays at a window in front, and LRCLIB, which knows words for every song. It answers once `hold` is open.
+fn sung(hold: Gate) -> (Arc<Deck>, Host) {
+    let deck = Arc::new(Deck::default());
+    let words = move |request: &Request| {
+        if request.path != "/api/get" {
+            return None;
+        }
+        hold.wait();
+        Reply::json(format!(r#"{{"syncedLyrics":"[00:02]{}"}}"#, request.param("track_name").unwrap()))
+    };
+    let mut host = Host::open(words, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    deck.says(CONNECTED);
+    (deck, host)
+}
+
+/// `name` comes on, and what was asked about its words is answered. A question shows at once as `Loading`.
+fn sing(deck: &Deck, host: &mut Host, name: &str) {
+    deck.sings(name);
+    host.until("the song", |host| shown(host) == Some(name));
+    host.until("its words, if they were asked for", |host| host.state.player.lyrics != Lyrics::Loading);
+}
+
+fn words(host: &Host) -> Option<&str> {
+    match &host.state.player.lyrics {
+        Lyrics::Synced(lines) => lines.first().map(|line| line.text.as_str()),
+        _ => None,
+    }
+}
+
+/// The songs whose words were asked for.
+fn looked_up(host: &Host) -> Vec<String> {
+    host.to("GET", "/api/get").iter().map(|request| request.param("track_name").unwrap().to_owned()).collect()
+}
+
+/// Music goes on for hours behind a hidden window, and nobody reads the words there. Back in view, those of the
+/// song that plays by then are looked up, and of none that came and went.
+#[test]
+fn no_words_are_looked_up_behind_a_hidden_window_whose_page_has_none() {
+    for surface in [Surface::Library, Surface::NowPlaying] {
+        let (deck, mut host) = sung(open_gate());
+        host.state.settings.split_lyrics = false;
+        host.state.nav.show(surface);
+        sing(&deck, &mut host, "Voyager");
+        assert_eq!((words(&host), looked_up(&host)), (Some("Voyager"), vec!["Voyager".to_owned()]));
+
+        host.state.visible = false;
+        for name in ["Aerodynamic", "Teardrop", "Angel"] {
+            sing(&deck, &mut host, name);
+        }
+        assert_eq!(looked_up(&host), ["Voyager"], "nobody reads the others, on {surface:?}");
+
+        host.state.visible = true;
+        host.session.poll(&mut host.state);
+        assert_eq!(host.state.player.lyrics, Lyrics::Loading, "the words of the first song are not those of the last");
+        host.until("the words of the last one", |host| words(host) == Some("Angel"));
+        assert_eq!(looked_up(&host), ["Voyager", "Angel"]);
+    }
+}
+
+/// A page with the words on it has them there when it comes back.
+#[test]
+fn a_hidden_page_with_the_words_on_it_looks_each_of_them_up() {
+    for surface in [Surface::Lyrics, Surface::NowPlaying] {
+        let (deck, mut host) = sung(open_gate());
+        host.state.nav.show(surface);
+        host.state.visible = false;
+        let songs = ["Voyager", "Aerodynamic", "Teardrop", "Angel"];
+        for name in songs {
+            sing(&deck, &mut host, name);
+            assert_eq!(words(&host), Some(name), "on {surface:?}");
+        }
+        assert_eq!(looked_up(&host), songs);
+    }
+}
+
+#[test]
+fn words_that_come_while_the_window_is_hidden_are_there_on_return() {
+    let gate = Gate::default();
+    let (deck, mut host) = sung(gate.clone());
+    deck.sings("Voyager");
+    host.until("the question", |host| looked_up(host) == ["Voyager"]);
+    host.until("whether it is liked", |host| host.state.saved.get(&song_uri("Voyager")).is_some());
+    host.state.visible = false;
+    behind(&mut host);
+    host.rest();
+    while host.woken.try_recv().is_ok() {}
+    gate.open();
+    host.woken.recv_timeout(Duration::from_secs(10)).expect("the answer wakes the window");
+    host.session.poll(&mut host.state);
+
+    host.state.visible = true;
+    host.until("the words", |host| words(host) == Some("Voyager"));
+    assert_eq!(looked_up(&host), ["Voyager"]);
 }
 
 #[test]

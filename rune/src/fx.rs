@@ -47,6 +47,11 @@ const PLAYHEAD: u32 = 12;
 const RIBS: u32 = 16;
 const FLIP: u32 = 17;
 const SHED: u32 = 18;
+const BARS: u32 = 19;
+const PILL: u32 = 20;
+
+/// How far past a small control the shadow of its glass goes: `REACH` in pill.wgsl.
+const SHADOW: f32 = 24.0;
 
 /// What a piece of `GLASS` looks through, in the mark's second byte.
 ///
@@ -209,12 +214,20 @@ pub(crate) fn crystal(on: On) -> El {
         .effect_fallback_border(1.0, Color::WHITE.alpha(0.08))
 }
 
-/// Glass that bends what it stands on at its edge, which only just catches the light: the small
-/// controls that stand next to each other in the window's frame, and those on a page. Lit in
-/// full they were a row of silver outlines.
-pub fn quiet(on: On, veil: f32) -> El {
-    let slot = glass_slot(on.looks, 0.0, both(on.veil, veil), 0.72, 24.0);
-    if on.looks == DRAWN { over(slot) } else { slot }
+/// The glass of a small control: the toolbar's, and those on a page. It is a little lighter than what
+/// it stands `on`, which shows through blurred and is bent at its edge, and only a hair of that edge
+/// catches the light, at the upper left and the lower right (`pill.wgsl`). `plate` is how dark a plate
+/// stands in for it where nothing is to show through (`Eyes`).
+pub fn quiet(on: On, plate: f32) -> El {
+    if eyes().solid {
+        return solid(plate, true);
+    }
+    // Until the graphics chip is ready, what it makes of what is behind it, but for the blur.
+    effect(PILL + (on.looks << 8))
+        .effect_data([on.veil, 0.0, 0.0, 0.0])
+        .effect_bleed(SHADOW)
+        .effect_fallback(Color::srgb(0x5d6066).alpha(0.35))
+        .effect_fallback_border(1.0, Color::WHITE.alpha(0.06))
 }
 
 /// Until the graphics chip is ready glass is a flat plate, about as light as what it shows of
@@ -384,6 +397,11 @@ pub fn radar(color: u32, reach: f32, period: f32) -> El {
     effect(PULSE).effect_data([0.0, (color & 0xff_ffff) as f32, period, reach]).effect_bleed(reach + 8.0)
 }
 
+/// The six bars beside what plays, as tall as the visualizer's `Meter` has them.
+pub(crate) fn bars(color: u32) -> El {
+    effect(BARS).effect_data([(color & 0xff_ffff) as f32, 0.0, 0.0, 0.0])
+}
+
 /// The window-wide slot a ripple is drawn in. The root view adds it while one is
 /// under way (`State::ripple`) and no view needs to. It is there at once: what fades in is
 /// drawn apart from the window until it has, with nothing behind it, and the wave that
@@ -507,13 +525,13 @@ fn layer(kind: u32, variant: u32, d: [f32; 4], shape: Shape, least: f32, second:
             }
             if d[1] > 0.0 { Fx::fill(metal.border(d[1])) } else { Fx::fill(metal) }
         }
-        // Dull glass (1) only darkens what it is given to look through, blurred or not. The
-        // rest also bends it at a rim, which is lit by what is left. Where it finds nothing behind
-        // itself (a page that fades is drawn apart from the window) it must stay see-through, which
-        // is what `preserve_backdrop_alpha` is: by default it closes over the hole in black.
+        // It darkens what it is given to look through, blurred or not, and bends none of it: small
+        // controls do, and have glass of their own (`PILL`). Its rim is lit by what it is short of dull
+        // (1). Where it finds nothing behind itself (a page that fades is drawn apart from the window)
+        // it must stay see-through, which is what `preserve_backdrop_alpha` is: by default it closes
+        // over the hole in black.
         GLASS => {
             let [_, veil, dull, _] = d;
-            let flat = dull >= 1.0 || variant == EDGED;
             let rim = (1.0 - dull) * if least > 120.0 { 0.8 } else { 1.1 };
             // The part of `EDGED` glass that is drawn whole darkens too, and lights less.
             let (veil, rim) =
@@ -525,9 +543,9 @@ fn layer(kind: u32, variant: u32, d: [f32; 4], shape: Shape, least: f32, second:
                 // A bevel wider than a third of a small pill leaves it no flat face.
                 bevel: (least * 0.3).min(12.0),
                 rim,
-                depth: if flat { 0.0 } else { 14.0 },
-                dispersion: if flat { 0.0 } else { 0.16 },
-                magnification: if flat { 1.0 } else { 1.05 },
+                depth: 0.0,
+                dispersion: 0.0,
+                magnification: 1.0,
                 union_k: clear::MERGE,
                 shadow: 0.25,
                 preserve_backdrop_alpha: true,

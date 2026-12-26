@@ -5,13 +5,13 @@
 
 use crate::app::{Intent, TOOLBAR, Tint};
 use crate::components::pill;
-use crate::controls::{PRESSED, sheen};
+use crate::controls::{PRESSED, sheen, sheen_within};
 use crate::fx::On;
 use crate::icons::{BACK, BACKDROP, CAPTION, PALETTE, SCREEN, SETTINGS};
 use crate::model::ConnectSection;
 use crate::motion::{BOUNCE, answers, turns};
 use crate::navigation::{Service, Surface};
-use crate::theme::{Scale, WHITE, accent};
+use crate::theme::{WHITE, accent};
 use crate::words::{fill, t};
 use crate::youtube::Action;
 use rune::{ChromeInsets, El, Icon, Tx, el, row, spacer};
@@ -57,13 +57,26 @@ pub fn overlay(app: &Tint) -> Option<El> {
     app.toolbar.open.map(|section| crate::connect::panel(app, section))
 }
 
+/// How tall a piece of glass in the strip is, in Compact points: at Standard on a Mac as tall as the
+/// glass in the toolbars of the system's own apps, 36.
+const GLASS: f32 = 32.0;
+
+/// How far what is lit on a piece of glass (the choice, what the pointer is on) stands in from its edge.
+const INSET: f32 = 3.0;
+
+/// The size of the words in the strip: the system's own there, 13 at Standard on a Mac.
+pub(crate) const WORDS: f32 = 11.75;
+
 /// The strip across the top: Back, Search in the middle of the window over the library, and at the
 /// end the tools, with those of the player and the words before them. The window's own buttons stand
 /// at one of its ends and take `chrome` of it: the first on a Mac, the last on Windows.
 pub fn toolbar(app: &Tint, width: f32, chrome: ChromeInsets) -> El {
     let s = app.scale();
     let strip = s.px(TOOLBAR);
-    let height = s.px(36.0).min(strip - s.px(12.0));
+    // With as much of the strip over it as under it in whole points: with half a point its hair of light
+    // lay between two rows of a screen that has one to the point.
+    let height = s.px(GLASS);
+    let height = height + (strip - height) % 2.0;
     let gap = s.px(12.0);
     // The Mac's round buttons want more air beside them than Windows' square ones,
     // which bring their own.
@@ -72,20 +85,19 @@ pub fn toolbar(app: &Tint, width: f32, chrome: ChromeInsets) -> El {
 
     // Each opens a popover, and the same button closes it. Settings opens over
     // the whole window instead.
-    let visuals = popover(app, "tool-visuals", "Visuals", "Live background", &BACKDROP, app.toolbar.visuals)
+    let visuals = popover(app, height, "tool-visuals", ["Visuals", "Live background"], &BACKDROP, app.toolbar.visuals)
         .on_press(|app: &mut Tint, tx: &mut Tx| toggle(app, tx, "tool-visuals", |toolbar| &mut toolbar.visuals));
-    let appearance = popover(app, "tool-appearance", "Appearance", "Appearance", &PALETTE, app.toolbar.appearance)
+    let appearance = popover(app, height, "tool-appearance", ["Appearance", "Appearance"], &PALETTE, app.toolbar.appearance)
         .on_press(|app: &mut Tint, tx: &mut Tx| toggle(app, tx, "tool-appearance", |toolbar| &mut toolbar.appearance));
-    let settings = popover(app, "tool-settings", "Settings", "Settings", &SETTINGS, app.preferences.open.is_some())
+    let settings = popover(app, height, "tool-settings", ["Settings", "Settings"], &SETTINGS, app.preferences.open.is_some())
         .on_press(|app: &mut Tint, tx: &mut Tx| app.open_settings(None, tx));
     let tools = [visuals, appearance, settings];
-    let between = s.px(4.0);
-    let tools_width = tools.len() as f32 * (s.px(TOOL) + between) + between;
+    let tools_width = tools.len() as f32 * height;
     // With a popover open a press goes from one tool to the next, or closes what the tool
     // opened. With the sheet of playlists open it closes that and no more, like any press
     // outside it: the sheet has the keyboard, and a popover beside it could not be used.
     let tools = tools.into_iter().map(|tool| tool.modal_exempt(app.toolbar.is_open()));
-    let tools = tools.fold(pill(On::BACKGROUND, height).key("tools").px(between).gap(between), |group, tool| group.child(tool));
+    let tools = tools.fold(pill(On::BACKGROUND, height).key("tools"), |group, tool| group.child(tool));
     // They stay as the pages turn. In TV mode they give way to its one button.
     let (back, tools) = (turns(app, back(app, height)), turns(app, tools));
 
@@ -117,12 +129,12 @@ const NAME: f32 = 220.0;
 /// which says where it leads. The arrow stands in the same place on both.
 fn back(app: &Tint, height: f32) -> El {
     let s = app.scale();
-    let arrow = 19.0;
+    let arrow = 20.0;
     let button = pill(On::BACKGROUND, height).key("back").role("button");
     let face = face(height).pl(((height - s.px(arrow)) / 2.0).floor());
     // In Tint's look the site has no way back of its own in sight.
     let site = crate::youtube::in_view(app) && crate::youtube::dressed(app) && app.youtube.can_go_back;
-    if !app.nav.can_go_back() && !site {
+    if !app.nav.can_go_back() && !site && !crate::welcome::lies_over(app) {
         // The same children as when it works, so the glyph keeps its identity when it does.
         let button = button.label(t("Back")).disabled(true).child(sheen(height / 2.0).opacity(0.0));
         return button.child(face.w(height).child(s.symbol(&BACK, arrow, 0.34)));
@@ -140,8 +152,8 @@ fn back(app: &Tint, height: f32) -> El {
         Surface::NowPlaying => t("Now Playing"),
         Surface::Lyrics => t("Lyrics"),
     };
-    let name = s.told(place, 12.5, 600.0, 0.96, s.px(NAME)).key("back-name");
-    button.label(fill("Back to %@", &[place])).child(face.gap(s.px(4.0)).pr(s.px(15.0)).child(turns(app, name)))
+    let name = s.told(place, WORDS, 600.0, 0.96, s.px(NAME)).key("back-name");
+    button.label(fill("Back to %@", &[place])).child(face.pr(s.px(14.0)).child(turns(app, name)))
 }
 
 /// What is on a pill `height` tall that grows and shrinks as the pages turn, cut off where it ends
@@ -155,34 +167,37 @@ fn face(height: f32) -> El {
 /// buttons right under this one.
 fn stage(app: &Tint, height: f32) -> El {
     let s = app.scale();
-    let between = s.px(4.0);
-    let screen = tool(s, "tv-mode", t("Hide controls"))
+    let screen = tool(height, "tv-mode", t("Hide controls"))
         .help(t("Hide controls"))
         .focusable(true)
         .hover_group_pointer()
         .press_scale(PRESSED)
         .on_press(|app: &mut Tint, tx: &mut Tx| app.put_away(true, tx))
-        .child(sheen(s.px(TOOL) / 2.0))
-        .child(s.symbol(&SCREEN, 16.0, 0.86));
-    let face = face(height).px(between).gap(between).child(screen);
-    let face = if app.nav.surface() == Surface::NowPlaying { face.child(beside(app)) } else { face };
+        .child(sheen_within(height / 2.0, s.px(INSET)))
+        .child(s.symbol(&SCREEN, 17.0, 0.9));
+    let face = face(height).child(screen);
+    let face = if app.nav.surface() == Surface::NowPlaying { face.child(beside(app, height)) } else { face };
     pill(On::BACKGROUND, height).key("stage-tools").child(face)
 }
 
-/// Shows the words beside the player, or puts them away.
-fn beside(app: &Tint) -> El {
+/// Shows the words beside the player, or puts them away. While they are there it is a lit capsule on
+/// the glass, which is as much of it to be seen over it as beside it and under it.
+fn beside(app: &Tint, height: f32) -> El {
     let s = app.scale();
     let split = app.settings.split_lyrics;
-    let tall = s.px(TOOL);
-    let ink = if split { 1.0 } else { 0.86 };
+    let inset = s.px(INSET);
+    let tall = height - inset * 2.0;
+    let ink = if split { 1.0 } else { 0.9 };
     row()
         .key("toggle-lyrics")
         .h(tall)
-        .px(s.px(11.0))
+        .mr(inset)
+        .pl(s.px(10.0))
+        .pr(s.px(12.0))
         .radius(tall / 2.0)
         .center()
         .gap(s.px(6.0))
-        .fill(if split { accent().alpha(0.3) } else { WHITE.alpha(0.0) })
+        .fill(if split { accent().alpha(0.22) } else { WHITE.alpha(0.0) })
         .role("button")
         .label(t("Lyrics"))
         .help(if split { t("Hide lyrics") } else { t("Show lyrics") })
@@ -193,32 +208,29 @@ fn beside(app: &Tint) -> El {
         .on_press(|app: &mut Tint| app.settings.split_lyrics ^= true)
         .child(sheen(tall / 2.0))
         .child(s.symbol(&CAPTION, 15.0, ink))
-        .child(s.label(t("Lyrics"), 12.5, 600.0, ink))
+        .child(s.label(t("Lyrics"), WORDS, 600.0, ink))
 }
 
-/// A tool's side in Compact points.
-const TOOL: f32 = 28.0;
-
-/// The round place of one tool in the group of them.
-fn tool(s: Scale, key: &'static str, name: &'static str) -> El {
-    let side = s.px(TOOL);
-    el().key(key).size(side, side).radius(side / 2.0).center().role("button").label(name)
+/// The place of one tool in a group of them on glass `height` tall: as wide as that, so the first and the
+/// last stand in the round ends of it.
+fn tool(height: f32, key: &'static str, name: &'static str) -> El {
+    el().key(key).size(height, height).radius(height / 2.0).center().role("button").label(name)
 }
 
-/// A tool that opens something. The caller adds what a press does.
-fn popover(app: &Tint, key: &'static str, name: &'static str, tip: &'static str, glyph: &'static Icon, open: bool) -> El {
+/// A tool that opens something, by its name and by what it is said to be for. The caller adds what a press does.
+fn popover(app: &Tint, height: f32, key: &'static str, said: [&'static str; 2], glyph: &'static Icon, open: bool) -> El {
     let s = app.scale();
-    let (name, tip) = (t(name), t(tip));
+    let [name, tip] = said.map(t);
     // While its popover is open the tool stays lit.
-    let light = sheen(s.px(TOOL) / 2.0);
+    let light = sheen_within(height / 2.0, s.px(INSET));
     let light = if open { light.group_opacity(1.0, 1.0) } else { light };
-    let button = tool(s, key, name)
+    let button = tool(height, key, name)
         .focusable(true)
         .expanded(open)
         .hover_group_pointer()
         .press_scale(PRESSED)
         .child(light)
-        .child(answers(app, key, BOUNCE, s.symbol(glyph, 17.0, if open { 1.0 } else { 0.86 })));
+        .child(answers(app, key, BOUNCE, s.symbol(glyph, 18.0, if open { 1.0 } else { 0.9 })));
     // Closed, the button says what it opens. Open, the popover's title says it,
     // and a tip would lie across its corner.
     if open { button } else { button.help(tip) }

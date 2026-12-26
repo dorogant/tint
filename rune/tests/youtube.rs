@@ -44,8 +44,15 @@ fn chosen() -> Tint {
     app
 }
 
-/// The site, loaded.
+/// The site, loaded, with nothing left to ask about its look.
 fn opened() -> Tint {
+    let mut app = asked_for_a_look();
+    app.settings.youtube_look_asked = true;
+    app
+}
+
+/// The site, loaded for the first time.
+fn asked_for_a_look() -> Tint {
     let mut app = chosen();
     app.youtube.stage = Stage::Ready;
     let slot = NativeView::new();
@@ -95,6 +102,27 @@ fn asked(action: Action) -> Vec<Intent> {
     vec![Intent::YouTube(action)]
 }
 
+/// The words an element shows.
+fn reads(runtime: &Runtime<Tint>, key: &str) -> String {
+    let element = runtime.elements().into_iter().find(|element| element.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("missing {key}"));
+    element.text.unwrap_or_default().to_string()
+}
+
+/// Lets one look give way to the other, which it does as any page to the next: the site is away for a blink,
+/// and then has its new place at once, whole, for it is laid out again at every size it is given.
+fn in_one_step(runtime: &mut Runtime<Tint>) {
+    let mut places = Vec::new();
+    for frame in 0..40 {
+        let views = runtime.native_views();
+        assert!(views.len() == 1 || views.is_empty() && frame < 8, "{} web views at frame {frame}", views.len());
+        places.extend(views.iter().map(|view| view.rect));
+        places.dedup();
+        assert!(places.len() < 2, "frame {frame}: {places:?}");
+        runtime.frame(FRAME);
+    }
+    assert!(runtime.native_views()[0].occluders.is_empty(), "nothing is left over it");
+}
+
 fn song(service: Service) -> impl FnOnce(&mut State) {
     move |state| {
         state.player.service = service;
@@ -113,19 +141,149 @@ fn song(service: Service) -> impl FnOnce(&mut State) {
 }
 
 #[test]
-fn the_site_is_offered_first_beside_the_sidebar_and_opened_when_asked_for() {
+fn the_card_beside_the_sidebar_signs_in_or_goes_on_without_an_account() {
     let mut runtime = runtime(chosen);
     assert!(shows(&runtime, "service-spotify") && shows(&runtime, "bar"));
     assert!(runtime.native_views().is_empty());
-    tap(&mut runtime, "youtube-open");
-    assert_eq!(sent(&mut runtime), asked(Action::Open));
-    tap(&mut runtime, "youtube-browser");
-    assert_eq!(sent(&mut runtime), asked(Action::Browser));
+    for (button, action) in [("youtube-signin", Action::SignIn), ("youtube-open", Action::Open)] {
+        tap(&mut runtime, button);
+        assert_eq!(sent(&mut runtime), asked(action));
+    }
     // Signed out a moment ago: what the site kept is still being removed.
     arrive(&mut runtime, |state| state.youtube.stage = Stage::Clearing);
     assert!(shows(&runtime, "youtube-clearing"));
-    tap(&mut runtime, "youtube-open");
-    assert!(sent(&mut runtime).is_empty());
+    for button in ["youtube-signin", "youtube-open"] {
+        tap(&mut runtime, button);
+        assert!(sent(&mut runtime).is_empty(), "{button}");
+    }
+}
+
+#[test]
+fn the_first_run_goes_straight_to_googles_page() {
+    let mut runtime = runtime(|| {
+        let mut app = chosen();
+        app.nav.show_service(Service::Spotify);
+        app.nav.show(Surface::Lyrics);
+        app
+    });
+    runtime.update(tint_ui::youtube::begin);
+    runtime.frame(FRAME);
+    assert_eq!((runtime.state.nav.surface(), runtime.state.nav.service()), (Surface::Library, Service::YouTubeMusic));
+    assert_eq!(sent(&mut runtime), asked(Action::SignIn));
+}
+
+/// The strip above Google's pages: what to do, whose page it is, and the way back. Nothing else.
+#[test]
+fn over_googles_pages_there_is_one_thing_to_do_and_one_way_back() {
+    let mut runtime = runtime(chosen);
+    // From the press on, while the page is still on its way.
+    arrive(&mut runtime, |state| {
+        let slot = NativeView::new();
+        slot.set_occupied(true);
+        (state.youtube.stage, state.youtube.slot, state.youtube.signing_in) = (Stage::Loading, Some(slot), true);
+    });
+    assert_eq!(reads(&runtime, "youtube-title"), "Step 1 of 2 · Sign in with your Google account");
+    assert!(shows(&runtime, "youtube-coming"));
+    let place = runtime.native_views()[0].rect;
+    arrive(&mut runtime, |state| (state.youtube.stage, state.youtube.host) = (Stage::Ready, Some("accounts.google.com".into())));
+    assert!(!shows(&runtime, "youtube-coming"));
+    assert_eq!(runtime.native_views()[0].rect, place, "Google's page is laid out once");
+    assert_eq!(reads(&runtime, "youtube-host"), "accounts.google.com");
+    for other in ["youtube-leave", "youtube-reload", "youtube-account", "youtube-look", "youtube-redraw", "service-spotify"] {
+        assert!(!shows(&runtime, other), "{other}");
+    }
+    let mut told = |change: fn(&mut State)| {
+        arrive(&mut runtime, change);
+        (reads(&runtime, "youtube-title"), reads(&runtime, "youtube-about"))
+    };
+    let words = |title: &str, about: &str| (title.to_owned(), about.to_owned());
+    assert_eq!(told(|state| state.youtube.passkey = true), words("Passkeys don’t work here", "Press “Try another way” on the page, then use your password or a code."));
+    assert_eq!(told(|state| state.youtube.passkey = false).1, "This is Google’s own page. Tint never sees your password.");
+    assert_eq!(told(|state| state.youtube.host = Some("consent.youtube.com".into())), words("Google asks about cookies", "Choose either one at the bottom of the page: the music comes next."));
+    // Who has said how the site shall look has one step and no count of them.
+    assert_eq!(told(|state| (state.youtube.host, state.settings.youtube_look_asked) = (Some("accounts.google.com".into()), true)).0, "Sign in with your Google account");
+    tap(&mut runtime, "youtube-signin-back");
+    assert_eq!(sent(&mut runtime), asked(Action::Leave));
+    // A page that didn't come, over the one before it: said in the strip, which can ask for it again.
+    arrive(&mut runtime, |state| state.youtube.stage = Stage::Failed);
+    assert_eq!([reads(&runtime, "youtube-title"), reads(&runtime, "youtube-about")], ["Couldn’t load the page", "Check your connection, then try again."]);
+    assert_eq!((runtime.native_views().len(), shows(&runtime, "youtube-number")), (1, false));
+    tap(&mut runtime, "youtube-reload");
+    assert_eq!(sent(&mut runtime), asked(Action::Reload));
+    // And with nothing before it: said in the middle, with the way back where it was.
+    arrive(&mut runtime, |state| state.youtube.host = None);
+    assert!(runtime.native_views().is_empty() && shows(&runtime, "youtube-signin-back"));
+    tap(&mut runtime, "youtube-retry");
+    assert_eq!(sent(&mut runtime), asked(Action::Reload));
+}
+
+/// Once, at the first look at the site, and either answer is the last word.
+#[test]
+fn the_site_is_redrawn_or_left_as_it_is_by_one_press_and_never_asked_about_again() {
+    for (button, original) in [("youtube-redraw", false), ("youtube-keep", true)] {
+        let mut runtime = runtime(asked_for_a_look);
+        arrive(&mut runtime, |state| state.youtube.came_in = true);
+        assert_eq!(reads(&runtime, "youtube-title"), "Step 2 of 2 · Let Tint redraw YouTube Music");
+        assert_eq!(reads(&runtime, "youtube-about"), "You’re in. You can switch back at any time.");
+        tap(&mut runtime, button);
+        assert_eq!((runtime.state.settings.youtube_original, runtime.state.settings.youtube_look_asked), (original, true));
+        in_one_step(&mut runtime);
+        assert!(!shows(&runtime, "youtube-step") && sent(&mut runtime).is_empty());
+        assert_eq!((shows(&runtime, "service-spotify"), shows(&runtime, "youtube-look")), (!original, original), "{button}");
+        // Back to YouTube's look by the menu, and the question doesn't come back with it.
+        runtime.update(|app, _| tint_ui::youtube::redraw(app, false));
+        runtime.frame(FRAME);
+        in_one_step(&mut runtime);
+        assert!(shows(&runtime, "youtube-look") && !shows(&runtime, "youtube-step"));
+        tap(&mut runtime, "youtube-look");
+        in_one_step(&mut runtime);
+        assert!(tint_ui::youtube::dressed(&runtime.state) && shows(&runtime, "service-spotify"));
+    }
+}
+
+#[test]
+fn nobody_is_told_that_they_are_in_who_isnt_and_a_chosen_look_is_not_asked_about() {
+    let mut runtime = runtime(asked_for_a_look);
+    let offer = "Let Tint redraw YouTube Music";
+    for (came_in, signed_in) in [(false, None), (false, Some(false)), (true, Some(false)), (false, Some(true))] {
+        arrive(&mut runtime, |state| (state.youtube.came_in, state.youtube.signed_in) = (came_in, signed_in));
+        assert_eq!(reads(&runtime, "youtube-title"), offer, "{came_in} {signed_in:?}");
+    }
+    // The strip keeps the way to the other service, whose sidebar the site has the room of.
+    tap(&mut runtime, "youtube-leave");
+    assert_eq!(runtime.state.nav.service(), Service::Spotify);
+    press(&mut runtime, Key::Command('2'));
+    // What went wrong is said first, and a site that has changed can't be redrawn.
+    for change in [|state: &mut State| state.youtube.stage = Stage::Failed, |state: &mut State| (state.youtube.stage, state.youtube.strange) = (Stage::Ready, true)] {
+        arrive(&mut runtime, change);
+        assert!(!shows(&runtime, "youtube-step") && shows(&runtime, "youtube-host"));
+    }
+    // Chosen in Settings, before the question or instead of it.
+    arrive(&mut runtime, |state| (state.youtube.strange, state.settings.youtube_original) = (false, false));
+    assert!(!shows(&runtime, "youtube-step") && tint_ui::youtube::dressed(&runtime.state));
+}
+
+/// While the first page is on its way the room says so in its middle, in either look.
+#[test]
+fn the_room_of_the_site_says_what_is_on_its_way() {
+    let mut runtime = runtime(asked_for_a_look);
+    let place = runtime.native_views()[0].rect;
+    for original in [true, false] {
+        arrive(&mut runtime, |state| {
+            state.settings.youtube_original = original;
+            (state.youtube.stage, state.youtube.host) = (Stage::Loading, None);
+        });
+        let ([x, y, w, h], [left, top, width, height]) = (rect(&runtime, "youtube-coming"), runtime.native_views()[0].rect);
+        assert!((x + w / 2.0 - left - width / 2.0).abs() < 1.0 && (y + h / 2.0 - top - height / 2.0).abs() < 1.0, "in the middle");
+        // Windows' web view is a dark plate by then, and this is cut out of it: this and no more.
+        let over: Vec<_> = runtime.native_views()[0].occluders.iter().map(|over| over.rect).collect();
+        assert!(!over.is_empty() && over.iter().all(|over| over[0] >= x - 1.0 && over[1] >= y - 1.0 && over[0] + over[2] <= x + w + 1.0 && over[1] + over[3] <= y + h + 1.0), "{over:?}");
+        if original {
+            assert_eq!([left, top, width, height], place, "the room of the question is there from the start");
+        }
+        arrive(&mut runtime, |state| (state.youtube.stage, state.youtube.host) = (Stage::Ready, Some("music.youtube.com".into())));
+        assert!(!shows(&runtime, "youtube-coming") && runtime.native_views()[0].occluders.is_empty());
+    }
 }
 
 #[test]
@@ -243,25 +401,102 @@ fn the_player_is_a_press_away_from_the_sites_page_whichever_bar_is_there() {
     }
 }
 
+/// Google's page puts the caret in its field, and nobody saw one there: what was typed went to Tint's window,
+/// which opened the search at the first F of an address.
+#[test]
+fn who_is_sent_to_googles_page_types_there_at_once() {
+    let mut runtime = runtime(chosen);
+    let theirs = |runtime: &mut Runtime<Tint>| {
+        let mut theirs = false;
+        runtime.update(|_, tx| theirs = tx.focus_within("youtube-site"));
+        theirs
+    };
+    let turn = |runtime: &mut Runtime<Tint>, change: fn(&mut State)| {
+        arrive(runtime, change);
+        runtime.frame(FRAME);
+    };
+    turn(&mut runtime, |state| {
+        let slot = NativeView::new();
+        slot.set_occupied(true);
+        (state.youtube.stage, state.youtube.slot, state.youtube.signing_in) = (Stage::Loading, Some(slot), true);
+    });
+    assert!(!theirs(&mut runtime), "nothing is there to type in");
+    let google: fn(&mut State) = |state| (state.youtube.stage, state.youtube.host) = (Stage::Ready, Some("accounts.google.com".into()));
+    turn(&mut runtime, google);
+    assert!(theirs(&mut runtime));
+    // Taken to something else since, it isn't taken away again at the next step of the sign-in.
+    runtime.update(|_, tx| tx.blur());
+    turn(&mut runtime, |state| state.youtube.host = Some("gds.google.com".into()));
+    assert!(!theirs(&mut runtime));
+    press(&mut runtime, Key::Text("f".into()));
+    assert!(sent(&mut runtime).is_empty() && !theirs(&mut runtime), "there is nothing to be looked for");
+    // The site itself is Tint's as much as its own until it is clicked. The next sign-in begins anew.
+    turn(&mut runtime, |state| (state.youtube.host, state.youtube.signing_in) = (Some("music.youtube.com".into()), false));
+    assert!(!theirs(&mut runtime));
+    press(&mut runtime, Key::Text("f".into()));
+    assert_eq!(sent(&mut runtime), asked(Action::Search));
+    runtime.update(|_, tx| tx.blur());
+    turn(&mut runtime, google);
+    assert!(theirs(&mut runtime));
+}
+
+#[test]
+fn a_song_with_its_own_controls_keeps_tints_sidebar_and_player() {
+    let mut runtime = runtime(opened);
+    arrive(&mut runtime, |state| {
+        song(Service::YouTubeMusic)(state);
+        state.settings.youtube_original = false;
+        state.youtube.site_bar = true;
+    });
+    in_one_step(&mut runtime);
+    assert!(shows(&runtime, "youtube-home") && !shows(&runtime, "bar") && !shows(&runtime, "youtube-said"));
+    tap(&mut runtime, "youtube-player");
+    assert_eq!(runtime.state.nav.surface(), Surface::NowPlaying);
+    arrive(&mut runtime, |state| {
+        state.nav.show(Surface::Library);
+        state.youtube.site_bar = false;
+    });
+    in_one_step(&mut runtime);
+    assert!(shows(&runtime, "bar") && !shows(&runtime, "youtube-player"));
+}
+
+/// The press on "Redraw it" had nothing to show for it where the site isn't what the look was made for.
+#[test]
+fn a_site_that_cant_be_redrawn_says_so_and_no_other_does() {
+    let mut runtime = runtime(opened);
+    assert!(!shows(&runtime, "youtube-said"));
+    arrive(&mut runtime, |state| (state.settings.youtube_original, state.youtube.strange) = (false, true));
+    assert_eq!(reads(&runtime, "youtube-said"), "Using YouTube Music’s original look for now.");
+    assert!(shows(&runtime, "youtube-back") && !shows(&runtime, "service-spotify"), "as it stands by itself");
+    // Who has the site's own look misses nothing.
+    arrive(&mut runtime, |state| state.settings.youtube_original = true);
+    assert!(!shows(&runtime, "youtube-said"));
+}
+
 #[test]
 fn the_line_above_the_site_has_room_in_the_smallest_window() {
     let spec = AppSpec { poll: Some(app::poll), ..AppSpec::new("test", app::MIN_SIZE, opened, app::view) };
     let mut runtime = App::new(spec).headless_runtime(app::MIN_SIZE, Env { system_dark: true, scale: 1.0 });
-    let line = ["youtube-leave", "youtube-back", "youtube-host", "youtube-said", "youtube-reload", "youtube-browser", "youtube-account", "youtube-player"];
+    let line = ["youtube-leave", "youtube-back", "youtube-host", "youtube-said", "youtube-reload", "youtube-look", "youtube-account", "youtube-player"];
     for size in Size::ALL {
         for language in [Language::English, Language::Ukrainian] {
-            runtime.update(move |app, _| {
-                (app.settings.size, app.settings.language) = (*size, language);
-                app.youtube.stage = Stage::Loading;
-            });
-            runtime.frame(FRAME);
-            let mut edge = rect(&runtime, "youtube")[0];
-            for key in line {
-                let [x, _, w, _] = rect(&runtime, key);
-                assert!(x >= edge && w > 20.0, "{size:?}, {language:?}: {key} is {w} wide at {x}, after what ends at {edge}");
-                edge = x + w;
+            for changed in [false, true] {
+                runtime.update(move |app, _| {
+                    (app.settings.size, app.settings.language) = (*size, language);
+                    (app.settings.youtube_original, app.youtube.strange) = (!changed, changed);
+                    app.youtube.stage = if changed { Stage::Ready } else { Stage::Loading };
+                });
+                runtime.frame(FRAME);
+                let mut edge = rect(&runtime, "youtube")[0];
+                // What can't be redrawn doesn't offer it.
+                for key in line.into_iter().filter(|key| !changed || *key != "youtube-look") {
+                    let [x, _, w, _] = rect(&runtime, key);
+                    let least = if changed && key == "youtube-said" { 200.0 } else { 20.0 };
+                    assert!(x >= edge && w > least, "{size:?}, {language:?}, {changed}: {key} is {w} wide at {x}, after what ends at {edge}");
+                    edge = x + w;
+                }
+                assert!(edge <= app::MIN_SIZE.0 - runtime.state.scale().margin, "{size:?}, {language:?}, {changed}: the line ends at {edge}");
             }
-            assert!(edge <= app::MIN_SIZE.0 - runtime.state.scale().margin, "{size:?}, {language:?}: the line ends at {edge}");
         }
     }
 }
@@ -277,8 +512,9 @@ fn a_song_of_the_sites_leads_to_the_site_and_never_to_an_album_page() {
     runtime.secondary_down(x + w / 2.0, y + h / 2.0);
     runtime.secondary_up(x + w / 2.0, y + h / 2.0);
     runtime.frame(FRAME);
-    let menu = runtime.popup_menu().expect("a menu");
+    let menu = runtime.state.browse.song_menu().expect("a song menu");
     assert_eq!(menu.find("album").map(|item| item.title()), Some("Open YouTube Music"));
+    assert!(shows(&runtime, "song-action-album"));
 }
 
 #[test]
@@ -298,15 +534,15 @@ fn a_page_that_didnt_load_says_so_and_can_be_tried_again() {
     // While it loads the slot is there again: a web view may need a window to be made in.
     arrive(&mut runtime, |state| state.youtube.stage = Stage::Loading);
     assert_eq!(runtime.native_views().len(), 1);
-    assert!(shows(&runtime, "youtube-said"));
+    assert!(shows(&runtime, "youtube-coming"));
 }
 
 #[test]
 fn a_computer_with_no_web_view_is_told_where_to_get_one() {
     let mut runtime = runtime(chosen);
     arrive(&mut runtime, |state| state.youtube.stage = Stage::NoWebView);
-    assert!(shows(&runtime, "service-spotify") && !shows(&runtime, "youtube-open"));
-    for (button, action) in [("youtube-get", Action::GetWebView), ("youtube-retry", Action::Open), ("youtube-browser", Action::Browser)] {
+    assert!(shows(&runtime, "service-spotify") && !shows(&runtime, "youtube-open") && !shows(&runtime, "youtube-signin"));
+    for (button, action) in [("youtube-get", Action::GetWebView), ("youtube-retry", Action::Reload)] {
         tap(&mut runtime, button);
         assert_eq!(sent(&mut runtime), asked(action));
     }
@@ -324,6 +560,41 @@ fn signing_out_takes_a_menu_and_a_pick() {
     runtime.resolve_popup(Some("sign-out")).unwrap();
     runtime.frame(FRAME);
     assert_eq!(sent(&mut runtime), asked(Action::SignOut));
+    // Where nobody is signed in the same menu is the way in.
+    arrive(&mut runtime, |state| state.youtube.signed_in = Some(false));
+    tap(&mut runtime, "youtube-account");
+    assert!(runtime.popup_menu().expect("a menu").find("sign-out").is_none());
+    runtime.resolve_popup(Some("sign-in")).unwrap();
+    runtime.frame(FRAME);
+    assert_eq!(sent(&mut runtime), asked(Action::SignIn));
+}
+
+/// The row of the service in the sidebar has it wherever the sidebar is, whichever look the site has.
+#[test]
+fn the_menu_of_the_services_row_changes_the_look_and_who_is_signed_in() {
+    let mut runtime = runtime(opened);
+    press(&mut runtime, Key::Command('1'));
+    // The sidebar comes in with the page.
+    (0..40).for_each(|_| _ = runtime.frame(FRAME));
+    let menu = |runtime: &mut Runtime<Tint>, item: &str| {
+        let [x, y, w, h] = rect(runtime, "service-youtube");
+        runtime.secondary_down(x + w / 2.0, y + h / 2.0);
+        runtime.secondary_up(x + w / 2.0, y + h / 2.0);
+        runtime.frame(FRAME);
+        let title = runtime.popup_menu().expect("a menu").find(item).map(|item| item.title().to_owned());
+        runtime.resolve_popup(title.is_some().then_some(item)).unwrap();
+        runtime.frame(FRAME);
+        title
+    };
+    for (title, original) in [("Use Tint’s look", false), ("Use YouTube’s look", true)] {
+        assert_eq!(menu(&mut runtime, "look").as_deref(), Some(title));
+        assert_eq!(runtime.state.settings.youtube_original, original);
+    }
+    assert!(sent(&mut runtime).is_empty());
+    assert_eq!((menu(&mut runtime, "reload").as_deref(), sent(&mut runtime)), (Some("Reload"), asked(Action::Reload)));
+    assert_eq!((menu(&mut runtime, "sign-in"), menu(&mut runtime, "sign-out").as_deref(), sent(&mut runtime)), (None, Some("Sign Out of YouTube Music"), asked(Action::SignOut)));
+    arrive(&mut runtime, |state| state.youtube.signed_in = Some(false));
+    assert_eq!((menu(&mut runtime, "sign-out"), menu(&mut runtime, "sign-in").as_deref(), sent(&mut runtime)), (None, Some("Sign In"), asked(Action::SignIn)));
 }
 
 #[test]

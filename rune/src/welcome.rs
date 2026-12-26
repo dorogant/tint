@@ -1,454 +1,530 @@
-//! The first run (`OnboardingView` on the Mac): what stands in the library's
-//! place until there is an account to show. Two steps, each with everything it
-//! takes. The listener's library is the first. Playing on this computer is theirs
-//! to skip, or to get ready before there is an account to play for.
+//! The first run (`OnboardingView` on the Mac): what stands in the library's place until there is
+//! an account to show. It asks one thing at a time, with one thing to press: where the music is,
+//! then the sign-in, and then the library opens by itself. Playing on this computer comes later,
+//! when it is needed, and is set up in the same place and the same way.
 //!
-//! One thing on the page is made of liquid metal: the button to press next. It
-//! waits on "Connect Spotify", sends out rings while the browser has the
-//! listener, and falls to the way into the library once there is one.
+//! One thing on the page is made of liquid metal: what to press next. Rings leave it for as long
+//! as Tint waits for the browser or the player.
 
 use crate::app::{Intent, State, Tint};
-use crate::components::coin;
-use crate::form::{chief, field, push, trouble};
+use crate::components::{coin, swapped};
+use crate::form::{self, push};
 use crate::fx;
-use crate::icons::{CHECK, FORWARD, SCREEN};
+use crate::icons::{ALERT, CLOSE, FORWARD, SCREEN};
 use crate::model::{Account, Link, Secret, Stage};
-use crate::navigation::{Arrival, Route, Service};
-use crate::preferences::{choose, is_client_id, standing};
-use crate::theme::{BLACK, INK, SECONDARY, TERTIARY, TROUBLE, WHITE, accent, accent_hex, bouncy, ink, smooth};
+use crate::navigation::{Arrival, Route, Service, Surface};
+use crate::player::Notice;
+use crate::preferences::{choose, is_client_id};
+use crate::theme::{BLACK, SECONDARY, TERTIARY, TROUBLE, WHITE, accent, accent_hex, hairline, ink, smooth};
 use crate::words::{fill, relay, t};
-use rune::{Color, Curve, Easing, El, Icon, Spring, TextEdit, TextStyle, Transition, Tx, WakeKey, col, el, icon, row, text};
-use std::mem::{Discriminant, discriminant};
+use rune::{Align, Color, El, TextEdit, TextStyle, Transition, Tx, WakeKey, col, el, icon, row, text};
 
 /// The page's scroll view.
 pub(crate) const PAGE: &str = "page:welcome";
-/// How long "Copied" stands in for "Copy", in seconds, as on the Mac.
+/// What is said of an account that isn't among those Spotify lets in through a developer app, and of an app whose
+/// owner has let Premium go. Spotify signs them in all the same, and then answers nothing.
+pub const NOT_LISTED: &str = "Spotify doesn't let this account in yet. Ask the app's owner to add your email under User Management.";
+pub const OWNER_WITHOUT_PREMIUM: &str = "Spotify doesn't let this app in. Its owner needs Spotify Premium.";
+/// How long "Copied" stands in for the button's words, in seconds, as on the Mac.
 const COPIED: f64 = 1.5;
 const COPIED_WAKE: WakeKey = WakeKey::new(0x7469_6e74_0008);
 
+/// What the page asks, one of them at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Where the music is.
+    Where,
+    /// A developer app of the listener's own: made on Spotify's site, given Tint's address, and
+    /// its Client ID brought back.
+    Make,
+    Address,
+    Client,
+    /// What Spotify said no with, and whether to try again.
+    Refused,
+    /// The browser has the listener.
+    Browser,
+    Opening,
+    /// Whether Spotify's player is on this computer is being found out.
+    Look,
+    /// The three parts of playing here: the player, its key, and Tint picked in Spotify's own menu.
+    Player,
+    Key,
+    Device,
+}
+
+impl Ask {
+    /// Which of three it is, for those that come in threes.
+    fn part(self) -> Option<usize> {
+        match self {
+            Ask::Make | Ask::Player => Some(1),
+            Ask::Address | Ask::Key => Some(2),
+            Ask::Client | Ask::Device => Some(3),
+            _ => None,
+        }
+    }
+}
+
 /// What the page keeps between view builds.
 pub struct Welcome {
-    /// The how-to for a developer app of the listener's own is open. With no app
-    /// built in it always is.
-    pub own_app: bool,
-    /// The second step was opened before its turn.
-    pub ahead: bool,
+    /// How far the listener is with an app of their own: `Make`, `Address` or `Client`.
+    pub own_app: Option<Ask>,
+    /// Playing on this computer is being set up.
+    pub here: bool,
+    /// The page that is set up over, and how often the search had been asked for by then: with another page, or
+    /// another search, they have gone on.
+    over: Option<(Route, u64)>,
     /// Nobody was signed in when anyone last looked.
     up: bool,
-    /// The sign-in under way was asked for on this page.
-    asked: bool,
-    /// There is an account, and the page stays for the second step.
-    stays: bool,
-    /// Playing here was set up on this page, and not some other day.
-    chosen: bool,
-    /// A Client ID and a Soloist key as they are typed. Emptied once used and
-    /// when the page goes.
+    /// What the last sign-in was refused with has been read, and they went back.
+    read: bool,
+    /// Whether the player is here is known by now. Looked for again, nothing on the page changes.
+    looked: bool,
+    /// Spotify's page with the player, or with the key, has been opened: the next thing is to come back with it.
+    pub fetched: Option<Ask>,
+    /// The key the player was refused with is to be typed over.
+    another: bool,
+    /// With all of it there, playing here was asked for.
+    begun: bool,
+    /// The player that is too old to be started. Another in its place is tried by itself.
+    old: Option<String>,
+    /// A Client ID and a Soloist key as they are typed. Emptied once used and when the page goes.
     client: TextEdit,
     key: TextEdit,
     /// When the address was copied, on the app clock.
     copied: Option<f64>,
-    /// What the page said at the last look.
-    said: Option<Said>,
+    /// What was asked at the last look.
+    asked: Option<Ask>,
 }
 
 impl Default for Welcome {
     fn default() -> Welcome {
         Welcome {
-            own_app: false,
-            ahead: false,
+            own_app: None,
+            here: false,
+            over: None,
             up: false,
-            asked: false,
-            stays: false,
-            chosen: false,
+            read: false,
+            looked: false,
+            fetched: None,
+            another: false,
+            begun: false,
+            old: None,
             client: TextEdit::new(""),
             key: TextEdit::new("").secure(),
             copied: None,
-            said: None,
+            asked: None,
         }
     }
-}
-
-/// Everything on the page that changes without a press.
-type Said = (Option<Discriminant<Account>>, Discriminant<Stage>, [bool; 5]);
-
-fn said(app: &State) -> Said {
-    let engine = &app.engine;
-    let small = [engine.found.is_some(), engine.looking, engine.installing, engine.trouble.is_some(), engine.has_key];
-    (app.library.account.as_ref().map(discriminant), discriminant(&engine.stage), small)
 }
 
 /// Whether the page stands in the library's place.
 pub(crate) fn shows(app: &State) -> bool {
     match app.library.account {
         Some(Account::SignedOut(_) | Account::Authorizing | Account::Restoring) => true,
-        Some(Account::Connected) | None => app.welcome.stays,
+        Some(Account::Connected) | None => app.welcome.here,
     }
 }
 
-/// The program has just started and is finding out whether somebody is signed in.
-/// It is a moment, too short for a welcome they may not need or for the outline
-/// of a library they may not have: the page is empty for it.
-fn undecided(app: &State) -> bool {
-    app.library.account == Some(Account::Restoring) && !app.welcome.up
+/// What the page asks now. None while the program has just started and finds out whether somebody
+/// is signed in: it is a moment, too short for a welcome they may not need or for the outline of a
+/// library they may not have, and the page is empty for it.
+pub fn ask(app: &State) -> Option<Ask> {
+    let page = &app.welcome;
+    match &app.library.account {
+        Some(Account::Restoring) => page.up.then_some(Ask::Opening),
+        Some(Account::Authorizing) => Some(Ask::Browser),
+        Some(Account::SignedOut(refused)) => Some(match page.own_app {
+            Some(ask) => ask,
+            None if refused.is_some() && !page.read => Ask::Refused,
+            None => Ask::Where,
+        }),
+        Some(Account::Connected) | None => page.here.then(|| part(app)),
+    }
 }
 
-/// Keeps the page up though there is an account, until the listener goes on.
-pub fn stay(app: &mut State) {
-    // What it said last is kept: what it says now is seen to come from it.
-    app.welcome = Welcome { stays: true, said: app.welcome.said.take(), ..Welcome::default() };
-    // Whatever they choose in the sidebar next is a way on, Home included, which
-    // is the page they are on already.
-    app.nav.rest();
+/// Which part of playing here comes next. Those before it are there.
+fn part(app: &State) -> Ask {
+    let engine = &app.engine;
+    match engine.stage {
+        _ if app.welcome.another => Ask::Key,
+        Stage::Expired => Ask::Player,
+        Stage::Starting | Stage::Pairing(_) | Stage::Ready | Stage::Failed(_) => Ask::Device,
+        _ if engine.found.is_none() && !app.welcome.looked => Ask::Look,
+        _ if engine.found.is_none() => Ask::Player,
+        Stage::NoKey => Ask::Key,
+        _ if !engine.has_key => Ask::Key,
+        _ => Ask::Device,
+    }
 }
 
-/// Takes the page to `y` points from its top, or to its end if that is nearer.
-fn turn(app: &State, tx: &mut Tx, y: f32) {
-    if app.still.get() { tx.scroll_to_instant(PAGE, 0.0, y) } else { tx.scroll_to(PAGE, 0.0, y) }
-}
-
-/// Follows the account at the start of a frame. True when the page changed.
+/// Follows the account and the player at the start of a frame. True when the page changed.
 pub(crate) fn follow(app: &mut Tint, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     match app.library.account {
-        Some(Account::SignedOut(_)) => {
-            if !app.welcome.up {
-                (app.welcome.up, app.welcome.stays) = (true, false);
-                // What the second step says depends on what this computer has.
-                app.send_at(now, Intent::FindEngine);
-                changed = true;
-            }
-            app.welcome.asked = false;
+        Some(Account::SignedOut(_)) if !app.welcome.up => {
+            app.welcome = Welcome { up: true, own_app: app.welcome.own_app, ..Welcome::default() };
+            changed = true;
         }
-        // Asked for elsewhere (Queue and Devices ask for more than an old sign-in
-        // allows), it ends where it was asked for and not on this page.
-        Some(Account::Authorizing) => app.welcome.asked = app.welcome.up,
-        Some(Account::Restoring) => app.welcome.asked = false,
+        Some(Account::SignedOut(_)) => {}
+        // What comes of this one hasn't been read.
+        Some(Account::Authorizing | Account::Restoring) => app.welcome.read = false,
+        // The library opens by itself.
         Some(Account::Connected) | None if app.welcome.up => {
-            // Somebody back after signing out has it all set up already.
-            let set_up = app.settings.plays_here && !app.welcome.chosen;
-            if app.welcome.asked && !set_up && app.engine.stage != Stage::Unsupported {
-                stay(app);
-                // They may be far down a how-to that has just gone.
-                turn(app, tx, 0.0);
-            } else {
-                app.welcome = Welcome::default();
-            }
+            app.welcome = Welcome::default();
             changed = true;
         }
         Some(Account::Connected) | None => {}
     }
-    let gone_on = app.nav.arrival() == Arrival::Fresh || app.nav.current() != &Route::Home || app.nav.service() != Service::Spotify;
-    if app.welcome.stays && gone_on {
-        app.welcome = Welcome::default();
-        changed = true;
-    }
+    changed |= set_forth(app, now);
     if app.welcome.copied.is_some_and(|at| now - at >= COPIED) {
         app.welcome.copied = None;
         changed = true;
     }
-    // A tick that lands and a button that moves on are meant to be seen, though
-    // it was the browser or the player that brought them.
-    let said = said(app);
-    if app.welcome.said.replace(said).is_some_and(|before| before != said) && shows(app) {
-        tx.animated();
+    let ask = ask(app);
+    if app.welcome.asked != ask {
+        // It was the browser or the player that brought it, and it is meant to be seen coming.
+        if app.welcome.asked.is_some() && ask.is_some() {
+            tx.animated();
+        }
+        app.welcome.asked = ask;
+        changed = true;
+        tx.scroll_to_instant(PAGE, 0.0, 0.0);
+        listen(ask, tx);
     }
     changed
 }
 
+/// Gives the keyboard to the field of what is asked for. That is on the clipboard mostly, and can be
+/// pasted without a press.
+fn listen(ask: Option<Ask>, tx: &mut Tx) {
+    match ask {
+        Some(Ask::Client) => tx.focus("welcome-client", false),
+        Some(Ask::Key) => tx.focus("welcome-key", false),
+        _ => {}
+    }
+}
+
+/// Goes on with playing here as its parts turn up.
+fn set_forth(app: &mut Tint, now: f64) -> bool {
+    // Whoever has played here once knows where it is.
+    let plays = app.engine.stage == Stage::Ready;
+    let offered = plays && std::mem::take(&mut app.settings.offers_here);
+    if !app.welcome.here {
+        return offered;
+    }
+    if plays {
+        app.welcome = Welcome::default();
+        app.say(t("Songs play here."), false);
+        return true;
+    }
+    // Whatever they choose elsewhere is a way on, Home included, which may be the page they are on already, and so
+    // is a search. And playing here can be called off among the devices.
+    let gone = app.nav.current() == &Route::Stats || app.welcome.over.as_ref().is_some_and(|over| *over != beneath(app));
+    let elsewhere = gone || app.nav.arrival() == Arrival::Fresh || app.nav.service() != Service::Spotify;
+    if elsewhere || (app.welcome.begun && !app.settings.plays_here) {
+        app.welcome = Welcome::default();
+        return true;
+    }
+    let looked = app.welcome.looked;
+    app.welcome.looked |= !app.engine.looking;
+    let there = app.engine.found.is_some() && app.engine.has_key;
+    if there && app.engine.stage == Stage::Off && !app.welcome.begun {
+        app.welcome.begun = true;
+        app.send_at(now, Intent::PlayHere(true));
+        return true;
+    }
+    if app.engine.stage == Stage::Expired && app.welcome.old != app.engine.found {
+        let found = app.engine.found.clone();
+        let newer = found.is_some();
+        if std::mem::replace(&mut app.welcome.old, found).is_some() && newer {
+            app.send_at(now, Intent::Reconnect);
+            return true;
+        }
+    }
+    looked != app.welcome.looked
+}
+
+/// The window is in front again. What was installed meanwhile is found without being asked for, and what
+/// was copied can be pasted at once, unless they were typing somewhere else.
+pub(crate) fn came_back(app: &mut Tint, tx: &mut Tx) {
+    let ask = ask(app);
+    if ask == Some(Ask::Player) && !app.engine.installing {
+        app.send(tx, Intent::FindEngine);
+    }
+    if app.preferences.open.is_none() && tx.focused().is_none_or(|key| key.starts_with("welcome")) {
+        listen(ask, tx);
+    }
+}
+
 // MARK: What a press does
 
-/// The how-to is there to be followed.
-fn shows_how(app: &State) -> bool {
-    app.welcome.own_app || app.developer.id.is_none()
+/// Opens the page to set up playing on this computer, over whatever the listener was at.
+pub fn set_up(app: &mut Tint, tx: &mut Tx) {
+    open(app);
+    // It said that there is nothing to play on, and this is the answer.
+    if matches!(app.player.notice, Some(Notice::Message(_))) {
+        app.send(tx, Intent::DismissNotice);
+    }
+    look(app, tx);
+}
+
+/// Looks for Spotify's player for somebody who asks for it. Where the last one was too old to be started, another may
+/// have come in its place since, and what is there is tried.
+pub(crate) fn look(app: &mut Tint, tx: &mut Tx) {
+    app.send(tx, Intent::FindEngine);
+    if app.engine.stage == Stage::Expired {
+        app.send(tx, Intent::Reconnect);
+    }
+}
+
+/// The page itself, in the place of the library's.
+pub fn open(app: &mut State) {
+    app.toolbar.close();
+    app.nav.show(Surface::Library);
+    app.nav.show_service(Service::Spotify);
+    if app.nav.current() == &Route::Stats {
+        app.nav.select(Route::Home);
+    }
+    // What they choose in the sidebar next is told by its fresh arrival, Home included.
+    app.nav.rest();
+    app.welcome = Welcome { here: true, over: Some(beneath(app)), asked: app.welcome.asked, ..Welcome::default() };
+}
+
+fn beneath(app: &State) -> (Route, u64) {
+    (app.nav.current().clone(), app.nav.search_focus_request())
+}
+
+/// The page to set up playing here is what they look at. Back leads from it to the one it lies over.
+pub(crate) fn lies_over(app: &State) -> bool {
+    let library = app.nav.surface() == Surface::Library && app.nav.service() == Service::Spotify;
+    app.welcome.here && library && matches!(app.library.account, Some(Account::Connected) | None)
+}
+
+/// Puts that page away, for whoever has gone on. What was set up stays, and playing here with it.
+pub(crate) fn step_aside(app: &mut State) {
+    if app.welcome.here {
+        app.welcome = Welcome::default();
+    }
+}
+
+/// Playing here is left for another day, also when it waits to be picked by now. Whoever played here
+/// before and has to renew the player goes on doing so.
+fn not_now(app: &mut Tint, tx: &mut Tx) {
+    if app.welcome.begun && app.settings.plays_here {
+        app.send(tx, Intent::PlayHere(false));
+    }
+    app.welcome = Welcome::default();
 }
 
 fn typed(edit: &TextEdit) -> &str {
     edit.text.trim()
 }
 
-/// There is an app to sign in through: the one typed, or else the one there is.
-fn can_connect(app: &State) -> bool {
-    let typed = typed(&app.welcome.client);
-    if shows_how(app) && !typed.is_empty() { is_client_id(typed) } else { app.developer.id.is_some() }
-}
-
+/// Signs in through the app there is.
 fn connect(app: &mut Tint, tx: &mut Tx) {
     // Return in the Client ID's field asks too, and the browser may have it already.
-    if !can_connect(app) || !matches!(app.library.account, Some(Account::SignedOut(_))) {
+    if app.developer.id.is_none() || !matches!(app.library.account, Some(Account::SignedOut(_))) {
         return;
-    }
-    if shows_how(app) {
-        // With an app to use it would fold, and an address that isn't the one in it
-        // fails in the browser: they come back for it.
-        app.welcome.own_app = true;
-        let typed = typed(&app.welcome.client).to_ascii_lowercase();
-        if typed.is_empty() {
-            // The field was emptied to go back to the app this copy came with.
-            if app.developer.built_in && app.settings.client_id.is_some() {
-                app.send(tx, Intent::ClientId(None));
-            }
-        } else if app.developer.id.as_ref() != Some(&typed) {
-            app.send(tx, Intent::ClientId(Some(typed)));
-        }
     }
     app.ripple(tx, "welcome-coin");
     app.send(tx, Intent::GrantConnect);
 }
 
-fn use_own_app(app: &mut Tint) {
-    app.welcome.own_app = true;
-    app.welcome.client = TextEdit::new(app.settings.client_id.as_deref().unwrap_or_default());
+fn choose_spotify(app: &mut Tint, tx: &mut Tx) {
+    // Spotify lets nobody sign in through an app but its owner and the people they add, so a copy of Tint
+    // may have none in it.
+    if app.developer.id.is_none() { use_own_app(app) } else { connect(app, tx) }
 }
 
-fn go_ahead(app: &mut Tint, tx: &mut Tx) {
-    app.welcome.ahead = true;
-    // What opens is the end of the page, and in a low window it opens out of sight.
-    turn(app, tx, f32::MAX);
+/// To the first of its three parts, or to the last for somebody who has one already.
+fn use_own_app(app: &mut Tint) {
+    let kept = app.settings.client_id.clone().unwrap_or_default();
+    app.welcome.own_app = Some(if kept.is_empty() { Ask::Make } else { Ask::Client });
+    app.welcome.client = TextEdit::new(kept);
+    // What was refused went through another app.
+    app.welcome.read = true;
+}
+
+fn go_back(app: &mut Tint, _: &mut Tx) {
+    app.welcome.own_app = match app.welcome.own_app {
+        Some(Ask::Client) => Some(Ask::Address),
+        Some(Ask::Address) => Some(Ask::Make),
+        _ => None,
+    };
+    app.welcome.read = true;
+}
+
+/// Signs in through the app whose Client ID was typed.
+fn connect_own(app: &mut Tint, tx: &mut Tx) {
+    let typed = typed(&app.welcome.client).to_ascii_lowercase();
+    if !is_client_id(&typed) {
+        return;
+    }
+    if app.developer.id.as_ref() != Some(&typed) {
+        app.send(tx, Intent::ClientId(Some(typed)));
+    }
+    connect(app, tx);
+}
+
+/// Takes a Client ID that came whole, and what goes with it. False for anything else.
+fn take_client(app: &mut Tint, pasted: &str, tx: &mut Tx) -> bool {
+    let whole = is_client_id(pasted.trim());
+    if whole {
+        app.welcome.client = TextEdit::new(pasted.trim());
+        connect_own(app, tx);
+    }
+    whole
 }
 
 fn save_key(app: &mut Tint, tx: &mut Tx) {
     let key = typed(&app.welcome.key).to_owned();
-    if key.is_empty() || app.engine.found.is_none() {
+    if key.is_empty() {
         return;
     }
     app.welcome.key = TextEdit::new("").secure();
-    app.welcome.chosen = true;
+    (app.welcome.another, app.welcome.begun) = (false, true);
+    app.ripple(tx, "welcome-coin");
     app.send(tx, Intent::SoloistKey(Some(Secret(key))));
 }
 
-fn play_here(app: &mut Tint, tx: &mut Tx) {
-    app.welcome.chosen = true;
-    app.send(tx, Intent::PlayHere(true));
+/// The same of a key. Spotify doesn't say what one looks like: a long word is taken for one.
+fn take_key(app: &mut Tint, pasted: &str, tx: &mut Tx) -> bool {
+    let key = pasted.trim();
+    let whole = key.len() >= 16 && !key.contains(char::is_whitespace);
+    if whole {
+        app.welcome.key = TextEdit::new(key).secure();
+        save_key(app, tx);
+    }
+    whole
+}
+
+type Take = fn(&mut Tint, &str, &mut Tx) -> bool;
+
+/// The button that pastes. What isn't taken whole stands in the field, to be seen for what it is.
+fn paste(tx: &mut Tx, field: fn(&mut Tint) -> &mut TextEdit, take: Take) {
+    tx.read_clipboard(move |app: &mut Tint, content, tx| {
+        let pasted = content.text().trim();
+        if pasted.is_empty() {
+            app.say(t("There is nothing to paste yet."), true);
+        } else if !take(app, pasted, tx) {
+            let field = field(app);
+            field.set_selection(0, field.text.len());
+            field.paste(pasted);
+        }
+    });
 }
 
 // MARK: The page
 
-/// The room, in Compact points, from which the greeting stands beside the steps,
-/// how wide it is there, and how far from them.
-const WIDE: f32 = 880.0;
-const ASIDE: f32 = 296.0;
-const BESIDE: f32 = 44.0;
-/// With less of the page in sight than this, over the steps the greeting is a single line:
-/// all of it, in the smallest window at the largest size, put the button under the bar.
+/// How wide the page is at most, in Compact points, and how wide its words and its field are.
+const WIDE: f32 = 620.0;
+const WORDS: f32 = 460.0;
+const FIELD: f32 = 380.0;
+/// With less of the page in sight than this, everything on it stands closer together: in the
+/// smallest window at the largest size the button was under the bar.
 const LOW: f32 = 400.0;
-/// From the panel's edge to what it holds, the column its numbers stand in, and
-/// the room between them and the words.
-const INSET: f32 = 30.0;
-const MARK: f32 = 34.0;
-const AFTER_MARK: f32 = 18.0;
 /// The face of liquid metal, and the room its rings have before they reach a word.
 const COIN: f32 = 56.0;
 const RINGS: f32 = 16.0;
 
-/// `width` is the content's, `height` all the page has, with the `under` points of it that
-/// the bar covers.
+/// What one screen is made of, from its top to its foot. All but the title can be missing.
+#[derive(Default)]
+struct Sheet {
+    over: Option<El>,
+    title: String,
+    words: Option<String>,
+    trouble: Option<String>,
+    middle: Option<El>,
+    main: Option<El>,
+    /// Ways that aren't the one most take.
+    quiet: Vec<El>,
+}
+
+/// `width` is the content's, `height` all the page has, with the `under` points of it that the bar covers.
 pub(crate) fn page(app: &Tint, width: f32, height: f32, under: f32) -> El {
-    if undecided(app) {
-        return el();
-    }
+    let Some(ask) = ask(app) else { return el() };
     let s = app.scale();
-    let wide = width >= s.px(WIDE);
-    let low = !wide && height - under < s.px(LOW);
-    let (aside, gap) = (s.px(ASIDE), s.px(BESIDE));
-    let inset = s.px(if low { 16.0 } else { INSET });
-    let hairline = || el().w_full().h(1.0).fill(WHITE.alpha(0.07));
-    // Once there is a library the liquid button goes down to a line of its own,
-    // unless the window is too low for the whole panel: it would land out of sight.
-    let falls = height >= s.px(if wide { 765.0 } else { 880.0 });
-    let mut steps = col()
-        .key("welcome-steps")
-        .w(if wide { width - aside - gap } else { width })
-        // What comes into it is seen as it makes room, and not before.
-        .clip_rounded(s.px(22.0))
-        .fill(WHITE.alpha(0.05))
-        .child(library_step(app, falls).py(inset))
-        .child(hairline())
-        .child(player_step(app).py(inset));
-    if app.welcome.stays && falls {
-        let line = row().key("welcome-last").w_full().py(s.px(22.0)).pr(s.px(INSET)).pl(s.px(INSET + MARK + AFTER_MARK));
-        steps = steps.child(hairline()).child(line.child(way_in(app)));
-    }
-    let greeting = greeting(app, if wide { aside } else { width }, if low { 30.0 } else if wide { 64.0 } else { 42.0 }, low);
-    // Somebody who has just connected Spotify is past the other way in.
-    let elsewhere = (!app.welcome.stays).then(|| elsewhere(app));
-    let body = if wide {
-        let greeting = greeting.pt(s.px(12.0)).children(elsewhere.map(|link| link.mt(s.px(14.0))));
-        row().w(width).gap(gap).items_start().child(greeting).child(steps)
-    } else {
-        col().w(width).gap(s.px(if low { 10.0 } else { 26.0 })).child(greeting).child(steps).children(elsewhere)
+    let room = height - under - s.gutter * 2.0;
+    let low = room < s.px(LOW);
+    let width = width.min(s.px(WIDE));
+    let sheet = match ask {
+        Ask::Where => place(app, width, low),
+        Ask::Make | Ask::Address | Ask::Client => own_app(app, ask),
+        Ask::Refused => refused(app),
+        Ask::Browser => browser(app),
+        Ask::Opening | Ask::Look => wait(app, ask),
+        Ask::Player => player(app),
+        Ask::Key => key(app),
+        Ask::Device => device(app),
     };
-    // It stands a third of the way down the room it leaves, and grows both ways
-    // from there until it takes the page's whole height.
-    let page = col().key("welcome").min_h(height).child(el().grow(1.0)).child(body).child(el().grow(2.0));
-    // Rune knows the system's own setting; the app's stops here.
-    if app.still.get() { page.motion(Spring::NONE) } else { page }
-}
-
-/// The name in type of `size` Compact points, and, unless it stands `alone`, what comes next.
-/// Beside the steps it is so large that its first word has a line of its own, in both
-/// languages and at every size.
-fn greeting(app: &Tint, width: f32, size: f32, alone: bool) -> El {
-    let s = app.scale();
-    let size = s.type_size(size);
-    let words = if app.welcome.stays && app.engine.stage == Stage::Ready {
-        t("Your music is here, and Tint plays it on this computer.")
-    } else if app.welcome.stays {
-        t("Your music is here. Play it where you do now, or on this computer too.")
-    } else {
-        t("Connect Spotify and your music is here. The second step can wait.")
-    };
-    // The name never has a line to itself.
-    let title = text(t("Welcome to Tint").replace(" Tint", "\u{a0}Tint"))
-        .font(TextStyle::new(size, 750.0).tracking(-0.036 * size).lh((size * 1.02).round()))
-        .color(WHITE.alpha(0.95))
-        .role("heading")
+    let over = ask.part().map(|part| parts(app, part)).or(sheet.over);
+    let size = if low { 24.0 } else { 32.0 };
+    let wide = evenly(&sheet.title, crate::faces::title(s.type_size(size)), width);
+    let title = s.label(sheet.title, size, 750.0, 0.95).key("welcome-title").role("heading").max_w(wide);
+    let words = sheet.words.map(|words| paragraph(app, &words, width).key("welcome-words"));
+    let said = col().w_full().items_center().gap(s.px(if low { 6.0 } else { 10.0 })).children(over).child(title.align(Align::Center).wrap()).children(words);
+    let quiet = (!sheet.quiet.is_empty()).then(|| row().w_full().flex_wrap().justify_center().gaps(s.px(2.0), s.px(26.0)).children(sheet.quiet));
+    let body = col()
+        .key(format!("welcome-{ask:?}"))
         .w(width)
-        .wrap();
-    let words = (!alone).then(|| paragraph(app, words, 16.0).key("welcome-words"));
-    col().key("welcome-greeting").w(width).gap(s.px(18.0)).child(title).children(words)
+        .items_center()
+        .gap(s.px(if low { 14.0 } else { 28.0 }))
+        .child(said)
+        .children(sheet.trouble.map(|words| trouble(app, &words, width)))
+        .children(sheet.middle)
+        .children(sheet.main)
+        .children(quiet);
+    // It stands a little over the middle of what can be seen, and the page scrolls only where that is too low for it.
+    col().key("welcome").w_full().min_h(room).items_center().child(el().grow(1.0)).child(swapped(app, body)).child(el().grow(1.35))
 }
 
-/// Words with room between their lines, and no line too long to come back from.
-fn paragraph(app: &Tint, words: &str, size: f32) -> El {
+fn paragraph(app: &Tint, words: &str, width: f32) -> El {
     let s = app.scale();
-    let size = s.type_size(size);
-    text(words).font(TextStyle::new(size, 400.0).lh((size * 1.48).round())).color(ink(SECONDARY)).w_full().max_w(s.px(580.0)).wrap()
+    let size = s.type_size(15.0);
+    let font = TextStyle::new(size, 400.0).lh((size * 1.45).round());
+    let width = evenly(words, font, width.min(s.px(WORDS)));
+    text(words).font(font).color(ink(SECONDARY)).max_w(width).align(Align::Center).wrap()
 }
 
-/// The other service, which asks for neither step.
-fn elsewhere(app: &Tint) -> El {
+/// What went wrong, in words that are already in the window's language.
+fn trouble(app: &Tint, words: &str, width: f32) -> El {
     let s = app.scale();
-    let go = link(app, "welcome-youtube", "Go to YouTube Music", 0.82, true, |app, _| app.nav.show_service(Service::YouTubeMusic)).gap(s.px(5.0));
-    col()
-        .key("welcome-elsewhere")
-        .w_full()
-        .gap(s.px(2.0))
-        .child(s.label(t("YouTube Music needs neither step."), 13.0, 400.0, TERTIARY).w_full().wrap())
-        .child(go.self_start().child(s.symbol(&FORWARD, 12.0, 0.6)))
+    let color = Color::srgb(TROUBLE);
+    let (mark, gap) = (s.px(16.0), s.px(8.0));
+    let font = TextStyle::new(s.type_size(13.0), 500.0);
+    let width = evenly(words, font, width.min(s.px(WORDS)) - mark - gap);
+    let said = text(words).font(font).color(color).max_w(width).wrap();
+    row().key("welcome-trouble").role("alert").items_start().gap(gap).child(icon(&ALERT, mark).color(color)).child(said)
+}
+
+/// How narrow `words` can stand, of `most`, without another line for it: no word is left alone on the last.
+fn evenly(words: &str, font: TextStyle, most: f32) -> f32 {
+    let height = |width: f32| rune::text::measure(words, &[], font, Some(width)).1;
+    let (whole, step) = (height(most), most / 24.0);
+    let mut width = most;
+    while width > step * 8.0 && height(width - step) <= whole {
+        width -= step;
+    }
+    width
+}
+
+/// Which of three parts this is: what there is of it in light, and in words.
+fn parts(app: &Tint, part: usize) -> El {
+    let s = app.scale();
+    let mut line = row().key("welcome-parts").center_y().gap(s.px(5.0));
+    for at in 1..=3 {
+        let fill = if at <= part { accent() } else { WHITE.alpha(0.16) };
+        line = line.child(el().size(s.px(22.0), s.px(4.0)).radius(s.px(2.0)).fill(fill));
+    }
+    line.child(s.label(fill("%@ of %@", &[&part.to_string(), "3"]), 12.5, 600.0, SECONDARY).key("welcome-part").ml(s.px(7.0)))
 }
 
 /// A way that isn't the one most take: words alone, brighter under the pointer.
-fn link(app: &Tint, key: &'static str, name: &str, opacity: f32, enabled: bool, press: impl Fn(&mut Tint, &mut Tx) + 'static) -> El {
+fn link(app: &Tint, key: &'static str, name: &str, press: impl Fn(&mut Tint, &mut Tx) + 'static) -> El {
     let s = app.scale();
-    let words = s.label(t(name), 13.0, 600.0, opacity).shrink().min_w(0.0).wrap();
+    let words = s.label(t(name), 13.0, 600.0, 0.6).shrink().min_w(0.0).wrap().group_color(WHITE);
     let link = row().key(key).min_h(s.px(28.0)).shrink().min_w(0.0).center_y().role("button").label(t(name));
-    if enabled {
-        link.focusable(true).hover_group_pointer().on_press(press).child(words.group_color(WHITE))
-    } else {
-        link.disabled(true).opacity(0.42).child(words)
-    }
-}
-
-/// One step: its number, which turns into a tick, its name and what it is for,
-/// and under them what it takes.
-fn step(app: &Tint, number: u8, title: &str, aside: Option<&str>, about: String, done: bool, body: El) -> El {
-    let s = app.scale();
-    let mark = s.px(MARK);
-    let size = s.type_size(MARK);
-    let face = if done {
-        let side = s.px(30.0);
-        el().key(format!("welcome-done-{number}"))
-            .size(side, side)
-            .radius(side / 2.0)
-            .center()
-            .fill(accent())
-            .transition(arrival(app))
-            .transition_motion(bouncy(), smooth())
-            .child(icon(&CHECK, s.px(17.0)).color(Color::srgb(INK)))
-    } else {
-        text(number.to_string())
-            .font(TextStyle::new(size, 300.0).lh(mark))
-            .color(ink(0.34))
-            .key(format!("welcome-number-{number}"))
-    };
-    let title = s.label(t(title), 21.0, 700.0, 0.95).role("heading").shrink().wrap();
-    let mut name = row().w_full().flex_wrap().items_baseline().gaps(s.px(1.0), s.px(10.0)).child(title);
-    if let Some(aside) = aside {
-        name = name.child(s.label(t(aside), 12.5, 500.0, TERTIARY));
-    }
-    row()
-        .key(format!("welcome-step-{number}"))
-        .w_full()
-        .items_start()
-        .px(s.px(INSET))
-        .gap(s.px(AFTER_MARK))
-        .child(el().size(mark, mark).center().child(face))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .pt(s.px(4.0))
-                .gap(s.px(8.0))
-                .child(name)
-                .child(paragraph(app, &about, 14.0).key(format!("welcome-about-{number}")))
-                .child(body),
-        )
-}
-
-/// The liquid button once there is a library to go to.
-fn way_in(app: &Tint) -> El {
-    pressed(app, "welcome-open", "Open your library", true, |app, _| app.nav.select(Route::Home))
-}
-
-/// How a tick lands. Rune keeps to nine tenths what isn't said to be small.
-fn arrival(app: &Tint) -> Transition {
-    let lands = Transition::scale(0.5).allow_small_scale().combined(Transition::opacity());
-    if app.still.get() { Transition::opacity() } else { lands }
-}
-
-fn glide(app: &Tint) -> Spring {
-    if app.still.get() { Spring::NONE } else { smooth() }
-}
-
-// MARK: The first step
-
-fn library_step(app: &Tint, falls: bool) -> El {
-    let s = app.scale();
-    if app.welcome.stays {
-        let who = app.library.profile.as_ref().map_or_else(|| t("Connected").to_owned(), |profile| fill("Signed in as %@.", &[&profile.name]));
-        let body = if falls { el() } else { row().mt(s.px(14.0)).child(way_in(app)) };
-        return step(app, 1, "Your library", None, who, true, body);
-    }
-    let about = t("Playlists, saved music and history, and the devices you play on. You sign in on Spotify's own page, so Tint never sees your password.");
-    let mut body = col().w_full();
-    if let Some(Account::SignedOut(Some(error))) = &app.library.account {
-        body = body.child(trouble(app, "welcome-error", &relay(error)).mt(s.px(8.0)));
-    }
-    let how = shows_how(app);
-    body = body
-        .child(col().key("welcome-how").w_full().animated_height_auto(how, glide(app)).child(if how { how_to(app) } else { el() }))
-        .child(row().key("welcome-next").w_full().flex_wrap().center_y().gaps(s.px(6.0), s.px(16.0)).mt(s.px(18.0)).children(next(app)));
-    step(app, 1, "Your library", None, about.to_owned(), false, body)
-}
-
-/// The liquid button in the state it is in, and what stands beside it.
-fn next(app: &Tint) -> Vec<El> {
-    let s = app.scale();
-    if let Some(Account::SignedOut(refused)) = &app.library.account {
-        let name = if refused.is_some() { "Try again" } else { "Connect Spotify" };
-        let mut ready = vec![pressed(app, "welcome-connect", name, can_connect(app), connect)];
-        if !shows_how(app) {
-            ready.push(link(app, "welcome-own-app", "Use your own Spotify developer app", 0.56, true, |app, _| use_own_app(app)));
-        }
-        return ready;
-    }
-    let browser = app.library.account == Some(Account::Authorizing);
-    let said = |words: &str| s.label(words, 15.0, 600.0, 0.92).role("status").shrink().min_w(0.0).wrap();
-    let words = if browser {
-        said(t("Finish signing in to Spotify in your browser.")).key("welcome-browser")
-    } else {
-        // Every sign-in that is given up passes through here on its way back to
-        // the button, for a frame or two: that is not worth a word.
-        said(t("Opening your library…")).key("welcome-opening").transition(Transition::opacity()).enter_delay(0.3)
-    };
-    let mut told = col().shrink().min_w(0.0).items_start().gap(s.px(6.0)).child(words);
-    if browser {
-        // Under the words, where the rings don't reach it at any size: together they are as tall as the coin.
-        told = told.child(push(app, "welcome-cancel", "Cancel", true, |app, tx| app.send(tx, Intent::DisconnectAccount)));
-    }
-    let waiting = row().key("welcome-waiting").center_y().gap(s.px(RINGS + 6.0)).shrink().min_w(0.0);
-    vec![waiting.child(droplet(app, true)).child(told)]
+    link.focusable(true).hover_group_pointer().on_press(press).child(words)
 }
 
 /// The face of liquid metal, in the one place the page has it. Waited for, rings leave it.
@@ -462,284 +538,394 @@ fn droplet(app: &Tint, waiting: bool) -> El {
     if app.still.get() { face } else { face.matched("welcome-coin").matched_motion(smooth()) }
 }
 
-fn pressed(app: &Tint, key: &'static str, name: &'static str, enabled: bool, press: impl Fn(&mut Tint, &mut Tx) + 'static) -> El {
+/// The one thing to press.
+fn main(app: &Tint, key: &'static str, name: &str, press: impl Fn(&mut Tint, &mut Tx) + 'static) -> El {
     let s = app.scale();
-    let button = row()
+    row()
         .key(key)
         .h(s.px(COIN))
         .center_y()
-        .gap(s.px(RINGS + 6.0))
+        .gap(s.px(RINGS))
         .pr(s.px(14.0))
         .role("button")
         .label(t(name))
+        .focusable(true)
+        .hover_group_pointer()
+        .press_scale(0.97)
+        .on_press(press)
         .child(droplet(app, false).group_scale(1.06))
-        .child(s.label(t(name), 17.0, 700.0, 0.96));
-    if enabled {
-        button.focusable(true).hover_group_pointer().press_scale(0.97).on_press(press)
-    } else {
-        button.disabled(true).opacity(0.4)
-    }
+        .child(s.label(t(name), 17.0, 700.0, 0.96))
 }
 
-/// How to make a developer app. Spotify lets nobody sign in through one but its
-/// owner and the people they add, so a shared copy of Tint may need another.
-fn how_to(app: &Tint) -> El {
+/// What stands in its place while Tint waits, and beside it what for. Around it there is room for its rings.
+fn waits(app: &Tint, words: Option<El>) -> El {
     let s = app.scale();
-    let mut list = col().w_full().pt(s.px(14.0)).gap(s.px(14.0));
-    if app.developer.id.is_none() {
-        list = list.child(paragraph(app, t("This copy of Tint signs in through a Spotify developer app of yours. Making one is free."), 13.0));
-    }
-    let redirect = app.developer.redirect.clone();
-    let copied = app.welcome.copied.is_some();
-    let address = row()
-        .center_y()
-        .flex_wrap()
-        .gap(s.px(8.0))
-        .child(
-            row().h(s.px(28.0)).px(s.px(11.0)).center_y().radius(s.px(8.0)).fill(Color::srgb(0x05070b).alpha(0.4)).child(
-                text(redirect.clone())
-                    .font(TextStyle::new(s.type_size(12.0), 500.0).mono())
-                    .color(WHITE.alpha(0.86))
-                    .key("welcome-address")
-                    .selectable(true),
-            ),
-        )
-        .child(push(app, "welcome-copy", if copied { "Copied" } else { "Copy" }, true, move |app, tx| {
-            tx.copy(redirect.clone());
-            app.welcome.copied = Some(tx.clock());
-            tx.wake_at_key(COPIED_WAKE, tx.clock() + COPIED);
-        }));
-    let text = typed(&app.welcome.client);
-    let typed_in = field(app, "welcome-client", "Client ID", false, |app| &mut app.welcome.client, &app.welcome.client, connect);
-    let mut id = col().w_full().gap(s.px(6.0)).child(row().w_full().max_w(s.px(360.0)).child(typed_in));
-    if !text.is_empty() && !is_client_id(text) {
-        id = id.child(s.label(t("A Client ID is 32 letters and digits."), 12.0, 500.0, 1.0).key("welcome-client-wrong").color(Color::srgb(TROUBLE)));
-    }
-    let open = push(app, "welcome-dashboard", "Open the dashboard", true, |app, tx| app.send(tx, Intent::Open(Link::SpotifyDashboard)));
-    list.child(instruction(app, 1, "In Spotify's developer dashboard, choose Create app. Any name and description will do.", Some(row().child(open))))
-        .child(instruction(app, 2, "Under Redirect URIs, add exactly this address:", Some(address)))
-        .child(instruction(app, 3, "Tick Web API, accept the terms and save.", None))
-        .child(instruction(app, 4, "Paste the Client ID from the app's Basic Information:", Some(id)))
-        .child(s.label(t("Only you and people you add under User Management can sign in through your app."), 12.0, 400.0, TERTIARY).w_full().wrap())
+    let said = words.map(|words| words.shrink().min_w(0.0).wrap());
+    row().key("welcome-waiting").my(s.px(6.0)).center_y().gap(s.px(RINGS + 6.0)).child(droplet(app, true)).children(said)
 }
 
-/// One line of the how-to, with what it needs under it.
-fn instruction(app: &Tint, number: u8, words: &str, under: Option<El>) -> El {
+/// A field for the one thing a page asks for. What is pasted into it whole is taken at once.
+fn entry(app: &Tint, key: &'static str, prompt: &str, edit: fn(&mut Tint) -> &mut TextEdit, text: &TextEdit, submit: fn(&mut Tint, &mut Tx), take: Take) -> El {
     let s = app.scale();
-    let mut said = col().grow(1.0).shrink().min_w(0.0).gap(s.px(8.0)).child(s.label(t(words), 13.0, 400.0, 0.85).w_full().wrap());
-    if let Some(under) = under {
-        said = said.child(under);
-    }
-    row().w_full().items_start().gap(s.px(10.0)).child(s.digits(number.to_string(), 13.0, 600.0, TERTIARY).w(s.px(12.0))).child(said)
-}
-
-// MARK: The second step
-
-/// What playing here waits for. The parts before it are there.
-enum Need {
-    Look,
-    Soloist,
-    Key,
-    /// It is all here, and playing here is off.
-    Choice,
-    /// It is all here and chosen, and waits for the account.
-    Account,
-    Player,
-}
-
-fn need(app: &State) -> Need {
-    let engine = &app.engine;
-    match engine.stage {
-        Stage::Starting | Stage::Pairing(_) | Stage::Ready | Stage::Failed(_) | Stage::Expired => Need::Player,
-        _ if engine.found.is_none() => if engine.looking { Need::Look } else { Need::Soloist },
-        _ if !engine.has_key => Need::Key,
-        _ if app.settings.plays_here => Need::Account,
-        _ => Need::Choice,
-    }
-}
-
-fn player_step(app: &Tint) -> El {
-    let s = app.scale();
-    let engine = &app.engine;
-    let need = need(app);
-    let plays = engine.stage == Stage::Ready;
-    let set = matches!(need, Need::Account);
-    let done = plays || set;
-    let about = if plays {
-        standing(engine)
-    } else if set {
-        t("Songs will play here once Spotify is connected.").to_owned()
-    } else {
-        t("Tint steers whatever Spotify already plays on: a phone, a speaker, another computer. To play here it takes Soloist, Spotify's own player, and a key.").to_owned()
-    };
-    let body = if set {
-        row().child(link(app, "welcome-key-forget", "Forget the key", 0.56, true, |app, tx| app.send(tx, Intent::SoloistKey(None))))
-    } else if plays {
-        el()
-    } else if app.welcome.stays || app.welcome.ahead {
-        col().key("welcome-parts").w_full().mt(s.px(14.0)).gap(s.px(16.0)).children(parts(app, &need))
-    } else {
-        // Gone before the words that take its place are up.
-        let gone = Curve::tween(0.08, Easing::EASE_OUT);
-        let open = push(app, "welcome-ahead", "Set up", true, go_ahead);
-        row().mt(s.px(12.0)).child(open.transition(Transition::opacity()).transition_motion(smooth(), gone))
-    };
-    step(app, 2, "Playing on this computer", (!done).then_some("Optional"), about, done, body)
-}
-
-fn parts(app: &Tint, need: &Need) -> Vec<El> {
-    let s = app.scale();
-    let engine = &app.engine;
-    let mut parts = vec![soloist(app, need)];
-    if !matches!(need, Need::Look) {
-        parts.push(key(app));
-    }
-    match (&engine.stage, need) {
-        (Stage::Starting, _) => parts.push(waiting(app, standing(engine), &SCREEN, None)),
-        (Stage::Pairing(name), _) => parts.push(waiting(app, standing(engine), &SCREEN, Some(name))),
-        (Stage::Failed(_) | Stage::Expired, _) => parts.push(
-            col()
-                .w_full()
-                .gap(s.px(10.0))
-                .child(trouble(app, "welcome-player-trouble", &standing(engine)))
-                .child(row().child(push(app, "welcome-again", "Try again", true, |app, tx| app.send(tx, Intent::Reconnect)))),
-        ),
-        (_, Need::Choice) => parts.push(row().child(chief(app, "welcome-play-here", "Play here", true, play_here))),
-        _ => {}
-    }
-    parts
-}
-
-/// One thing playing here takes: whether it is there, and where to get it.
-fn part(app: &Tint, key: &'static str, there: bool, name: &str, about: String, under: Option<El>) -> El {
-    let s = app.scale();
-    let side = s.px(18.0);
-    let mark = if there {
-        el().key(format!("{key}-there"))
-            .size(side, side)
-            .radius(side / 2.0)
-            .center()
-            .fill(accent().alpha(0.22))
-            .transition(arrival(app))
-            .transition_motion(bouncy(), smooth())
-            .child(icon(&CHECK, s.px(12.0)).color(accent()))
-    } else {
-        el().key(format!("{key}-missing")).size(side, side).radius(side / 2.0).border(1.5, WHITE.alpha(0.24))
-    };
-    let mut words = col()
+    let height = s.px(42.0);
+    let mut input = form::typed(app, text, 14.0)
+        .key(key)
+        .label(t(prompt))
+        .single_line()
+        .max_len(512)
+        .placeholder(t(prompt), WHITE.alpha(0.45))
+        .color(WHITE)
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .gap(s.px(3.0))
-        .child(s.label(t(name), 13.5, 600.0, 0.95))
-        .child(s.label(about, 12.5, 400.0, SECONDARY).w_full().wrap());
-    if let Some(under) = under {
-        words = words.child(under.mt(s.px(8.0)));
+        .h(height)
+        .align_y(Align::Center)
+        .on_edit(edit)
+        .on_submit(submit)
+        .on_input_paste(move |app: &mut Tint, content, tx: &mut Tx| take(app, content.text(), tx));
+    if text.is_secure() {
+        input = input.secure();
     }
-    row().key(key).w_full().items_start().gap(s.px(12.0)).child(mark).child(words)
+    let well = row().w_full().max_w(s.px(FIELD)).h(height).center_y().px(s.px(15.0)).radius(s.px(12.0)).fill(Color::srgb(0x05070b).alpha(0.4));
+    well.border(1.0, if text.focused { accent().alpha(0.75) } else { hairline(0.08) }).child(input)
 }
 
-fn soloist(app: &Tint, need: &Need) -> El {
+// MARK: Where the music is
+
+fn place(app: &Tint, width: f32, low: bool) -> Sheet {
     let s = app.scale();
+    let gap = s.px(14.0);
+    let side = ((width - gap) / 2.0).floor();
+    let once = if app.developer.id.is_none() { "Set it up once, in your browser." } else { "Sign in once, in your browser." };
+    let arrow = el().size(s.px(COIN), s.px(COIN)).radius(s.px(COIN) / 2.0).center().fill(WHITE.alpha(0.09)).child(s.symbol(&FORWARD, 23.0, 0.8));
+    let choices = row()
+        .w(width)
+        .gap(gap)
+        .items_stretch()
+        .child(choice(app, "welcome-spotify", "Spotify", once, droplet(app, false), side, low, choose_spotify))
+        .child(choice(app, "welcome-youtube", "YouTube Music", "Sign in with Google, right here.", arrow, side, low, crate::youtube::begin));
+    let own = link(app, "welcome-own-app", "Use your own Spotify developer app", |app, _| use_own_app(app));
+    Sheet {
+        over: Some(s.label(t("Welcome to Tint"), 14.0, 600.0, SECONDARY).key("welcome-hello")),
+        title: t("Where is your music?").into(),
+        middle: Some(choices),
+        // With no app in this copy, that is where Spotify leads.
+        quiet: app.developer.id.is_some().then_some(own).into_iter().collect(),
+        ..Sheet::default()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn choice(app: &Tint, key: &'static str, name: &'static str, about: &str, mark: El, width: f32, low: bool, press: fn(&mut Tint, &mut Tx)) -> El {
+    let s = app.scale();
+    let pad = s.px(if low { 16.0 } else { 22.0 });
+    let wide = evenly(t(about), TextStyle::new(s.type_size(13.0), 400.0), width - pad * 2.0);
+    let words = col()
+        .shrink()
+        .min_w(0.0)
+        .gap(s.px(4.0))
+        .child(s.label(name, 20.0, 700.0, 0.96))
+        .child(s.label(t(about), 13.0, 400.0, SECONDARY).max_w(wide).wrap());
+    col()
+        .key(key)
+        .w(width)
+        .items_start()
+        .gap(s.px(if low { 10.0 } else { 30.0 }))
+        .px(pad)
+        .py(s.px(if low { 14.0 } else { 22.0 }))
+        .radius(s.px(22.0))
+        .fill(WHITE.alpha(0.06))
+        .role("button")
+        .label(format!("{name}. {}", t(about)))
+        .focusable(true)
+        .hover_group_pointer()
+        .hover_fill(WHITE.alpha(0.1))
+        .press_scale(0.985)
+        .on_press(press)
+        .child(mark.group_scale(1.06))
+        .child(words)
+}
+
+// MARK: Signing in
+
+fn back(app: &Tint) -> El {
+    link(app, "welcome-back", "Back", go_back)
+}
+
+/// What was said the last time, if it is still of use. "Try again" is on the button.
+fn refusal(app: &State) -> Option<String> {
+    let Some(Account::SignedOut(Some(why))) = &app.library.account else { return None };
+    let why = why.strip_suffix(" Try again.").unwrap_or(why);
+    (!app.welcome.read).then(|| relay(why))
+}
+
+fn refused(app: &Tint) -> Sheet {
+    let own = link(app, "welcome-own-app", "Use your own Spotify developer app", |app, _| use_own_app(app));
+    Sheet {
+        title: t("Spotify isn't connected").into(),
+        trouble: refusal(app),
+        main: Some(main(app, "welcome-again", "Try again", choose_spotify)),
+        quiet: vec![own, back(app)],
+        ..Sheet::default()
+    }
+}
+
+fn browser(app: &Tint) -> Sheet {
+    let mut quiet = vec![link(app, "welcome-browser", "Open the browser again", |app, tx| app.send(tx, Intent::GrantConnect))];
+    // An app without Tint's address stops them over there, and nothing comes back from the browser.
+    let own = app.welcome.own_app.is_some();
+    if own {
+        quiet.push(link(app, "welcome-missed", "Show Tint's address", |app, tx| {
+            app.welcome.own_app = Some(Ask::Address);
+            app.send(tx, Intent::DisconnectAccount);
+        }));
+    }
+    quiet.push(link(app, "welcome-cancel", "Cancel", |app, tx| app.send(tx, Intent::DisconnectAccount)));
+    Sheet {
+        over: Some(waits(app, None)),
+        title: t("Finish signing in to Spotify in your browser.").into(),
+        words: own.then(|| t("If Spotify speaks of a redirect URI there, Tint's address isn't in your app yet.").into()),
+        quiet,
+        ..Sheet::default()
+    }
+}
+
+/// Every sign-in that is given up passes through here on its way back to the question, for a frame
+/// or two, and so does every look for the player: that is not worth a word.
+fn wait(app: &Tint, ask: Ask) -> Sheet {
+    let words = if ask == Ask::Look { "Looking for Spotify's player on this computer…" } else { "Opening your library…" };
+    let said = app.scale().label(t(words), 17.0, 700.0, 0.9).role("status");
+    let waits = waits(app, Some(said)).key("welcome-opening").transition(Transition::opacity()).enter_delay(0.3);
+    Sheet { main: Some(waits), ..Sheet::default() }
+}
+
+// MARK: An app of the listener's own
+
+fn own_app(app: &Tint, ask: Ask) -> Sheet {
+    let s = app.scale();
+    let trouble = refusal(app);
+    match ask {
+        Ask::Make => Sheet {
+            title: t("Make an app on Spotify's site").into(),
+            words: Some(t("Spotify lets Tint in through an app of your own. It is free: sign in there and press Create app.").into()),
+            main: Some(main(app, "welcome-dashboard", "Open Spotify's site", |app, tx| {
+                app.welcome.own_app = Some(Ask::Address);
+                app.send(tx, Intent::Open(Link::SpotifyDashboard));
+            })),
+            quiet: vec![link(app, "welcome-have", "I have one already", |app, _| app.welcome.own_app = Some(Ask::Client)), back(app)],
+            ..Sheet::default()
+        },
+        Ask::Address => {
+            let redirect = app.developer.redirect.clone();
+            let address = text(redirect.clone())
+                .font(TextStyle::new(s.type_size(14.0), 500.0).mono())
+                .color(WHITE.alpha(0.9))
+                .key("welcome-address")
+                .selectable(true);
+            let well = row().min_h(s.px(42.0)).px(s.px(16.0)).center_y().radius(s.px(12.0)).fill(Color::srgb(0x05070b).alpha(0.4)).child(address);
+            Sheet {
+                title: t("Give it Tint's address").into(),
+                words: Some(t("Any name and description will do. This goes under Redirect URIs:").into()),
+                middle: Some(well),
+                main: Some(main(app, "welcome-copy", "Copy the address", move |app, tx| {
+                    tx.copy(redirect.clone());
+                    app.welcome.own_app = Some(Ask::Client);
+                    app.welcome.copied = Some(tx.clock());
+                    tx.wake_at_key(COPIED_WAKE, tx.clock() + COPIED);
+                })),
+                quiet: vec![back(app)],
+                ..Sheet::default()
+            }
+        }
+        _ => {
+            let typed = typed(&app.welcome.client);
+            let wrong = !typed.is_empty() && !is_client_id(typed);
+            let field = entry(app, "welcome-client", "Client ID", |app| &mut app.welcome.client, &app.welcome.client, connect_own, take_client);
+            let hint = s.label(t("A Client ID is 32 letters and digits."), 12.5, 500.0, 1.0).key("welcome-client-wrong").color(Color::srgb(TROUBLE));
+            let press = if typed.is_empty() || wrong {
+                main(app, "welcome-paste", "Paste", |_, tx| paste(tx, |app| &mut app.welcome.client, take_client))
+            } else {
+                main(app, "welcome-connect", if trouble.is_some() { "Try again" } else { "Connect Spotify" }, connect_own)
+            };
+            Sheet {
+                title: t("Paste its Client ID").into(),
+                words: Some(t(if app.welcome.copied.is_some() { "Copied. Tick Web API there too, and save." } else { "Tick Web API there and save. The Client ID is on the app's page." }).into()),
+                trouble,
+                middle: Some(col().w_full().items_center().gap(s.px(8.0)).child(field).children(wrong.then_some(hint))),
+                main: Some(press),
+                quiet: vec![back(app)],
+                ..Sheet::default()
+            }
+        }
+    }
+}
+
+// MARK: Playing on this computer
+
+fn later(app: &Tint) -> El {
+    link(app, "welcome-later", "Not now", not_now)
+}
+
+fn player(app: &Tint) -> Sheet {
     let engine = &app.engine;
-    if let Some(found) = engine.found.as_ref().filter(|_| engine.stage != Stage::Expired) {
-        return part(app, "welcome-soloist", true, "Spotify Soloist", found.clone(), None);
-    }
-    if matches!(need, Need::Look) {
-        return part(app, "welcome-soloist", false, "Spotify Soloist", t("Looking for it on this computer…").to_owned(), None);
-    }
-    // The download is the main way where there is no Homebrew to do it.
-    let fetch = |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Open(Link::SoloistDownloads));
-    let mut ways = row().w_full().flex_wrap().center_y().gaps(s.px(6.0), s.px(12.0));
-    if engine.homebrew {
-        let name = if engine.installing {
-            "Working…"
-        } else if engine.found.is_none() {
-            "Install with Homebrew"
-        } else {
-            "Update with Homebrew"
-        };
-        ways = ways
-            .child(chief(app, "welcome-install", name, !engine.installing, |app, tx| app.send(tx, Intent::InstallEngine)))
-            .child(push(app, "welcome-download", "Download from Spotify", true, fetch));
+    let fetch = |app: &mut Tint, tx: &mut Tx| {
+        app.welcome.fetched = Some(Ask::Player);
+        app.send(tx, Intent::Open(Link::SoloistDownloads));
+    };
+    let old = engine.stage == Stage::Expired;
+    let words = if app.welcome.fetched == Some(Ask::Player) {
+        // There is no installer for it on Windows.
+        if cfg!(windows) { "Extract the ZIP in Downloads, then come back here. Tint finds it by itself." } else { "Install it, then come back here. Tint finds it by itself." }
+    } else if old {
+        "This Soloist is past the 90 days Spotify lets one run. Get a newer one."
     } else {
-        ways = ways.child(chief(app, "welcome-download", "Download from Spotify", true, fetch));
+        "It is called Soloist, and plays your songs on this computer."
+    };
+    let mut quiet = vec![link(app, "welcome-choose", "Choose…", choose), later(app)];
+    let press = if engine.installing {
+        quiet.remove(0);
+        waits(app, Some(app.scale().label(t("Installing…"), 17.0, 700.0, 0.9).role("status")))
+    } else if engine.homebrew {
+        // Where that fails, the download is there.
+        if engine.trouble.is_some() {
+            quiet.insert(0, link(app, "welcome-download", "Download from Spotify", fetch));
+        }
+        main(app, "welcome-install", if old { "Update with Homebrew" } else { "Install with Homebrew" }, |app, tx| app.send(tx, Intent::InstallEngine))
+    } else {
+        main(app, "welcome-download", "Download from Spotify", fetch)
+    };
+    Sheet {
+        title: t(if old { "Update Spotify's player" } else { "Install Spotify's player" }).into(),
+        words: Some(t(words).into()),
+        trouble: engine.trouble.as_deref().map(relay),
+        main: Some(press),
+        quiet,
+        ..Sheet::default()
     }
-    let aside = row()
-        .center_y()
-        .gap(s.px(16.0))
-        .child(link(app, "welcome-look", "Check Again", 0.6, !engine.looking, |app, tx| app.send(tx, Intent::FindEngine)))
-        .child(link(app, "welcome-choose", "Choose…", 0.6, true, choose));
-    let ways = ways.child(aside);
-    let mut under = col().w_full().gap(s.px(10.0)).child(ways);
-    if let Some(why) = &engine.trouble {
-        under = under.child(trouble(app, "welcome-install-trouble", &relay(why)));
-    }
-    let about = if engine.found.is_some() { standing(engine) } else { t("Not installed").to_owned() };
-    part(app, "welcome-soloist", false, "Spotify Soloist", about, Some(under))
 }
 
-/// The key: kept already, or a place to paste it. One the player was refused
-/// with can be typed over.
-fn key(app: &Tint) -> El {
-    let s = app.scale();
-    let engine = &app.engine;
-    let refused = matches!(engine.stage, Stage::Failed(_));
-    if engine.has_key && !refused {
-        return part(app, "welcome-key-part", true, "API key", t("Kept on this computer, for this app alone.").to_owned(), None);
+fn key(app: &Tint) -> Sheet {
+    let get = |app: &mut Tint, tx: &mut Tx| {
+        app.welcome.fetched = Some(Ask::Key);
+        app.send(tx, Intent::Open(Link::SpotifyDashboard));
+    };
+    let mut quiet = vec![later(app)];
+    let been = app.welcome.fetched == Some(Ask::Key);
+    let press = if !typed(&app.welcome.key).is_empty() {
+        main(app, "welcome-key-save", "Use this key", save_key)
+    } else if been {
+        main(app, "welcome-paste", "Paste", |_, tx| paste(tx, |app| &mut app.welcome.key, take_key))
+    } else {
+        main(app, "welcome-key-get", "Get a key", get)
+    };
+    if been {
+        quiet.insert(0, link(app, "welcome-key-get", "Open Spotify's site", get));
     }
-    let ready = engine.found.is_some() && !typed(&app.welcome.key).is_empty();
-    let prompt = if engine.has_key { "New Soloist API Key" } else { "Soloist API Key" };
-    let typed_in = field(app, "welcome-key", prompt, true, |app| &mut app.welcome.key, &app.welcome.key, save_key);
-    let entry = row()
-        .w_full()
-        .flex_wrap()
-        .center_y()
-        .gap(s.px(8.0))
-        // On a line of its own before it is too short to paste into.
-        .child(row().grow(1.0).min_w(s.px(190.0)).child(typed_in))
-        .child(chief(app, "welcome-key-save", if app.welcome.stays { "Save & Connect" } else { "Keep the key" }, ready, save_key))
-        .child(push(app, "welcome-key-get", "Get a key", true, |app, tx| app.send(tx, Intent::Open(Link::SpotifyDashboard))));
-    let about = t("Generate one under Spotify Soloist API Key in Spotify's developer dashboard.").to_owned();
-    part(app, "welcome-key-part", engine.has_key, "API key", about, Some(entry))
+    if app.welcome.another {
+        quiet.insert(0, link(app, "welcome-back", "Back", |app, _| app.welcome.another = false));
+    }
+    let (title, words) = if been {
+        ("Paste your key", "Copy it on Spotify's site, under Spotify Soloist API Key, then come back here.")
+    } else {
+        ("Get a key for the player", "Spotify gives you one on its site for developers, under Spotify Soloist API Key.")
+    };
+    Sheet {
+        title: t(title).into(),
+        words: Some(t(words).into()),
+        middle: Some(entry(app, "welcome-key", "Soloist API Key", |app| &mut app.welcome.key, &app.welcome.key, save_key, take_key)),
+        main: Some(press),
+        quiet,
+        ..Sheet::default()
+    }
 }
 
-/// The player is on its way, or waits to be picked in Spotify's own menu, under
-/// the name it has there.
-fn waiting(app: &Tint, words: String, glyph: &'static Icon, name: Option<&str>) -> El {
+fn device(app: &Tint) -> Sheet {
     let s = app.scale();
-    let side = s.px(36.0);
-    let light = el()
+    let name = match &app.engine.stage {
+        Stage::Pairing(name) => name,
+        Stage::Failed(why) => {
+            return Sheet {
+                title: t("Spotify's player didn't start").into(),
+                trouble: Some(relay(why)),
+                main: Some(main(app, "welcome-again", "Try again", |app, tx| app.send(tx, Intent::Reconnect))),
+                quiet: vec![link(app, "welcome-key-another", "Use another key", |app, _| app.welcome.another = true), later(app)],
+                ..Sheet::default()
+            };
+        }
+        _ => {
+            return Sheet { title: t("Starting Spotify's player…").into(), main: Some(waits(app, None)), quiet: vec![later(app)], ..Sheet::default() };
+        }
+    };
+    // The first time, Windows asks whether Soloist may be heard on the network. Without that no Spotify sees it.
+    let absent = if cfg!(windows) {
+        "Not there? Both have to be on the same network, and Windows Firewall has to let soloist.exe through."
+    } else {
+        "Not there? Both have to be on the same network."
+    };
+    Sheet {
+        title: t("Choose this computer in Spotify").into(),
+        words: Some(t("Open Spotify on your phone or computer, press its devices button and pick:").into()),
+        middle: Some(waits(app, Some(s.label(name, 20.0, 700.0, 0.96).key("welcome-device")))),
+        main: Some(s.label(t(absent), 12.5, 400.0, TERTIARY).max_w(s.px(WORDS)).align(Align::Center).wrap()),
+        quiet: vec![later(app)],
+        ..Sheet::default()
+    }
+}
+
+/// What a listener is told whose player is past the days Spotify gives one.
+pub const EXPIRED: &str = "Spotify's player needs an update.";
+
+/// A line at the end of Home's greeting: playing on this computer, until it does or the line was put away for good.
+/// Whoever plays here is told there as well that the player has to be renewed. Their songs would go to the phone
+/// otherwise, and nothing would say why.
+pub(crate) fn offer(app: &Tint) -> Option<El> {
+    let s = app.scale();
+    let old = app.engine.stage == Stage::Expired;
+    let offered = match app.engine.stage {
+        // Somebody who has it is waited for, for a moment, when Tint opens, and somebody who has switched it off
+        // knows where that is.
+        Stage::Off => !app.settings.plays_here && !app.engine.has_key,
+        Stage::NoEngine | Stage::NoKey => true,
+        _ => false,
+    };
+    if !(old || offered && app.settings.offers_here) || !matches!(app.library.account, Some(Account::Connected) | None) {
+        return None;
+    }
+    let side = s.px(26.0);
+    let close = el()
+        .key("offer-close")
         .size(side, side)
         .radius(side / 2.0)
         .center()
-        .fill(accent().alpha(0.18))
-        .child(fx::under(fx::radar(accent_hex(), s.px(12.0), 2.0), side / 2.0))
-        .child(icon(glyph, s.px(18.0)).color(accent()));
-    let mut said = col().grow(1.0).shrink().min_w(0.0).gap(s.px(2.0));
-    if let Some(name) = name {
-        said = said.child(s.label(name, 14.0, 700.0, 0.96).key("welcome-device").truncate());
-    }
-    said = said.child(s.label(words, 12.5, 400.0, 0.78).role("status").w_full().wrap());
-    row()
-        .key("welcome-player")
-        .w_full()
+        .role("button")
+        .label(t("Put away"))
+        .focusable(true)
+        .hover_group_pointer()
+        .hover_fill(WHITE.alpha(0.12))
+        .on_press(|app: &mut Tint| app.settings.offers_here = false)
+        .child(s.symbol(&CLOSE, 11.0, 0.7));
+    let line = row()
+        .key("offer")
+        .h(s.px(38.0))
+        .pl(s.px(14.0))
+        .pr(s.px(6.0))
+        .gap(s.px(10.0))
         .center_y()
-        .gap(s.px(20.0))
-        .px(s.px(16.0))
-        .py(s.px(14.0))
-        .radius(s.px(14.0))
-        .fill(accent().alpha(0.08))
-        .child(light)
-        .child(said)
-        .child(push(app, "welcome-player-cancel", "Cancel", true, |app, tx| app.send(tx, Intent::PlayHere(false))))
+        .radius(s.px(19.0))
+        .fill(WHITE.alpha(0.06))
+        .child(s.symbol(&SCREEN, 15.0, 0.7))
+        .child(s.label(t(if old { EXPIRED } else { "Play on this computer too" }), 12.5, 500.0, 0.85))
+        .child(push(app, "offer-set-up", if old { "Update" } else { "Set up" }, true, set_up))
+        .children((!old).then_some(close));
+    Some(line.transition(Transition::opacity()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::Backend;
-    use crate::model::{DeveloperApp, Engine, Profile};
+    use crate::model::{DeveloperApp, Engine};
+    use crate::player::notice::{NO_DEVICE, notice};
 
     struct Nobody;
 
@@ -747,59 +933,91 @@ mod tests {
         fn send(&mut self, _: &mut State, _: Intent) {}
     }
 
+    /// Everything a sign-in is refused with.
+    const REFUSALS: [&str; 10] = [
+        "The Spotify callback port is in use. Finish the other sign-in and try again.",
+        "Could not begin Spotify sign-in.",
+        "Could not open the system browser.",
+        "Spotify sign-in timed out. Try again.",
+        "Spotify sign-in was cancelled.",
+        "Spotify sign-in failed. Check the client ID and registered redirect URI.",
+        "Spotify sign-in stopped. Try again.",
+        "Spotify authorization expired. Connect again to continue.",
+        NOT_LISTED,
+        OWNER_WITHOUT_PREMIUM,
+    ];
+
     /// The page in every state it can be in, asked for in Ukrainian.
     #[test]
     fn every_sentence_of_the_first_run_has_a_translation() {
         let mut app = Tint::new(Nobody);
-        let stages = [
-            Stage::Off,
-            Stage::NoEngine,
-            Stage::NoKey,
-            Stage::Starting,
-            Stage::Pairing("Made Up".into()),
-            Stage::Ready,
-            Stage::Failed("Playback failed".into()),
-            Stage::Expired,
-        ];
-        let accounts = [Account::SignedOut(None), Account::SignedOut(Some("Playback failed".into())), Account::Authorizing, Account::Restoring, Account::Connected];
+        let mut asked = Vec::new();
         let mut missed = crate::words::untranslated(|| {
-            for account in accounts {
-                for stage in &stages {
-                    // Each of these is there or not by itself, so every pair of them is met.
-                    for bits in 0..32 {
-                        let is = |bit: u32| bits & (1 << bit) != 0;
-                        app.library.account = Some(account.clone());
-                        app.library.profile = is(0).then(|| Profile { name: "Made Up".into(), art: None });
-                        app.engine = Engine {
-                            stage: stage.clone(),
-                            has_key: is(0),
-                            found: is(1).then(|| "1.0 (made up)".into()),
-                            looking: is(2),
-                            homebrew: is(3),
-                            installing: is(4),
-                            trouble: is(4).then(|| "Playback failed".into()),
-                            ..Engine::default()
-                        };
-                        app.settings.plays_here = is(2);
-                        app.developer = DeveloperApp { id: is(3).then(|| "made up".into()), built_in: is(3), redirect: String::new() };
-                        app.welcome = Welcome {
-                            up: true,
-                            stays: account == Account::Connected,
-                            ahead: is(1),
-                            own_app: is(2),
-                            client: TextEdit::new("made up"),
-                            copied: is(4).then_some(0.0),
-                            ..Welcome::default()
-                        };
-                        for (width, height) in [(600.0, 700.0), (1100.0, 900.0)] {
-                            drop(page(&app, width, height, 100.0));
+            let mut look = |app: &Tint| {
+                asked.extend(ask(app));
+                drop((page(app, 600.0, 700.0, 100.0), offer(app), notice(app, 900.0)));
+            };
+            let refused = REFUSALS.map(|why| Account::SignedOut(Some(why.into())));
+            for account in [Account::SignedOut(None), Account::Authorizing, Account::Restoring].into_iter().chain(refused) {
+                app.library.account = Some(account);
+                for own_app in [None, Some(Ask::Make), Some(Ask::Address), Some(Ask::Client)] {
+                    for (typed, id) in [("", None), ("made up", Some("made up")), ("0123456789abcdef0123456789abcdef", Some("made up"))] {
+                        app.developer = DeveloperApp { id: id.map(Into::into), built_in: id.is_some(), redirect: String::new() };
+                        for copied in [None, Some(0.0)] {
+                            app.welcome = Welcome { up: true, own_app, client: TextEdit::new(typed), copied, ..Welcome::default() };
+                            look(&app);
                         }
                     }
                 }
             }
+            app.library.account = Some(Account::Connected);
+            app.player.notice = Some(Notice::Message(NO_DEVICE.into()));
+            let stages = [
+                Stage::Off,
+                Stage::NoEngine,
+                Stage::NoKey,
+                Stage::Starting,
+                Stage::Pairing("Made Up".into()),
+                Stage::Failed("Playback failed".into()),
+                Stage::Expired,
+            ];
+            for stage in &stages {
+                // Each of these is there or not by itself, so every pair of them is met.
+                for bits in 0..64 {
+                    let is = |bit: u32| bits & (1 << bit) != 0;
+                    app.engine = Engine {
+                        stage: stage.clone(),
+                        found: is(0).then(|| "1.0 (made up)".into()),
+                        homebrew: is(1),
+                        installing: is(2),
+                        trouble: is(3).then(|| "Playback failed".into()),
+                        ..Engine::default()
+                    };
+                    let fetched = is(4).then_some(if is(0) { Ask::Key } else { Ask::Player });
+                    let key = TextEdit::new(if is(1) { "made up" } else { "" }).secure();
+                    app.welcome = Welcome { here: true, looked: is(5), another: is(2) && is(3), fetched, key, ..Welcome::default() };
+                    look(&app);
+                }
+            }
         });
+        let all = [Ask::Where, Ask::Make, Ask::Address, Ask::Client, Ask::Refused, Ask::Browser, Ask::Opening, Ask::Look, Ask::Player, Ask::Key, Ask::Device];
+        assert!(all.iter().all(|ask| asked.contains(ask)), "not every page was looked at");
         // The one sentence that came from the engine and not from here.
         missed.retain(|words| words != "Playback failed");
         assert!(missed.is_empty(), "not in Ukrainian: {missed:#?}");
+    }
+
+    /// A key is a secret: nothing half typed outlasts the account it was typed for, nor the page.
+    #[test]
+    fn nothing_typed_outlasts_a_sign_in_or_a_sign_out() {
+        let mut app = Tint::new(Nobody);
+        for (from, to) in [(Account::SignedOut(None), Account::Connected), (Account::Connected, Account::SignedOut(None))] {
+            app.library.account = Some(from);
+            follow(&mut app, 0.0, &mut Tx::default());
+            (app.welcome.client, app.welcome.key) = (TextEdit::new("half an ID"), TextEdit::new("half a key").secure());
+            app.library.account = Some(to);
+            follow(&mut app, 0.0, &mut Tx::default());
+            assert!(typed(&app.welcome.client).is_empty() && typed(&app.welcome.key).is_empty(), "{:?}", app.library.account);
+        }
     }
 }

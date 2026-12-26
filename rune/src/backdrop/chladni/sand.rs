@@ -682,6 +682,7 @@ mod tests {
             let feed = Feed {
                 dt: FRAME,
                 refresh: None,
+                asked: None,
                 alive: true,
                 still: false,
                 wanted: self.colors,

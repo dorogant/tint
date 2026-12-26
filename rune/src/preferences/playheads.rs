@@ -20,8 +20,14 @@ use rune::{El, col, row};
 const ACROSS: usize = 3;
 const HERE: f32 = 0.5;
 
-/// Said under a design that shows how loud a song was: what is on the page then was heard some time.
-const LISTENS: &str = "Tint listens to a new song the first time it plays, even while its window is hidden.";
+/// Said under a design that shows how loud a song was: what is on the page then was heard some time. To see all of a
+/// song in the sample and only hills in the player would look broken without it.
+fn listens(design: Playhead) -> &'static str {
+    match design {
+        Playhead::Ridge => "A new song draws itself the first time it plays, even while Tint's window is hidden.",
+        _ => "Tint listens to a new song the first time it plays, even while its window is hidden.",
+    }
+}
 
 /// The group, on a page whose body is `width` wide.
 pub(super) fn playheads(app: &Tint, width: f32) -> El {
@@ -39,8 +45,9 @@ pub(super) fn playheads(app: &Tint, width: f32) -> El {
         (true, CoverShape::Card) => "The visualizer under the card is the playhead now. Hide it to see one of these.",
     })
     .to_owned();
-    if chosen.remembers() && !elsewhere {
-        note = format!("{note} {}", t(LISTENS));
+    // Where it can't hear, the page says that instead.
+    if chosen.remembers() && !elsewhere && !app.engine.unheard {
+        note = format!("{note} {}", t(listens(chosen)));
     }
     let note = s.label(note, 11.5, 400.0, TERTIARY).px(s.px(4.0)).wrap();
     col().w_full().gap(s.px(7.0)).child(group(app, "Playhead", "", [dimmed(tiles, !elsewhere)])).child(note)

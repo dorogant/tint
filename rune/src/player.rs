@@ -2,6 +2,7 @@
 //! the controls that read it. The views send `Intent`s and wait for the snapshot
 //! to change; none of them decides that a click worked.
 
+pub(crate) mod advert;
 pub mod bar;
 pub mod notice;
 pub mod progress;
@@ -114,6 +115,13 @@ impl Player {
 
     pub fn position_ms(&self, now: f64) -> f64 {
         self.clock.position_ms(now, self.duration_ms())
+    }
+
+    /// For the playlist, album or artist the song on the player comes from, whether it sounds: its button is the
+    /// player's own then, and pauses or goes on. `None` for all others, whose button starts them.
+    pub fn plays_from(&self, context: &str) -> Option<bool> {
+        let here = self.context.as_deref() == Some(context) && self.transport.playback != Playback::Unavailable;
+        here.then_some(self.transport.playback == Playback::Playing)
     }
 
     /// Whether `uri` is the song that is sounding now: what a row lights up for.

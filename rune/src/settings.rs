@@ -245,6 +245,8 @@ pub struct Background {
     pub physical: bool,
     /// Chladni's plate is bowed off its centre.
     pub off_center: bool,
+    /// The train goes by at night, and not in the evening.
+    pub night: bool,
 }
 
 impl Default for Background {
@@ -259,6 +261,7 @@ impl Default for Background {
             figures: 1.0,
             physical: false,
             off_center: false,
+            night: false,
         }
     }
 }
@@ -283,7 +286,7 @@ impl Preset {
             Preset::Rock => play(Backdrop::Beams, [1.1, 1.0, 1.2, 1.1, 1.3], 4),
             Preset::Chill => play(Backdrop::Fluid, [0.85, 0.45, 1.0, 1.05, 0.6], 6),
             Preset::Acoustic => play(Backdrop::Fluid, [0.75, 0.35, 0.8, 0.9, 0.3], 6),
-            Preset::Rainy => play(Backdrop::Rain, [0.9, 0.8, 0.9, 0.95, 0.8], 6),
+            Preset::Rainy => play(Backdrop::Car, [0.9, 0.8, 0.9, 0.95, 0.8], 6),
         }
     }
 }
@@ -741,6 +744,8 @@ pub struct Settings {
     pub accent_from_cover: bool,
     #[serde(deserialize_with = "known")]
     pub accent: Accent,
+    /// The keyboard's lights take a colour from the playing cover, on a computer that lets them be changed.
+    pub light_keyboard: bool,
     /// What the interface's round faces are cast in.
     #[serde(deserialize_with = "known")]
     pub metal: Metal,
@@ -752,6 +757,8 @@ pub struct Settings {
     pub second_monitor: bool,
     /// YouTube Music's site stands in Tint as the site draws it, and not in Tint's look.
     pub youtube_original: bool,
+    /// The listener has said which of the two it shall be, and isn't asked again.
+    pub youtube_look_asked: bool,
     pub background: Background,
     pub visualizer: Visualizer,
     #[serde(deserialize_with = "known")]
@@ -772,6 +779,8 @@ pub struct Settings {
     pub volume: f32,
     /// Songs play on this computer, through Soloist, from the moment Tint opens.
     pub plays_here: bool,
+    /// Home offers to play on this computer: until it does, or until the listener has put that away.
+    pub offers_here: bool,
     /// Where the listener said Soloist is, when it isn't where Tint looks.
     pub soloist: Option<String>,
     /// The Spotify developer app the library signs in through. Public: PKCE has no secret.
@@ -836,12 +845,14 @@ impl Default for Settings {
             size: Size::Standard,
             accent_from_cover: true,
             accent: Accent::Blue,
+            light_keyboard: false,
             metal: Metal::Chrome,
             glass: Self::DEFAULT_GLASS,
             reduce_motion: false,
             second_monitor: false,
             // Whose account it is decides: YouTube's terms don't foresee another look (`plans/rune-migration.md`).
             youtube_original: true,
+            youtube_look_asked: false,
             background: Background::default(),
             visualizer: Visualizer::default(),
             cover: CoverShape::Disc,
@@ -853,6 +864,7 @@ impl Default for Settings {
             equalizer: Equalizer::default(),
             volume: 0.7,
             plays_here: false,
+            offers_here: true,
             soloist: None,
             client_id: None,
             stats_period: Period::Week,
@@ -871,7 +883,7 @@ mod tests {
     fn settings_come_back_as_they_were_kept() {
         let mut settings = Settings { language: Language::Ukrainian, size: Size::Large, accent: Accent::Amber, metal: Metal::Gunmetal, plays_here: true, ..Settings::default() };
         settings.background.tune(|look| {
-            look.kind = Backdrop::Rain;
+            look.kind = Backdrop::Car;
             look.tuning.speed = 0.5;
         });
         (settings.visualizer.shape, settings.playhead) = (Shape::Wave, Playhead::Mercury);
@@ -888,7 +900,7 @@ mod tests {
         let kept = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&kept).unwrap().held(), settings);
         // Names, not numbers: a choice added in the middle must not move the ones after it.
-        assert!(kept.contains(r#""language":"ukrainian""#) && kept.contains(r#""kind":"rain""#), "{kept}");
+        assert!(kept.contains(r#""language":"ukrainian""#) && kept.contains(r#""kind":"car""#), "{kept}");
     }
 
     #[test]
@@ -901,6 +913,11 @@ mod tests {
         assert_eq!((settings.metal, settings.playhead, settings.stats_period), (Metal::Chrome, Playhead::Dots, Period::Week));
         assert_eq!(settings.visualizer, Visualizer::default());
         assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().held(), Settings::default());
+        // A drive along a highway has become a ride on a train, and the rain on a window is seen from a car.
+        for (before, now) in [("highway", Backdrop::Train), ("rain", Backdrop::Car)] {
+            let settings: Settings = serde_json::from_str(&format!(r#"{{"background":{{"now":{{"kind":"{before}"}}}}}}"#)).unwrap();
+            assert_eq!(settings.held().background.now.kind, now);
+        }
     }
 
     #[test]
@@ -918,13 +935,13 @@ mod tests {
     #[test]
     fn a_preset_brings_its_whole_look_and_custom_brings_the_tuned_one_back() {
         let mut background = Background::default();
-        background.tune(|look| look.kind = Backdrop::Rain);
+        background.tune(|look| look.kind = Backdrop::Car);
         assert_eq!(background.preset, Preset::Custom);
         background.choose(Preset::Intense);
         assert_eq!((background.now.kind, background.now.tuning.beams), (Backdrop::Beams, 8));
         background.choose(Preset::Club);
         background.choose(Preset::Custom);
-        assert_eq!(background.now, Playing { kind: Backdrop::Rain, ..Playing::default() });
+        assert_eq!(background.now, Playing { kind: Backdrop::Car, ..Playing::default() });
     }
 
     #[test]
@@ -941,8 +958,8 @@ mod tests {
         picked.apply(Preset::Rock);
         picked.show(Backdrop::Beams);
         assert_eq!((picked.automatic, picked.preset), (false, Preset::Rock));
-        picked.show(Backdrop::Rain);
-        assert_eq!((picked.preset, picked.now.kind), (Preset::Custom, Backdrop::Rain));
+        picked.show(Backdrop::Car);
+        assert_eq!((picked.preset, picked.now.kind), (Preset::Custom, Backdrop::Car));
     }
 
     #[test]

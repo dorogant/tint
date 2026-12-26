@@ -1,5 +1,4 @@
 // What the live backgrounds and the looks that pick themselves say and the Mac app doesn't.
-"Traffic on a wet road" = "Рух на мокрій дорозі";
 "Sand dancing on a plate" = "Пісок, що танцює на пластині";
 "%@ · your choice for this song" = "%@ · ваш вибір для цієї пісні";
 "Forget" = "Забути";
@@ -16,5 +15,6 @@
 "How loud the song was, from its beginning to its end: bass, voices, treble." = "Наскільки гучною була пісня від початку до кінця: баси, голоси, верхи.";
 "The Play button's metal, drawn into a thread. The beat sends a ripple back along it." = "Метал кнопки відтворення, витягнутий у нитку. Кожен удар пускає нею хвильку назад.";
 "Tint listens to a new song the first time it plays, even while its window is hidden." = "Tint слухає нову пісню, коли вона грає вперше, навіть якщо його вікно сховане.";
+"A new song draws itself the first time it plays, even while Tint's window is hidden." = "Нова пісня малюється, поки грає вперше, навіть якщо вікно Tint сховане.";
 "The visualizer's strip is the playhead now. Choose the Circular style to see one of these." = "Зараз лінією відтворення є смуга візуалізатора. Щоб побачити одну з цих, виберіть круговий стиль.";
 "The visualizer under the card is the playhead now. Hide it to see one of these." = "Зараз лінією відтворення є візуалізатор під карткою. Щоб побачити одну з цих, сховайте його.";

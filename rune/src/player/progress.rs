@@ -12,13 +12,13 @@
 //! the compositor puts where the song is in every picture. What is bound comes along with
 //! the times, and with every step while the pointer is over the playhead, where it can be seen.
 
-use crate::app::{Intent, Tint};
+use crate::app::{Intent, Tint, is_space, play_or_pause};
 use crate::fx;
-use crate::player::{Clock, Player, wave};
+use crate::player::{Clock, Player, advert, wave};
 use crate::theme::{BLACK, SECONDARY, Scale, WHITE, accent, duration};
 use crate::transport::{Placement, Playback};
 use crate::words::t;
-use rune::{Align, Color, Drag, El, Live, LiveRev, LiveText, Phase, PointerEvent, Shape, Tx, WakeKey, canvas_with_live, el, row};
+use rune::{Align, Color, Drag, El, KeyEvent, Live, LiveRev, LiveText, Phase, PointerEvent, Shape, Tx, WakeKey, canvas_with_live, el, row};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -423,7 +423,9 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
         (s.px(36.0), s.px(40.0), s.px(8.0))
     };
     let track_width = (width - lead - trail - gap * 2.0).max(0.0);
-    let enabled = can_seek(player);
+    // Its times go on in an advertisement: they say how long it still takes.
+    let advert = app.advert();
+    let enabled = can_seek(player) && !advert;
     let scrub = progress.scrub(player);
     let position = match scrub {
         Some(scrub) => f64::from(scrub.fraction) * length,
@@ -481,7 +483,13 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
             .on_set_value(|app: &mut Tint, seconds: f64, tx: &mut Tx| seek(app, tx, seconds.max(0.0) * 1000.0));
     } else {
         progress.hide_readout();
-        slider = slider.disabled(true);
+        slider = if advert {
+            // A press asks why. With the keyboard here Space is still the music's, as it is on a song's playhead.
+            let music = |app: &mut Tint, event: &KeyEvent, tx: &mut Tx| is_space(event) && play_or_pause(app, tx);
+            advert::waiting(slider).on_background_press(advert::say_why).focusable(true).on_key(music)
+        } else {
+            slider.disabled(true)
+        };
     }
 
     // On Now Playing the first stands over the song's name, and begins where that does.

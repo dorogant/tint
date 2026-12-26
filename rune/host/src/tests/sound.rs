@@ -50,6 +50,8 @@ impl Page for Sheet {
     fn pause(&self) {
         self.note("pause".into());
     }
+    fn go(&self, _: &str) {}
+    fn stop(&self) {}
     fn reload(&self) {}
     fn back(&self) {}
     fn process(&self) -> Option<u32> {
@@ -402,6 +404,46 @@ fn a_song_nobody_heard_yet_is_listened_to_with_nobody_looking() {
     hears(&mut window, &["end"]);
 }
 
+/// Somebody who has just got Tint has heard nothing with it. A song that starts from its beginning, with Tint's window out
+/// of sight the whole time, is on Ridge from its beginning to where it is.
+#[test]
+fn a_first_listening_from_the_beginning_is_on_ridge_with_nobody_looking() {
+    let ear = Ear::default();
+    let (_deck, mut window) = plays_on(Arc::new(ear.clone()), "first", |_| None);
+    (window.state.visible, window.state.settings.playhead) = (false, Playhead::Ridge);
+    ear.plays_for_the_web(40);
+    // A step of it is a tenth of a second.
+    const LONG: f64 = 64_000.0;
+    window.reports(json!({ "seconds": 0.0, "length": LONG / 1_000.0 }));
+    window.until("the site's song", |window| window.bar() == SITES);
+    // The tap hands over a note, as much of it as has sounded by then.
+    let (began, frames) = (Instant::now(), Cell::new(0));
+    let sounds = || {
+        let now = (began.elapsed().as_secs_f64() * 44_100.0) as usize;
+        let note: Vec<f32> = (frames.replace(now)..now).flat_map(|frame| [0.3 * (frame as f32 * 0.047).sin(); 2]).collect();
+        ear.feed.lock().unwrap().capture_interleaved(&note);
+    };
+    // How many steps of it there are without a hole from its beginning on, and how many in all.
+    let drawn = |window: &Window| {
+        let mut drawn = (0, 0);
+        window.state.relief.add("ytmusic:track:01234abc-_Z", |relief| {
+            let shape = relief.shape(tint_song::relief::bridged(LONG));
+            let there = || shape.iter().map(|step| step[3] > 0.0);
+            drawn = (there().take_while(|there| *there).count(), there().filter(|there| *there).count());
+            false
+        });
+        drawn
+    };
+    window.until("two seconds of it", |window| {
+        sounds();
+        drawn(window).0 >= 20
+    });
+    let (from_the_beginning, all) = drawn(&window);
+    let gone = (window.state.player.position_ms(window.state.now) + began.elapsed().as_secs_f64() * 1_000.0) / 100.0;
+    assert_eq!(from_the_beginning, all, "there is a hole in it, or more than was heard");
+    assert!(all as f64 <= gone + 1.0, "{all} steps of it are known after {gone}");
+}
+
 /// On a computer without a player of Tint's own, Spotify's app is the other device that plays.
 #[test]
 fn spotifys_own_app_is_listened_to_until_a_player_of_tints_takes_its_place() {
@@ -589,6 +631,40 @@ fn a_song_on_another_device_is_paused_and_not_looked_at_until_the_sound_is_spoti
     window.until("what plays elsewhere", |window| window.bar() == (Service::Spotify, Some("Teardrop"), Playback::Playing));
 }
 
+/// Media keys, and those pressed in the site's page, come past the window, which turns down what has to wait. Previous
+/// put Tint's clock back to the start while the advertisement went on.
+#[test]
+fn in_an_advertisement_keys_from_outside_the_window_wait_as_well() {
+    let paper = Paper::default();
+    let mut window = Window::on(Arc::new(paper.clone()), "advert", Host::start(|_| None));
+    window.reports(json!({ "advert": true }));
+    window.poll();
+    window.told();
+    let position = |window: &Window| window.state.player.position_ms(window.state.now).round();
+    assert_eq!(position(&window), 10_000.0);
+    for key in [Key::Previous, Key::Next, Key::Seek(61_000.0)] {
+        paper.press(key);
+        window.poll();
+        assert_eq!((window.told(), position(&window), window.bar()), (Vec::new(), 10_000.0, SITES), "{key:?}");
+        assert!(window.state.saying().is_some(), "nobody was told why {key:?} does nothing");
+    }
+    for key in ["previous", "next"] {
+        window.says(Event::Said(json!({ "document": "a1", "key": key }).to_string()));
+        window.poll();
+        assert_eq!((window.told(), position(&window)), (Vec::new(), 10_000.0), "{key} in the page");
+    }
+    // The sound is theirs all the same.
+    paper.press(Key::Pause);
+    window.poll();
+    assert_eq!((window.told(), window.bar().2), (vec!["pause".to_owned()], Playback::Paused));
+    // And after it everything is.
+    window.reports(json!({ "advert": false }));
+    window.poll();
+    paper.press(Key::Previous);
+    window.poll();
+    assert_eq!((window.told(), position(&window)), (vec!["seek 0.00 1".to_owned()], 0.0));
+}
+
 /// As on the Mac. What Spotify plays on another device isn't Tint's to count.
 #[test]
 fn the_sites_songs_count_as_played_here_whoever_is_signed_in() {
@@ -633,6 +709,39 @@ fn the_system_shows_the_sites_song_and_its_keys_press_the_page() {
     window.says(Event::Died);
     window.poll();
     assert_eq!(paper.told().last().map(String::as_str), Some("nothing"));
+}
+
+/// Its cover comes from the session's source while somebody is signed in, and from the one beside it
+/// otherwise. The panel has it from the same one.
+#[test]
+fn the_panels_cover_of_the_sites_song_comes_of_the_windows_download() {
+    let mut downloads = Vec::new();
+    for signed_in in [true, false] {
+        let (paper, sessions) = (Paper::default(), Pictures::default());
+        let finder: engine::Finder = Arc::new(|_, _, _| Err(engine::Missing::Engine));
+        let spotify = Spotify::start(Arc::new(|_: &Request| None));
+        let host = Host::covered(sessions.clone(), spotify, SCOPE, State::default(), finder, Vault::default());
+        let mut window = Window::on(Arc::new(paper.clone()), "panel-cover", host);
+        if !signed_in {
+            window.send(Intent::DisconnectAccount);
+        }
+        let art = "https://lh3.googleusercontent.com/slow";
+        window.reports(json!({ "art": art }));
+        window.poll();
+        // Time for a second download to begin as well.
+        std::thread::sleep(Duration::from_millis(200));
+        window.pictures.hold.open();
+        sessions.hold.open();
+        let told = RefCell::new(Vec::new());
+        window.until("the panel's cover and its colours", |window| {
+            told.borrow_mut().append(&mut paper.told());
+            let shown = told.borrow().iter().any(|line: &String| line.starts_with("the picture"));
+            shown && window.state.art.palette(&ArtId::from(art)).is_some()
+        });
+        let asked = [sessions.asked(), window.pictures.asked(), paper.asked()].concat();
+        downloads.push(asked.iter().filter(|address| *address == art).count());
+    }
+    assert_eq!(downloads, [1, 1], "downloads with somebody signed in, and with nobody");
 }
 
 #[test]
@@ -695,6 +804,38 @@ fn leaving_spotify_leaves_the_sites_song_on_with_a_cover_and_words() {
     // With nobody signed in, what the site paused on is all there is to go on with.
     window.send(Intent::Play(Play::Track(song("Voyager"))));
     assert_eq!(window.bar(), SITES);
+}
+
+/// With nobody signed in the words come from elsewhere than the session, and are nobody's to read all the same.
+#[test]
+fn the_sites_songs_have_no_words_looked_up_behind_a_hidden_window_with_nobody_signed_in() {
+    let (_deck, mut window) = plays_here("unread", |request| match request.path.as_str() {
+        "/api/get" => Reply::json(format!(r#"{{"syncedLyrics":"[00:02]{}"}}"#, request.param("track_name").unwrap())),
+        _ => None,
+    });
+    window.send(Intent::DisconnectAccount);
+    assert_eq!((&window.state.library.account, window.state.nav.surface()), (&Some(Account::SignedOut(None)), Surface::Library));
+    // Until what was asked about its words, if anything, is answered. A question shows at once as `Loading`.
+    let plays = |window: &mut Window, turn: u64, title: &str| {
+        window.reports(json!({ "turn": turn, "id": format!("01234abc-_{turn}"), "title": title }));
+        window.until(title, |window| window.bar().1 == Some(title) && window.state.player.lyrics != Lyrics::Loading);
+    };
+    let looked_up = |window: &Window| -> Vec<String> {
+        let requests = window.spotify.requests.lock().unwrap();
+        requests.iter().filter(|request| request.path == "/api/get").map(|request| request.param("track_name").unwrap().to_owned()).collect()
+    };
+    plays(&mut window, 1, "One");
+    assert_eq!(looked_up(&window), ["One"]);
+    window.state.visible = false;
+    for (turn, title) in [(2, "Two"), (3, "Three"), (4, "Four")] {
+        plays(&mut window, turn, title);
+    }
+    assert_eq!(looked_up(&window), ["One"], "nobody reads the others");
+    window.state.visible = true;
+    window.until("the words of the last one", |window| {
+        matches!(&window.state.player.lyrics, Lyrics::Synced(lines) if lines.first().is_some_and(|line| line.text == "Four"))
+    });
+    assert_eq!(looked_up(&window), ["One", "Four"]);
 }
 
 #[test]

@@ -21,9 +21,10 @@ use std::time::Instant;
 use tint_ui::app::State;
 use tint_ui::library::Action;
 use tint_ui::model::{ConnectSection, Kept, Library as Shown, Loadable, Place};
+use tint_ui::navigation::Route;
 use tint_ui::words::{fill, number, t};
 use tint_web::uri::{self, Kind};
-use tint_web::{ApiError, Client, LikeChange, PlaylistRef, Reorder, Timestamp, TrackListCheckpoint, new_playlist_name};
+use tint_web::{ApiError, Client, LibraryChanges, LikeChange, PlaylistRef, Reorder, Timestamp, TrackListCheckpoint, new_playlist_name};
 
 /// Playlists read at once while the sheet finds where a song is. Spotify turns
 /// away bursts, and other requests go on beside these.
@@ -81,9 +82,11 @@ struct Edit {
     together: Together,
 }
 
-enum Change {
+pub(super) enum Change {
     /// With how many songs were liked before.
     Like(LikeChange, Option<u32>),
+    Album { uri: String, saved: bool },
+    Artist { uri: String, followed: bool },
     Create { name: String, song: String },
     Songs(Songs),
 }
@@ -113,6 +116,8 @@ enum How {
 /// A change and what Spotify made of it.
 pub(super) enum Made {
     Like(LikeChange, Option<u32>, Result<(), ApiError>),
+    Album { uri: String, saved: bool, result: Result<(), ApiError> },
+    Artist { uri: String, followed: bool, result: Result<(), ApiError> },
     /// The playlist for a song, and why the song isn't in it, if it isn't.
     Playlist(String, Result<(PlaylistRef, Option<ApiError>), ApiError>),
     Songs {
@@ -132,6 +137,11 @@ struct Left {
     astray: bool,
 }
 
+fn keep(client: &Client, uri: &String, kept: bool) -> Result<(), ApiError> {
+    let uris = slice::from_ref(uri);
+    if kept { client.save_to_library(uris) } else { client.remove_from_library(uris) }
+}
+
 impl Edit {
     fn run(self, client: &Client, remote: &mut Remote, left: &mut HashMap<String, Left>) -> Loaded {
         let made = match self.change {
@@ -139,6 +149,9 @@ impl Edit {
                 let result = change.run(client);
                 Made::Like(change, total, result)
             }
+            Change::Album { uri, saved } => Made::Album { result: keep(client, &uri, saved), uri, saved },
+            // Spotify has them in the library as it has the albums.
+            Change::Artist { uri, followed } => Made::Artist { result: keep(client, &uri, followed), uri, followed },
             Change::Create { name, song } => {
                 let made = client.create_playlist(&name).map(|mut playlist| {
                     let added = client.add_to_playlist(&playlist.id, slice::from_ref(&song), None);
@@ -228,7 +241,7 @@ impl Edits {
         }
     }
 
-    fn send(&mut self, change: Change, said: Option<String>, together: Together) {
+    pub(super) fn send(&mut self, change: Change, said: Option<String>, together: Together) {
         if let Some(lane) = &self.lane {
             self.pending += 1;
             let _ = lane.send(Edit { change, said, together });
@@ -274,6 +287,11 @@ impl Session {
         match action {
             Action::Queue { song } => self.line_up(state, song),
             Action::Pin { playlist, pinned } => self.pin(state, &playlist, pinned),
+            Action::Save { album, saved } => self.save_album(state, &album, saved),
+            Action::Follow { artist, followed } => self.follow_artist(state, &artist, followed),
+            Action::Artists => self.open_artists(state, true),
+            // The browser is the window's (`Live`).
+            Action::Allow(_) => {}
             Action::Add { playlist, song } => self.put(state, playlist, vec![song]),
             Action::AddLinks { playlist, text } => match catalog::songs_in(&text) {
                 songs if songs.is_empty() => state.say(NOT_SONGS, true),
@@ -430,7 +448,7 @@ impl Session {
     }
 
     /// A song as Spotify described it on one of the pages.
-    fn known(&self, song: &str) -> Option<&tint_web::Track> {
+    pub(super) fn known(&self, song: &str) -> Option<&tint_web::Track> {
         let listed = self.lists.values().flat_map(|listed| listed.list.entries()).map(|entry| &entry.track);
         let popular = self.artists.values().flat_map(Known::songs);
         let recent = self.library.recent().iter().map(|played| &played.track);
@@ -459,6 +477,8 @@ impl Session {
         self.edits.pending -= 1;
         match made {
             Made::Like(change, total, result) => self.liked(state, change, total, result, said, together),
+            Made::Album { uri, saved, result } => self.album_saved(state, &uri, saved, result, said),
+            Made::Artist { uri, followed, result } => self.artist_followed(state, &uri, followed, result, said),
             Made::Playlist(song, made) => self.created(state, &song, made),
             Made::Songs { songs, version, elsewhere } => self.edited(state, songs, version, elsewhere, said, together),
         }
@@ -703,11 +723,17 @@ impl Session {
         state.library.pinned = catalog::pinned(&self.library);
     }
 
-    /// A playlist was played from or added to: it is the one used last.
+    /// A playlist was played from or added to, or an album played from or opened: it is the one
+    /// used last.
     pub(super) fn used(&mut self, state: &mut State, id: &str) {
         let (changes, fresh) = self.library.note_used(id, unix_now());
         if fresh {
             self.vault.save_later(RECENTS, self.library.recents());
+        }
+        let on = state.nav.current();
+        if changes == LibraryChanges::SAVED_ALBUMS && matches!(on, Route::Home | Route::Albums) {
+            self.albums_moved = Some(on.clone());
+            return;
         }
         self.publish(state, changes);
     }

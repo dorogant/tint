@@ -17,9 +17,10 @@ use crate::model::{Account, ArtistRef, Card, Entry, Loadable, Play, Shelf, Track
 use crate::navigation::{Arrival, Route, Service, Surface};
 use crate::stats::Stats;
 use crate::theme::{WHITE, accent};
+use crate::toolbar::WORDS;
 use crate::transport::Playback;
 use crate::words::{fill, relay, t};
-use rune::{Align, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, spacer, text_input};
+use rune::{Align, El, Key, KeyEvent, TextEdit, Tx, col, el, row, spacer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -57,11 +58,14 @@ pub struct Search {
     /// What was searched for before. It changes here, as the settings do, and the host keeps it.
     pub history: History,
     focus_handled: u64,
+    /// A letter was the key that opened the field last, and has been held down since for all anybody knows.
+    pub(crate) by_letter: bool,
 }
 
 impl Default for Search {
     fn default() -> Self {
-        Self { field: TextEdit::new(""), revision: 0, results: Loadable::Idle, looking: false, history: History::default(), focus_handled: 0 }
+        let (field, history) = (TextEdit::new(""), History::default());
+        Self { field, revision: 0, results: Loadable::Idle, looking: false, history, focus_handled: 0, by_letter: false }
     }
 }
 
@@ -146,6 +150,13 @@ pub(crate) fn sync_focus(state: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
+/// The letter that opened the field is still down. The field has the keyboard by now, and would have it typed over and
+/// over. Asked of every key, for any other one says that it was let go.
+pub(crate) fn still_held(app: &mut Tint, tx: &Tx) -> bool {
+    app.search.by_letter &= tx.key_repeat();
+    app.search.by_letter
+}
+
 /// Searches for `name`, as if it had been typed.
 pub(crate) fn look_up(app: &mut Tint, name: &str, tx: &mut Tx) {
     app.search.field = TextEdit::new(name);
@@ -217,16 +228,18 @@ pub(crate) fn field(app: &Tint, width: f32, height: f32) -> El {
     let scale = app.scale();
     let mut capsule = pill(On::BACKGROUND, height).key("search-field").w(width);
     let mark = if app.search.waits() { waits(app) } else { scale.symbol(&SEARCH, 15.0, 0.65) };
-    let icon = el().size(scale.px(32.0), height).center().child(mark);
+    let icon = el().size(height, height).center().child(mark);
     if !app.can_search() {
-        return capsule.disabled(true).child(icon).child(scale.label(t("Search"), 12.5, 500.0, 0.5));
+        return capsule.disabled(true).child(icon).child(scale.label(t("Search"), WORDS, 500.0, 0.5));
     }
     let field = &app.search.field;
     if field.focused {
         // Over the glass, which would hide a border of the capsule's own.
         capsule = capsule.child(el().absolute(0.0, 0.0).size(width, height).radius(height / 2.0).border(1.5, accent().alpha(0.75)));
+    } else {
+        capsule = capsule.help(t("Search (F)"));
     }
-    let input = text_input(field, TextStyle::new(scale.type_size(12.5), 500.0))
+    let input = form::typed(app, field, WORDS)
         .key("search").label(t("Search")).single_line().max_len(256)
         .placeholder(t("Search"), WHITE.alpha(0.72)).color(WHITE)
         .grow(1.0).shrink().min_w(0.0).h(height).align_y(Align::Center)
@@ -239,10 +252,12 @@ pub(crate) fn field(app: &Tint, width: f32, height: f32) -> El {
             if focused { app.nav.show_search(); }
         })
         .on_input_change(|app: &mut Tint, tx| {
+            crate::welcome::step_aside(app);
             app.nav.show_search();
             app.send(tx, Intent::Search(Action::Changed));
         })
         .on_submit(|app: &mut Tint, tx| {
+            crate::welcome::step_aside(app);
             app.nav.show_search();
             let words = app.search.field.text.trim().to_owned();
             app.search.history.enter(&words);
@@ -399,6 +414,9 @@ fn repeat(app: &mut Tint, tx: &mut Tx, past: &Past, source: &str) {
         // It goes on with the rest of its album. It keeps its place in the list, or the second
         // press of a double click would fall on another song.
         Past::Song(track) => {
+            if home::toggles(app, tx, &track.uri) {
+                return;
+            }
             let album = track.album.as_ref().and_then(|album| album.uri.clone());
             let play = album.map_or_else(|| Play::Track(track.clone()), |context| Play::InContext { context, track: track.clone(), index: None });
             app.ripple(tx, &format!("{source}-cover"));

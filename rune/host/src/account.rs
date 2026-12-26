@@ -9,6 +9,7 @@
 use crate::artwork::{self, Covers};
 use crate::computer::{Computer, Errands, News};
 use crate::history::{Keeper, Recorder};
+use crate::lamps::Lamps;
 use crate::looks::{self, Looks};
 use crate::lyrics::{self, Words};
 use crate::media::Media;
@@ -16,16 +17,18 @@ use crate::place::Place;
 use crate::relief::Reliefs;
 use crate::session::{Session, Setup, forget_searches};
 use crate::shelf;
-use crate::sound::{Ears, Sound, Source, Wants};
+use crate::sound::{Ears, Hush, Sound, Source, Wants};
 use crate::updates::Updates;
 use crate::vault::{Vault, Wanted};
 use crate::youtube::YouTube;
 use rune::{Tx, WakeKey, Waker, WindowPlacement};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fs, thread};
-use tint_ui::app::{Backend, Farewell, Intent, State, Tint};
+use tint_artwork::Fetch;
+use tint_ui::app::{Backend, Farewell, Intent, Keyboard, State, Tint};
+use tint_ui::library::Action;
 use tint_ui::model::{Account, Connect, DeveloperApp, Library, Secret, Stage};
 use tint_ui::navigation::{Route, Service};
 use tint_ui::preferences::Section;
@@ -109,12 +112,16 @@ pub struct Live {
     find_company: Box<dyn Fn(&Waker) -> Company>,
     /// What hears the player here, on a computer where it can.
     sound: Option<Sound>,
+    /// Where the site's page has to be quiet by itself for the equalizer.
+    hush: Option<Arc<Hush>>,
     /// What the look that picks itself has to be told.
     looks: Looks,
     /// What was found out about how loud the parts of songs are.
     reliefs: Reliefs,
     /// What the system shows of the song here, and its media keys.
     media: Option<Media>,
+    /// The keyboard's, on a computer that lets them be changed.
+    lamps: Option<Box<dyn Lamps>>,
     /// Whether a newer Tint is out.
     updates: Updates,
     /// What was played in Tint on this computer, whoever was signed in.
@@ -145,6 +152,8 @@ struct Arrived {
 
 struct Login {
     result: mpsc::Receiver<Result<Arrived, String>>,
+    /// Where the browser was sent, for a listener who closed it.
+    address: Arc<Mutex<Option<String>>>,
     cancel: Arc<Mutex<Option<Cancel>>>,
     /// What it brings is not to be kept any more.
     given_up: Arc<AtomicBool>,
@@ -178,11 +187,28 @@ fn developer(chosen: Option<&str>) -> DeveloperApp {
     }
 }
 
-fn authorize(tokens: Tokens, id: &ClientId, cancel: &Arc<Mutex<Option<Cancel>>>, open: impl FnOnce(&str) -> bool) -> Result<Client, String> {
+/// Another sign-in that was just given up lets go of the port it listened on within a few hundredths of a second.
+const LETS_GO: Duration = Duration::from_millis(400);
+
+/// Has the listener sign in in the browser, where `open` shows them the page. `cancel` is held by whoever waits
+/// for it: once nobody does, it is over.
+pub(crate) fn authorize(
+    tokens: Tokens,
+    id: &ClientId,
+    cancel: &Arc<Mutex<Option<Cancel>>>,
+    open: impl FnOnce(&str) -> bool,
+) -> Result<Client, String> {
     // Everything at once: a song started inside a playlist, Queue and Devices,
     // and changing a playlist each need a scope, and asking for them one by one
     // would send the listener to the browser three times.
-    let sign_in = tokens.begin_sign_in(id, Access::Everything).map_err(|error| match error {
+    let since = Instant::now();
+    let begun = loop {
+        match tokens.begin_sign_in(id, Access::Everything) {
+            Err(SignInError::PortUnavailable { .. }) if since.elapsed() < LETS_GO => thread::sleep(LETS_GO / 10),
+            begun => break begun,
+        }
+    };
+    let sign_in = begun.map_err(|error| match error {
         SignInError::PortUnavailable { .. } => "The Spotify callback port is in use. Finish the other sign-in and try again.",
         _ => "Could not begin Spotify sign-in.",
     })?;
@@ -224,6 +250,7 @@ fn wants(state: &State, source: Option<Source>) -> Wants {
         sounding,
         seen: state.moves_with_music(),
         song: player.generation,
+        returns: state.returns,
         lacks: ours && sounding && player.track.as_ref().is_some_and(|track| lacks(&track.uri)),
         remembers: state.remembers_songs(),
         equalizer: equalizer.voice(),
@@ -243,22 +270,28 @@ impl Login {
                 wake();
             }
         });
-        Login { result, cancel, given_up: Arc::default(), asked }
+        Login { result, address: Arc::default(), cancel, given_up: Arc::default(), asked }
     }
 
     /// Signs in through the browser.
     fn begin(wake: Waker, vault: Vault, history: Keeper, computer: Arc<dyn Computer>, id: ClientId) -> Login {
         let given_up = Arc::<AtomicBool>::default();
         let kept = Wanted { vault: vault.clone(), given_up: given_up.clone() };
+        let address = Arc::<Mutex<Option<String>>>::default();
+        let sent = address.clone();
         let mut login = Login::on_a_thread(wake.clone(), true, move |cancel| {
-            let client = authorize(Tokens::new(Endpoints::spotify(), kept), &id, cancel, |url| computer.browse(url))?;
+            let browse = |url: &str| {
+                *sent.lock().unwrap() = Some(url.to_owned());
+                computer.browse(url)
+            };
+            let client = authorize(Tokens::new(Endpoints::spotify(), kept), &id, cancel, browse)?;
             // It may be somebody else than the last time.
             shelf::forget(&vault);
             vault.flush();
             let covers = Covers::kept(&vault, wake);
             Ok(Arrived { has_key: vault.soloist_key().is_some(), setup: Some((Setup::new(client, vault, history), covers)) })
         });
-        login.given_up = given_up;
+        (login.given_up, login.address) = (given_up, address);
         login
     }
 
@@ -304,7 +337,9 @@ impl Live {
             company: None,
             find_company: Box::new(company),
             sound: None,
+            hush: None,
             media: None,
+            lamps: None,
             recorder: Recorder::default(),
             counts_at: None,
             turns_at: None,
@@ -355,7 +390,9 @@ impl Live {
     fn accompany(&mut self, state: &mut State) -> bool {
         let Some(wake) = self.wake.as_ref().filter(|_| self.youtube.sounds()) else { return false };
         let (covers, words) = self.company.get_or_insert_with(|| (self.find_company)(wake));
-        words.poll(&mut state.player) | covers.poll(state)
+        // As in the session: nobody reads the words behind a hidden window.
+        let read = state.visible || state.has_words();
+        (read && words.poll(&mut state.player)) | covers.poll(state)
     }
 
     fn clear(&mut self, state: &mut State, error: Option<String>) {
@@ -452,6 +489,13 @@ impl Live {
         self.youtube.sounds() || self.session.as_ref().is_some_and(Session::plays_here)
     }
 
+    /// Where the window has the cover of the song on the bar from, the site's too: `catch_up` leaves it to
+    /// the session while there is one. Asked for anew each time, for a sign-in brings another.
+    fn cover_source(&self) -> Option<Arc<dyn Fetch>> {
+        let beside = || self.company.as_ref().map(|(covers, _)| covers.source());
+        self.session.as_ref().map(Session::cover_source).or_else(beside)
+    }
+
     /// Follows what plays on this computer into its listening history. What another
     /// device plays is Spotify's to count. `now` is the time of day, in seconds since 1970.
     pub fn record(&mut self, state: &State, now: f64) {
@@ -481,6 +525,12 @@ impl Live {
     /// Tells the sound's thread what is wanted of it.
     fn listen(&mut self, state: &mut State) -> bool {
         let source = self.source();
+        if let Some(hush) = &self.hush {
+            if let Some((question, turned)) = self.youtube.hushed() {
+                hush.answer(question, turned);
+            }
+            self.youtube.hush(hush.order(self.youtube.process()));
+        }
         let Some(sound) = &mut self.sound else { return false };
         let (jumps, spot) = sound.follow(&state.player, state.now);
         let moved = sound.moved();
@@ -502,8 +552,9 @@ impl Live {
     fn keys(&mut self, state: &mut State) -> bool {
         let mut pressed = false;
         while let Some(intent) = self.media.as_mut().and_then(|media| media.pressed(state)) {
-            state.steered(&intent);
-            self.send(state, intent);
+            if state.steered(&intent) {
+                self.send(state, intent);
+            }
             pressed = true;
         }
         pressed
@@ -540,6 +591,7 @@ impl Backend for Live {
         self.youtube.start(wake.clone());
         if let Some(desk) = self.errands.computer.desk() {
             state.engine.equalizer = desk.takes_over();
+            self.hush = desk.hush().inspect(|hush| hush.wakes(wake.clone()));
             let (hearing, vault) = (state.hearing.clone(), self.vault.clone());
             self.sound = Some(Sound::new(desk, Ears {
                 hear: Box::new(move |frame| hearing.hear(frame)),
@@ -550,6 +602,8 @@ impl Backend for Live {
             }));
         }
         self.media = Some(Media::new(self.errands.computer.clone(), wake.clone()));
+        self.lamps = self.errands.computer.lamps(wake.clone());
+        state.keyboard = if self.lamps.is_some() { Keyboard::Unknown } else { Keyboard::Dark };
         self.updates.start(state, wake.clone());
         self.wake = Some(wake);
         self.restore(state, None);
@@ -585,7 +639,12 @@ impl Backend for Live {
             }
             Intent::GrantConnect => {
                 let Some(wake) = self.wake.clone() else { return };
-                if self.login.is_some() {
+                if let Some(login) = &self.login {
+                    // The browser was closed, or is behind something: the same page once more.
+                    if let Some(address) = login.address.lock().unwrap().clone() {
+                        let computer = self.errands.computer.clone();
+                        thread::spawn(move || computer.browse(&address));
+                    }
                     return;
                 }
                 let Some(id) = client_id(state.settings.client_id.as_deref()) else {
@@ -646,6 +705,12 @@ impl Backend for Live {
             }
             Intent::Genres(question) => self.looks.ask(state, question, self.session.as_ref().map(Session::client), self.wake.as_ref()),
             Intent::Updates(action) => self.updates.send(state, action, tint_history::now()),
+            Intent::Library(Action::Allow(on)) => {
+                let computer = self.errands.computer.clone();
+                if let Some(session) = &mut self.session {
+                    session.allow(state, on, move |address| computer.browse(address));
+                }
+            }
             other => match &mut self.session {
                 Some(session) => session.send(state, other),
                 None => self.prepare(state, other),
@@ -656,13 +721,15 @@ impl Backend for Live {
     fn poll(&mut self, state: &mut State) -> bool {
         let now = tint_history::now();
         state.leads = crate::front::leads();
+        state.screen = crate::place::screen();
         let changed = self.keys(state) | self.catch_up(state) | self.updates.poll(state, now);
         // Last, so that all three are told of a song that has just started.
         self.record(state, now);
-        let here = self.plays_here();
+        let (here, covers) = (self.plays_here(), self.cover_source());
         if let Some(media) = &mut self.media {
-            media.follow(state, here);
+            media.follow_from(state, here, covers);
         }
+        let changed = changed | self.light(state);
         self.looks.poll(state);
         self.reliefs.follow(state, self.wake.as_ref());
         self.listen(state) | changed
@@ -683,6 +750,7 @@ impl Backend for Live {
         self.sound = None;
         self.reliefs.close();
         self.media = None;
+        self.lamps = None;
         self.youtube.close(state);
         if self.keep_at.take().is_some() || self.seen != state.settings {
             self.vault.save_later(SETTINGS, &state.settings);
@@ -718,6 +786,13 @@ impl Backend for Live {
 }
 
 impl Live {
+    /// Has the keyboard lit in the cover's colour, where there is a way to it.
+    fn light(&mut self, state: &mut State) -> bool {
+        let Some(lamps) = &mut self.lamps else { return false };
+        let known = lamps.show(state.lamp(), state.leads);
+        std::mem::replace(&mut state.keyboard, known) != known
+    }
+
     /// Takes in what other threads brought.
     fn catch_up(&mut self, state: &mut State) -> bool {
         self.keep(state);
@@ -725,7 +800,14 @@ impl Live {
         if self.turns_at.is_some_and(|turns| state.now >= turns) {
             self.count(state.now, tint_history::now());
         }
-        let heard = self.youtube.hear(state);
+        let mut heard = self.youtube.hear(state);
+        // The window's own keys, pressed while the site's page had the keyboard. They are for whoever plays.
+        while let Some(intent) = self.youtube.pressed() {
+            if state.steered(&intent) {
+                self.send(state, intent);
+            }
+            heard = true;
+        }
         let mut changed = self.settle(state) | heard;
         if let Some(own) = self.counted.as_ref().and_then(|counted| counted.try_recv().ok()) {
             self.counted = None;
@@ -774,6 +856,12 @@ impl Live {
             return true;
         }
         changed |= session.poll(state);
+        // There is no library to open, and what to do about that is said where they signed in. The sign-in
+        // is kept: once they are let in, the next start opens it.
+        if let Some(why) = session.shut_out() {
+            self.clear(state, Some(why.into()));
+            return true;
+        }
         if self.youtube.sounds() && session.called() {
             self.youtube.stop();
             changed |= self.settle(state);
@@ -1041,7 +1129,7 @@ mod tests {
         vault.save_later("searches.json", &searched);
         // A browser sign-in under way, as `GrantConnect` leaves it.
         let (_sender, result) = mpsc::channel();
-        bench.live.login = Some(Login { result, cancel: Default::default(), given_up: Arc::default(), asked: true });
+        bench.live.login = Some(Login { result, address: Arc::default(), cancel: Default::default(), given_up: Arc::default(), asked: true });
         bench.state.library.account = Some(Account::Authorizing);
         bench.live.send(&mut bench.state, Intent::DisconnectAccount);
         assert_eq!(bench.state.library.account, Some(Account::Restoring));
@@ -1050,6 +1138,20 @@ mod tests {
         assert_eq!(searches(&vault), searched);
         // The one coming back is not opened here: its session would ask the real Spotify.
         bench.live.login = None;
+    }
+
+    #[test]
+    fn a_browser_that_was_closed_is_sent_to_the_same_sign_in_again() {
+        let shelf = Arc::new(Shelf::default());
+        let mut bench = Bench::on(Vault::default(), shelf.clone());
+        let (_sender, result) = mpsc::channel();
+        let address = Arc::new(Mutex::new(Some("https://accounts.made.up/sign-in".to_owned())));
+        bench.live.login = Some(Login { result, address, cancel: Default::default(), given_up: Arc::default(), asked: true });
+        bench.state.library.account = Some(Account::Authorizing);
+        bench.send(Intent::GrantConnect);
+        bench.wait("the browser", |_| !shelf.asked.lock().unwrap().is_empty());
+        assert_eq!(*shelf.asked.lock().unwrap(), ["https://accounts.made.up/sign-in"]);
+        assert!(bench.live.login.is_some() && bench.state.library.account == Some(Account::Authorizing), "the sign-in was begun anew");
     }
 
     #[test]
@@ -1076,6 +1178,8 @@ mod tests {
         bench.wait("the one chosen", |bench| bench.state.engine.found.as_deref() == Some("/made/up/soloist"));
         bench.send(Intent::Open(tint_ui::model::Link::AboutLyrics));
         bench.wait("the browser", |_| *shelf.asked.lock().unwrap() == ["https://lrclib.net"]);
+        bench.send(Intent::Open(tint_ui::model::Link::Hearing));
+        bench.wait("System Settings", |_| shelf.asked.lock().unwrap().last().is_some_and(|page| page.ends_with("?Privacy_AudioCapture")));
     }
 
     #[test]

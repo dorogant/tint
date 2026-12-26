@@ -4,12 +4,13 @@
 //! A kind is a mark and a name. What it looks like is behind the window as soon as it
 //! is pressed, so nothing here draws a background, let alone eight, or describes one.
 
-use crate::app::Tint;
+use crate::app::{Intent, Tint};
 use crate::backdrop::Backdrop;
 use crate::controls::{Kit, PRESSED, Segment, chip, segmented, toggle};
 use crate::form::{dial, dimmed, line, named, push, segment, switch, tiles, trouble};
-use crate::icons::{DROPS, LAMPS, PLATE, ROAD, SHADE, SLATS, SWELL, SWIRL};
+use crate::icons::{CARRIAGE, LAMPS, PLATE, SHADE, SIDE_WINDOW, SLATS, SWELL, SWIRL};
 use crate::looks::Status;
+use crate::model::Link;
 use crate::preferences::Section;
 use crate::settings::{Background, Preset, Tuning};
 use crate::theme::{Scale, TERTIARY, WHITE};
@@ -23,7 +24,7 @@ pub fn panel(app: &Tint) -> El {
     let (width, edge) = (s.px(358.0), s.px(14.0));
     // Why nothing moves, where something should. That it moves with the music is there to see.
     let still = || app.still.get().then(|| s.label(t("Reduce Motion is on, so the background keeps still."), 11.5, 400.0, TERTIARY).wrap());
-    let note = unheard(app, "visuals-unheard").or_else(still);
+    let note = unheard(app, "visuals-unheard", false).or_else(still);
     let more = push(app, "visuals-more", "Fine-tune", true, |app: &mut Tint, tx: &mut Tx| app.open_settings(Some(Section::Background), tx));
     // The smallest window is too low for all of it at the large size. It ends at the panel's edge
     // then, in the middle of something, which says that there is more.
@@ -35,6 +36,7 @@ pub fn panel(app: &Tint) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .child(kinds(app, width - 2.0 * edge, 4).py(s.px(10.0)))
+        .children((app.settings.background.now.kind == Backdrop::Train).then(|| hour(app).min_h(s.px(30.0)).pt(0.0).pb(s.px(12.0))))
         .child(presets(app, s.by(0.92)).pb(s.px(4.0)))
         .child(automatic(app, false).min_h(s.px(34.0)).py(s.px(4.0)))
         .children(note.map(|note| note.pb(s.px(5.0))));
@@ -53,11 +55,24 @@ pub fn panel(app: &Tint) -> El {
 
 /// Why nothing moves with the music, where what would is chosen: Tint can't hear
 /// the player. The system asks once whether it may, and never says what was answered.
-pub(crate) fn unheard(app: &Tint, key: &'static str) -> Option<El> {
-    app.engine.unheard.then(|| trouble(app, key, t(DEAF)))
+/// So here is the way to where it is asked. The button is under the words, or beside them where there is room.
+pub(crate) fn unheard(app: &Tint, key: &'static str, room: bool) -> Option<El> {
+    let s = app.scale();
+    app.engine.unheard.then(|| {
+        // Nothing tells the host when it is allowed. It listens anew as they come back, until it hears something.
+        let words = trouble(app, key, t("Tint can't hear the music. Allow System Audio Recording for it."));
+        let open = push(app, format!("{key}-open"), "Open System Settings", true, |app: &mut Tint, tx: &mut Tx| {
+            app.send(tx, Intent::Open(Link::Hearing));
+        });
+        if room {
+            row().w_full().center_y().gap(s.px(14.0)).child(words.center_y().shrink().min_w(0.0)).child(open)
+        } else {
+            col().w_full().items_start().gap(s.px(8.0)).child(words).child(open.ml(s.px(24.0)))
+        }
+    })
 }
 
-/// Said while the player can't be heard. Only the Mac has a permission that may be missing.
+/// Said while the equalizer has no sound to shape. Only the Mac has a permission that may be missing.
 pub(crate) const DEAF: &str = if cfg!(target_os = "macos") {
     "Waiting for player audio. Check Tint’s System Audio Recording access in System Settings → Privacy & Security."
 } else {
@@ -69,7 +84,7 @@ pub(crate) fn kinds(app: &Tint, width: f32, across: usize) -> El {
     let now = app.settings.background.now.kind;
     let tile = |kind: Backdrop| {
         let press = move |app: &mut Tint| app.look_by_hand(|background| background.show(kind));
-        (format!("pick-{}", kind.name().to_lowercase()), mark(kind), kind.name(), kind.about(), now == kind, press)
+        (format!("pick-{}", kind.name().to_lowercase().replace(' ', "-")), mark(kind), kind.name(), kind.about(), now == kind, press)
     };
     tiles(app, "Live background", width, across, Backdrop::ALL.into_iter().map(tile))
 }
@@ -81,8 +96,8 @@ fn mark(kind: Backdrop) -> &'static Icon {
         Backdrop::Prism => &SLATS,
         Backdrop::Fluid => &SWIRL,
         Backdrop::Beams => &LAMPS,
-        Backdrop::Rain => &DROPS,
-        Backdrop::Highway => &ROAD,
+        Backdrop::Car => &SIDE_WINDOW,
+        Backdrop::Train => &CARRIAGE,
         Backdrop::Chladni => &PLATE,
         Backdrop::Gradient => &SHADE,
     }
@@ -149,9 +164,18 @@ pub(crate) fn tuning(app: &Tint, look: &Background) -> Vec<El> {
         return rows;
     }
     let stage = kind == Backdrop::Beams;
-    rows.push(dimmed(line(app, "Beam count", "", stepper(app, knobs.beams)), stage));
+    rows.push(if kind == Backdrop::Train { hour(app) } else { dimmed(line(app, "Beam count", "", stepper(app, knobs.beams)), stage) });
     rows.push(switch(app, "strobe", "Strobe on the beat", "", look.strobe, stage, |app, on| app.settings.background.strobe = on));
     rows
+}
+
+/// When the train goes by. A taste as well, and the one thing to choose about it: the popover has it too.
+fn hour(app: &Tint) -> El {
+    let s = app.scale();
+    let hours = [(false, "train-evening", "Evening"), (true, "train-night", "Night")]
+        .map(|(night, key, name)| Segment::new(night, key, t(name), segment(s, t(name))));
+    let night = app.settings.background.night;
+    line(app, "Time of day", "", segmented(Kit::of(app), 28, s.px(28.0), &hours, night, |app: &mut Tint, night, _: &mut Tx| app.settings.background.night = night))
 }
 
 /// What there is to choose about Chladni's plate. A taste, as its size is: it goes with every preset.

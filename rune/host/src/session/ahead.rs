@@ -125,6 +125,12 @@ impl Ahead {
         Some(to)
     }
 
+    /// The address of the album of `song`, if that is the one that is on. One of the same name isn't
+    /// enough here: it may be on another album.
+    fn album_of(&self, song: &str) -> Option<&str> {
+        self.on.as_ref().filter(|on| on.uri == song)?.album.as_ref()?.uri.as_deref()
+    }
+
     /// The next song, unless it is this one again.
     fn next(&self) -> Option<&Track> {
         self.songs.front().filter(|next| self.on.as_ref().is_some_and(|on| !same(on, next)))
@@ -179,6 +185,13 @@ impl Session {
         let cover = |song: &Track| song.art.clone();
         let shown = player.track.as_ref().and_then(cover).zip(self.ahead.on.as_ref().and_then(cover));
         self.covers.expect(next.and_then(cover).zip(shown).and_then(|(next, (shown, on))| catalog::alike(&shown, &on, &next)));
+    }
+
+    /// The address of the album of `song`, where Spotify has told of it before. Soloist names the
+    /// album of what it plays without one, and the queue and the lists that were read have it.
+    pub(super) fn album_of(&self, song: &str) -> Option<String> {
+        let listed = || self.known(song)?.album.as_ref().map(|album| album.uri.as_str());
+        self.ahead.album_of(song).or_else(listed).map(str::to_owned)
     }
 
     /// Next or Previous was pressed for another device: the song it goes to is on the bar at once,

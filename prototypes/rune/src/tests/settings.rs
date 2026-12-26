@@ -74,8 +74,11 @@ fn the_window_behind_settings_hears_no_key_but_the_musics() {
 fn every_section_fits_the_sheet_at_every_size() {
     // The last control of each section's widest rows.
     let ends: [(Section, &[&str]); 8] = [
-        (Section::Visualizer, &["show-visualizer", "pick-20-1", "pick-21-2", "sensitivity", "playhead-string", "playhead-mercury", "pick-22-1", "cover-motion"]),
-        (Section::Background, &["pick-beams", "preset-rainy", "reactivity", "strobe"]),
+        (
+            Section::Visualizer,
+            &["settings-unheard-open", "show-visualizer", "pick-20-1", "pick-21-2", "sensitivity", "playhead-string", "playhead-mercury", "pick-22-1", "cover-motion"],
+        ),
+        (Section::Background, &["settings-unheard-open", "pick-beams", "preset-rainy", "reactivity", "strobe"]),
         (Section::Behind, &["behind-stage", "behind-prism", "behind-record", "behind-lands", "behind-knob-2", "behind-light", "behind-reset"]),
         (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save"]),
         (Section::Equalizer, &["equalizer-on", "equalizer-reset", "band-11", "equalizer-effect", "equalizer-view"]),
@@ -87,7 +90,10 @@ fn every_section_fits_the_sheet_at_every_size() {
     for (size, language) in [(MIN_SIZE, English), (MIN_SIZE, Ukrainian), (SIZE, English), (SIZE, Ukrainian)] {
         for interface in Size::ALL {
             let mut runtime = open(size, 1.0);
-            runtime.update(|app, _| (app.settings.size, app.settings.language) = (*interface, language));
+            runtime.update(|app, _| {
+                (app.settings.size, app.settings.language) = (*interface, language);
+                app.engine.unheard = true;
+            });
             for (section, keys) in ends {
                 runtime.update(|app, tx| app.open_settings(Some(section), tx));
                 settle(&mut runtime);
@@ -249,6 +255,44 @@ fn only_a_client_id_can_be_used_as_one() {
     assert_eq!(log(&mut runtime), [Intent::Open(Link::SpotifyDashboard)]);
 }
 
+/// Ridge, Sand and the backgrounds show what Tint hears, and a Mac asks its owner once whether it may. Who said no then
+/// sees nothing move, and is told of it wherever one of them is chosen, and taken to where it is allowed.
+#[test]
+fn who_doesnt_let_tint_hear_the_music_is_told_where_what_moves_with_it_is_chosen() {
+    let mut runtime = open((SIZE.0, MIN_SIZE.1), 1.0);
+    runtime.update(|app, tx| app.open_settings(Some(Section::Visualizer), tx));
+    settle(&mut runtime);
+    assert!(runtime.presented("settings-unheard").is_none(), "it says so while Tint hears everything");
+    runtime.update(|app, tx| {
+        app.engine.unheard = true;
+        // All the way down to the designs, in a window that is too low for them and what is over them.
+        tx.scroll_into_view("playhead-ridge");
+    });
+    settle(&mut runtime);
+    tap(&mut runtime, "playhead-ridge");
+    assert_eq!(runtime.state.settings.playhead, Playhead::Ridge);
+    // Under the page's head and over the designs, which is where it is seen.
+    let [head, notice, tile] = ["settings-close", "settings-unheard", "playhead-ridge"].map(|key| rect(&runtime, key));
+    assert!(notice[1] >= head[1] + head[3] && notice[1] + notice[3] <= tile[1], "{notice:?} is out of sight between {head:?} and {tile:?}");
+    log(&mut runtime);
+    tap(&mut runtime, "settings-unheard-open");
+    assert_eq!(log(&mut runtime), [Intent::Open(Link::Hearing)]);
+    runtime.update(|app, tx| app.open_settings(Some(Section::Playback), tx));
+    settle(&mut runtime);
+    assert!(runtime.presented("settings-unheard").is_none(), "nothing on that page moves with the music");
+    tap(&mut runtime, "settings-close");
+    // The toolbar's choice of a background has it too.
+    tap(&mut runtime, "tool-visuals");
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "visuals-unheard-open");
+    assert_eq!(log(&mut runtime), [Intent::Open(Link::Hearing)]);
+    // It is allowed, and something is heard.
+    runtime.update(|app, _| app.engine.unheard = false);
+    settle(&mut runtime);
+    assert!(runtime.presented("visuals-unheard").is_none());
+}
+
 #[test]
 fn a_hidden_artist_leaves_home_and_can_be_shown_again() {
     let mut runtime = open(SIZE, 1.0);
@@ -271,6 +315,8 @@ fn a_hidden_artist_leaves_home_and_can_be_shown_again() {
 #[test]
 fn this_computer_is_offered_in_devices_until_it_plays() {
     let mut runtime = open(SIZE, 1.0);
+    // Whoever has played here before has its key.
+    runtime.update(|app, _| app.engine.has_key = true);
     tap(&mut runtime, "tool-devices");
     log(&mut runtime);
     let press = |runtime: &mut Runtime<Tint>, stage: Stage| {
@@ -296,7 +342,7 @@ fn this_computer_is_offered_in_devices_until_it_plays() {
     assert!(runtime.find("play-here").is_none());
     tap(&mut runtime, "stop-here");
     assert_eq!(log(&mut runtime), [Intent::PlayHere(false)]);
-    // What is missing is set up in Settings.
+    // What is missing is set up on a page of its own.
     press(&mut runtime, Stage::NoKey);
-    assert_eq!((section(&runtime), runtime.state.toolbar.open), (Some(Section::Playback), None));
+    assert!(runtime.find("welcome-key-get").is_some() && runtime.state.toolbar.open.is_none());
 }

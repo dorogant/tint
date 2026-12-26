@@ -11,6 +11,7 @@ use tint_ui::stats::Period;
 use tint_ui::transport::Playback;
 
 // One file per part of the interface, so each can grow without the others.
+mod advert;
 mod backdrop;
 mod bar;
 mod controls;
@@ -27,6 +28,7 @@ mod releases;
 mod search;
 mod settings;
 mod shed;
+mod size;
 mod stage;
 mod stats;
 mod toolbar;
@@ -60,12 +62,16 @@ fn right(runtime: &mut Runtime<Tint>, key: &str) {
 
 /// What the open menu offers, by id. Nothing where none is open.
 fn offered(runtime: &Runtime<Tint>) -> Vec<String> {
-    let entries = runtime.popup_menu().map_or(&[][..], |menu| menu.entries());
+    let entries = runtime.state.browse.song_menu().or_else(|| runtime.popup_menu()).map_or(&[][..], |menu| menu.entries());
     entries.iter().filter_map(|entry| if let PopupEntry::Item(item) = entry { Some(item.id().to_owned()) } else { None }).collect()
 }
 
 /// Picks from the open menu.
 fn pick(runtime: &mut Runtime<Tint>, id: &str) {
+    if runtime.state.browse.song_menu().is_some() {
+        tap(runtime, &format!("song-action-{id}"));
+        return;
+    }
     runtime.resolve_popup(Some(id)).unwrap_or_else(|_| panic!("{id} can't be picked from {:?}", offered(runtime)));
     runtime.frame(FRAME);
 }

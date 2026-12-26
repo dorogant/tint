@@ -33,9 +33,25 @@ describe('the settings', () => {
 
   test('another live background is picked', async ({ screen }) => {
     await screen.getByRole('button', 'Visuals').tap();
-    await screen.getByTestId('pick-rain').tap();
-    await expect(screen.getByTestId('pick-rain')).toBeChecked();
-    await expect(screen.getByTestId('pick-mercury')).not.toBeChecked();
+    for (const [kind, before] of [['side-window', 'mercury'], ['train', 'side-window']]) {
+      await screen.getByTestId(`pick-${kind}`).tap();
+      await expect(screen.getByTestId(`pick-${kind}`)).toBeChecked();
+      await expect(screen.getByTestId(`pick-${before}`)).not.toBeChecked();
+    }
+  });
+
+  test('the train goes by night once asked to, and no other background is asked', async ({ screen }) => {
+    await screen.getByRole('button', 'Visuals').tap();
+    await expect(screen.getByRole('switch', 'Night')).toBeHidden();
+    await screen.getByTestId('pick-train').tap();
+    await expect(screen.getByRole('switch', 'Evening')).toBeChecked();
+    await screen.getByRole('switch', 'Night').tap();
+    await expect(screen.getByRole('switch', 'Night')).toBeChecked();
+    // It is a taste: another background and back, and it is still night.
+    await screen.getByTestId('pick-fluid').tap();
+    await expect(screen.getByRole('switch', 'Night')).toBeHidden();
+    await screen.getByTestId('pick-train').tap();
+    await expect(screen.getByRole('switch', 'Night')).toBeChecked();
   });
 
   test('the bar opens with less motion too', async ({ desktop, screen }) => {

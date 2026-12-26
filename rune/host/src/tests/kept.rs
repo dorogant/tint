@@ -11,13 +11,13 @@ use tint_ui::settings::Range;
 use tint_ui::transport::{Command, Playback};
 
 /// One computer, on which Tint is started more than once.
-struct Runs {
+pub(super) struct Runs {
     folder: PathBuf,
-    vault: Vault,
+    pub(super) vault: Vault,
 }
 
 impl Runs {
-    fn new(name: &str) -> Runs {
+    pub(super) fn new(name: &str) -> Runs {
         let folder = std::env::temp_dir().join(format!("tint-rune-kept-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         Runs { vault: Vault::at(folder.clone()), folder }
@@ -33,22 +33,39 @@ impl Runs {
     }
 
     /// Tint is closed. What it asked for until then is forgotten.
-    fn closed(&self, host: Host) -> Spotify {
+    pub(super) fn closed(&self, host: Host) -> Spotify {
         self.vault.flush();
         host.spotify.requests.lock().unwrap().clear();
         host.spotify
     }
 
     fn start(&self, spotify: Spotify) -> Host {
-        Host::at(spotify, SCOPE, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), self.vault.clone())
+        self.start_with(SCOPE, spotify)
+    }
+
+    /// The same three for a sign-in that covers `scope`.
+    pub(super) fn first_with(&self, scope: &str, api: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> Host {
+        self.start_with(scope, Spotify::start(Arc::new(api)))
+    }
+
+    pub(super) fn next_with(&self, scope: &str, host: Host) -> Host {
+        self.start_with(scope, self.closed(host))
+    }
+
+    pub(super) fn start_with(&self, scope: &str, spotify: Spotify) -> Host {
+        Host::at(spotify, scope, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), self.vault.clone())
     }
 
     /// So many days pass for what is kept.
     fn pass(&self, days: u64) {
+        self.pass_hours(days * 24);
+    }
+
+    fn pass_hours(&self, hours: u64) {
         self.vault.flush();
         for file in fs::read_dir(self.vault.cache("Answers").unwrap()).unwrap().flatten() {
             let written = file.metadata().unwrap().modified().unwrap();
-            File::options().write(true).open(file.path()).unwrap().set_modified(written - Duration::from_secs(days * 86_400)).unwrap();
+            File::options().write(true).open(file.path()).unwrap().set_modified(written - Duration::from_secs(hours * 3600)).unwrap();
         }
     }
 }
@@ -272,6 +289,41 @@ fn the_song_tint_was_closed_on_stays_on_the_bar_as_this_computers_engine_takes_o
     assert_eq!(deck.told(), ["transfer"]);
 }
 
+/// The engine connects with the song playing already, all in one poll, and says from then on only
+/// where it is, which the bar agrees with. The next start is to go on from there, not from where
+/// the last one did.
+#[test]
+fn the_song_tint_was_closed_on_is_noted_anew_once_it_plays_here() {
+    use super::here::{CONNECTED, Deck, chosen, finds, open_gate};
+    let runs = Runs::new("engine-plays");
+    let slow = Slow::default();
+    let waits = slow.clone();
+    slow.hold();
+    let spotify = closed_on_voyager(&runs, move |request| {
+        if request.path == "/v1/me/player" {
+            waits.wait();
+        }
+        None
+    });
+    let deck = Arc::new(Deck::default());
+    let mut host = Host::at(spotify, SCOPE, chosen(), finds(&deck, Some("a-key"), runs.vault.clone(), open_gate()), runs.vault.clone());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    assert_eq!(place(&host), (Some("Voyager"), Playback::Paused, 83_000.0));
+    deck.says(CONNECTED);
+    deck.plays("Voyager");
+    host.session.poll(&mut host.state);
+    let (song, playback, at) = place(&host);
+    assert!((song, playback) == (Some("Voyager"), Playback::Playing) && at < 1_000.0, "{song:?} {playback:?} at {at}");
+
+    deck.says(tint_player::CoreEvent::Position { position_ms: 60.0 });
+    host.session.poll(&mut host.state);
+    host.session.keep_song(&host.state, true);
+    runs.vault.flush();
+    let noted = Answers::of(&runs.vault).unwrap().song().map(|song| song.left);
+    assert!(noted.as_ref().is_some_and(|left| left.track.name == "Voyager" && left.position_ms < 1_000.0), "{noted:?}");
+    slow.let_go();
+}
+
 #[test]
 fn the_song_on_the_bar_is_noted_as_it_changes_and_stops_and_goes_with_the_listener() {
     let runs = Runs::new("noted");
@@ -354,10 +406,378 @@ fn the_library_is_there_before_spotify_has_said_a_word_and_then_as_spotify_has_i
     let recent = &host.state.library.home.ready().unwrap().shortcuts;
     assert!(titles(recent).contains(&"Drukqs"), "{:?}", titles(recent));
     assert_eq!(bar(&host), Some("Tonight"));
-    // Every part was asked for once: nothing of the library is ever as good as new.
+    // Every part was asked for once: the first page of a list is never as good as new.
     for path in ["/v1/me", "/v1/me/playlists", "/v1/me/albums", "/v1/me/player/recently-played", "/v1/me/top/artists"] {
         assert_eq!(host.to("GET", path).len(), 1, "{path}");
     }
+}
+
+/// An account with these albums, fifty to a page as Spotify lists them, and a page for each of them.
+/// The page from `fails` on isn't to be had.
+fn with_albums(
+    listed: &Arc<Mutex<Vec<String>>>,
+    fails: &Arc<Mutex<Option<usize>>>,
+) -> impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static {
+    let (listed, fails) = (listed.clone(), fails.clone());
+    move |request| {
+        if request.is("GET", "/v1/me/albums") {
+            if request.offset() > 0 && Some(request.offset()) == *fails.lock().unwrap() {
+                return Reply::status(500);
+            }
+            let listed = listed.lock().unwrap();
+            let album = |at: usize| album_ref(&listed[at], "DaftPunk");
+            let saved = |at: usize| format!(r#"{{"added_at":"2026-11-01T10:00:00Z","album":{}}}"#, album(at));
+            return slice(request, listed.len(), request.param("limit")?.parse().ok()?, saved);
+        }
+        let name = request.path.strip_prefix("/v1/albums/")?.trim_start_matches('0');
+        let mut album: Value = serde_json::from_str(&album_ref(name, "DaftPunk")).unwrap();
+        album["tracks"] = serde_json::from_str(&page(&[], 0, 0, false)).unwrap();
+        Reply::json(album.to_string())
+    }
+}
+
+/// 160 of them: four pages.
+fn many_albums() -> Arc<Mutex<Vec<String>>> {
+    Arc::new(Mutex::new((0..160).map(|number| format!("Album{number}")).collect()))
+}
+
+/// Which pages of the saved albums were asked for, by where they begin. The small question which was
+/// saved last isn't one.
+fn pages_asked(host: &Host) -> Vec<usize> {
+    let asked = host.to("GET", "/v1/me/albums");
+    let pages = asked.iter().filter(|asked| asked.param("limit") == Some("50"));
+    let mut pages: Vec<usize> = pages.map(Request::offset).collect();
+    pages.sort();
+    pages
+}
+
+const EVERY_PAGE: [usize; 4] = [0, 50, 100, 150];
+
+/// Fifty saved albums are some 3 MB, as each brings its songs along, and all of them were read at every start.
+#[test]
+fn the_saved_albums_are_read_again_only_if_the_first_page_of_them_has_changed() {
+    let runs = Runs::new("albums");
+    let listed = many_albums();
+    let mut host = runs.first(with_albums(&listed, &Arc::default()));
+    host.rest();
+    assert_eq!(pages_asked(&host), EVERY_PAGE);
+    let before: Vec<String> = library(&host).1.into_iter().map(str::to_owned).collect();
+    assert_eq!(before, *listed.lock().unwrap());
+
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(pages_asked(&host), [0]);
+    assert_eq!(library(&host).1, before);
+    // Nor when Home is opened a while later.
+    host.state.now += 700.0;
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!(pages_asked(&host), [0, 0]);
+    assert_eq!(library(&host).1, before);
+
+    // One more, and not where the first page would show it.
+    listed.lock().unwrap().push("Late".into());
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(pages_asked(&host), EVERY_PAGE);
+    assert!(library(&host).1.contains(&"Late"));
+}
+
+/// As many added as taken out on a phone, none of them on the first page: that isn't seen at once.
+#[test]
+fn the_saved_albums_are_read_again_after_a_day_and_when_the_listener_asks_for_it() {
+    let runs = Runs::new("albums-day");
+    let listed = many_albums();
+    let swap = |to: &str| listed.lock().unwrap()[120] = to.into();
+    let mut host = runs.first(with_albums(&listed, &Arc::default()));
+    host.rest();
+
+    swap("Swapped");
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!((pages_asked(&host), library(&host).1.contains(&"Swapped")), (vec![0], false));
+    host.spotify.requests.lock().unwrap().clear();
+    host.send(Intent::LoadLibrary);
+    host.rest();
+    assert_eq!((pages_asked(&host), library(&host).1.contains(&"Swapped")), (EVERY_PAGE.to_vec(), true));
+
+    // What was served from here is no younger for it.
+    swap("Again");
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(pages_asked(&host), [0]);
+    runs.pass(1);
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!((pages_asked(&host), library(&host).1.contains(&"Again")), (EVERY_PAGE.to_vec(), true));
+}
+
+/// The first page and the number of them are the same after both.
+#[test]
+fn the_saved_albums_are_read_again_after_a_change_made_here() {
+    let runs = Runs::new("albums-here");
+    let listed = many_albums();
+    let mut host = runs.first(with_albums(&listed, &Arc::default()));
+    host.rest();
+    let mut host = runs.next(host);
+    host.show(Route::Album(id("Alive")));
+    host.rest();
+    assert_eq!(pages_asked(&host), [0]);
+    for (album, saved) in [("Alive", true), ("Album120", false)] {
+        host.act(Action::Save { album: format!("spotify:album:{}", id(album)), saved });
+    }
+    host.rest();
+    listed.lock().unwrap()[120] = "Alive".into();
+    let as_changed = |host: &Host| {
+        let albums = library(host).1;
+        assert_eq!((albums.len(), albums.contains(&"Alive"), albums.contains(&"Album120")), (160, true, false));
+    };
+    as_changed(&host);
+
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(pages_asked(&host), EVERY_PAGE);
+    as_changed(&host);
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(pages_asked(&host), [0]);
+    as_changed(&host);
+}
+
+/// A day after Spotify sent them they are read again, also where Tint was started in between.
+#[test]
+fn saved_albums_that_are_served_from_here_grow_no_younger_by_it() {
+    let runs = Runs::new("albums-age");
+    let listed = many_albums();
+    let mut host = runs.first(with_albums(&listed, &Arc::default()));
+    host.rest();
+    for (hours, asked) in [(20, &EVERY_PAGE[..1]), (5, &EVERY_PAGE)] {
+        runs.pass_hours(hours);
+        host = runs.next(host);
+        host.rest();
+        assert_eq!(pages_asked(&host), asked);
+    }
+}
+
+/// The press was lost, and what was served from here before it stayed up until the next load.
+#[test]
+fn a_library_reloaded_while_it_loads_is_read_again_after_that() {
+    let runs = Runs::new("albums-press");
+    let (listed, slow, renamed) = (many_albums(), Slow::default(), Arc::new(AtomicBool::new(false)));
+    let (api, waits, other) = (with_albums(&listed, &Arc::default()), slow.clone(), renamed.clone());
+    let mut host = runs.first(move |request| {
+        if request.path == "/v1/me/top/artists" {
+            waits.wait();
+        }
+        let reply = api(request)?;
+        // By this name it is seen that the list has come. The album is the same one.
+        let body = if other.load(SeqCst) { reply.body.replace(r#""name":"Album0""#, r#""name":"Fresh""#) } else { reply.body };
+        Reply::json(body)
+    });
+    host.rest();
+    listed.lock().unwrap()[120] = "Swapped".into();
+    renamed.store(true, SeqCst);
+    slow.hold();
+    let mut host = runs.next(host);
+    host.until("the list", |host| library(host).1.contains(&"Fresh"));
+    assert_eq!((pages_asked(&host), library(&host).1.contains(&"Swapped")), (vec![0], false));
+    // Pressed more than once, it is still read once.
+    host.send(Intent::LoadLibrary);
+    host.send(Intent::LoadLibrary);
+    slow.let_go();
+    host.rest();
+    assert_eq!((pages_asked(&host), library(&host).1.contains(&"Swapped")), (vec![0, 0, 50, 100, 150], true));
+}
+
+/// One was saved on a phone after the first page had been read: all behind it moved by one, so the last
+/// of that page came twice and the last of all not at all. Then it was taken out again.
+#[test]
+fn saved_albums_that_moved_while_they_were_read_are_all_read_in_the_next_run() {
+    let runs = Runs::new("albums-moved");
+    let (listed, moves) = (many_albums(), Arc::new(AtomicBool::new(true)));
+    listed.lock().unwrap().truncate(150);
+    let before = listed.lock().unwrap().clone();
+    let longer = Arc::new(Mutex::new([vec!["Phone".to_owned()], before.clone()].concat()));
+    let (api, moved, now) = (with_albums(&listed, &Arc::default()), with_albums(&longer, &Arc::default()), moves.clone());
+    let mut host = runs.first(move |request| if request.offset() > 0 && now.load(SeqCst) { moved(request) } else { api(request) });
+    host.rest();
+    let shown = library(&host).1;
+    assert_eq!((shown.iter().filter(|title| **title == "Album49").count(), shown.contains(&"Album149")), (2, false));
+
+    moves.store(false, SeqCst);
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(pages_asked(&host), [0, 50, 100]);
+    assert_eq!(library(&host).1, before);
+}
+
+/// The list was on its way, and is from before the change. Spotify lists that a moment later, and not on
+/// the first page.
+#[test]
+fn a_list_from_before_a_change_made_here_isnt_kept_as_the_whole_of_the_saved_albums() {
+    let runs = Runs::new("albums-crossed");
+    let (listed, slow) = (many_albums(), Slow::default());
+    let (api, waits) = (with_albums(&listed, &Arc::default()), slow.clone());
+    let mut host = runs.first(move |request| {
+        if request.path == "/v1/me/albums" {
+            waits.wait();
+        }
+        api(request)
+    });
+    host.rest();
+    slow.hold();
+    let mut host = runs.next(host);
+    host.show(Route::Album(id("Alive")));
+    host.until("the page of an album", |host| host.collection(&format!("spotify:album:{}", id("Alive"))).is_some());
+    for (album, saved) in [("Alive", true), ("Album120", false)] {
+        host.act(Action::Save { album: format!("spotify:album:{}", id(album)), saved });
+    }
+    slow.let_go();
+    host.rest();
+    listed.lock().unwrap()[120] = "Alive".into();
+
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(pages_asked(&host), EVERY_PAGE);
+    let albums = library(&host).1;
+    assert_eq!((albums.len(), albums.contains(&"Alive"), albums.contains(&"Album120")), (160, true, false));
+}
+
+/// The small question says that there is another one, and the first page doesn't show it.
+#[test]
+fn all_saved_albums_are_read_when_their_number_says_that_one_is_missing() {
+    let runs = Runs::new("albums-counted");
+    let (listed, more) = (many_albums(), Arc::new(AtomicBool::new(false)));
+    let (api, counts) = (with_albums(&listed, &Arc::default()), more.clone());
+    let mut host = runs.first(move |request| {
+        let reply = api(request)?;
+        let small = request.param("limit") == Some("1") && counts.load(SeqCst);
+        Reply::json(if small { reply.body.replace(r#""total":160"#, r#""total":161"#) } else { reply.body })
+    });
+    host.rest();
+    listed.lock().unwrap()[120] = "Swapped".into();
+    more.store(true, SeqCst);
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(pages_asked(&host), [0]);
+    host.state.now += 60.0;
+    host.state.nav.select(Route::Albums);
+    host.show(Route::Albums);
+    host.rest();
+    assert_eq!((pages_asked(&host), library(&host).1.contains(&"Swapped")), (vec![0, 0, 50, 100, 150], true));
+}
+
+/// Of three new pages two came. The first is then as it was before, and what is kept behind it isn't.
+#[test]
+fn saved_albums_that_came_in_part_are_all_read_in_the_next_run_and_home_is_there_at_once() {
+    let runs = Runs::new("albums-part");
+    let (listed, fails, slow) = (many_albums(), Arc::<Mutex<Option<usize>>>::default(), Slow::default());
+    let (api, waits) = (with_albums(&listed, &fails), slow.clone());
+    let mut host = runs.first(move |request| {
+        if about(request) {
+            waits.wait();
+        }
+        api(request)
+    });
+    host.rest();
+
+    let before = listed.lock().unwrap().clone();
+    listed.lock().unwrap().rotate_right(1);
+    *fails.lock().unwrap() = Some(100);
+    let mut host = runs.next(host);
+    host.rest();
+    assert!(pages_asked(&host).contains(&100));
+
+    *listed.lock().unwrap() = before.clone();
+    *fails.lock().unwrap() = None;
+    slow.hold();
+    let mut host = runs.next(host);
+    // Not a frame has been drawn.
+    assert!(host.state.library.home.ready().is_some());
+    assert_eq!(library(&host).1.len(), 160);
+    slow.let_go();
+    host.rest();
+    assert_eq!(pages_asked(&host), EVERY_PAGE);
+    assert_eq!(library(&host).1, before);
+}
+
+/// Sixty saved albums, listed as Spotify does: each with its first fifty songs. All have two, but for Long
+/// with 120 and Bare, which is listed without them.
+fn with_songs(request: &Request) -> Option<Reply> {
+    let count = |album: &str| if album == "Long" { 120 } else { 2 };
+    let song = |album: &str, at: usize| album_track(&format!("{album}Song{at}"), "DaftPunk");
+    let whole = |album: &str| {
+        let (about, count) = (album_ref(album, "DaftPunk"), count(album));
+        let songs: Vec<String> = (0..count.min(50)).map(|at| song(album, at)).collect();
+        format!(r#"{{{},"tracks":{}}}"#, &about[1..about.len() - 1], page(&songs, count, 0, count > 50))
+    };
+    if request.is("GET", "/v1/me/albums") {
+        return slice(request, 60, request.param("limit")?.parse().ok()?, |at| {
+            let album = match at {
+                1 => whole("Long"),
+                2 => album_ref("Bare", "DaftPunk"),
+                _ => whole(&format!("Album{at}")),
+            };
+            format!(r#"{{"added_at":"2026-11-01T10:00:00Z","album":{album}}}"#)
+        });
+    }
+    let asked = request.path.strip_prefix("/v1/albums/")?;
+    let name = asked.trim_end_matches("/tracks").trim_start_matches('0');
+    if asked.ends_with("/tracks") { slice(request, count(name), 50, |at| song(name, at)) } else { Reply::json(whole(name)) }
+}
+
+/// Opens an album's page: how often the album was asked for, where the further pages of its songs that were
+/// asked for begin, and how many songs there are in the end.
+fn opened(host: &mut Host, album: &str) -> (usize, Vec<usize>, usize) {
+    host.show(Route::Album(id(album)));
+    host.rest();
+    let path = format!("/v1/albums/{}", id(album));
+    let further = host.to("GET", &format!("{path}/tracks")).iter().map(Request::offset).collect();
+    let songs = rows(host, &format!("spotify:album:{}", id(album)));
+    assert!(songs.iter().enumerate().all(|(at, song)| *song == format!("{album}Song{at}")), "{songs:?}");
+    (host.to("GET", &path).len(), further, songs.len())
+}
+
+/// The list of the saved albums brings their songs along, and each was asked for again when it was opened.
+#[test]
+fn a_saved_album_that_was_never_opened_is_there_on_a_day_spotify_refuses_everything() {
+    let runs = Runs::new("album-saved");
+    let refuses = Arc::new(AtomicBool::new(false));
+    let silent = refuses.clone();
+    let mut host = runs.first(move |request| {
+        if silent.load(SeqCst) && about(request) { Reply::status(500) } else { with_songs(request) }
+    });
+    host.rest();
+    refuses.store(true, SeqCst);
+    let mut host = runs.next(host);
+    host.rest();
+    // One of the first page of the list and one of the second.
+    assert_eq!(["Album0", "Album55"].map(|album| opened(&mut host, album)), [(0, vec![], 2), (0, vec![], 2)]);
+    let page = host.collection(&format!("spotify:album:{}", id("Album0"))).unwrap();
+    assert!(page.note.is_none() && page.art.is_some() && page.title == "Album0");
+}
+
+#[test]
+fn of_a_saved_album_only_what_its_list_didnt_bring_is_asked_for() {
+    let runs = Runs::new("album-rest");
+    let refuses = Arc::new(AtomicBool::new(false));
+    let silent = refuses.clone();
+    let mut host = runs.first(move |request| {
+        if silent.load(SeqCst) && request.path == "/v1/me/albums" { Reply::status(500) } else { with_songs(request) }
+    });
+    host.rest();
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(opened(&mut host, "Long"), (0, vec![50, 100], 120));
+    assert_eq!(opened(&mut host, "Bare"), (1, vec![], 2), "an album without songs was shown");
+    assert_eq!(opened(&mut host, "Unsaved"), (1, vec![], 2));
+
+    // The list is as old as an album may be, and there is no new one.
+    refuses.store(true, SeqCst);
+    runs.pass(15);
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(opened(&mut host, "Album0"), (1, vec![], 2));
 }
 
 /// Other songs in a playlist make it another picture, and in the sidebar the place of the one before
@@ -582,6 +1002,57 @@ fn an_artists_page_that_was_kept_stays_when_spotify_wont_answer() {
     host.show(Route::Artist(id("AphexTwin")));
     host.rest();
     assert!(matches!(host.state.library.collection(&format!("spotify:artist:{}", id("AphexTwin"))), Loadable::Failed(_)));
+}
+
+/// An artist is opened, from Home's top artists (`ranked`) or from what a search found, and again in
+/// the next run, on a day on which Spotify refuses everything and nothing has been searched for.
+fn opened_in_both_runs(name: &str, ranked: bool) {
+    let runs = Runs::new(name);
+    let (slow, refuses) = (Slow::default(), Arc::new(AtomicBool::new(false)));
+    let (waits, silent) = (slow.clone(), refuses.clone());
+    let mut host = runs.first(move |request| {
+        waits.wait();
+        match request.path.as_str() {
+            _ if silent.load(SeqCst) && about(request) => Reply::status(500),
+            "/v1/me/top/artists" => Reply::json(page(&[artist(if ranked { "DaftPunk" } else { "MassiveAttack" })], 1, 0, false)),
+            "/v1/search" if request.param("type") != Some("track") => Reply::json(format!(r#"{{"artists":{}}}"#, page(&[artist("DaftPunk")], 1, 0, false))),
+            _ => discography(request, 12),
+        }
+    });
+    host.until("home", |host| host.state.library.home.ready().is_some() && host.settled());
+    if !ranked {
+        host.state.search.field = rune::TextEdit::new("daft");
+        host.send(Intent::Search(tint_ui::search::Action::Whole));
+        host.until("what was found", |host| host.state.search.results.ready().is_some());
+    }
+    let uri = meet(&mut host);
+    let page = host.collection(&uri).unwrap().clone();
+    assert_eq!(page.entries.len(), 10);
+
+    // Long enough for the songs and the releases to be asked for again.
+    runs.pass(2);
+    refuses.store(true, SeqCst);
+    let mut host = runs.next(host);
+    host.rest();
+    slow.hold();
+    host.show(Route::Artist(id("DaftPunk")));
+    host.until("the page as it was", |host| host.collection(&uri).is_some());
+    assert_eq!(host.collection(&uri), Some(&page));
+    slow.let_go();
+    host.rest();
+    assert_eq!(host.collection(&uri), Some(&page), "a refusal says nothing of what is on it");
+}
+
+/// What was searched for isn't kept, so who they are has to be kept with their page.
+#[test]
+fn an_artist_opened_from_search_is_there_at_once_in_the_next_run() {
+    opened_in_both_runs("artist-found", false);
+}
+
+/// Who they are is kept with the top artists.
+#[test]
+fn a_top_artist_opened_once_is_there_at_once_in_the_next_run() {
+    opened_in_both_runs("artist-ranked", true);
 }
 
 #[test]

@@ -10,7 +10,7 @@ use crate::library::song::answering;
 use crate::model::{ConnectSection, Device, Stage, Track};
 use crate::motion::{BOUNCE, answers, moves};
 use crate::navigation::{Service, Surface};
-use crate::preferences::{Section, standing};
+use crate::preferences::standing;
 use crate::theme::{SECONDARY, Scale, WHITE, accent, duration, selection, well};
 use crate::transport::{Command, Playback, face, mark};
 use crate::words::{relay, t};
@@ -211,11 +211,9 @@ fn this_computer(app: &Tint) -> Option<El> {
     let wait = matches!(app.engine.stage, Stage::Starting | Stage::Pairing(_));
     let button = match app.engine.stage {
         Stage::Unsupported | Stage::Ready => return None,
-        Stage::Off => push(app, "play-here", "Play here", true, |app, tx| app.send(tx, Intent::PlayHere(true))),
+        Stage::Off if app.engine.has_key => push(app, "play-here", "Play here", true, |app, tx| app.send(tx, Intent::PlayHere(true))),
         Stage::Starting | Stage::Pairing(_) => push(app, "play-here", "Cancel", true, |app, tx| app.send(tx, Intent::PlayHere(false))),
-        Stage::NoEngine | Stage::NoKey | Stage::Expired => {
-            push(app, "play-here", "Set up", true, |app, tx| app.open_settings(Some(Section::Playback), tx))
-        }
+        Stage::Off | Stage::NoEngine | Stage::NoKey | Stage::Expired => push(app, "play-here", "Set up", true, crate::welcome::set_up),
         Stage::Failed(_) => push(app, "play-here", "Try again", true, |app, tx| app.send(tx, Intent::Reconnect)),
     };
     let words = col()

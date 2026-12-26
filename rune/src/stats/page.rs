@@ -8,12 +8,12 @@ use crate::components::{WHITE, accent, cover};
 use crate::controls::{Kit, Segment, segmented};
 use crate::form;
 use crate::fx;
-use crate::icons::{PLAY, STATS};
+use crate::icons::STATS;
 use crate::library::{collection, home, leads};
 use crate::library::song::{answering, keep};
 use crate::model::{Account, Entry, Loadable, Play};
 use crate::settings::Range;
-use crate::theme::{BLACK, Scale, hover};
+use crate::theme::{Scale, hover};
 use crate::words::{fill, length, number, relay, t};
 use rune::{Color, El, Tx, col, el, row, spacer};
 use tint_history::{ListeningStats, Period, StatArtist};
@@ -241,13 +241,16 @@ fn songs(app: &Tint, own: &Own, period: Period, width: f32) -> El {
         let art = cover(app, track.art.as_ref(), side, corner);
         let (art, row) = if track.playable {
             // The mark of what a press does, over the cover it does it to.
-            let veil = el().absolute(0.0, 0.0).size(side, side).radius(corner).center().fill(BLACK.alpha(0.45)).group_opacity(0.0, 1.0);
+            let hint = home::hint(app, side, corner, app.player.is_playing(&track.uri));
             let start = track.clone();
             let press = move |app: &mut Tint, tx: &mut Tx| {
+                if home::toggles(app, tx, &start.uri) {
+                    return;
+                }
                 // The list goes on from this song, so Next and Previous move through it.
                 app.send(tx, Intent::Play(Play::InContext { context: Stats::OWN.into(), track: start.clone(), index: Some(index) }));
             };
-            (art.child(veil.child(s.symbol(&PLAY, 16.0, 1.0))), row.on_press(press))
+            (art.child(hint), row.on_press(press))
         } else {
             (art, row.disabled(true))
         };

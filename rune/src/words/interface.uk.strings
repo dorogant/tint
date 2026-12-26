@@ -7,6 +7,7 @@
 "Open" = "Відкрити";
 "Loading…" = "Завантаження…";
 "Focus search" = "Перейти до пошуку";
+"Search (F)" = "Пошук (F)";
 "Clear search" = "Очистити пошук";
 "Nothing found" = "Нічого не знайдено";
 "Try a different search." = "Спробуйте інший запит.";
@@ -19,6 +20,10 @@
 "Gunmetal" = "Воронений";
 "What is on takes a colour from the playing cover." = "Увімкнене забарвлюється в колір обкладинки пісні, що грає.";
 "Nothing flies, springs or flows." = "Ніщо не літає й не тече.";
+
+// An advertisement on YouTube Music, in place of the artists' names
+"Advertisement" = "Реклама";
+"YouTube plays this one to its end. The music comes next." = "YouTube догрує рекламу до кінця. Далі буде музика.";
 
 // The account
 "Connect Spotify" = "Підключити Spotify";
@@ -68,6 +73,9 @@
 "Download from Spotify" = "Завантажити зі Spotify";
 "Choose…" = "Вибрати…";
 "Choose Spotify Soloist" = "Виберіть Spotify Soloist";
+"The window to choose a file didn't open." = "Вікно вибору файлу не відкрилося.";
+"Not found. Download it from Spotify, extract the ZIP in Downloads and press Check Again." = "Не знайдено. Завантажте його зі Spotify, розпакуйте ZIP у папці «Завантаження» й натисніть «Перевірити знову».";
+"Open Spotify on your phone or computer and select \"%@\" under Devices to finish pairing. If it isn't there, both have to be on the same network, and Windows Firewall has to let soloist.exe through." = "Щоб завершити підключення, відкрийте Spotify на телефоні чи комп'ютері й виберіть «%@» серед пристроїв. Якщо його там немає, обидва мають бути в одній мережі, а брандмауер Windows має пропускати soloist.exe.";
 "API key" = "API-ключ";
 "Kept on this computer, for this app alone." = "Зберігається на цьому комп'ютері, лише для цього застосунку.";
 "Yours, from Spotify's developer dashboard." = "Ваш власний, із сайту Spotify для розробників.";
@@ -77,10 +85,12 @@
 "New Soloist API Key" = "Новий API-ключ Soloist";
 "Save & Connect" = "Зберегти й підключити";
 "Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist builds expire after 90 days; update with Homebrew or download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Кожна збірка Soloist працює 90 днів: коли Tint попросить, оновіть її через Homebrew або завантажте свіжу зі Spotify.";
-"Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist builds expire after 90 days; download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Кожна збірка Soloist працює 90 днів: коли Tint попросить, завантажте свіжу зі Spotify.";
+"Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist comes as a ZIP: extract it in Downloads and press Check Again. Builds expire after 90 days; download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Soloist завантажується як ZIP: розпакуйте його в папці «Завантаження» й натисніть «Перевірити знову». Кожна збірка працює 90 днів: коли Tint попросить, завантажте свіжу зі Spotify.";
 
 // The live backgrounds
 "Waiting for player audio." = "Очікування звуку програвача.";
+"Tint can't hear the music. Allow System Audio Recording for it." = "Tint не чує музики. Дозвольте йому записувати системний звук.";
+"Open System Settings" = "Відкрити Системні параметри";
 "Reduce Motion is on, so the background keeps still." = "Рух зменшено, тож тло нерухоме.";
 "Gradient" = "Градієнт";
 "Soft colours of the cover" = "М'які кольори обкладинки";
@@ -90,12 +100,19 @@
 "A lamp behind glass slats" = "Лампа за скляними смугами";
 "Ink swirling in water" = "Чорнило, що в'ється у воді";
 "Stage lights in haze" = "Сценічне світло в димці";
-"Drops on a night window" = "Краплі на нічному вікні";
+"Side window" = "Бічне вікно";
+"A rainy street from a car window" = "Дощова вулиця з вікна авто";
+"Train" = "Потяг";
+"The land from a train window" = "Краєвид з вікна потяга";
+"Time of day" = "Час доби";
+"Evening" = "Вечір";
+"Night" = "Ніч";
 "Fewer beams" = "Менше променів";
 "More beams" = "Більше променів";
 
 // Settings
 "The computer's own Reduce Motion setting is always respected." = "Системне налаштування зменшення руху завжди враховується.";
+"On a large screen it grows with the window." = "На великому екрані збільшується разом з вікном.";
 "Second monitor mode" = "Режим другого монітора";
 "Everything keeps moving while you work or play in another window. Uses more energy." = "Усе рухається й тоді, коли ви працюєте або граєте в іншому вікні. Споживає більше енергії.";
 "Motion stops when playback pauses. It also stops while another program is in front, unless Second monitor mode is on in Appearance. Reduce Motion keeps the effects still. Live backgrounds use extra energy." = "Рух зупиняється на паузі, а також коли попереду інша програма, якщо в розділі «Вигляд» не ввімкнено режим другого монітора. Зменшення руху вимикає анімацію. Живе тло споживає більше енергії.";

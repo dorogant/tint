@@ -191,13 +191,23 @@ impl Pace {
     /// One that nobody asked for here is a hand's, and the next isn't counted from it. Under a pointer that
     /// moves there is one of those with every refresh, and each put the music's off again: the wave and the
     /// visualizer stood still for as long as the pointer moved over them.
-    pub(crate) fn drawn(&self, now: f64, moving: bool, hurried: bool) {
+    ///
+    /// Where this pace takes over from the display's, the next is counted from the background's last picture, `since`
+    /// seconds ago. Counted from this one, the background stood still for up to twice as long as usual just then.
+    pub(crate) fn drawn(&self, now: f64, moving: bool, hurried: bool, since: f64) {
         let beat = &*self.0;
         beat.hurried.set(hurried);
         let (asked, went_on) = (beat.due.replace(false), beat.moving.replace(moving));
-        if asked || !went_on {
+        if asked {
             beat.drawn.set(now);
+        } else if !went_on {
+            beat.drawn.set(now - since.clamp(0.0, BEAT));
         }
+    }
+
+    /// Whether the picture that is being drawn was asked for here. None where the pictures don't go by this pace.
+    pub(crate) fn asked(&self) -> Option<bool> {
+        self.0.moving.get().then(|| self.0.due.get())
     }
 
     /// Whether a page that is there to be watched is drawn with every refresh. Otherwise it goes by

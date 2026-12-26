@@ -1,13 +1,14 @@
 //! The keys and the menu bar's orders, pressed over the made-up session.
 
 use super::library::many_playlists;
-use super::{FRAME, log, open, rect, settle, tap, turn};
+use super::{FRAME, log, open, rect, settle, site, tap, turn};
 use rune::{Key, KeyEvent, KeyPlatform, Mods, NativeView, PhysicalInput, PhysicalKeyCode, Runtime};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use tint_ui::app::{Intent, SIZE, Tint};
 use tint_ui::model::{Account, ConnectSection};
 use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::transport::Command;
-use tint_ui::youtube::{Stage, YouTube};
+use tint_ui::youtube::{Action, Stage, YouTube};
 
 fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
     runtime.key(KeyEvent { key, mods });
@@ -26,6 +27,20 @@ fn command(letter: char) -> Key {
 }
 
 const ALT: Mods = Mods { alt: true, ..Mods::NONE };
+
+/// The key with an F on it, on a keyboard where it types `letter`, pressed or, with `again`, still down.
+fn f(runtime: &mut Runtime<Tint>, letter: char, mods: Mods, again: bool) {
+    let input = PhysicalInput::Key { key: PhysicalKeyCode::KeyF, mods, pressed: true, repeat: again, text: None, consumed_mods: Mods::default() };
+    runtime.physical_key_input(input, KeyEvent { key: Key::Text(letter.to_string()), mods }, letter.to_lowercase().next());
+    runtime.frame(FRAME);
+}
+
+/// Search is up with the keyboard in its field, and this in it.
+fn searching(runtime: &Runtime<Tint>) -> Option<&str> {
+    let nav = &runtime.state.nav;
+    let there = nav.surface() == Surface::Library && nav.current() == &Route::Search && runtime.state.search.field.focused;
+    there.then_some(runtime.state.search.field.text.as_str())
+}
 
 #[test]
 fn the_keys_of_the_menus_do_what_the_menus_say() {
@@ -140,6 +155,149 @@ fn search_is_one_key_away_from_anywhere() {
     press(&mut runtime, command('f'), Mods::CMD);
     press(&mut runtime, Key::Text("b".into()), Mods::default());
     assert_eq!(runtime.state.search.field.text, "b");
+}
+
+/// By itself, on every page, with a panel open and with the controls away. An "а" on a Ukrainian keyboard, and a large
+/// one with Caps Lock, are the same key.
+#[test]
+fn f_opens_search_from_anywhere_whatever_letter_it_types() {
+    let from = |way: &[&str], letter: char, platform: KeyPlatform| {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.set_key_platform(platform);
+        way.iter().for_each(|key| turn(&mut runtime, key));
+        f(&mut runtime, letter, Mods::NONE, false);
+        settle(&mut runtime);
+        assert_eq!(searching(&runtime), Some(""), "{letter} on {platform:?} from {way:?}");
+        assert!(!runtime.state.toolbar.is_open() && !runtime.state.away(), "{letter} on {platform:?} from {way:?}");
+        // The field has the keyboard, and the same key is a letter there.
+        f(&mut runtime, letter, Mods::NONE, false);
+        assert_eq!(searching(&runtime), Some(letter.to_string().as_str()), "on {platform:?} from {way:?}");
+    };
+    for letter in ['f', 'F', 'а', 'А'] {
+        from(&[], letter, KeyPlatform::Mac);
+        from(&[], letter, KeyPlatform::Windows);
+    }
+    for way in ["playlist-3", "bar-lyrics", "bar-open", "tool-queue", "tool-visuals"] {
+        from(&[way], 'а', KeyPlatform::Mac);
+    }
+    for way in ["bar-open", "bar-lyrics"] {
+        from(&[way, "tv-mode"], 'а', KeyPlatform::Mac);
+    }
+}
+
+/// The field has the keyboard while the finger is still on the key that opened it.
+#[test]
+fn f_held_down_types_nothing_into_the_field_it_opens() {
+    for letter in ['f', 'а'] {
+        let mut runtime = open(SIZE, 1.0);
+        f(&mut runtime, letter, Mods::NONE, false);
+        for _ in 0..20 {
+            f(&mut runtime, letter, Mods::NONE, true);
+        }
+        settle(&mut runtime);
+        assert_eq!(searching(&runtime), Some(""), "{letter}");
+        // Any other key says that it was let go, and what is held down then is typed as often as it comes.
+        press(&mut runtime, Key::Text("o".into()), Mods::NONE);
+        f(&mut runtime, letter, Mods::NONE, false);
+        f(&mut runtime, letter, Mods::NONE, true);
+        assert_eq!(searching(&runtime), Some(format!("o{letter}{letter}").as_str()));
+    }
+}
+
+/// With another key held beside it, it is somebody else's. Where one types it is a letter, and over what is open it is
+/// that one's: Settings has nothing for it, and the page under it is not to change.
+#[test]
+fn f_is_left_alone_with_a_modifier_and_over_a_dialog() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.set_key_platform(KeyPlatform::Mac);
+    let elsewhere = |runtime: &Runtime<Tint>, when: &str| assert_eq!(runtime.state.nav.current(), &Route::Home, "{when}");
+    for mods in [Mods { shift: true, ..Mods::NONE }, Mods { ctrl: true, ..Mods::NONE }, ALT] {
+        f(&mut runtime, 'f', mods, false);
+        elsewhere(&runtime, &format!("{mods:?}"));
+    }
+    runtime.update(|app, tx| app.open_settings(None, tx));
+    settle(&mut runtime);
+    f(&mut runtime, 'f', Mods::NONE, false);
+    settle(&mut runtime);
+    elsewhere(&runtime, "over Settings");
+    assert!(runtime.state.preferences.open.is_some());
+    press(&mut runtime, Key::Escape, Mods::NONE);
+    settle(&mut runtime);
+    // The song's playlists, opened from the star of one that is saved.
+    runtime.update(|app, tx| app.send(tx, Intent::SetLiked { uri: "spotify:track:0".into(), liked: true }));
+    settle(&mut runtime);
+    tap(&mut runtime, "like");
+    settle(&mut runtime);
+    assert!(runtime.find("save-sheet").is_some());
+    // In its field, on a button of its own, and after a click on nothing in particular.
+    for on in ["save-find", "save-new", ""] {
+        if on.is_empty() {
+            let [x, y, ..] = rect(&runtime, "save-sheet");
+            runtime.pointer_down(x + 5.0, y + 5.0);
+            runtime.pointer_up(x + 5.0, y + 5.0);
+        } else {
+            runtime.update(move |_, tx| tx.focus(on, true));
+        }
+        runtime.frame(FRAME);
+        f(&mut runtime, 'f', Mods::NONE, false);
+        settle(&mut runtime);
+        elsewhere(&runtime, &format!("over the playlists, on {on:?}"));
+        assert!(runtime.find("save-sheet").is_some());
+    }
+    press(&mut runtime, Key::Escape, Mods::NONE);
+    settle(&mut runtime);
+    // Nothing to search until there is an account.
+    runtime.state.library.account = Some(Account::SignedOut(None));
+    f(&mut runtime, 'f', Mods::NONE, false);
+    settle(&mut runtime);
+    elsewhere(&runtime, "signed out");
+}
+
+/// On that side it is the site's own field. Once the site has the keyboard its page answers to the key by itself.
+#[test]
+fn f_goes_to_the_sites_own_search_on_its_side() {
+    for letter in ['f', 'а'] {
+        // The song on is one of Spotify's, so its bar is under the site.
+        let mut runtime = open(SIZE, 1.0);
+        let slot = NativeView::new();
+        slot.set_occupied(true);
+        runtime.update(|app, _| app.youtube = YouTube { stage: Stage::Ready, slot: Some(slot), host: Some("music.youtube.com".into()), ..YouTube::default() });
+        settle(&mut runtime);
+        turn(&mut runtime, "service-youtube");
+        for from in ["", "open-player"] {
+            if !from.is_empty() {
+                turn(&mut runtime, from);
+            }
+            log(&mut runtime);
+            f(&mut runtime, letter, Mods::NONE, false);
+            assert_eq!(log(&mut runtime), [Intent::YouTube(Action::Search)], "{letter} {from}");
+            (0..30).for_each(|_| _ = runtime.frame(FRAME));
+            let mut theirs = false;
+            runtime.update(|_, tx| theirs = tx.focus_within("youtube-site"));
+            assert!(theirs && runtime.state.nav.surface() == Surface::Library, "{letter} {from}");
+            f(&mut runtime, letter, Mods::NONE, false);
+            assert_eq!(log(&mut runtime), [], "{letter} {from}");
+            runtime.update(|_, tx| tx.blur());
+            runtime.frame(FRAME);
+        }
+    }
+}
+
+#[test]
+fn the_search_field_says_its_key_until_it_is_typed_in() {
+    let mut runtime = open(SIZE, 1.0);
+    let hint = |runtime: &mut Runtime<Tint>, away: f32| {
+        let [x, y, w, h] = rect(runtime, "search-field");
+        runtime.pointer_move(x + w * away, y + h / 2.0);
+        (0..60).for_each(|_| _ = runtime.frame(FRAME));
+        runtime.core_mut().help_tooltip().map(|(words, _)| words.to_owned())
+    };
+    for place in [0.03, 0.5, 0.97] {
+        assert_eq!(hint(&mut runtime, place).as_deref(), Some("Search (F)"), "at {place}");
+    }
+    tap(&mut runtime, "search");
+    settle(&mut runtime);
+    assert_eq!(hint(&mut runtime, 0.6), None);
 }
 
 #[test]
@@ -345,12 +503,7 @@ fn space_is_the_musics_in_a_search_that_has_no_words_yet() {
 /// The site plays and pauses by itself once it has the keyboard. Until then nothing did: its page was shown, and Space was dead.
 #[test]
 fn space_is_the_sites_only_once_the_site_was_clicked() {
-    let mut runtime = open(SIZE, 1.0);
-    let slot = NativeView::new();
-    slot.set_occupied(true);
-    runtime.state.youtube = YouTube { stage: Stage::Ready, slot: Some(slot), host: Some("music.youtube.com".into()), ..YouTube::default() };
-    turn(&mut runtime, "service-youtube");
-    log(&mut runtime);
+    let mut runtime = site::at_the_site(SIZE, true);
     press(&mut runtime, Key::Text(" ".into()), Mods::NONE);
     assert_eq!(log(&mut runtime), [Intent::Transport(Command::TogglePlayPause)]);
     runtime.update(|_, tx| tx.focus("youtube-site", false));
@@ -412,5 +565,132 @@ fn the_keyboard_goes_with_the_page_that_opens_and_back_to_what_opened_it() {
         assert_eq!(at(&mut runtime), ("collection-find".to_owned(), false));
         if leave { press(&mut runtime, command('['), Mods::CMD) } else { turn(&mut runtime, "playlist-1") }
         assert_eq!(at(&mut runtime), nowhere);
+    }
+}
+
+/// The window has its new size before the next picture, and the curtain over it is drawn for a page that is whole.
+#[test]
+fn the_page_has_its_new_size_at_once_in_full_screen() {
+    let (window, full) = ((1374.4, 807.2), (1536.0, 864.0));
+    for (from, to) in [(window, full), (full, window)] {
+        let mut runtime = open(from, 1.25);
+        runtime.set_key_platform(KeyPlatform::Windows);
+        settle(&mut runtime);
+        runtime.key(KeyEvent { key: Key::Function(11), mods: Mods::NONE });
+        runtime.set_viewport(to, 1.25);
+        runtime.frame(FRAME);
+        let first = ["bar", "tools"].map(|key| rect(&runtime, key));
+        settle(&mut runtime);
+        assert_eq!(first, ["bar", "tools"].map(|key| rect(&runtime, key)), "{from:?} to {to:?}");
+    }
+}
+
+/// Windows' key. Its taskbar stays over a window that is only maximised. A Mac's F11 shows the desktop.
+#[test]
+fn f11_fills_the_screen_and_brings_the_window_back_wherever_the_keyboard_is() {
+    let f11 = Key::Function(11);
+    let mut runtime = open(SIZE, 1.0);
+    runtime.set_key_platform(KeyPlatform::Windows);
+    // What hides the change has to be up each time the window is asked to.
+    static DRAWN: AtomicUsize = AtomicUsize::new(0);
+    runtime.state.cover_full_screen(|_| DRAWN.fetch_add(1, Relaxed) < 100);
+    let asked = |runtime: &mut Runtime<Tint>| {
+        let (asks, drawn) = (runtime.core_mut().take_full_screen_request().is_some(), DRAWN.swap(0, Relaxed));
+        assert_eq!(drawn, usize::from(asks));
+        asks
+    };
+    press(&mut runtime, f11.clone(), Mods::NONE);
+    assert!(asked(&mut runtime), "the library");
+    hold(&mut runtime, f11.clone(), PhysicalKeyCode::F11, Mods::NONE);
+    assert!(!asked(&mut runtime), "held down it would come and go");
+    turn(&mut runtime, "open-player");
+    press(&mut runtime, f11.clone(), Mods::NONE);
+    assert!(asked(&mut runtime), "Now Playing");
+    press(&mut runtime, Key::Command('f'), Mods::CMD);
+    settle(&mut runtime);
+    press(&mut runtime, f11.clone(), Mods::NONE);
+    assert!(asked(&mut runtime), "the search field");
+    press(&mut runtime, Key::Command(','), Mods::CMD);
+    settle(&mut runtime);
+    press(&mut runtime, f11.clone(), Mods::NONE);
+    assert!(asked(&mut runtime), "Settings");
+    // Pressed in YouTube Music's page, which has the keyboard to itself on Windows.
+    runtime.state.full_screen_asked = true;
+    let now = runtime.state.now;
+    runtime.update(|app, tx| {
+        tint_ui::app::poll(app, now, tx);
+    });
+    assert!(asked(&mut runtime), "the site");
+    // Pressed while the last change is still to be seen, it waits for the end of that. Pressed twice, it was for nothing.
+    for (presses, goes) in [(1, true), (2, false), (3, true)] {
+        DRAWN.store(100, Relaxed);
+        for _ in 0..presses {
+            press(&mut runtime, f11.clone(), Mods::NONE);
+        }
+        assert!(runtime.core_mut().take_full_screen_request().is_none(), "{presses}: it didn't wait");
+        DRAWN.store(0, Relaxed);
+        let now = runtime.state.now;
+        runtime.update(|app, tx| {
+            tint_ui::app::poll(app, now, tx);
+        });
+        assert_eq!(asked(&mut runtime), goes, "{presses} presses");
+    }
+    runtime.set_key_platform(KeyPlatform::Mac);
+    press(&mut runtime, f11, Mods::NONE);
+    assert!(!asked(&mut runtime), "a Mac's");
+}
+
+/// Windows makes the window's new size known some pictures after the key, and whatever else is in that picture had
+/// the page glide there for a third of a second: a tap lets the key go just then.
+#[test]
+fn the_page_takes_its_size_in_full_screen_at_once_whatever_comes_with_it() {
+    let sizes = [(1374.4, 807.2), (1536.0, 864.0)];
+    let key = |runtime: &mut Runtime<Tint>, pressed: bool, repeat: bool| {
+        let (key, mods) = (PhysicalKeyCode::F11, Mods::NONE);
+        let input = PhysicalInput::Key { key, mods, pressed, repeat, text: None, consumed_mods: mods };
+        runtime.physical_key_input(input, KeyEvent { key: Key::Function(11), mods: Mods::NONE }, None);
+    };
+    let ends = |runtime: &Runtime<Tint>| {
+        let [x, y, w, h] = rect(runtime, "bar");
+        [x + w, y + h]
+    };
+    for (from, to) in [(sizes[0], sizes[1]), (sizes[1], sizes[0])] {
+        let mut there = open(to, 1.25);
+        there.set_key_platform(KeyPlatform::Windows);
+        settle(&mut there);
+        // What else happens, how many pictures after the key, whether the app's state changes as well, and before the size or after.
+        let rest = [(false, true), (true, true), (true, false)];
+        let cases = (0..5).flat_map(|event| [0, 1, 3].map(|pictures| (event, pictures)));
+        for (event, pictures, (changes, before)) in cases.flat_map(|(event, pictures)| rest.map(|rest| (event, pictures, rest))) {
+            let mut runtime = open(from, 1.25);
+            runtime.set_key_platform(KeyPlatform::Windows);
+            settle(&mut runtime);
+            key(&mut runtime, true, false);
+            // The key's own picture, and those until the size is known.
+            (0..=pictures).for_each(|_| _ = runtime.frame(FRAME));
+            if !before {
+                runtime.set_viewport(to, 1.25);
+            }
+            match event {
+                1 => key(&mut runtime, false, false),
+                2 => key(&mut runtime, true, true),
+                3 => runtime.pointer_move(500.0, 300.0),
+                4 => {
+                    runtime.pointer_down(700.0, 400.0);
+                    runtime.pointer_up(700.0, 400.0);
+                }
+                _ => {}
+            }
+            if changes {
+                runtime.update(|app, tx| tint_ui::app::on_focus(app, false, tx));
+            }
+            if before {
+                runtime.set_viewport(to, 1.25);
+            }
+            runtime.frame(FRAME);
+            let (is, wanted) = (ends(&runtime), ends(&there));
+            let same = super::close(is[0], wanted[0]) && super::close(is[1], wanted[1]);
+            assert!(same, "event {event}, {pictures} later, {changes}, {before}: {is:?}, not {wanted:?}");
+        }
     }
 }

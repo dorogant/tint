@@ -4,6 +4,9 @@
 //! The rules of playback are `tint-player`'s, on the interface's thread; here is
 //! only what stands behind it: which Soloist, whose key, the process and its end.
 
+#[cfg(any(windows, test))]
+mod unpacked;
+
 use crate::vault::Vault;
 use rune::Waker;
 use std::path::PathBuf;
@@ -244,11 +247,13 @@ fn is_active(engine: &Weak<SoloistBackend>) -> bool {
 }
 
 /// Everywhere Soloist may be: where the listener said, then where Homebrew and
-/// its installer put it.
+/// its installer put it. On Windows it has no installer: where it was unpacked.
 pub fn binary(named: Option<PathBuf>) -> Option<PathBuf> {
     let variables = ["FLOE_SOLOIST_PATH", "TINT_SOLOIST_PATH"];
     let mut places: Vec<PathBuf> = named.into_iter().chain(variables.into_iter().filter_map(env::var_os).map(PathBuf::from)).collect();
     if cfg!(windows) {
+        #[cfg(windows)]
+        places.extend(unpacked::soloist());
         places.extend(env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("Tint/Soloist")));
     } else {
         places.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));

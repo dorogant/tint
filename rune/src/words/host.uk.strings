@@ -28,3 +28,7 @@
 "Only links to Spotify songs can be added to a playlist." = "До плейлиста можна додати лише посилання на пісні зі Spotify.";
 "That playlist isn't there any more." = "Цього плейлиста більше немає.";
 "The playlist wasn't changed." = "Плейлист не змінено.";
+"Your albums weren't changed." = "Ваші альбоми не змінено.";
+"The artists you follow weren't changed." = "Виконавців, за якими ви стежите, не змінено.";
+"The browser is signed in to another Spotify account. Choose the one Tint uses there." = "У браузері відкрито інший обліковий запис Spotify. Виберіть там той, яким користується Tint.";
+"Spotify didn't give Tint the permission. Nothing was changed." = "Spotify не надав Tint дозволу. Нічого не змінено.";

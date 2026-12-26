@@ -6,12 +6,13 @@ use super::song::Carried;
 use super::{Action, Landing, answers, flight, flying, ghost, identities, leads, picture, pressed, retry, settle};
 use crate::app::{Intent, Tint};
 use crate::components::cover;
-use crate::icons::{ALBUMS, EXPLORE, HOME, MORE, MUSIC, PIN, PLAY, STAR, STATS, WAVES};
+use crate::icons::{ALBUMS, ARTISTS, EXPLORE, HOME, MORE, MUSIC, PAUSE, PIN, PLAY, STAR, STATS};
 use crate::model::{Account, Card, Library, Loadable};
 use crate::navigation::{Route, Service};
-use crate::theme::{TERTIARY, TROUBLE, WHITE, accent, snappy};
-use crate::transport::Playback;
-use crate::words::{relay, t};
+use crate::theme::{TERTIARY, TROUBLE, WHITE, accent, accent_hex, snappy};
+use crate::transport::Command;
+use crate::visualizer;
+use crate::words::{fill, relay, t};
 use crate::youtube::{self, Place};
 use rune::{Color, El, Icon, PopupItem, PopupMenu, ScrollPos, ScrollSpec, Transition, Tx, col, el, icon, row};
 use std::ops::Range;
@@ -109,10 +110,11 @@ pub(super) fn sidebar(app: &Tint, height: f32, under: f32) -> El {
     let first = leads_with(app.browse.sidebar, step);
     let near = first - step * PAST..first + step * (TURN + PAST) + tall;
     let mut stack = Stack { entries: Vec::new(), top: pad, gap, marked: None, near, ahead: step * AHEAD, passed: 0.0 };
-    let sections: [(&str, &'static str, &'static Icon, Route); 4] = [
+    let sections: [(&str, &'static str, &'static Icon, Route); 5] = [
         ("home-link", "Home", &HOME, Route::Home),
         ("songs-link", "Songs", &STAR, Route::Songs),
         ("albums-link", "Albums", &ALBUMS, Route::Albums),
+        ("artists-link", "Artists", &ARTISTS, Route::Artists),
         ("stats-link", "Stats", &STATS, Route::Stats),
     ];
     let link = |key: &'static str, name: &'static str, glyph: &'static Icon, selected: bool, jumps: bool| {
@@ -146,6 +148,10 @@ pub(super) fn sidebar(app: &Tint, height: f32, under: f32) -> El {
             let item = link(key, name, glyph, selected, false);
             let item = item.on_press(move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::YouTube(youtube::Action::Go(place))));
             stack.push(pressed(app, item, 0.98), section_height, selected);
+        }
+        if youtube::has_the_bar(app) {
+            let item = link("youtube-player", "Now Playing", &PLAY, false, false).on_press(|app: &mut Tint, tx: &mut Tx| app.open_player(tx));
+            stack.push(pressed(app, item, 0.98), section_height, false);
         }
     }
     for (key, name, glyph, route) in sections.into_iter().filter(|_| !site) {
@@ -266,11 +272,12 @@ fn playlist(app: &Tint, card: &Card, source: String, width: f32, radius: f32, op
     } else {
         flying(app, thumb.key(format!("library-side-cover-{source}")), flight(&source, &card.uri))
     };
-    // What the song on the player comes from is lit, as its row is on the page.
+    // What the song on the player comes from is lit, as its row is on the page. At its end stand
+    // bars that move with the music, and under the pointer the button that pauses it or goes on.
     let playing = app.player.context.as_deref() == Some(card.uri.as_str());
-    let sounding = playing && app.player.transport.playback == Playback::Playing;
-    let (side, gap, pad, waves, end) = (s.px(THUMB), s.px(8.0), s.px(4.0), s.px(13.0), s.px(6.0));
-    let room = width - pad * 2.0 - side - gap - if sounding { gap + waves + end } else { 0.0 };
+    let plays = app.player.plays_from(&card.uri);
+    let (side, gap, pad, button) = (s.px(THUMB), s.px(8.0), s.px(4.0), s.px(26.0));
+    let room = width - pad * 2.0 - side - gap - if plays.is_some() { button } else { 0.0 };
     let title = s.line(&card.title, 12.5, if open { 600.0 } else { 400.0 }, if open { 1.0 } else { 0.7 }, room.max(0.0));
     let title = title.grow(1.0).shrink().min_w(0.0);
     let mut item = row()
@@ -284,16 +291,16 @@ fn playlist(app: &Tint, card: &Card, source: String, width: f32, radius: f32, op
         .label(card.title.clone())
         .focusable(true)
         .checked(open)
-        .hover_fill(WHITE.alpha(0.07))
+        .group_fill(WHITE.alpha(0.07))
         // Swapped whole when the list is reordered: what moves is the place it is kept in.
         .transition(Transition::none())
         .mount_whole()
         .child(thumb)
         .child(if playing { title.color(accent()) } else { title });
-    if sounding {
-        item = item.child(icon(&WAVES, waves).color(accent()).mr(end));
+    if plays.is_some() {
+        item = item.child(el().w(button - gap));
     }
-    let uri = card.uri.clone();
+    let (uri, held) = (card.uri.clone(), format!("{source}-play"));
     let item = item
         .on_press({
             let uri = uri.clone();
@@ -307,7 +314,22 @@ fn playlist(app: &Tint, card: &Card, source: String, width: f32, radius: f32, op
             move |app: &mut Tint, press, tx: &mut Tx| answers(app, tx, &uri, press)
         });
     let item = if app.library.editable.contains(&card.uri) { receiving(app, item, uri, width, radius) } else { item };
-    pressed(app, leads(item, &card.uri), 0.98)
+    // In a group whether or not it plays, so that the row stays the same one when it begins to.
+    let item = el().size(width, s.px(PLAYLIST)).hover_group().child(pressed(app, leads(item, &card.uri), 0.98));
+    let Some(plays) = plays else { return item };
+    let place = || el().absolute(width - pad - button, (s.px(PLAYLIST) - button) / 2.0).size(button, button).center();
+    let (glyph, says) = if plays { (&PAUSE, "Pause %@") } else { (&PLAY, "Play %@") };
+    let press = place()
+        .key(held.clone())
+        .radius(button / 2.0)
+        .hover_fill(WHITE.alpha(0.12))
+        .role("button")
+        .label(fill(says, &[&card.title]))
+        .group_opacity(0.0, 1.0)
+        .on_press(|app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Transport(Command::TogglePlayPause)))
+        .child(s.symbol(glyph, 13.0, 0.95));
+    let bars = plays.then(|| place().key(format!("{held}-bars")).inert().group_opacity(1.0, 0.0).child(visualizer::sounding(s.px(14.0), accent_hex())));
+    item.children(bars).child(pressed(app, press, 0.92))
 }
 
 /// `item` taking the songs that are dropped on it.
@@ -378,10 +400,9 @@ fn service(app: &Tint, target: Service, width: f32, radius: f32) -> El {
         .child(s.label(about, 11.0, 400.0, 0.52).truncate());
     let has_menu = match target {
         Service::Spotify => matches!(app.library.account, None | Some(Account::Connected)),
-        // In its own look the site has these in the line above it.
-        Service::YouTubeMusic => youtube::dressed(app),
+        Service::YouTubeMusic => app.youtube.opened(),
     };
-    let menu = move |tx: &mut Tx, at: rune::PopupAnchor| if target == Service::Spotify { account(tx, at) } else { youtube::menu(tx, at) };
+    let menu = move |app: &Tint, tx: &mut Tx, at: rune::PopupAnchor| if target == Service::Spotify { account(tx, at) } else { youtube::menu(app, tx, at) };
     // Under the pointer the keys give way to the account's menu.
     let hint = s.label(hint, 11.0, 500.0, 0.55);
     let hint = if has_menu { hint.group_opacity(1.0, 0.0) } else { hint };
@@ -417,9 +438,9 @@ fn service(app: &Tint, target: Service, width: f32, radius: f32) -> El {
         .label(t("Account"))
         .hover_fill(WHITE.alpha(0.12))
         .group_opacity(0.0, 1.0)
-        .on_press(move |_: &mut Tint, tx: &mut Tx| menu(tx, dots.into()))
+        .on_press(move |app: &mut Tint, tx: &mut Tx| menu(app, tx, dots.into()))
         .child(s.symbol(&MORE, 15.0, 0.85));
-    let item = item.on_secondary_press(move |_: &mut Tint, press, tx: &mut Tx| menu(tx, press.into()));
+    let item = item.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| menu(app, tx, press.into()));
     el().size(width, s.px(38.0)).hover_group().child(pressed(app, item, 0.98)).child(button)
 }
 

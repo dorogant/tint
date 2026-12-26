@@ -126,7 +126,8 @@ rune/  tint-ui, the interface: no account, address, file path or sample data in 
 rune/song/  tint-song: how a song is heard and what the live backgrounds make of it, the Mac's own arithmetic and shaders
   src/{analyzer,pitch,memory}.rs   sound to a SpectrumFrame; the melody's line; the phrases that come back
   src/relief.rs                 how loud each part of a song was, found out by listening, and the line that is drawn from it
-  src/{beat,animator,beams,rain}.rs, shaders/   what moves with it, and the shaders
+  src/{beat,animator,beams}.rs, shaders/   what moves with it, and the shaders
+  src/{train,car}.rs, {train,car}/   the ride past the evening's land, and the drive down a street at night
   tests/swift.rs                compiles the Mac app's files as they are and holds every number to theirs
 rune/host/  tint-rune, the program, for both systems
   src/account.rs                Live, the window's Backend: sign-in, settings, who has the sound, quitting
@@ -346,19 +347,19 @@ CSS and matches none of them: don't write it from memory.
 | Sidebar, Home, bar | `Sidebar`, `DiscoverPages`, `MiniPlayer` | the same; a press on the bar that is on none of its controls opens Now Playing, and the wheel over the speaker or its slider turns the volume |
 | Playlists, albums, artists, Liked Songs | `CollectionPages`, `TrackList` | a page stands in the light of its cover, and the pointer carries a lamp over that; a list loads as far as it is looked at, and finding or sorting loads all of it |
 | An artist's Discography | `DiscoverPages`: one shelf, thirty releases at most | as in Spotify's own app, asked for on 2026-12-22: Popular releases, Albums, Singles and EPs and Compilations to choose from over the shelf, and behind "Show all" a page of every release, the newest first, each with its cover, its songs and Play, or as covers alone; narrowed to a kind, sorted by day or title, searched by name (`library/releases.rs`). Spotify's Plays column can't be had: no answer of its Web API has the number |
+| Followed artists | not there | since 2026-12-26: "Artists" in the sidebar, laid out as Albums is, and Follow, in words, on an artist's page |
 | Editing, Queue and Devices | `AddToPlaylistSheet`, `PlaylistEditing`, `ConnectViews` | the same |
 | Search | `SearchView` | what was found stays, dimmed, until the next answer is in |
 | Stats | `StatsView` | the same numbers; the chart is a board of dots, a row of them a round length of time |
-| Lyrics, TV mode | `LyricsView`, `TVMode` | the same; the words have five faces (`faces.rs`), Rounded unless another is picked in Settings, Appearance. The line being sung rests in the middle of its panel, and in TV mode the cover stays as large as it was: the owner's word on 2026-12-23 |
+| Lyrics, TV mode | `LyricsView`, `TVMode` | the same; the words have five faces (`faces.rs`), Rounded unless another is picked in Settings, Appearance. The line being sung rests in the middle of its panel, and of the window in TV mode, where the cover stays as large as it was: the owner's word on 2026-12-23 |
 | Now Playing | `NowPlayingView`, `DiscCover` | laid out for a desk, where the Mac's is a column: the cover, a disc or a card, has the upper part of the page (beside the words if they are shown), and along the foot of the window goes the playhead, in one of six designs ("The playhead", below), over one row with the song, the transport, and Queue, Devices and the volume. All of it grows with the window (`playing::Plan`). A visualizer that is a strip is the playhead's line |
 | YouTube Music | `YouTube/` | the same: the real site, under its own bar on its page and Tint's elsewhere. While the bar is the site's, the line above the site has a button for Now Playing |
 | Settings | `SettingsView` | a sheet over the window. No Downloads page, no "Cover backdrop", nothing for librespot. The equalizer has a page of its own and is another one ("The equalizer", below) |
 | Visuals, Appearance | `VisualOptions` | Mercury (the default) and Prism are new, and so is the metal of the trim, chrome or gunmetal. The accent comes from the cover from the start. A background is picked by a mark and its name: no pictures of them that move, and no words about them, which are kept for those the picker is read out to |
-| Menus, shortcuts, media keys | `FloeApp`, `NowPlaying` | the same, and Up opens Now Playing from the library, as Down leaves it; Windows has no menu bar, keys of its own (`menus.rs`) and its own panel |
+| Menus, shortcuts, media keys | `FloeApp`, `NowPlaying` | the same, and Up goes from the library to Now Playing and on to TV mode, as Down comes back, a step at a press; Windows has no menu bar, keys of its own (`menus.rs`) and its own panel |
 | Updates | `Updates/` | a build that wasn't told where releases are says nothing of them. On Windows Tint.exe puts the next one in its own place, since 0.5.3 |
 
-Also left out on purpose: the equalizer on Windows, where nothing can keep the player quiet while Tint plays its sound
-instead; "Retry audio effects", since a tap that failed is made anew by itself; "Live background is unavailable".
+Also left out on purpose: "Retry audio effects", since a tap that failed is made anew by itself; "Live background is unavailable".
 
 **Known, and left for now.** Each was looked at and costs more to mend than it hurts:
 
@@ -584,12 +585,12 @@ into the next. A frame with `cut` is the first after a pause, a jump or a change
 the first of those. A song that nobody here can hear, on a phone or in a player the system won't let Tint listen to, moves them
 in a time of their own (`murmur.rs`). The study makes up a groove of 120 beats a minute, with a verse and a chorus that come back.
 
-| Alone, in the same window | Mercury | Prism | Fluid | Beams | Rain | Highway | Chladni | Gradient |
+| Alone, in the same window | Mercury | Prism | Fluid | Beams | Side window | Train | Chladni | Gradient |
 |---|---|---|---|---|---|---|---|---|
-| Intel UHD, ms a picture | 2.0 | 2.4 | 2.6 | 2.8 | 2.8 | 3.2 | 6.2 | 1.1 |
-| M3, ms a picture | 0.44 | 0.48 | 0.30 | 1.24 | 0.78 | 0.76 | 0.97 | 0.14 |
+| Intel UHD, ms a picture | 2.0 | 2.4 | 2.6 | 2.8 | not yet | not yet | 6.2 | 1.1 |
+| M3, ms a picture | 0.44 | 0.48 | 0.30 | 1.24 | 1.7 | 1.58 | 0.97 | 0.14 |
 | Pictures a second | 60 | 60 | 30 | 60 | 60 | 60 | 60 | every frame |
-| Million pixels at most | 1.6 | 1.0 | 0.6 | 1.6 | 1.0 | 0.75 | 1.5 | the window's |
+| Million pixels at most | 1.6 | 1.0 | 0.6 | 1.6 | 1.2 | 1.2 | 1.5 | the window's |
 
 - **Mercury** (new, the default) is a tray of liquid metal with a wave equation on it. Once in a bar or two, on a beat, a
   broad low wave runs out from the cover, and is seen by how it bends the lights it passes under (`apart`, `WIDE`). Thrown
@@ -624,17 +625,56 @@ in a time of their own (`murmur.rs`). The study makes up a groove of 120 beats a
   - It draws a million pixels at most: under the grain nobody can tell. The table has the figures of the glass before this one.
     Taken in turns on a busy M3 the two cost the same, 0.96 and 0.97 ms, before the crests and
     seams had their last bit of light; on the Intel chip the new one is still to be measured.
-- **The Mac's five** move by the melody, the chords, the instruments and the phrases that come back, as they do there. All
+- **Train** (new, in the place of the Mac's Highway since 2026-12-24) is the window of a compartment, an hour after sunset. The
+  owner chose it from eight sketches ("evening train is great") and turned its first night down: cars drove into a river and
+  were gone, and houses were boxes. So nothing here stands in water, no car comes within 12 m of it (a test rides 60 km to see
+  that), and every road and river comes out of the woods at the end of the land and goes back there. The night is back as a
+  choice in the Live background panel and in Settings.
+  - `tint_song::train` is the ride: which land comes next (`country.rs`: calm songs get woods, fields and lakes, loud ones
+    villages and a town at the water), what stands on it (`town.rs`), the trees, each grown limb by limb and then kept as a
+    picture (`trees.rs`), the masts, which go by on the beat (`masts.rs`), and the water on the pane, a simulation (`water.rs`).
+    None of it needs a graphics chip, and so its tests don't. `backdrop/train.rs` draws it.
+  - The land is drawn three times a picture: as the glass shows it, wide for the drops, each of which holds all of it upside
+    down, and as still water has it. What never changes is drawn once and kept: the trees, the clouds, the marks and the
+    breath's grain on the glass. With clouds and grain worked out anew for every picture it took the M3 a fifth longer, and
+    the two were 0.1 of 255 apart on average. The compartment's reflection was traced once, on a Mac (`compartment.png`).
+  - All covers come to between 0.15 and 0.21 bright: the brighter their hues, the later the evening (`DUSK`).
+  - What never changes takes 24 MB, and a picture in the usual window 35 more on its way. Those go as soon as nothing shows
+    it, and the 24 once another background has been there for 25 seconds (`FORGOTTEN`). The study holds 199 MB with it, 110 with
+    the Mac's Rain, which is gone. It was 269 while a tree's leaves were drawn in one pass, up to 22 000 sprays of them: what a
+    Mac's chip files a pass away in it gives back only after some seconds with nothing to do. So look at the footprint, and not
+    at the sum of the textures.
+  - No frame of a window is drawn round it, as the sketch had one: the app's own panels lie there.
+- **Side window** (new, in the place of the Mac's Rain since 2026-12-24) is a car's door on a rainy night: the other side of the
+  street out of focus behind a wet pane, and a wing mirror low on the right with the street that lies behind. The owner liked
+  it best of the sketches for the car, and asked to have what looks like cardboard masked with blur. So the eye is on the
+  drops, and the street is mostly the light of its shops, in the cover's colours, on dark walls and a wet road.
+  - `tint_song::car` is the drive: `car/street.rs` has the blocks, the lights, the cars and the people, and `car/houses.rs` the
+    fronts, put together from the parts of the train's towns. While a song is calm the car goes from one red light to the next
+    and others cross before it; once it has opened up (`OPEN`) every light is green.
+  - Tests drive for twenty minutes to see that nobody drives or walks through anything, and for eight that nothing comes or
+    goes where one could see it. They found a car that drove through another as the light changed, and people who walked
+    through steps and leapt round corners. In pictures nobody had noticed.
+  - `backdrop/car.rs` draws it, on the bench it shares with the train (`outside.rs`): drops, lamps, houses and wet ground have the
+    same shaders in both. After a change to one of those compare the train's pictures from before it byte by byte.
+  - The street is drawn three times a picture, as the train's land is, and twice more for the mirror, 200 and 120 pixels high.
+    The study holds 150 MB with it and 191 with the train, weighed at the same time. The figure in the table is reckoned from the
+    train's: by turns in an unoptimised build a picture took the M3 2.2 ms and the train's 2.1. It was a third more than the
+    train's while the glass and the drops had a finer street, and one smeared by the drive: as all of it is out of focus, the
+    pictures look the same.
+  - A drop of a pixel or two shows the mean of its dark rim and its light (`both` in `pane.wgsl`). In a small picture one pixel was
+    black and the next one bright, 874 times where the same picture drawn larger had 209. The train's few drops do without.
+  - All covers come to between 0.16 and 0.20 bright, and a grey one is the brightest. Walls and what is painted are darker than
+    in the train's towns (`nightly`), for they stand thirteen metres off under street lamps and not thirty: with the train's own
+    paint the houses were the light.
+  - The preset Rainy has it, and whoever had Rain finds it in its place: a setting that says `rain` is read as `car`.
+- **The Mac's other three** move by the melody, the chords, the instruments and the phrases that come back, as they do there. All
   of that is `tint-song`: `tests/swift.rs` compiles the Mac's own files and holds each number to theirs, so change the two
-  together. **Fluid, Beams and Rain** are drawn by `ported.rs`, **Highway** in passes of its own, and **Chladni** has its
-  plates' motion and shaders in its folder. What the Mac does and this doesn't: it folds up to four unread frames into one,
-  and each is heard here, up to six.
-- **No lightning**, by the owner's rule: Rain and Highway are never told of `settings.background.strobe`, which is Beams' alone.
+  together. **Fluid and Beams** are drawn by `ported.rs`, and **Chladni** has its plates' motion and shaders in its
+  folder. What the Mac does and this doesn't: it folds up to four unread frames into one, and each is heard here, up to six.
+- **No lightning**, by the owner's rule: neither window is ever told of `settings.background.strobe`, which is Beams' alone.
 - **What was mended in the Mac's shaders.** Fluid's noise is worked out in whole numbers (with `fract(sin(…))` its cells had
-  straight, hard edges), and a raindrop reads the night as softly as it packs it: a small one was a mosaic. How much it
-  packs is worked out with the drop (`drop_packs`), and its rim is a pixel wide at the least. On Highway a lamp is a thousand
-  times its wall, and the plain mean of the two is still a lamp: each pixel of a drop looks at four places and weighs them by
-  what the eye makes of them (`dulled`), or the lamps in it have stairs for edges wherever the picture is a small one.
+  straight, hard edges). In both windows a raindrop reads what is beyond it as softly as it packs it: a small one was a mosaic.
 
 `prototypes/rune/src/tests/backdrop.rs` draws them on this computer's GPU, in a window that is never shown, and holds the
 rules: they move only while a song plays in a window that is seen with motion allowed, and are one still picture under
@@ -668,10 +708,11 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   `%LOCALAPPDATA%\Tint\Rune` (`Vault::cache`). `Answers` holds what Spotify said (`shelf.rs`), 64 MB of it, one file to an
   address, for the listener's eyes alone and gone when they sign out: the library, a page that was open before and the first
   screen of a playlist or of Liked Songs are there before Spotify has said a word, and are asked for once for what has
-  changed. What doesn't change, an album's songs, isn't asked for again for a while. What was searched for and what plays
-  where is never kept there. `Covers` holds 150 MB of pictures. Which of them Home was drawn with, and how large, is noted
-  among the answers (`shelf::first_page`): the next start decodes them while the window is made, so they are in its first
-  picture and don't come after it.
+  changed. What doesn't change, an album's songs, isn't asked for again for a while, and of the saved albums, some 3 MB for
+  each fifty, only the first page is while that is as it was, but all of them after a day, a change made here or
+  "Reload Library". What was searched for and what plays where is never kept there. `Covers` holds 150 MB of pictures. Which
+  of them Home was drawn with, and how large, is noted among the answers (`shelf::first_page`): the next start decodes them
+  while the window is made, so they are in its first picture and don't come after it.
 - **A page is asked for as the press begins** (`leads` in `library.rs`, `Intent::Expect`), not when it ends: that is about a
   tenth of a second of the two or three an answer takes. A press that ends elsewhere has asked for a page that is only kept.
 - **A new default** reaches nobody who has a `settings.json`, which holds every setting, also those nobody touched. For one
@@ -715,7 +756,8 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   show at once and are put back if refused. A playlist somebody else changed is read again before anything is moved in it.
 - **Where a row starts:** a playlist at Spotify's own position, since songs it can't play are left out here. Liked Songs and
   an artist's songs have no list to start in, so the rows round the pressed one are sent. A playlist Spotify won't list for
-  a developer app has its heading, a note why, and a Play that works.
+  a developer app has its heading, a note why, and a Play that works. Ask for the songs even when the playlist belongs
+  to someone else: since December 2026 ownership and collaboration govern editing, not whether Spotify lists the songs.
 - **After an artist's songs** come more of theirs. The page has about ten at first, and Spotify stops after the last of a
   list or begins it again. A song pressed there with fewer than twenty after it is shown at once and waits for one round
   of questions, two pages of search and two albums side by side, at most two seconds: then the list has the next popular
@@ -724,12 +766,24 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
 - **What an artist put out** (`session/releases.rs`). Asked for albums and singles together, Spotify tells all the albums
   before the first single, ten at a time to a developer app. Thirty were asked for, as the Swift app still does: of an artist
   with thirty albums no single ever came, and of others only the newest. Now each kind is asked for by itself, the first ten
-  with the page (six questions, as many as before), further tens as far as they are looked at. The page of all of them puts
-  the kinds together by their day, and ends where one that is still to come may be newer. A release's songs are a question
+  with the page (six questions, as many as before, or five for one of Home's top artists), further tens as far as
+  they are looked at. The page of all of them puts the kinds together by their day, and ends where one that is still to come
+  may be newer. A release's songs are a question
   too: asked once it has been in sight for 0.2 s, two at a time, by a client of their own, so that a refusal there never holds
   up Play. Finding by name and sorting by it need all, and get ten at a time of each kind; after three hundred of a kind
   (`TENS`) the page says how many it has looked through and asks whether to go on. A refusal of up to 15 s is waited out
   twice, a longer one is said where the list ends, with "Try again".
+- **Followed artists** (`session/following.rs`), which the Mac app hasn't: a page of them in the sidebar, by name, and Follow on
+  an artist's page. Nothing is asked about them at the start, on Home or for a song. The page reads the list when it is opened,
+  fifty to a request, and it is kept and good for an hour; it has no order that would tell from the first fifty what changed.
+  Forty requests are the most it may cost: a longer list, or one whose pages lead to nobody new, is shown as far as it was read
+  and never says that somebody isn't followed. One that failed is left alone for ten minutes, unless the listener presses "Try
+  again". An artist's page asks about the one artist, once in a run, where no good list says it. A follow is one request on the
+  thread of the other changes; where its answer is lost, the next look asks how it came out. It needs `user-follow-modify`,
+  which no sign-in from before December 2026 has: Follow then sends nothing and offers to ask Spotify. That is a second sign-in
+  beside the one in use (`Tokens::another`), which takes its place only once it has come, is the same account's and allows no
+  less (`go_on_with`), so breaking it off costs nothing. Everybody pressed meanwhile is followed after it. None of this has met
+  the real Spotify yet.
 - **What was searched for** (`search/history.rs`) is the Search page until something is typed: the 24 latest, each once. What
   was picked from the results stands there with its cover, not the half word it was found by. Words are kept when Return was
   pressed on them, or when what they found (or a refusal) was left with nothing picked. It costs Spotify no question until
@@ -752,6 +806,20 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   to 0.5.1, and the Swift app has, are read once from an older `settings.json` (`Tone::from_octaves`): a ready-made curve
   becomes the one of its name, one made by hand is fitted to the twelve. In the thread that plays it takes 0.12 % of an M3's
   core with six bands, and with twelve and an effect 0.4 % at most. Nobody has heard any of it: the tests measure it.
+- **On Windows** nothing silences a program that is still recorded. So the player is turned down to a thousandth (-60 dB),
+  and what process loopback hears of it is made as loud again (`sound/gate.rs`, `sound/windows/equalizer.rs`). Measured on the
+  PC on 2026-12-23 with a tone: the recording holds a thousandth of it with nothing else above -148 dB, and played again 0.9995
+  of it, never dry in 32 s; a change of the volume is heard 40 to 52 ms after it was made. Soloist is turned down by the
+  channels of its session, which the mixer doesn't show. Windows notes them as a program ends, by its file, so a Soloist that
+  a crashed Tint left behind would be nearly silent from then on: `Desk::mend` looks as each song starts. All web views share
+  one file, so there `page.js` turns the site's player down itself (`hush`), which ends with the page. The gate lets nothing
+  through that is louder than a player turned down can be, or a new stream at its full volume would come out a thousandfold.
+  That alone isn't enough: at half its volume much of a player's music is under that. So it opens only 80 ms after Soloist was
+  turned down, or 0.3 s after the page has said that it has done it (`hushed`, by the number of the gate's question), however
+  long that takes. A first gate that also opened as soon as the sound went quiet would have been up to 57 dB too loud in 3 to
+  6 of 100 takeovers, and with a slow page in most. While somebody is on a call Windows turns all else down
+  by 18 dB, the player and then Tint's own sound: with the equalizer on, the music is 18 dB quieter still than without.
+  `SetDuckingPreference` answers Ok and changes nothing about it (Windows 10 22H2).
 - **YouTube Music** (`youtube.rs`) is the real site in WebKit or WebView2, made when it is first opened. `page.js` reports
   the player and presses the site's buttons, `address.rs` lists the pages that may open. The service started last is heard.
   With Settings > Appearance > "Use YouTube's original look" off (it is on, and then the page is left alone), the site wears
@@ -761,9 +829,19 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   gets a dark ground. **YouTube's terms** forbid altering "any part of the Service", so this is a grey area and each
   listener's own choice. Its limits: advertisements, their links and the bar they come with stay (`advert`), as do the
   site's name, its search and its sign-in; nothing is read off the pages but the song that plays; nothing is pressed that
-  the listener didn't press. A site that lacks what the look was made for, or a song without a bar to press, gets its own
-  look back (`strange`). A sheet for a new part of the site is tried on the real one signed out, muted, in a web view that
+  the listener didn't press. A missing menu, search field or content area gives the site its own look back (`strange`).
+  Playback never changes the look: a bar without Next stays visible until its controls arrive (`site_bar`), with Now Playing
+  in the sidebar. **The site has two bars**: since December 2026 some accounts get `ytmusic-miniplayer` in the place of
+  `ytmusic-player-bar`, by the flag `music_web_enable_wiz_miniplayer`, and Tint's Next pressed nothing there. `page.js`
+  knows both, finds the newer one's buttons by the site's own numbers (`client-ve-type`), and has its advertisements from
+  the player (`ad-showing`). Any other bar in that place stays visible. Set in `ytcfg` before the site's script runs, the
+  flag brings the newer bar up signed out as well. A sheet for a new part of the site is tried on the real one signed out, muted, in a web view that
   keeps nothing: on a playlist's page there is no player bar until something plays, which no made-up page had shown.
+  **Signing in** is one press: `Action::SignIn` goes to Google's own page (`address::sign_in`), which leads on to the site.
+  A strip above the page asks for one thing at a time (`step`): to sign in, and then, once, whether Tint shall redraw the
+  site; whoever has chosen a look isn't asked (`youtube_look_asked`). The site comes by itself on later runs only after it
+  was reached. macOS gives passkeys to browsers alone, so `signin.js` takes them out of Google's sign-in pages there and
+  Google asks for the password; if it waits for one all the same (`address::passkey`), the strip says what to press.
 - **Updates** (`updates.rs`) are looked for once a day while the window is seen, only in a build given `TINT_UPDATE_FEED`;
   one built for yourself gets none. The Mac takes `Tint.zip` with `Tint.zip.sig`: signature, bundle ID, a newer version and
   Apple's own check, then the two apps change places in one step. Windows takes `Tint-Windows.zip` with its signature
@@ -808,7 +886,9 @@ debug picture is not a measurement.
 `scripts/build-rune-app.sh [--debug] [--public] [--sign]` makes `build/rune/Tint Rune.app` for Apple Silicon. It installs,
 opens and publishes nothing, and its header lists its settings. It uses the Rust `core/rust-toolchain.toml` names; a plain `cargo` in
 `rune/` uses yours. `rune/target` grows to many gigabytes: look at `df -h` before you debug an odd build failure.
-`.github/workflows/rune-windows.yml` builds one `Tint.exe`, tests and photographs at GitHub, since 2026-12-22.
+`.github/workflows/rune-windows.yml` builds one `Tint.exe` at GitHub from each push to `tint-rune`. Its tests and
+pictures take one to two hours without a graphics card and run only when asked for, since the evening of 2026-12-23:
+`gh workflow run rune-windows.yml --ref tint-rune`. The owner's PC runs the same tests.
 
 **A release, for both systems.** Raise `rune/VERSION`, commit, push those files to `tint-rune`, and run
 `scripts/release-rune.sh --publish --notes <file>`. It makes the Mac's public build, with no client ID in it, waits for the
@@ -835,6 +915,11 @@ Playing 8–11 % and 111–148 MB, and of the Intel chip, which stands at 450 of
 nothing and 118 MB. A picture only the compositor drew had no covers in it after Rune tidied up its memory on the chip, two
 seconds after the last picture and every thirty while they keep coming, so the window is built once more after each
 (`Tidied` in `app.rs`).
+
+**Full screen on Windows** (F11) is Rune's borderless window. Rune keeps the window hidden until its first picture in the new
+size, so the desktop flashed up in its place, and the taskbar lay over it for another 46 to 109 ms (the owner, about 0.5.8:
+"glitchy, unpleasant"). `rune/host/src/curtain.rs` lays a picture of the screen over all of it and fades that in 0.18 s once the
+window is whole and nothing stands over its edges. The study has no such curtain: film the program itself, picture by picture.
 
 **The real app on a Mac** (M3, 1360x860 points at 2x, in front, a song on, 2026-12-22), as a share of one core over the eight
 backgrounds: Home 17–23 %, Now Playing 25–29 %, TV mode and Lyrics 19–22 %, paused nothing; 290–360 MB, up to 410 with

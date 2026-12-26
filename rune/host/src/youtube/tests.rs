@@ -35,6 +35,14 @@ impl Page for Fake {
         self.told.borrow_mut().push("pause".into());
     }
 
+    fn go(&self, address: &str) {
+        self.told.borrow_mut().push(format!("go {address}"));
+    }
+
+    fn stop(&self) {
+        self.told.borrow_mut().push("stop".into());
+    }
+
     fn reload(&self) {
         self.told.borrow_mut().push("reload".into());
     }
@@ -45,6 +53,10 @@ impl Page for Fake {
 
     fn see_through(&self, on: bool) {
         self.told.borrow_mut().push(format!("see through {on}"));
+    }
+
+    fn zoom(&self, times: f64) {
+        self.told.borrow_mut().push(format!("zoom {times:.3}"));
     }
 
     fn process(&self) -> Option<u32> {
@@ -73,16 +85,22 @@ struct Bench {
     state: State,
     told: Told,
     line: Rc<RefCell<Option<Arc<Line>>>>,
+    /// The address each page was made for.
+    begun: Told,
     browsed: Told,
     ways: Rc<Ways>,
     folder: PathBuf,
+    /// Another run of the app has the folder, and goes on with it.
+    lent: bool,
 }
 
 impl Drop for Bench {
     fn drop(&mut self) {
         // A save still on its way would bring the folder back.
         self.youtube.vault.flush();
-        let _ = std::fs::remove_dir_all(&self.folder);
+        if !self.lent {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
     }
 }
 
@@ -94,13 +112,14 @@ impl Bench {
     }
 
     fn over(folder: PathBuf) -> Bench {
-        let (told, browsed) = (Told::default(), Told::default());
+        let (told, begun, browsed) = (Told::default(), Told::default(), Told::default());
         let line: Rc<RefCell<Option<Arc<Line>>>> = Rc::default();
         let ways: Rc<Ways> = Rc::default();
         let make = {
-            let (told, line, ways) = (told.clone(), line.clone(), ways.clone());
+            let (told, begun, line, ways) = (told.clone(), begun.clone(), line.clone(), ways.clone());
             Box::new(move |place: Place| {
                 assert!(place.folder.ends_with(FOLDER));
+                begun.borrow_mut().push(place.address);
                 *line.borrow_mut() = Some(place.line);
                 Some(Box::new(Fake { told: told.clone(), ways: ways.clone() }) as Box<dyn Page>)
             })
@@ -108,7 +127,7 @@ impl Bench {
         let opened = browsed.clone();
         let mut youtube = YouTube::with(Vault::at(folder.clone()), make, Box::new(move |url| opened.borrow_mut().push(url.into())));
         youtube.start(Arc::new(|| {}));
-        Bench { youtube, state: State::default(), told, line, browsed, ways, folder }
+        Bench { youtube, state: State::default(), told, line, begun, browsed, ways, folder, lent: false }
     }
 
     /// The site open, its page loaded and heard as `a1`.
@@ -163,6 +182,15 @@ impl Bench {
         std::mem::take(&mut *self.told.borrow_mut())
     }
 
+    /// The app started again over what this one has kept, on the site's page.
+    fn next(&mut self) -> Bench {
+        self.youtube.vault.flush();
+        let mut next = Bench::over(self.folder.clone());
+        next.lent = true;
+        next.send(shown());
+        next
+    }
+
     fn position(&self) -> f64 {
         self.state.player.position_ms(self.state.now)
     }
@@ -183,23 +211,192 @@ fn the_site_opens_when_it_is_asked_for_and_by_itself_from_then_on() {
     assert!(bench.line.borrow().is_none() && bench.state.youtube.stage == Stage::Unopened, "looking at the page isn't asking for the site");
     bench.send(Intent::YouTube(Action::Open));
     assert_eq!((bench.state.youtube.stage, bench.state.youtube.slot.is_some()), (Stage::Loading, true));
-    assert_eq!(bench.state.youtube.host, None);
-    bench.says(Event::Arrived("accounts.google.com".into()));
+    assert_eq!((bench.state.youtube.host.as_ref(), &*bench.begun.borrow()), (None, &vec![address::HOME.to_owned()]));
+    // Google's form about cookies comes first, and nobody is signing in by that.
+    bench.says(Event::Arrived("consent.youtube.com".into()));
     bench.says(Event::CanGoBack(true));
     assert!(bench.poll());
-    assert_eq!((bench.state.youtube.stage, bench.state.youtube.host.as_deref(), bench.state.youtube.can_go_back), (Stage::Ready, Some("accounts.google.com"), true));
+    assert_eq!((bench.state.youtube.stage, bench.state.youtube.host.as_deref(), bench.state.youtube.can_go_back), (Stage::Ready, Some("consent.youtube.com"), true));
     assert!(!bench.poll(), "nothing new");
+    assert_eq!(bench.next().state.youtube.stage, Stage::Unopened, "the site has yet to come for the first time");
+    bench.says(Event::Arrived(address::PLAYER.into()));
+    assert!(bench.poll() && !bench.state.youtube.signing_in && !bench.state.youtube.came_in);
     // One web view for the life of the window, wherever the listener goes meanwhile.
     let slot = bench.state.youtube.slot.clone();
     bench.send(Intent::Show { service: Service::Spotify, route: Route::Home });
     bench.send(shown());
     bench.send(Intent::YouTube(Action::Open));
     assert!(bench.state.youtube.slot == slot && bench.told().is_empty());
+    let next = bench.next();
+    assert_eq!((next.state.youtube.stage, &*next.begun.borrow()), (Stage::Loading, &vec![address::HOME.to_owned()]));
+}
 
-    bench.youtube.vault.flush();
-    let mut next = Bench::over(bench.folder.clone());
-    next.send(shown());
+/// From wherever the listener was: one press, Google's page, the site.
+#[test]
+fn signing_in_begins_at_googles_page_and_ends_at_the_site() {
+    let mut bench = Bench::new("signs-in");
+    bench.state.nav.show(Surface::Lyrics);
+    bench.send(Intent::YouTube(Action::SignIn));
+    assert_eq!((bench.state.nav.surface(), bench.state.nav.service()), (Surface::Library, Service::YouTubeMusic));
+    assert_eq!(*bench.begun.borrow(), [address::sign_in(false)]);
+    let shown = &bench.state.youtube;
+    assert_eq!((shown.stage, shown.host.as_ref(), shown.signing_in), (Stage::Loading, None, true));
+    for host in ["accounts.google.com", "gds.google.com", "consent.youtube.com"] {
+        bench.says(Event::Arrived(host.into()));
+        assert!(bench.poll() && bench.state.youtube.signing_in && !bench.state.youtube.came_in, "{host}");
+    }
+    bench.says(Event::Arrived(address::PLAYER.into()));
+    assert!(bench.poll());
+    assert_eq!((bench.state.youtube.stage, bench.state.youtube.signing_in, bench.state.youtube.came_in), (Stage::Ready, false, true));
+    assert!(bench.told().is_empty(), "nothing else was asked of the page");
+    // Somebody is signed in: the site is there, and asking again doesn't stop what it plays.
+    bench.state.youtube.signed_in = Some(true);
+    bench.state.nav.show_service(Service::Spotify);
+    bench.send(Intent::YouTube(Action::SignIn));
+    assert!(bench.state.nav.service() == Service::YouTubeMusic && bench.told().is_empty());
+}
+
+#[test]
+fn who_turns_back_at_googles_page_finds_the_offer_again_and_so_does_who_only_quits_there() {
+    let mut bench = Bench::new("turns-back");
+    bench.send(Intent::YouTube(Action::SignIn));
+    bench.says(Event::Arrived("accounts.google.com".into()));
+    bench.says(Event::Passkey(true));
+    assert!(bench.poll() && bench.state.youtube.passkey);
+    assert_eq!(bench.next().state.youtube.stage, Stage::Unopened);
+    bench.send(Intent::YouTube(Action::Leave));
+    assert_eq!(bench.told(), ["gone"]);
+    let shown = &bench.state.youtube;
+    assert_eq!((shown.stage, shown.slot.is_none(), shown.host.as_ref(), shown.signing_in, shown.passkey), (Stage::Unopened, true, None, false, false));
+    assert_eq!(bench.next().state.youtube.stage, Stage::Unopened, "it was never opened");
+    // Without an account after all: the site, and not the page that was turned away from.
+    bench.send(Intent::YouTube(Action::Open));
+    assert_eq!((bench.begun.borrow().last().unwrap().as_str(), bench.state.youtube.signing_in), (address::HOME, false));
+    bench.says(Event::Arrived(address::PLAYER.into()));
+    bench.poll();
+    // The next time it comes by itself, and sends the listener to Google before it has shown itself: the way
+    // back leads to the card once more, on every run after this one too.
+    let mut next = bench.next();
     assert_eq!(next.state.youtube.stage, Stage::Loading);
+    next.says(Event::Arrived("accounts.google.com".into()));
+    next.poll();
+    next.send(Intent::YouTube(Action::Leave));
+    assert_eq!((next.state.youtube.stage, next.next().state.youtube.stage), (Stage::Unopened, Stage::Unopened));
+}
+
+#[test]
+fn a_listener_who_was_at_the_site_already_comes_back_to_it_from_googles_page() {
+    let mut bench = Bench::open("comes-back");
+    bench.state.youtube.signed_in = Some(false);
+    bench.send(Intent::YouTube(Action::SignIn));
+    assert_eq!(bench.told(), [format!("go {}", address::sign_in(false))]);
+    // Seen at once, though the site is still what the web view has.
+    assert_eq!((bench.state.youtube.stage, bench.state.youtube.host.as_ref(), bench.state.youtube.signing_in), (Stage::Loading, None, true));
+    bench.says(Event::Arrived("accounts.google.com".into()));
+    bench.poll();
+    bench.send(Intent::YouTube(Action::Leave));
+    assert_eq!((bench.told(), bench.state.youtube.signing_in), (vec![format!("go {}", address::HOME)], false));
+    bench.says(Event::Arrived(address::PLAYER.into()));
+    assert!(bench.poll() && !bench.state.youtube.came_in, "nobody has signed in");
+    // By the site's own button it is the same way, and it counts as one.
+    bench.state.youtube.signed_in = Some(false);
+    bench.says(Event::Arrived("accounts.google.com".into()));
+    bench.says(Event::Arrived(address::PLAYER.into()));
+    assert!(bench.poll() && bench.state.youtube.came_in);
+    assert_eq!(bench.state.youtube.signed_in, None, "the site has to say it anew");
+}
+
+/// The site is still there then, and what it plays with it.
+#[test]
+fn turning_back_before_googles_page_has_come_leaves_the_site_and_its_song_alone() {
+    for signed_in in [None, Some(false)] {
+        let mut bench = Bench::playing(&format!("too-soon-{signed_in:?}"));
+        bench.state.youtube.signed_in = signed_in;
+        // Pressed twice, with the page not having come the first time either.
+        for _ in 0..2 {
+            bench.send(Intent::YouTube(Action::SignIn));
+            assert_eq!(bench.told(), [format!("go {}", address::sign_in(false))]);
+            bench.says(Event::Failed);
+            bench.poll();
+        }
+        bench.send(Intent::YouTube(Action::Leave));
+        assert_eq!(bench.told(), ["stop"]);
+        let shown = &bench.state.youtube;
+        assert_eq!((shown.stage, shown.host.as_deref(), shown.signed_in, shown.signing_in), (Stage::Ready, Some(address::PLAYER), signed_in, false));
+        bench.reports(json!({ "seconds": 11.0 }));
+        bench.poll();
+        assert!(bench.youtube.sounds() && bench.playback() == Playback::Playing);
+        // Loaded again, it is the site and not what was given up.
+        bench.send(Intent::YouTube(Action::Reload));
+        assert_eq!(bench.told(), ["reload"]);
+        // One that has come is left by the way there was.
+        bench.send(Intent::YouTube(Action::SignIn));
+        bench.says(Event::Arrived("accounts.google.com".into()));
+        bench.poll();
+        bench.told();
+        bench.send(Intent::YouTube(Action::Leave));
+        assert_eq!(bench.told(), [format!("go {}", address::HOME)]);
+    }
+    // Nor does a page whose process ended come back by it.
+    let mut bench = Bench::playing("too-soon-died");
+    bench.send(Intent::YouTube(Action::SignIn));
+    bench.says(Event::Died);
+    bench.poll();
+    bench.told();
+    bench.send(Intent::YouTube(Action::Leave));
+    assert_eq!(bench.told(), [format!("go {}", address::HOME)]);
+}
+
+/// Once somebody has signed in, Google's pages stand before the site's first one: back to them the song would end.
+#[test]
+fn back_is_asked_for_only_where_there_is_a_page_to_go_back_to() {
+    let mut bench = Bench::playing("back");
+    for _ in 0..2 {
+        bench.send(Intent::YouTube(Action::Back));
+        bench.says(Event::Key('['));
+        bench.poll();
+    }
+    assert!(bench.told().is_empty());
+    // Windows' script says it of the site's pages, the Mac's web view of all.
+    bench.says(Event::Said(json!({ "document": "a1", "back": true }).to_string()));
+    assert!(bench.poll() && bench.state.youtube.can_go_back);
+    bench.send(Intent::YouTube(Action::Back));
+    assert_eq!(bench.told(), ["back"]);
+    bench.says(Event::CanGoBack(false));
+    assert!(bench.poll() && !bench.state.youtube.can_go_back);
+    bench.says(Event::Arrived(address::PLAYER.into()));
+    bench.says(Event::Said(json!({ "document": "a1", "back": true }).to_string()));
+    bench.poll();
+    assert!(!bench.state.youtube.can_go_back, "from a page that is gone");
+}
+
+#[test]
+fn trying_again_asks_for_the_page_that_never_came() {
+    let mut bench = Bench::new("never-came");
+    bench.send(Intent::YouTube(Action::SignIn));
+    let page = format!("go {}", address::sign_in(false));
+    for _ in 0..2 {
+        bench.says(Event::Failed);
+        bench.poll();
+        assert_eq!((bench.state.youtube.stage, bench.state.youtube.signing_in), (Stage::Failed, true));
+        bench.send(Intent::YouTube(Action::Reload));
+        assert_eq!((bench.told(), bench.state.youtube.stage), (vec![page.clone()], Stage::Loading));
+    }
+    // Once it is there it is loaded again like any other.
+    bench.says(Event::Arrived("accounts.google.com".into()));
+    bench.says(Event::Failed);
+    bench.poll();
+    bench.send(Intent::YouTube(Action::Reload));
+    assert_eq!(bench.told(), ["reload"]);
+    // No web view on this computer, and then there is one: the same page once more.
+    let mut bench = Bench::new("missing");
+    bench.send(Intent::YouTube(Action::SignIn));
+    bench.says(Event::Missing);
+    bench.poll();
+    assert_eq!((bench.state.youtube.stage, bench.state.youtube.signing_in), (Stage::NoWebView, false));
+    bench.send(Intent::YouTube(Action::Reload));
+    assert_eq!((bench.state.youtube.stage, bench.state.youtube.signing_in), (Stage::Loading, true));
+    assert_eq!(*bench.begun.borrow(), [address::sign_in(false), address::sign_in(false)]);
 }
 
 #[test]
@@ -243,7 +440,7 @@ fn a_report_from_a_page_that_is_gone_says_nothing_about_the_next_one() {
     bench.reports(json!({ "turn": 9, "title": "Late" }));
     assert!(bench.poll() && bench.youtube.sounds());
     let track = bench.state.player.track.as_ref().unwrap();
-    assert_eq!((track.name.as_str(), track.uri.as_str()), ("Other", "ytmusic:player"));
+    assert!(track.name == "Other" && track.uri.starts_with("ytmusic:player:"), "{track:?}");
 }
 
 #[test]
@@ -301,9 +498,7 @@ fn the_bars_controls_are_the_pages() {
     let mut bench = Bench::playing("controls");
     let generation = bench.state.player.generation;
     for (command, told) in [
-        (Command::Next, "next 0.000 1"),
         (Command::Previous, "seek 0.000 1"),
-        (Command::Previous, "previous 0.000 1"),
         (Command::Shuffle, "shuffle 0.000 1"),
         (Command::CycleRepeat, "repeat 1.000 1"),
     ] {
@@ -316,13 +511,129 @@ fn the_bars_controls_are_the_pages() {
     assert_eq!((bench.told(), bench.playback()), (vec!["pause".to_owned()], Playback::Paused));
     bench.reports(json!({ "state": "paused", "seconds": 12.5 }));
     bench.poll();
-    // It sounds when the page says so, and not when it is asked to.
     bench.send(Intent::Transport(Command::TogglePlayPause));
-    assert_eq!((bench.told(), bench.playback()), (vec!["play 0.000 1".to_owned()], Playback::Paused));
-    bench.reports(json!({ "seconds": 12.5 }));
-    assert!(bench.poll() && bench.playback() == Playback::Playing);
+    assert_eq!((bench.told(), bench.playback()), (vec!["play 0.000 1".to_owned()], Playback::Playing));
     bench.send(Intent::Transport(Command::Resume));
     assert!(bench.told().is_empty(), "it plays already");
+}
+
+/// The page takes a moment to start. Nobody who pressed Play is to wonder in it whether they did.
+#[test]
+fn a_start_shows_at_once_and_is_taken_back_where_the_page_never_plays() {
+    let mut bench = Bench::playing("start");
+    bench.reports(json!({ "state": "paused", "seconds": 12.5 }));
+    bench.at(1.0);
+    bench.send(Intent::Transport(Command::Resume));
+    assert_eq!((bench.playback(), bench.position()), (Playback::Playing, 12_500.0));
+    // Said before the page heard of it.
+    bench.reports(json!({ "state": "paused", "seconds": 12.5 }));
+    bench.at(1.1);
+    assert_eq!((bench.playback(), bench.position().round()), (Playback::Playing, 12_600.0));
+    bench.reports(json!({ "seconds": 12.6 }));
+    assert!(!bench.at(1.2), "as it was shown");
+    assert_eq!(bench.youtube.wake_at(), None, "and nothing is waited for");
+    bench.reports(json!({ "state": "paused", "seconds": 13.0 }));
+    assert!(bench.at(1.6) && bench.playback() == Playback::Paused, "a pause after that is one");
+
+    // A page with nothing to play yet says so.
+    bench.send(Intent::Transport(Command::TogglePlayPause));
+    bench.reports(json!({ "state": "waiting", "seconds": 13.0 }));
+    assert!(bench.at(1.7) && bench.playback() == Playback::Loading);
+    bench.reports(json!({ "state": "paused", "seconds": 13.0 }));
+    assert!(bench.at(1.8) && bench.playback() == Playback::Paused);
+
+    // One that can't play says nothing at all.
+    bench.send(Intent::Transport(Command::TogglePlayPause));
+    let end = bench.youtube.wake_at().expect("a time to look again");
+    assert!(!bench.at(end - 0.01) && bench.playback() == Playback::Playing);
+    assert!(bench.at(end));
+    assert_eq!((bench.playback(), bench.position(), bench.youtube.wake_at()), (Playback::Paused, 13_000.0, None));
+}
+
+/// The real site is silent for most of a second between two songs, and calls that a pause.
+#[test]
+fn a_skip_stands_as_a_song_that_loads_until_the_next_one_is_there() {
+    let mut bench = Bench::playing("skip");
+    let generation = bench.state.player.generation;
+    bench.send(Intent::Transport(Command::Next));
+    assert_eq!((bench.told(), bench.playback()), (vec!["next 0.000 1".to_owned()], Playback::Loading));
+    bench.reports(json!({ "state": "paused", "seconds": 10.1 }));
+    assert!(!bench.at(0.1));
+    bench.state.now = 0.9;
+    assert_eq!((bench.playback(), bench.position()), (Playback::Loading, 10_000.0), "no going back to a play button and no song running on");
+    bench.reports(json!({ "turn": 2, "title": "Next", "id": "11234abc-_Z", "seconds": 0.0 }));
+    assert!(bench.at(1.0));
+    assert_eq!((bench.playback(), bench.position(), bench.state.player.generation), (Playback::Playing, 0.0, generation + 1));
+
+    // Before the first song there is none: the site begins it anew.
+    bench.told();
+    bench.send(Intent::Transport(Command::Previous));
+    assert_eq!((bench.told(), bench.playback()), (vec!["previous 0.000 2".to_owned()], Playback::Loading));
+    bench.reports(json!({ "turn": 2, "title": "Next", "id": "11234abc-_Z", "seconds": 0.0, "seeked": true }));
+    assert!(bench.at(1.2) && bench.playback() == Playback::Playing);
+
+    // After the last there is none either, and the last goes on.
+    bench.send(Intent::Transport(Command::Next));
+    bench.reports(json!({ "turn": 2, "title": "Next", "id": "11234abc-_Z", "seconds": 0.1 }));
+    assert!(!bench.at(1.3) && bench.playback() == Playback::Loading, "said before it was pressed");
+    bench.reports(json!({ "turn": 2, "title": "Next", "id": "11234abc-_Z", "seconds": 1.1 }));
+    assert!(bench.at(2.3));
+    assert_eq!((bench.playback(), bench.position()), (Playback::Playing, 1_100.0));
+
+    // A page that has stopped talking is believed in the end.
+    bench.send(Intent::Transport(Command::Next));
+    let end = bench.youtube.wake_at().expect("a time to look again");
+    assert!(bench.at(end));
+    assert_eq!((bench.playback(), bench.position().round()), (Playback::Playing, 1_100.0 + ((end - 2.3) * 1000.0).round()));
+}
+
+#[test]
+fn an_advertisement_cant_be_skipped_and_doesnt_look_as_if_it_was() {
+    let mut bench = Bench::playing("advert");
+    bench.reports(json!({ "advert": true, "seconds": 2.0 }));
+    bench.at(0.1);
+    for command in [Command::Next, Command::Previous] {
+        bench.send(Intent::Transport(command));
+        assert!(bench.told().is_empty() && bench.playback() == Playback::Playing, "{command:?}");
+    }
+}
+
+/// The arrows walked from tile to tile in there.
+#[test]
+fn the_windows_keys_pressed_in_the_page_are_handed_on() {
+    let mut bench = Bench::open("pressed");
+    let says = |bench: &Bench, document: &str, key: &str| bench.says(Event::Said(json!({ "document": document, "key": key }).to_string()));
+    says(&bench, "a1", "next");
+    says(&bench, "a1", "previous");
+    says(&bench, "a1", "volume");
+    bench.poll();
+    assert_eq!(bench.youtube.pressed(), Some(Intent::Transport(Command::Next)));
+    assert_eq!(bench.youtube.pressed(), Some(Intent::Transport(Command::Previous)));
+    assert_eq!(bench.youtube.pressed(), None);
+    bench.reports(json!({}));
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    says(&bench, "a1", "next");
+    bench.poll();
+    assert_eq!(bench.youtube.pressed(), None, "from a page that is gone");
+}
+
+#[test]
+fn the_site_says_whether_somebody_is_signed_in() {
+    let mut bench = Bench::open("signed");
+    let says = |bench: &Bench, signed: bool| bench.says(Event::Said(json!({ "document": "a1", "signed": signed }).to_string()));
+    assert_eq!(bench.state.youtube.signed_in, None);
+    says(&bench, false);
+    assert!(bench.poll() && bench.state.youtube.signed_in == Some(false));
+    says(&bench, false);
+    assert!(!bench.poll());
+    bench.says(Event::Arrived("accounts.google.com".into()));
+    bench.poll();
+    assert_eq!(bench.state.youtube.signed_in, None, "not known on Google's page");
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    bench.says(Event::Said(json!({ "document": "b2", "signed": true }).to_string()));
+    assert!(bench.poll() && bench.state.youtube.signed_in == Some(true));
+    bench.send(Intent::YouTube(Action::SignOut));
+    assert_eq!(bench.state.youtube.signed_in, None);
 }
 
 #[test]
@@ -409,6 +720,48 @@ fn there_is_one_volume_whoever_plays() {
     assert_eq!((amplitude(0.0), amplitude(1.0), level(1.0), level(0.0)), (0.0, 1.0, 1.0, 0.0));
 }
 
+/// On Windows the page itself makes way for the equalizer. A page loaded anew hasn't heard of it.
+#[test]
+fn a_page_is_turned_down_for_the_equalizer_once_and_again_after_it_was_loaded_anew() {
+    let mut bench = Bench::playing("hush");
+    let (up, down) = (Order { share: 1.0, question: 0 }, |question| Order { share: 0.001, question });
+    bench.youtube.hush(up);
+    assert!(bench.told().is_empty(), "nobody uses the equalizer, and the page is left alone");
+    bench.youtube.hush(down(3));
+    bench.youtube.hush(down(3));
+    assert_eq!(bench.told(), ["hush 0.001 3"]);
+    bench.poll();
+    assert_eq!(bench.youtube.hushed(), None, "told, and not done yet");
+    bench.says(Event::Said(json!({ "document": "a1", "hushed": 3, "turned": true }).to_string()));
+    bench.poll();
+    assert_eq!((bench.youtube.hushed(), bench.youtube.hushed()), (Some((3, true)), None));
+    // Asked again, it is told again.
+    bench.youtube.hush(down(4));
+    assert_eq!(bench.told(), ["hush 0.001 4"]);
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    bench.poll();
+    bench.told();
+    bench.says(Event::Said(json!({ "document": "a1", "hushed": 4 }).to_string()));
+    bench.poll();
+    assert_eq!(bench.youtube.hushed(), None, "from the page before");
+    bench.youtube.hush(down(4));
+    assert_eq!(bench.told(), ["hush 0.001 4"]);
+    // Its script came only after that.
+    bench.says(Event::Said(json!({ "document": "b2", "begun": true }).to_string()));
+    bench.poll();
+    bench.told();
+    bench.youtube.hush(down(4));
+    assert_eq!(bench.told(), ["hush 0.001 4"]);
+    bench.youtube.hush(up);
+    assert_eq!(bench.told(), ["hush 1.000 0"]);
+    // Back may bring out a page that was turned down.
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    bench.poll();
+    bench.told();
+    bench.youtube.hush(up);
+    assert_eq!(bench.told(), ["hush 1.000 0"]);
+}
+
 #[test]
 fn told_to_be_quiet_a_page_stays_so_until_the_listener_presses_something_in_it() {
     let mut bench = Bench::playing("quiet");
@@ -479,9 +832,8 @@ fn a_page_that_couldnt_load_or_ended_is_tried_again_and_a_missing_web_view_is_to
     bench.poll();
     assert_eq!((bench.state.youtube.stage, bench.state.youtube.slot.is_none(), bench.told()), (Stage::NoWebView, true, vec!["gone".to_owned()]));
     bench.send(Intent::YouTube(Action::GetWebView));
-    bench.send(Intent::YouTube(Action::Browser));
-    assert_eq!(*bench.browsed.borrow(), [address::WEBVIEW2, address::HOME]);
-    bench.send(Intent::YouTube(Action::Open));
+    assert_eq!(*bench.browsed.borrow(), [address::WEBVIEW2]);
+    bench.send(Intent::YouTube(Action::Reload));
     assert_eq!(bench.state.youtube.stage, Stage::Loading);
 }
 
@@ -499,6 +851,7 @@ fn links_keys_and_albums_go_where_they_belong() {
     assert_eq!((bench.state.nav.surface(), bench.state.nav.service()), (Surface::Library, Service::Spotify));
     bench.says(Event::Key('2'));
     bench.says(Event::Key('f'));
+    bench.says(Event::CanGoBack(true));
     bench.says(Event::Key('['));
     assert!(bench.poll() && bench.state.nav.web_library());
     assert_eq!(bench.told(), ["search 0.000 0", "back"]);
@@ -584,6 +937,47 @@ fn the_sheet_can_be_handed_in_with_the_script() {
 }
 
 #[test]
+fn whatever_opens_over_the_page_has_a_ground_in_the_sheet() {
+    let sheet: String = include_str!("look.css").split("*/").map(|part| part.split("/*").next().unwrap_or_default()).collect();
+    let rules: Vec<(&str, &str)> = sheet.split('}').filter_map(|rule| rule.split_once('{')).map(|(names, sets)| (names.trim(), sets)).collect();
+    let page = rules.iter().find(|rule| rule.0 == "html[tint-look]").expect("the page's own rule").1;
+    // The plate lets nothing through: a web view can't blur the window behind it.
+    let plate = page.split(';').find_map(|set| set.trim().strip_prefix("--tint-plate:")).expect("a plate");
+    assert!(!plate.contains("transparent") && !plate.contains("rgba"), "{plate}");
+    let grounded: Vec<&str> = rules.iter().filter(|rule| rule.1.contains(" background: var(--tint-plate)")).map(|rule| rule.0).collect();
+    for opens in [
+        "#suggestion-list", "#contentWrapper > *", ".dropdown-content", "tp-yt-paper-dialog", "ytmusic-dialog", "ytmusic-multi-select-menu-bar",
+        "tp-yt-paper-toast",
+    ] {
+        assert!(grounded.iter().any(|names| names.contains(opens)), "{opens} has no ground");
+    }
+    // The page's own colours are clear, and parts of what opens wear them too: in there each is the plate's.
+    let inside = rules.iter().find(|rule| rule.0.contains("(ytmusic-popup-container, ytmusic-dialog")).expect("a rule for what opens").1;
+    for colour in page.split(';').filter(|set| set.contains("transparent")).filter_map(|set| set.split(':').next()) {
+        assert!(inside.contains(&format!("{}: var(--tint-plate)", colour.trim())), "{} is clear in what opens", colour.trim());
+    }
+    // The site shows both its kinds of hint at nine tenths, with the page's words in them.
+    assert!(page.contains("--paper-tooltip-opacity: 1 !important"), "{page}");
+    let hint = rules.iter().find(|rule| rule.0.contains(".ytTooltipContainerDefaultTooltipContent")).expect("a rule for a hint").1;
+    assert!(hint.contains(" opacity: 1 !important"), "{hint}");
+    // What the site opens pale has black words on it, and they would be black on the plate.
+    let light = rules.iter().find(|rule| rule.0.contains("ytmusic-drop-files-dialog")).expect("a rule for what the site opens pale");
+    assert!(light.1.contains(" color: var(--ytmusic-text-primary) !important"), "{}", light.1);
+    for pale in ["ytmusic-modal-with-title-and-button-renderer", "yt-notification-action-renderer :is(#text", "yt-tooltip-renderer"] {
+        assert!(light.0.contains(pale), "{pale} has black words on the plate");
+    }
+    // A browser leaves a pseudo-element inside ':is()' out without a word.
+    for part in rules.iter().flat_map(|rule| rule.0.split('(').skip(1)) {
+        assert!(!part.split(')').next().is_some_and(|inside| inside.contains("::")), "{part}");
+    }
+    // The bar's parts have names other things have as well: one rule for them without the bar's own name cut every suggestion short.
+    for name in rules.iter().flat_map(|rule| rule.0.split([' ', ','])) {
+        let part = ["left", "center", "right"].iter().any(|side| name.contains(&format!(".{side}-content")));
+        assert!(!part || name.contains(".ytmusic-nav-bar"), "{name}");
+    }
+}
+
+#[test]
 fn the_site_stands_as_it_is_until_the_listener_asks_for_tints_look() {
     let mut bench = Bench::open("look-off");
     assert!(looks(&bench.told()).is_empty(), "the page is left alone");
@@ -635,6 +1029,12 @@ fn a_site_that_has_changed_gets_its_own_look_and_its_own_bar_back() {
     assert!(bench.poll());
     assert!(bench.state.youtube.strange && !tint_ui::youtube::dressed(&bench.state));
     assert_eq!(looks(&bench.told()), ["see through false"]);
+    bench.says(Event::Said(json!({"document": "a1", "look": true, "place": 1}).to_string()));
+    assert!(bench.poll());
+    assert!(tint_ui::youtube::dressed(&bench.state));
+    assert_eq!(looks(&bench.told()), ["see through true"]);
+    bench.says(Event::Said(json!({"document": "a1", "look": false}).to_string()));
+    assert!(bench.poll());
     // The next loading of it may be the site as it was.
     bench.says(Event::Arrived("music.youtube.com".into()));
     bench.poll();
@@ -653,6 +1053,22 @@ fn the_queue_button_puts_the_songs_page_away_only_where_the_sites_bar_is_gone() 
         bench.send(Intent::YouTube(Action::Queue));
         assert_eq!(bench.told().iter().filter(|told| told.starts_with("page")).count(), pressed);
     }
+}
+
+/// Everything round it grows on a large screen, and with the size the listener chose.
+#[test]
+fn the_page_is_as_large_as_the_interface_round_it() {
+    use tint_ui::settings::Size;
+    let mut bench = Bench::open("zoom");
+    let zooms = |bench: &Bench| bench.told().into_iter().filter(|told| told.starts_with("zoom")).collect::<Vec<_>>();
+    assert!(zooms(&bench).is_empty(), "in Standard it is as the site has it");
+    bench.state.settings.size = Size::Large;
+    bench.poll();
+    bench.poll();
+    assert_eq!(zooms(&bench), ["zoom 1.116"], "once");
+    bench.state.settings.size = Size::Compact;
+    bench.poll();
+    assert_eq!(zooms(&bench), ["zoom 1.000"]);
 }
 
 #[test]

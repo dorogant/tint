@@ -1,7 +1,14 @@
 //! Windows' process loopback (`tint_audio::Tap`): it hears a process and those
-//! it started, and can't keep them quiet, so there is no equalizer there.
+//! it started. It can't keep them quiet as the Mac's tap does. For the equalizer
+//! they are turned down instead (`equalizer`).
 
-use super::{Desk, Refused, Ring, Tap};
+#[cfg(test)]
+mod by_hand;
+mod equalizer;
+
+use super::{Desk, Filter, Hush, Output, Reader, Refused, Ring, Tap};
+use std::any::Any;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Once};
 use tint_audio::Feed;
 use windows::Win32::Foundation::CloseHandle;
@@ -13,26 +20,90 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoIncrementMTAUs
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::core::{Interface, PWSTR, Result};
 
-pub struct Windows;
+#[derive(Default)]
+pub struct Windows {
+    page: Arc<Hush>,
+}
 
 impl Desk for Windows {
     fn tap(&self, process: u32, feed: &Arc<Feed>, taken: Option<&Arc<Ring>>) -> std::result::Result<Box<dyn Tap>, Refused> {
-        if taken.is_some() {
-            return Err(Refused::Failed);
+        com();
+        let Some(ring) = taken else {
+            return tint_audio::Tap::start(process, feed.clone()).map(|tap| Box::new(tap) as Box<dyn Tap>).map_err(|_| Refused::Failed);
+        };
+        if !equalizer::plays(process) {
+            return Err(Refused::NotYet);
         }
-        match tint_audio::Tap::start(process, feed.clone()) {
-            Ok(tap) => Ok(Box::new(tap)),
-            Err(_) => Err(Refused::Failed),
+        let page = self.page.is(process).then(|| self.page.clone());
+        let taken = equalizer::Taken::new(process, page, rate(), feed.clone(), ring.clone());
+        taken.map(|taken| Box::new(taken) as Box<dyn Tap>).ok_or(Refused::Failed)
+    }
+
+    fn takes_over(&self) -> bool {
+        true
+    }
+
+    fn hush(&self) -> Option<Arc<Hush>> {
+        Some(self.page.clone())
+    }
+
+    fn mend(&self, process: u32) -> bool {
+        let ours = !self.page.is(process);
+        if ours {
+            com();
+            equalizer::mend(process);
         }
+        ours
+    }
+
+    fn play(&self, sound: Reader, filter: Filter, rate: f64) -> Option<Box<dyn Any>> {
+        equalizer::Speaker::start(sound, filter, rate as u32).map(|speaker| Box::new(speaker) as Box<dyn Any>)
+    }
+
+    /// The usual output and the rate it runs at.
+    fn place(&self) -> u64 {
+        com();
+        let mut place = DefaultHasher::new();
+        (output().map(|output| output.id), rate()).hash(&mut place);
+        place.finish()
+    }
+
+    fn output(&self) -> Option<Output> {
+        com();
+        output()
     }
 
     fn spotify(&self) -> Option<u32> {
-        static COM: Once = Once::new();
-        // SAFETY: keeps COM ready for every thread that hasn't set it up for itself, as the
-        // sound's own hasn't. Nothing ever takes that back.
-        COM.call_once(|| _ = unsafe { CoIncrementMTAUsage() });
+        com();
         spotify().ok().flatten()
     }
+}
+
+/// Keeps COM ready for every thread that hasn't set it up for itself, as the sound's own haven't.
+fn com() {
+    static COM: Once = Once::new();
+    // SAFETY: asks nothing of the caller. Nothing ever takes it back.
+    COM.call_once(|| _ = unsafe { CoIncrementMTAUsage() });
+}
+
+/// The output that music goes to unless it is told otherwise.
+fn usual() -> Result<IMMDevice> {
+    // SAFETY: plain calls to objects that are kept for as long as they are used.
+    unsafe { CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)?.GetDefaultAudioEndpoint(eRender, eMultimedia) }
+}
+
+fn output() -> Option<Output> {
+    let device = wasapi::DeviceEnumerator::new().ok()?.get_default_device_for_role(wasapi::Direction::Render, wasapi::Role::Multimedia).ok()?;
+    Some(Output { id: device.get_id().ok()?, name: device.get_friendlyname().ok()? })
+}
+
+/// Frames a second the usual output is mixed at. One that Tint can't bring to the analysis' own is
+/// left to Windows to convert.
+fn rate() -> u32 {
+    const COMMON: u32 = 48_000;
+    let mixed = || wasapi::DeviceEnumerator::new()?.get_default_device(wasapi::Direction::Render)?.get_iaudioclient()?.get_mixformat();
+    let rate = mixed().map_or(COMMON, |format| format.get_samplespersec());
+    if rate <= 96_000 && tint_audio::resample::Resampler::new(rate).is_some() { rate } else { COMMON }
 }
 
 impl Tap for tint_audio::Tap {

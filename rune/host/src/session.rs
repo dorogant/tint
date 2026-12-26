@@ -10,7 +10,9 @@
 //! `poll`.
 
 mod ahead;
+mod albums;
 mod editing;
+mod following;
 mod pages;
 mod releases;
 
@@ -25,30 +27,35 @@ use crate::search::Queries;
 use crate::shelf::{Answers, Song};
 use crate::vault::Vault;
 use ahead::Ahead;
+use albums::Albums;
 pub use ahead::Queued;
-use editing::{Edits, Made};
+use editing::{Edits, Made, unix_now};
+pub use following::Followed;
+use following::Following;
 use pages::{Known, Listed, Version};
 use releases::{Front, Sight};
 use rune::Waker;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
+use tint_artwork::Fetch;
 use tint_player::PlayRequest;
 use tint_ui::app::{Backend, Intent, State};
 use tint_ui::model::{Account, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, ReleaseKind, Secret, Stage, Track};
-use tint_ui::navigation::{Route, Service};
+use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::player::{Clock, Notice};
 use tint_ui::search::{History, Past};
 use tint_ui::settings::Range;
 use tint_ui::spotify::{Left, Spotify};
 use tint_ui::transport::{Command, Playback, Repeat, Transport};
+use tint_ui::welcome::{NOT_LISTED, OWNER_WITHOUT_PREMIUM};
 use tint_web::uri::{self, Kind};
 use tint_web::{
     Album, AlbumPage, AlbumRef, ApiError, Client, LibraryChanges, LibraryLoaded, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem, PlaylistRef,
-    PopularSongs, SavedAlbumsState, SavedTrack, TopRange, play_rows,
+    PopularSongs, SavedAlbum, SavedAlbumsState, SavedTrack, TopRange, play_rows,
 };
 
 #[path = "youtube/aside.rs"]
@@ -99,6 +106,8 @@ pub struct Setup {
     pub known: LibraryChanges,
     /// Where its answers are kept. None where nothing is.
     pub answers: Option<Arc<Answers>>,
+    /// The artists the listener followed then.
+    pub artists: Option<Followed>,
     /// The song that was on the bar when Tint was closed.
     pub song: Option<Song>,
     /// What was searched for, the latest first.
@@ -130,7 +139,8 @@ impl Setup {
         library.set_recents(vault.load(RECENTS).unwrap_or_default());
         let known = client.recalling().map_or(LibraryChanges::NONE, |kept| library.recall(&kept));
         let song = answers.as_ref().and_then(|answers| answers.song());
-        Setup { client, remote, lyrics, finder, library, known, answers, song, searches: searches(&vault), vault, history }
+        let artists = answers.as_ref().and_then(|answers| answers.followed());
+        Setup { client, remote, lyrics, finder, library, known, answers, artists, song, searches: searches(&vault), vault, history }
     }
 }
 
@@ -203,6 +213,13 @@ enum Loaded {
     /// was opened again rather than something liked.
     Newest(u64, bool, Result<Paging<SavedTrack>, ApiError>),
     LikedCount(Result<Option<u32>, ApiError>),
+    /// The album saved last, and how many there are.
+    NewestAlbum(Result<Paging<SavedAlbum>, ApiError>),
+    /// Everybody the listener follows, and whether they follow one artist.
+    Followed(Result<Followed, ApiError>),
+    Follows(String, Result<bool, ApiError>),
+    /// What came of asking the listener whether Tint may change that, the time with this number.
+    Allowed(u64, Result<(), String>),
     /// All the songs of a playlist, and the version they are of.
     Songs(String, Option<String>, Result<Vec<String>, ApiError>),
     /// A change to the library, what is said if it worked, and whether something
@@ -327,10 +344,13 @@ pub struct Session {
     /// Who asks for the library's answers, one each, and who asks for what is searched for.
     askers: Vec<Client>,
     seeker: Client,
-    /// For what `client` doesn't ask. The worker and the thread that makes changes have their own.
+    /// Asks which version of a playlist Spotify has, and shares its wait with the thread that makes
+    /// changes, which asks the same. The worker's looks and commands have another.
     remote: Remote,
     /// For what an artist put out, with a wait of its own.
     discography: Client,
+    /// For whom the listener follows.
+    followers: Client,
     answers: Option<Arc<Answers>>,
     wake: Waker,
     worker: Worker,
@@ -354,9 +374,14 @@ pub struct Session {
     searches: u64,
     /// Parts of the library still to answer before Home is whole.
     parts: usize,
+    /// The listener asked for the library while it was being loaded in part from this computer: it is
+    /// asked for once more after that.
+    again: bool,
     /// When the library was last asked for: on the app clock, which stands still while the
     /// computer sleeps, and in seconds since 1970.
     refreshed: (f64, f64),
+    /// Why the library didn't load then. The library's own error is also that of a like Spotify refused.
+    failed: Option<ApiError>,
     rankings: [Ranked; Range::ALL.len()],
     lists: HashMap<String, Listed>,
     /// The artists whose pages are kept, to find more of their songs and releases by.
@@ -371,6 +396,16 @@ pub struct Session {
     /// The one that was asked for as the press that opens it began, and when, on the app clock.
     expected: Option<(String, f64)>,
     edits: Edits,
+    /// The albums saved or taken out here, which the library doesn't know of.
+    albums: Albums,
+    /// The artists the listener follows, which it doesn't know of either.
+    following: Following,
+    /// When the saved albums were last asked about, on the app clock, and how many Spotify said
+    /// there are where so many were shown.
+    albums_seen: (f64, Option<(u32, usize)>),
+    /// The list of albums that is on screen is in another order now. It is put in that once the
+    /// listener has left it: a cover that was just pressed isn't gone from under the pointer.
+    albums_moved: Option<Route>,
     /// The song whose album was asked for, and the page it was asked on.
     asked_album: Option<(String, Route)>,
     panel: Panel,
@@ -420,6 +455,9 @@ pub struct Session {
     /// from before that.
     checking: Vec<String>,
     visible: bool,
+    /// The window came back, or the computer woke, and no page of the library has been in front
+    /// since to be looked at again.
+    owed: bool,
     vault: Vault,
     history: Keeper,
     finder: Finder,
@@ -455,7 +493,7 @@ impl Drop for Session {
 
 impl Session {
     pub fn open(setup: Setup, covers: Covers, state: &mut State, wake: Waker) -> Session {
-        let Setup { client, remote, lyrics, finder, library, known, answers, song, searches, vault, history } = setup;
+        let Setup { client, remote, lyrics, finder, library, known, answers, artists, song, searches, vault, history } = setup;
         state.search.history = History::of(searches);
         let was = song.filter(|_| state.player.service == Service::Spotify && state.player.track.is_none());
         if let Some(Song { left, palette, shuffle, repeat, volume, .. }) = &was {
@@ -475,17 +513,23 @@ impl Session {
         });
         let last = vault.load(DEVICE);
         let (loads, loaded) = mpsc::channel();
+        let versions = remote.apart();
         let mut session = Session {
-            worker: Worker::new(client.clone(), remote.clone(), wake.clone()),
-            edits: Edits::new(apart(&client), remote.clone(), loads.clone(), wake.clone()),
+            worker: Worker::new(client.clone(), remote, wake.clone()),
+            edits: Edits::new(apart(&client), versions.clone(), loads.clone(), wake.clone()),
+            albums: Albums::default(),
+            following: Following::recalling(artists),
+            albums_seen: (state.now, None),
+            albums_moved: None,
             words: Words::new(lyrics, wake.clone()),
             history,
             askers: Vec::new(),
             seeker: apart(&client),
             discography: apart(&client),
+            followers: apart(&client),
             client,
             answers,
-            remote,
+            remote: versions,
             wake,
             loads,
             loaded,
@@ -498,7 +542,9 @@ impl Session {
             queries: Queries::new(),
             searches: state.search.history.revision(),
             parts: 0,
+            again: false,
             refreshed: (state.now, tint_history::now()),
+            failed: None,
             rankings: Default::default(),
             lists: HashMap::new(),
             artists: HashMap::new(),
@@ -532,6 +578,7 @@ impl Session {
             liked_rest: 0.0,
             checking: Vec::new(),
             visible: state.visible,
+            owed: false,
             vault,
             finder,
             finding: None,
@@ -553,6 +600,7 @@ impl Session {
             playlists: Loadable::Loading,
             albums: Loadable::Loading,
             home: Loadable::Loading,
+            artists: session.following.shown().map_or(Loadable::Idle, Loadable::Ready),
             hidden: catalog::hidden(&session.library),
             pinned: catalog::pinned(&session.library),
             ..Shown::default()
@@ -614,6 +662,11 @@ impl Session {
         self.taken
     }
 
+    /// Where the window's covers come from.
+    pub fn cover_source(&self) -> Arc<dyn Fetch> {
+        self.covers.source()
+    }
+
     /// Every page and every change that was asked for has been answered.
     #[cfg(test)]
     pub fn rests(&self) -> bool {
@@ -623,6 +676,19 @@ impl Session {
     /// Spotify stopped honouring the sign-in.
     pub fn expired(&self) -> bool {
         self.expired.load(Ordering::Acquire)
+    }
+
+    /// Spotify signed somebody in and then answers them nothing, and what they can do about it. A developer app
+    /// is only for its owner and the people they add, and only while the owner has Premium.
+    pub fn shut_out(&self) -> Option<&'static str> {
+        if self.parts > 0 || self.library.profile().is_some() {
+            return None;
+        }
+        match self.library.load_error()? {
+            ApiError::Http { status: 403, message } if message.to_lowercase().contains("premium") => Some(OWNER_WITHOUT_PREMIUM),
+            ApiError::Http { status: 403, .. } => Some(NOT_LISTED),
+            _ => None,
+        }
     }
 
     /// Another device is looked at once `next_read` comes, while the window is visible
@@ -687,7 +753,10 @@ impl Session {
 
     fn load(&mut self, parts: Vec<tint_web::LibraryLoad>, now: f64) {
         self.parts = parts.len();
+        self.albums.asked();
+        self.albums_seen.0 = now;
         self.refreshed = (now, tint_history::now());
+        self.failed = None;
         // They come in the same order each time.
         for (place, part) in parts.into_iter().enumerate() {
             if place == self.askers.len() {
@@ -759,7 +828,14 @@ impl Session {
             Intent::Library(action) => self.act(state, action),
             Intent::HideArtist { uri, hidden } => self.hide(state, &uri, hidden),
             Intent::OpenAlbumOf(track) => {
-                if let Some(id) = uri::id(&track, Kind::Track).map(str::to_owned) {
+                let Some(id) = uri::id(&track, Kind::Track).map(str::to_owned) else { return };
+                if let Some(album) = self.album_of(&track) {
+                    // What was asked about another song before is no longer wanted.
+                    self.asked_album = None;
+                    if state.nav.service() == Service::Spotify {
+                        state.nav.open(&album);
+                    }
+                } else {
                     self.asked_album = Some((track.clone(), state.nav.current().clone()));
                     self.run(move |client| Loaded::AlbumOf(track, client.track(&id).map(|song| song.album.map(|album| album.uri))));
                 }
@@ -815,6 +891,11 @@ impl Session {
                 state.settings.plays_here = false;
                 self.leave(state, Stage::Off);
             }
+            // The engine there is runs the player that is past its days. The newer one is another program.
+            Intent::Reconnect | Intent::SignIn if state.engine.stage == Stage::Expired => {
+                self.leave(state, Stage::Starting);
+                self.find_with(state, None);
+            }
             Intent::Reconnect | Intent::SignIn => match &mut self.here {
                 Some(here) if self.playing_here && self.aside.is_none() => here.send(state, intent),
                 _ => self.find(state),
@@ -830,15 +911,19 @@ impl Session {
                 self.leave(state, Stage::Off);
                 self.vault.set_soloist_key_later(None);
             }
-            Intent::LoadLibrary => self.reload(state),
+            Intent::LoadLibrary => {
+                // One that is on its way is as good as another, unless albums that are kept here were taken for it.
+                let kept = self.doubt_albums();
+                self.again |= kept && self.parts > 0;
+                self.doubt_artists(state);
+                self.reload(state);
+            }
             Intent::LoadRanking => self.rank(state),
             Intent::FindLyrics => self.words.again(&mut state.player),
             // What is on screen is from before the computer slept.
             Intent::Sleep(false) => {
                 self.next_read = state.now;
-                if state.nav.current() == &Route::Home {
-                    self.show(state, &Route::Home);
-                }
+                self.owed = true;
             }
             // The account's own, and the computer's, are the window's.
             Intent::GrantConnect
@@ -938,7 +1023,7 @@ impl Session {
             }
         }
         let Some(here) = &mut self.here else { return changed };
-        let news = here.hear(state.now);
+        let news = here.hear(state);
         let told = here.player().state();
         let (stage, up) = (stage(&told.session), told.is_connected() || told.has_connected);
         if state.engine.stage != stage {
@@ -968,13 +1053,16 @@ impl Session {
             here.show(state);
             self.catch_up(state);
             changed = true;
-        } else if self.playing_here && news && self.waiting.is_none() {
+        } else if self.playing_here && self.waiting.is_none() {
             // While a picked song waits, this would be about the one before it.
-            here.show(state);
+            if news {
+                here.show(state);
+                changed = true;
+            }
+            // Whether or not there was news: a song that played as the engine connected may have none.
             if state.player.clock.running {
                 self.was = None;
             }
-            changed = true;
         }
         if let Some(volume) = self.here.as_mut().and_then(Spotify::moved_volume).filter(|_| self.playing_here) {
             state.settings.volume = volume;
@@ -1430,6 +1518,11 @@ impl Session {
 
     /// A song has started. It has no company to wait for: whether it is liked is asked at once.
     fn follow(&mut self, state: &State) {
+        // Nobody sees it in a hidden window. The song isn't marked as looked up either: the one that is on
+        // when the window comes back is asked about then.
+        if !self.visible {
+            return;
+        }
         // The one Tint was closed on waits until it is known what is on now: that is asked first, and
         // one question waits for the other.
         if self.followed == Some(state.player.generation) || self.was.is_some() && !self.told {
@@ -1443,13 +1536,14 @@ impl Session {
         }
     }
 
-    /// Music plays from a playlist: it goes to the top of the ones used last.
+    /// Music plays from a playlist or an album: it goes to the top of the ones used last.
     fn date(&mut self, state: &mut State) {
         let player = &state.player;
         if self.dated == Some(player.generation) || self.aside.is_some() || player.transport.playback != Playback::Playing {
             return;
         }
-        let Some(id) = player.context.as_deref().and_then(|context| uri::id(context, Kind::Playlist)).map(str::to_owned) else { return };
+        let context = player.context.as_deref();
+        let Some(id) = context.and_then(|context| uri::id(context, Kind::Playlist).or_else(|| uri::id(context, Kind::Album))).map(str::to_owned) else { return };
         self.dated = Some(player.generation);
         self.used(state, &id);
     }
@@ -1459,7 +1553,28 @@ impl Session {
     fn arrived(&mut self, state: &mut State, loaded: Loaded) -> bool {
         match loaded {
             Loaded::Part(part) => {
+                let known: HashSet<String> = self.library.playlists().iter().map(|playlist| playlist.id.clone()).collect();
+                let used = self.library.recents().clone();
                 let changes = self.library.apply(part);
+                if changes.intersects(LibraryChanges::ERROR) {
+                    self.failed = self.library.load_error().cloned();
+                }
+                // Made or followed somewhere else since: Spotify doesn't say when, and it would stand
+                // under all that were ever played.
+                if !known.is_empty() && changes.intersects(LibraryChanges::PLAYLISTS) {
+                    let new = self.library.playlists().iter().filter(|playlist| !known.contains(&playlist.id));
+                    for id in new.map(|playlist| playlist.id.clone()).collect::<Vec<_>>() {
+                        self.library.note_used(&id, unix_now());
+                    }
+                }
+                if *self.library.recents() != used {
+                    self.vault.save_later(RECENTS, self.library.recents());
+                }
+                // The list itself, and not the songs played last, which can put it in another order.
+                if changes == LibraryChanges::SAVED_ALBUMS && self.library.saved_albums_state() == SavedAlbumsState::Loaded {
+                    self.albums.arrived();
+                    self.judge_albums();
+                }
                 self.parts = self.parts.saturating_sub(1);
                 self.dusty &= !changes.intersects(LibraryChanges::RECENT);
                 self.publish(state, changes);
@@ -1470,6 +1585,9 @@ impl Session {
                 if changes.intersects(LibraryChanges::PLAYLISTS | LibraryChanges::PROFILE) {
                     self.renamed(state);
                     self.review_all(state);
+                }
+                if self.parts == 0 && std::mem::take(&mut self.again) {
+                    self.reload(state);
                 }
             }
             Loaded::Playlist(key, playlist) => return self.looked_up(state, key, playlist),
@@ -1492,6 +1610,10 @@ impl Session {
                 self.library.set_liked_total(count.ok().flatten());
                 return self.place(state);
             }
+            Loaded::NewestAlbum(newest) => self.compare_albums(state, newest),
+            Loaded::Followed(artists) => self.artists_read(state, artists),
+            Loaded::Follows(artist, followed) => return self.follows(state, &artist, followed),
+            Loaded::Allowed(ticket, answer) => return self.allowed(state, ticket, answer),
             Loaded::Songs(id, version, songs) => return self.read(state, id, version, songs),
             Loaded::Made(made, said, together) => self.made(state, *made, said, &together),
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
@@ -1579,8 +1701,10 @@ impl Session {
         }
         let shown = &mut state.library;
         if changes.intersects(LibraryChanges::SAVED_ALBUMS) {
+            self.albums_moved = None;
+            let used = |album: &str| self.library.album_used(uri::id(album, Kind::Album)?);
             shown.albums = match self.library.saved_albums_state() {
-                SavedAlbumsState::Loaded => Loadable::Ready(catalog::saved_albums(&self.library)),
+                SavedAlbumsState::Loaded => Loadable::Ready(self.albums.over(catalog::saved_albums(&self.library), used)),
                 SavedAlbumsState::Failed => Loadable::Failed(NO_ALBUMS.into()),
                 SavedAlbumsState::Loading => Loadable::Loading,
             };
@@ -1601,7 +1725,9 @@ impl Session {
         }
         // Only an account that didn't answer at all leaves nothing to build Home from.
         let refused = trouble.filter(|_| self.library.profile().is_none());
-        let mut home = if refused.is_some() { Home { note: refused, ..Home::default() } } else { catalog::home(&self.library) };
+        let mut home = if refused.is_some() { Home { note: refused, ..Home::default() } } else {
+            catalog::home(&self.library, shown.albums.ready().map_or(&[], Vec::as_slice))
+        };
         // The library doesn't tell songs it was refused from there being none.
         if home.recent.is_empty() {
             let Loadable::Ready(before) = &mut shown.home else {
@@ -1626,9 +1752,21 @@ impl Session {
         let back = state.visible && !self.visible;
         self.visible = state.visible;
         // Home may have been left open for days.
-        let mut changed = back && state.nav.current() == &Route::Home;
-        if changed {
-            self.show(state, &Route::Home);
+        // And an album may have been saved on a phone meanwhile.
+        // Under the player, and behind YouTube Music, nobody sees that: the library is many requests, so it is
+        // looked at once it is in front. Only a return owes that look, or each closing of the player would ask.
+        self.owed |= back;
+        let front = state.nav.service() == Service::Spotify && state.nav.surface() == Surface::Library;
+        let left = (self.owed && self.visible && front).then(|| state.nav.current().clone());
+        if left.is_some() {
+            self.owed = false;
+        }
+        let mut changed = left.is_some();
+        match left {
+            Some(route @ (Route::Home | Route::Albums | Route::Artists)) => self.show(state, &route),
+            // Nothing is asked about them behind a hidden window.
+            Some(Route::Artist(id)) => self.look_at_artist(state, &id),
+            _ => changed = false,
         }
         if self.visible && let Some(request) = self.queries.poll(state.now) {
             self.search(request);
@@ -1653,10 +1791,18 @@ impl Session {
         changed |= self.follow_engine(state);
         self.follow(state);
         self.date(state);
+        if self.albums_moved.as_ref().is_some_and(|on| on != state.nav.current()) {
+            self.publish(state, LibraryChanges::SAVED_ALBUMS);
+            changed = true;
+        }
         changed |= self.tell_saved(state);
         // The words of a song that has just come may be on their way as those of the next one:
         // they are taken over before the next one is another.
-        changed |= self.words.poll(&mut state.player);
+        // Behind a hidden window they are looked up only for a page that has them on it. Any other catches up with
+        // the song that is on by then before its next picture.
+        if state.visible || state.has_words() {
+            changed |= self.words.poll(&mut state.player);
+        }
         self.look_ahead(state);
         if self.undecided.is_some() && state.toolbar.open != Some(ConnectSection::Devices) {
             // The list was closed again without an answer.

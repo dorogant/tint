@@ -258,7 +258,7 @@ pub(super) fn shelf(app: &Tint, artist: &Collection, uri: &str, width: f32) -> E
                         let (words, card, play) = (under(release, newest), format!("{key}-card-{index}"), format!("{key}-play-{index}"));
                         saying(app, &release.card, Some(words), ShelfKind::Covers, card, play)
                     }
-                    _ => blank(app.scale()),
+                    _ => blank(app.scale(), ShelfKind::Covers),
                 }
             },
         );
@@ -581,8 +581,8 @@ fn looked(app: &mut Tint, tx: &mut Tx, artist: &str) {
 fn outline(app: &Tint, covers: bool, width: f32) -> El {
     let s = app.scale();
     if covers {
-        let (columns, pitch, line) = ranks(s, width);
-        let line = || row().h(line).children((0..columns).map(|_| el().w(pitch).child(blank(s))));
+        let (columns, pitch, line) = ranks(s, ShelfKind::Covers, width);
+        let line = || row().h(line).children((0..columns).map(|_| el().w(pitch).child(blank(s, ShelfKind::Covers))));
         return col().child(line()).child(line());
     }
     (0..5).fold(col().child(outlined(app, width, true)), |list, number| list.child(song_to_come(app, number, width)))
@@ -591,7 +591,7 @@ fn outline(app: &Tint, covers: bool, width: f32) -> El {
 // MARK: As covers
 
 fn grid(app: &Tint, artist: &str, listed: &Rc<[Place]>, more: bool, width: f32) -> El {
-    let (columns, ..) = ranks(app.scale(), width);
+    let (columns, ..) = ranks(app.scale(), ShelfKind::Covers, width);
     let here = listed.len();
     // The last line is filled up with the places of what is to come.
     let count = if more { (here + 1).next_multiple_of(columns) } else { here };
@@ -600,9 +600,9 @@ fn grid(app: &Tint, artist: &str, listed: &Rc<[Place]>, more: bool, width: f32) 
         let (whose, places) = (whose.clone(), places.clone());
         move |app: &Tint, index: usize| discography(app, &whose)?.get(*places.get(index)?)?.card.art.clone()
     };
-    let grid = lines(app, "releases-grid", "release-cover", width, count, art, move |app: &Tint, index| {
+    let grid = lines(app, "releases-grid", "release-cover", ShelfKind::Covers, width, count, art, move |app: &Tint, index| {
         let release = places.get(index).and_then(|place| discography(app, &whose)?.get(*place));
-        let Some(release) = release else { return blank(app.scale()) };
+        let Some(release) = release else { return blank(app.scale(), ShelfKind::Covers) };
         let (words, card, play) = (under(release, false), format!("release-cover-{index}"), format!("release-cover-play-{index}"));
         saying(app, &release.card, Some(words), ShelfKind::Covers, card, play)
     });

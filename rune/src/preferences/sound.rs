@@ -6,7 +6,8 @@ use crate::form::{chief, field, group, line, named, push, trouble};
 use crate::model::{Engine, Link, Secret, Stage};
 use crate::theme::{SECONDARY, TROUBLE};
 use crate::words::{fill, relay, t};
-use rune::{Color, El, FileDialogOptions, Tx, row};
+use rune::{Color, El, FileDialogError, FileDialogOptions, Tx, row};
+use std::path::PathBuf;
 
 pub(super) fn playback(app: &Tint) -> Vec<El> {
     vec![here(app), soloist(app)]
@@ -20,6 +21,11 @@ pub(crate) fn standing(engine: &Engine) -> String {
         Stage::Starting => t("Starting Soloist…").into(),
         Stage::NoEngine => t("Needs Spotify Soloist, Spotify's own player for computers.").into(),
         Stage::NoKey => t("Soloist needs an API key of yours.").into(),
+        // The first time, Windows asks whether Soloist may be heard on the network. Without that no Spotify sees it.
+        Stage::Pairing(device) if cfg!(windows) => fill(
+            "Open Spotify on your phone or computer and select \"%@\" under Devices to finish pairing. If it isn't there, both have to be on the same network, and Windows Firewall has to let soloist.exe through.",
+            &[device],
+        ),
         Stage::Pairing(device) => fill("Open Spotify on your phone or computer and select \"%@\" under Devices to finish pairing.", &[device]),
         Stage::Ready => t("Songs play here.").into(),
         Stage::Failed(message) => relay(message),
@@ -62,7 +68,7 @@ fn soloist(app: &Tint) -> El {
     get = get
         .child(push(app, "engine-download", "Download from Spotify", true, |app, tx| app.send(tx, Intent::Open(Link::SoloistDownloads))))
         .child(push(app, "engine-choose", "Choose…", true, choose))
-        .child(push(app, "engine-look", "Check Again", true, |app, tx| app.send(tx, Intent::FindEngine)));
+        .child(push(app, "engine-look", "Check Again", true, crate::welcome::look));
     let mut rows = vec![line(app, "Spotify Soloist", "", place), get];
     if let Some(why) = &engine.trouble {
         rows.push(row().w_full().py(s.px(11.0)).child(trouble(app, "engine-trouble", &relay(why))));
@@ -86,7 +92,7 @@ fn soloist(app: &Tint) -> El {
             .child(chief(app, "soloist-key-save", "Save & Connect", typed && engine.found.is_some(), save_key)),
     );
     let note = if cfg!(windows) {
-        "Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist builds expire after 90 days; download a fresh one from Spotify when Tint asks."
+        "Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist comes as a ZIP: extract it in Downloads and press Check Again. Builds expire after 90 days; download a fresh one from Spotify when Tint asks."
     } else {
         "Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist builds expire after 90 days; update with Homebrew or download a fresh one from Spotify when Tint asks."
     };
@@ -104,11 +110,51 @@ fn save_key(app: &mut Tint, tx: &mut Tx) {
 
 /// Points at a Soloist kept somewhere Tint doesn't look.
 pub(crate) fn choose(_: &mut Tint, tx: &mut Tx) {
-    let options = FileDialogOptions { title: t("Choose Spotify Soloist").into(), ..FileDialogOptions::default() };
-    tx.open_file(options, |app: &mut Tint, answer, tx| {
-        if let Ok(Some(path)) = answer {
+    // The program, and not the ZIP it came in. On a Mac it has no ending to tell it by.
+    let filters = if cfg!(windows) { vec![("Spotify Soloist".into(), vec!["exe".into()])] } else { Vec::new() };
+    let options = FileDialogOptions { title: t("Choose Spotify Soloist").into(), filters, ..FileDialogOptions::default() };
+    tx.open_file(options, chosen);
+}
+
+fn chosen(app: &mut Tint, answer: Result<Option<PathBuf>, FileDialogError>, tx: &mut Tx) {
+    match answer {
+        Ok(Some(path)) => {
             app.settings.soloist = Some(path.to_string_lossy().into_owned());
-            app.send(tx, Intent::FindEngine);
+            app.engine.trouble = None;
+            crate::welcome::look(app, tx);
         }
-    });
+        Ok(None) => {}
+        // The second press of a double click, while the window of the first is there.
+        Err(why) if why.0.contains("already open") => {}
+        Err(_) => app.engine.trouble = Some("The window to choose a file didn't open.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{self, Backend, State};
+    use rune::{Env, FileDialogs};
+
+    struct Nobody;
+
+    impl Backend for Nobody {
+        fn send(&mut self, _: &mut State, _: Intent) {}
+    }
+
+    /// `Choose…` did nothing at all in every version up to 0.5.6: Rune has this window only where it is
+    /// asked for, and its error went nowhere. This doesn't build without it.
+    #[test]
+    fn the_window_to_choose_a_file_is_built_in_and_says_when_it_does_not_open() {
+        let _ = FileDialogs::native;
+        let mut runtime = app::window("Choose", || Tint::new(Nobody), &[]).headless_runtime(app::SIZE, Env { system_dark: true, scale: 1.0 });
+        runtime.update(|app, tx| chosen(app, Err(FileDialogError("a file dialog is already open".into())), tx));
+        assert_eq!(runtime.state.engine.trouble, None);
+        runtime.update(|app, tx| chosen(app, Err(FileDialogError("made up".into())), tx));
+        assert_eq!(runtime.state.engine.trouble.as_deref(), Some("The window to choose a file didn't open."));
+        runtime.update(|app, tx| chosen(app, Ok(None), tx));
+        assert_eq!(runtime.state.settings.soloist, None, "given up");
+        runtime.update(|app, tx| chosen(app, Ok(Some("/made/up/soloist".into())), tx));
+        assert_eq!((runtime.state.settings.soloist.as_deref(), &runtime.state.engine.trouble), (Some("/made/up/soloist"), &None));
+    }
 }

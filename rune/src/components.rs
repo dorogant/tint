@@ -82,6 +82,10 @@ pub(crate) fn swapped(app: &Tint, part: El) -> El {
 /// A capsule of clear glass `height` tall for a small control or a group of
 /// them that stands `on` this, as wide as what the caller puts in it. The plate
 /// under the glass is all a window without materials shows of it.
+///
+/// Every small control on glass of its own is one: the toolbar's, the field to search in, and the
+/// buttons that come up over the words and over a page without controls. What lies on glass already
+/// (the bar's buttons, a popover's) has none of its own: glass on glass is two edges for one thing.
 pub fn pill(on: On, height: f32) -> El {
     row().h(height).radius(height / 2.0).center_y().fill(WHITE.alpha(0.05)).child(fx::under(fx::quiet(on, 0.35), height / 2.0))
 }

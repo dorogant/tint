@@ -36,8 +36,8 @@ const TENS: usize = 30;
 
 type Ten = Result<Paging<AlbumRef>, ApiError>;
 
-/// An artist's page as Spotify answered for it. Only the artist has to answer: without the songs
-/// or some of the releases the page shows the rest.
+/// An artist's page as Spotify answered for it. Only who they are has to be there: without the
+/// songs or some of the releases the page shows the rest.
 #[derive(Clone, PartialEq)]
 pub(super) struct Front {
     pub(super) artist: Artist,
@@ -47,14 +47,20 @@ pub(super) struct Front {
 }
 
 impl Front {
-    /// All of it at once. That is as many requests as there were for albums and singles together.
-    pub(super) fn ask(client: &Client, discography: &Client, id: &str) -> Result<Front, ApiError> {
+    /// All of it at once. That is as many requests as there were for albums and singles together, or
+    /// one fewer: an artist who is `known` isn't asked for, and the songs don't wait for the answer.
+    pub(super) fn ask(client: &Client, discography: &Client, id: &str, known: Option<&Artist>) -> Result<Front, ApiError> {
         thread::scope(|scope| {
             let releases = ReleaseKind::ALL.map(|kind| scope.spawn(move || ten(discography, id, kind, 0)));
-            let artist = client.artist(id);
+            let artist = known.cloned().map_or_else(|| client.artist(id), Ok);
             let popular = artist.as_ref().map_err(Clone::clone).and_then(|artist| client.more_popular(&PopularSongs::new(), artist));
             let releases = releases.map(|asked| asked.join().unwrap_or_else(|_| Err(ApiError::Network("request failed".into()))));
-            Ok(Front { artist: artist?, popular, releases })
+            let front = Front { artist: artist?, popular, releases };
+            match &front.popular {
+                // Nothing came at all. For somebody who had to be asked for that is a refusal as well.
+                Err(error) if known.is_some() && front.releases.iter().all(Result::is_err) => Err(error.clone()),
+                _ => Ok(front),
+            }
         })
     }
 

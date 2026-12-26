@@ -179,6 +179,11 @@ impl Meter {
         }
     }
 
+    /// Half the height of each of the bars beside what plays (`sounding`), on the 24 points of a glyph.
+    pub(crate) fn bars(&self) -> [f32; 6] {
+        tall(&self.0.now.get())
+    }
+
     /// A shape drawn from the meter now and again whenever it moves, in the
     /// size it is laid out at.
     pub(crate) fn canvas(&self, draw: impl Fn([f32; 2], &Reading, Shape) -> Shape + 'static) -> El {
@@ -629,6 +634,26 @@ pub(crate) fn gap(app: &Tint, size: f32, sung: bool) -> El {
     dots.size(width, height)
 }
 
+/// The bars that say "this is what plays": `icons::WAVES` while nothing sounds, and with a song each rises and falls in
+/// its own time. They go by the song's pace and not by its bands, so that they move for one on another device too, and
+/// nobody has to listen to a song for them.
+pub(crate) fn sounding(side: f32, ink: u32) -> El {
+    crate::fx::bars(ink).size(side, side)
+}
+
+/// Half of each bar's height, on the 24 points the glyph is drawn on.
+fn tall(now: &Reading) -> [f32; 6] {
+    const REST: [f32; 6] = [2.0, 6.0, 9.0, 5.0, 7.0, 3.0];
+    // Turns a second. No two bars go together for long, and the ends stay the lowest.
+    const PACE: [f64; 6] = [0.83, 1.13, 0.97, 1.31, 1.07, 0.91];
+    std::array::from_fn(|bar| {
+        let turn = (now.flow * PACE[bar] + bar as f64 * 0.37).fract() * std::f64::consts::TAU;
+        let swing = 0.5 + 0.5 * turn.sin() as f32;
+        let most = REST[bar].max(4.0) * 1.1;
+        REST[bar] + (1.5 + (most - 1.5) * swing - REST[bar]) * now.awake
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,6 +706,26 @@ mod tests {
         let before = now.flow;
         run(&meter, None, 1.0, true);
         assert!(meter.0.now.get().flow > before + 0.3);
+    }
+
+    #[test]
+    fn the_bars_of_what_plays_move_with_any_song_and_stand_as_the_glyph_does_without() {
+        let meter = Meter::default();
+        let glyph = [2.0, 6.0, 9.0, 5.0, 7.0, 3.0];
+        assert_eq!(tall(&meter.0.now.get()), glyph);
+        // A song on another device: nothing is heard of it.
+        let (mut low, mut high) = ([f32::MAX; 6], [0.0_f32; 6]);
+        run(&meter, None, 2.0, true);
+        for _ in 0..240 {
+            run(&meter, None, FRAME * 1.5, true);
+            for (bar, tall) in tall(&meter.0.now.get()).into_iter().enumerate() {
+                (low[bar], high[bar]) = (low[bar].min(tall), high[bar].max(tall));
+            }
+        }
+        assert!(low.iter().all(|low| *low < 1.7) && high.iter().zip(low).all(|(high, low)| high - low > 2.5), "{low:?} to {high:?}");
+        assert!(high.iter().all(|high| *high <= 11.0), "a bar leaves the glyph's square: {high:?}");
+        run(&meter, None, 3.0, false);
+        assert_eq!(tall(&meter.0.now.get()), glyph);
     }
 
     #[test]

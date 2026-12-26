@@ -8,7 +8,8 @@
 # Usage: scripts/build-rune-app.sh [--debug] [--public] [--sign]
 #   --debug  a debug build: quicker to make, slower to run
 #   --public the copy handed to others (scripts/release-rune.sh): no Spotify client ID built
-#            in, whatever is set below
+#            in, whatever is set below, and no names of functions, which are kept for crash
+#            reports in build/rune/symbols
 #   --sign   seal it with this Mac's certificate. The seal is ad-hoc otherwise: it is
 #            another one after every build, and macOS asks again for what it had allowed
 #
@@ -110,11 +111,22 @@ if [[ -n "$FEED" ]]; then export TINT_UPDATE_FEED="$FEED"; else unset TINT_UPDAT
 # core/.cargo/config.toml). A cargo that isn't rustup's passes over the first.
 RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/core/rust-toolchain.toml")"
 export RUSTUP_TOOLCHAIN CARGO_NET_GIT_FETCH_WITH_CLI=true
+if [[ $PUBLIC == 1 ]]; then
+    # rustc writes where each source file lies into the program, for what a panic says: this Mac's
+    # home folder, some 2,400 times over. Others get a ~ in its place.
+    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=~"
+fi
 cargo build "${FLAGS[@]}"
 BIN="$ROOT/rune/target/$CONFIG/tint-rune"
 # A library of Homebrew's would be on this Mac and not on the next.
 FOREIGN="$(otool -L "$BIN" | tail -n +2 | grep -v -e '^[[:space:]]*/usr/lib/' -e '^[[:space:]]*/System/Library/' || true)"
 [[ -z "$FOREIGN" ]] || fail "the program needs what macOS doesn't come with:"$'\n'"$FOREIGN"
+# Counted, not shown: C code and build scripts can bring in paths that rustc doesn't write.
+if [[ $PUBLIC == 1 ]]; then
+    WORDS="$(strings -a "$BIN")" || fail "the program couldn't be searched for this Mac's paths."
+    LEFT="$(grep -cF "$HOME/" <<< "$WORDS" || true)"
+    [[ "$LEFT" == 0 ]] || fail "the public program names this Mac's home folder in $LEFT places."
+fi
 
 mkdir -p "$OUT"
 # Put together beside the last one, which stays until this one is whole.
@@ -125,12 +137,7 @@ step "Icon"
 ICON="$OUT/AppIcon.icns"
 if [[ ! -f "$ICON" || "$ROOT/scripts/make-icon.swift" -nt "$ICON" ]]; then
     ICONSET="$STAGE/AppIcon.iconset"
-    mkdir "$ICONSET"
-    swift "$ROOT/scripts/make-icon.swift" "$STAGE/icon.png"
-    for px in 16 32 128 256 512; do
-        sips -z $px $px "$STAGE/icon.png" --out "$ICONSET/icon_${px}x${px}.png" >/dev/null
-        sips -z $((px * 2)) $((px * 2)) "$STAGE/icon.png" --out "$ICONSET/icon_${px}x${px}@2x.png" >/dev/null
-    done
+    swift "$ROOT/scripts/make-icon.swift" --iconset "$ICONSET"
     iconutil -c icns "$ICONSET" -o "$ICON"
 fi
 
@@ -139,6 +146,27 @@ CONTENTS="$STAGE/Tint Rune.app/Contents"
 UKRAINIAN="$CONTENTS/Resources/uk.lproj"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources/en.lproj" "$UKRAINIAN"
 cp "$BIN" "$CONTENTS/MacOS/Tint"
+if [[ $PUBLIC == 1 && $CONFIG == release ]]; then
+    # A fifth of the program is the names of its functions, which only a reader of crash reports
+    # needs. The copy others download goes without them, and they stay here, in a list by the
+    # program's UUID, which stripping leaves alone and every report names. Only the copy is
+    # stripped: cargo would go on taking $BIN for what it built. Other builds keep their names.
+    #
+    # To read a report, take a frame's imageOffset in the image Tint, look in the list with that
+    # UUID (the report's slice_uuid), and the function is the last one at or before the address:
+    #   at=$(printf '%016x' $((0x100000000 + imageOffset)))
+    #   gzip -dc <list> | awk -v at="$at" '$1 "" <= at { found = $0 } END { print found }'
+    UUID="$(dwarfdump --uuid "$BIN" | sed -n 's/^UUID: \([0-9A-F-]*\) (arm64) .*/\1/p')"
+    [[ "$UUID" =~ ^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$ ]] || fail "the program has no UUID to find its functions by."
+    nm -n "$BIN" | grep -E ' [tT] ' | gzip -9 > "$STAGE/symbols.txt.gz" \
+        || fail "the program's functions couldn't be listed."
+    SYMBOLS="$OUT/symbols/$VERSION-$UUID.txt.gz"
+    mkdir -p "$OUT/symbols"
+    mv "$STAGE/symbols.txt.gz" "$SYMBOLS"
+    # Before the seal at the end, which would no longer fit.
+    /usr/bin/strip "$CONTENTS/MacOS/Tint"
+    echo "Function names: taken out, and kept in $SYMBOLS"
+fi
 cp "$ICON" "$CONTENTS/Resources/AppIcon.icns"
 cp "$ROOT/LICENSE" "$CONTENTS/Resources/"
 "$ROOT/scripts/third-party-licenses.sh" --rune "$CONTENTS/Resources/THIRD_PARTY_LICENSES.md"

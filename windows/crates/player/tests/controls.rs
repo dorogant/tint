@@ -288,6 +288,36 @@ fn an_echo_in_whole_percents_is_still_known_for_an_echo() {
     assert_eq!(scene.player.state().volume, 32768.0 / 65535.0);
 }
 
+// Soloist says nothing of a volume it already has. Waited for all the same, its
+// echo would be taken for the phone setting that volume later.
+#[test]
+fn a_volume_that_brings_no_echo_doesnt_hide_the_same_one_set_on_a_phone() {
+    let mut scene = Scene::connected();
+    scene.player.engine().whole_percents.set(true);
+    let phone = |scene: &mut Scene, volume| {
+        assert_eq!(scene.deliver(CoreEvent::Volume { volume }), Changes::VOLUME);
+        assert_eq!(scene.player.state().volume, f64::from(volume) / 65535.0);
+    };
+    // Two steps of a drag inside one percent.
+    scene.player.set_volume(0.301);
+    scene.player.set_volume(0.302);
+    assert_eq!(scene.deliver(CoreEvent::Volume { volume: 19661 }), Changes::NONE);
+    phone(&mut scene, 32768);
+    phone(&mut scene, 19661);
+
+    // The volume it has, set again.
+    scene.player.set_volume(0.3);
+    phone(&mut scene, 32768);
+    phone(&mut scene, 19661);
+
+    // One the engine went away with.
+    scene.player.set_volume(0.7);
+    scene.deliver(CoreEvent::Disconnected);
+    scene.deliver(connected());
+    phone(&mut scene, 32768);
+    phone(&mut scene, 45875);
+}
+
 #[test]
 fn a_song_that_cant_be_queued_is_an_error_until_dismissed() {
     let mut scene = Scene::connected();

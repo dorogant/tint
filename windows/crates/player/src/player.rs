@@ -34,21 +34,28 @@ struct PreviousRestart {
 /// Volumes sent to the engine whose echo hasn't come back. The engine reports
 /// local changes too; a late echo of an earlier drag step must not pull the
 /// slider back, nor redraw it a second time per step. A volume the engine
-/// already had doesn't come back at all, so a few are kept, the oldest giving
-/// way. A fixed array: a drag sets the volume many times a second.
+/// already had doesn't come back at all and isn't waited for: left here, it
+/// would swallow the same volume set on another device later. The engine may
+/// skip echoes too, so only a few are kept, the oldest giving way. A fixed
+/// array: a drag sets the volume many times a second.
 struct SentVolumes {
     values: [u16; SentVolumes::KEPT],
     count: usize,
+    /// What the engine said last.
+    heard: Option<u16>,
 }
 
 impl SentVolumes {
     const KEPT: usize = 8;
 
     const fn new() -> SentVolumes {
-        SentVolumes { values: [0; SentVolumes::KEPT], count: 0 }
+        SentVolumes { values: [0; SentVolumes::KEPT], count: 0, heard: None }
     }
 
     fn push(&mut self, volume: u16) {
+        if self.values[..self.count].last().copied().or(self.heard) == Some(volume) {
+            return;
+        }
         if self.count == SentVolumes::KEPT {
             self.values.copy_within(1.., 0);
             self.count -= 1;
@@ -60,6 +67,7 @@ impl SentVolumes {
     /// True if `volume` answers one that was sent. That one and those sent before
     /// it are done with: their echoes were skipped or have already been heard.
     fn take_echo(&mut self, volume: u16) -> bool {
+        self.heard = Some(volume);
         let Some(echo) = self.values[..self.count].iter().position(|&sent| sent == volume) else { return false };
         self.values.copy_within(echo + 1..self.count, 0);
         self.count -= echo + 1;
@@ -357,6 +365,8 @@ impl<E: Engine> Player<E> {
             CoreEvent::AwaitingPairing { device_name } => self.set_session(Session::AwaitingPairing { device_name }),
             CoreEvent::Connected { username } => {
                 self.reconnect_attempt = 0;
+                // The engine before this one won't answer any more.
+                self.sent_volumes = SentVolumes::new();
                 self.set_has_connected(true);
                 self.set_session(Session::Connected { username });
                 if let Some(request) = self.pending_playback.take() {

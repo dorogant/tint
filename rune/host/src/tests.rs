@@ -3,8 +3,8 @@
 //! the server is made up. `Tokens`, `Client`, the session and the interface's
 //! state are the ones the app runs, and nothing leaves this machine.
 //!
-//! Every name, ID and token here is invented. No test signs in, opens a
-//! browser, plays sound or reads anybody's library.
+//! Every name, ID and token here is invented. No test signs in to Spotify, opens
+//! a browser, plays sound or reads anybody's library.
 
 use crate::artwork::Covers;
 use crate::catalog;
@@ -34,6 +34,7 @@ use tint_web::{Client, Endpoints, Grant, MemoryGrantStore, Tokens};
 mod ahead;
 mod asleep;
 mod editing;
+mod following;
 mod here;
 mod kept;
 mod looks;
@@ -103,6 +104,11 @@ impl Reply {
     /// Too many of these today.
     fn in_hours(hours: u32) -> Option<Reply> {
         Reply::status(429).map(|reply| Reply { wait: hours * 3600, ..reply })
+    }
+
+    /// Whatever became of the request, its answer never comes.
+    fn lost() -> Option<Reply> {
+        Some(Reply { status: 0, body: String::new(), wait: 0 })
     }
 
     fn empty() -> Option<Reply> {
@@ -184,6 +190,9 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>, sent: 
     let request = Request { method: method.to_owned(), path: path.to_owned(), query, packing, body };
     log.lock().unwrap().push(request.clone());
     let reply = handler(&request).or_else(|| anything(&request)).expect("an answer for every request");
+    if reply.status == 0 {
+        return;
+    }
     let wait = if reply.wait > 0 { format!("Retry-After: {}\r\n", reply.wait) } else { String::new() };
     let packs = request.packing.as_deref() == Some("gzip") && !reply.body.is_empty();
     let body = if packs { gzip(reply.body.as_bytes()) } else { reply.body.into_bytes() };
@@ -358,6 +367,7 @@ fn anything(request: &Request) -> Option<Reply> {
         ["me", "player"] => Reply::empty(),
         ["me", "player", "devices"] => devices(&[]),
         ["me", "player", "queue"] => Reply::json(r#"{"currently_playing":null,"queue":[]}"#),
+        ["me", "following"] => Reply::json(r#"{"artists":{"items":[],"next":null,"cursors":{"after":null},"total":0,"limit":50}}"#),
         ["me", "library", "contains"] => Reply::json("[false]"),
         _ => Reply::json(page(&[], 0, 0, false)),
     }

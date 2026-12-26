@@ -2,8 +2,9 @@
 
 use super::*;
 use tint_ui::app::State;
-use tint_ui::model::{Account, ArtId, Card, Collection, CollectionKind, Entry, Library};
-use tint_ui::settings::Size;
+use tint_ui::library::Action;
+use tint_ui::model::{Account, ArtId, Card, Collection, CollectionKind, Consent, Entry, Library};
+use tint_ui::settings::{Language, Size};
 use tint_ui::transport::Command;
 
 const PAGE: &str = "spotify:playlist:1";
@@ -765,4 +766,173 @@ fn the_large_button_of_a_page_that_plays_pauses_it_and_goes_on() {
     turn(&mut runtime, "playlist-3");
     assert_eq!(says(&runtime), 1);
     assert!(matches!(&pressed(&mut runtime)[..], [Intent::Play(Play::Context { .. })]));
+}
+
+/// Those the listener follows, by name, and whether they do on each one's own page.
+#[test]
+fn an_artist_let_go_or_followed_on_their_page_is_gone_from_the_others_or_among_them() {
+    let mut runtime = open(SIZE, 1.0);
+    let names = |runtime: &Runtime<Tint>| -> Vec<String> { runtime.state.library.artists.ready().unwrap().iter().map(|card| card.title.clone()).collect() };
+    let says = |runtime: &Runtime<Tint>, name: &str| {
+        let tree = runtime.accessibility_tree();
+        tree.nodes.iter().any(|(_, node)| [node.label(), node.value()].contains(&Some(name)))
+    };
+    turn(&mut runtime, "artists-link");
+    assert_eq!((runtime.state.nav.current(), runtime.state.nav.section()), (&Route::Artists, &Route::Artists));
+    assert_eq!(names(&runtime), ["City Lights", "Juniper", "Low Season", "Mira Vale", "Neon Choir", "Northline", "The Hours"]);
+    assert!(says(&runtime, "7 artists"));
+    // The first one there, and their page has their portrait.
+    turn(&mut runtime, "followed-0");
+    assert_eq!(runtime.state.nav.current(), &Route::Artist("7".into()));
+    assert!(says(&runtime, "Following"));
+    turn(&mut runtime, "collection-follow");
+    assert!(says(&runtime, "Follow") && !says(&runtime, "Following"));
+    turn(&mut runtime, "back");
+    assert!(names(&runtime).len() == 6 && says(&runtime, "6 artists") && !says(&runtime, "City Lights"));
+    // One nobody followed takes their place by name.
+    runtime.update(|app, _| _ = app.nav.open("spotify:artist:3"));
+    settle(&mut runtime);
+    turn(&mut runtime, "collection-follow");
+    assert_eq!(names(&runtime)[..2], ["Iris Bloom", "Juniper"]);
+    // Only an artist is followed, and nobody while it isn't known.
+    runtime.update(|app, _| app.library.following.clear());
+    settle(&mut runtime);
+    assert!(runtime.find("collection-follow").is_none());
+    turn(&mut runtime, "playlist-1");
+    assert!(runtime.find("collection-follow").is_none());
+}
+
+#[test]
+fn the_page_of_artists_says_what_it_waits_for_and_how_to_ask_again() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "artists-link");
+    arrives(&mut runtime, |state| state.library.artists = Loadable::Loading);
+    assert!(runtime.find("page-loading").is_some());
+    arrives(&mut runtime, |state| state.library.artists = Loadable::Failed(refusal()));
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "page-again");
+    assert_eq!(log(&mut runtime), [Intent::Library(Action::Artists)]);
+    arrives(&mut runtime, |state| state.library.artists = Loadable::Ready(Vec::new()));
+    settle(&mut runtime);
+    assert!(runtime.find("artists-empty").is_some());
+}
+
+/// As with the albums, and two hundred portraits are fewer lines of them.
+#[test]
+fn a_page_of_a_thousand_artists_builds_the_ones_in_view() {
+    let mut runtime = open(SIZE, 1.0);
+    let artist = |index: usize| Card { uri: format!("spotify:artist:many{index}"), title: format!("Artist {index}"), subtitle: None, art: None };
+    runtime.state.library.artists = Loadable::Ready((0..1000).map(artist).collect());
+    turn(&mut runtime, "artists-link");
+    let built = |runtime: &Runtime<Tint>| (0..1000).filter(|index| runtime.find(&format!("followed-{index}")).is_some()).collect::<Vec<_>>();
+    let first = built(&runtime);
+    assert!(first[0] == 0 && first.len() < 120, "{} are built", first.len());
+    let [x, y, w, h] = rect(&runtime, "followed-0");
+    assert!(close(w, 128.0) && h > w, "a portrait is {w} by {h}");
+    runtime.wheel(x + w / 2.0, y + h / 2.0, -10_000.0);
+    settle(&mut runtime);
+    let later = built(&runtime);
+    assert!(later[0] > 100 && later.len() < 120, "{} are built from {}", later.len(), later[0]);
+}
+
+/// A sign-in from before Tint could follow anybody: one press asks Spotify, and one leaves it.
+#[test]
+fn a_page_that_needs_spotifys_word_offers_to_ask_for_it() {
+    let mut runtime = open(SIZE, 1.0);
+    let artist = "spotify:artist:3";
+    runtime.update(move |app, _| {
+        app.nav.open(artist);
+        app.library.consent = Some(Consent { artist: artist.into(), followed: true, asking: false });
+    });
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "consent-allow");
+    assert_eq!(log(&mut runtime), [Intent::Library(Action::Allow(true))]);
+    settle(&mut runtime);
+    // The browser has it now, and can be sent there once more.
+    assert!(runtime.state.library.consent.as_ref().is_some_and(|consent| consent.asking));
+    tap(&mut runtime, "consent-allow");
+    tap(&mut runtime, "consent-back");
+    assert_eq!(log(&mut runtime), [Intent::Library(Action::Allow(true)), Intent::Library(Action::Allow(false))]);
+    settle(&mut runtime);
+    assert!(runtime.find("consent-allow").is_none());
+    // On that artist's page and no other.
+    runtime.update(move |app, _| {
+        app.library.consent = Some(Consent { artist: artist.into(), followed: true, asking: true });
+        app.nav.open("spotify:artist:0");
+    });
+    settle(&mut runtime);
+    assert!(runtime.find("consent-allow").is_none());
+}
+
+/// Whether they are followed can be known before who they are: from the list of an earlier look, or a quick answer
+/// on a slow line. A press would do nothing then, so there is nothing to press.
+#[test]
+fn an_artist_nobody_knows_by_name_yet_has_no_follow_button() {
+    let mut runtime = open(SIZE, 1.0);
+    let artist = "spotify:artist:somebody";
+    runtime.update(|app, _| _ = app.nav.open("spotify:artist:0"));
+    settle(&mut runtime);
+    let page = runtime.state.library.collection("spotify:artist:0").ready().cloned().expect("a page");
+    runtime.update(move |app, _| {
+        app.library.following.insert(artist.into(), false);
+        app.library.collections.insert(artist.into(), Loadable::Loading);
+        app.nav.open(artist);
+    });
+    settle(&mut runtime);
+    assert!(runtime.find("collection-play").is_some() && runtime.find("collection-follow").is_none());
+    runtime.update(move |app, _| {
+        app.library.collections.insert(artist.into(), Loadable::Ready(Collection { title: "Somebody".into(), ..page }));
+    });
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "collection-follow");
+    assert_eq!(log(&mut runtime), [Intent::Library(Action::Follow { artist: artist.into(), followed: true })]);
+}
+
+/// Follow says so in words, in both languages, in the narrowest window, at every size and beside a name of any
+/// length, and so does what asks for Spotify's permission. Nothing beside it moves with a press.
+#[test]
+fn follow_is_written_out_and_fits_wherever_it_stands() {
+    for (language, words) in [(Language::English, ["Follow", "Following"]), (Language::Ukrainian, ["Стежити", "Ви стежите"])] {
+        for &size in Size::ALL {
+            let mut runtime = open(MIN_SIZE, 1.0);
+            runtime.update(move |app, _| {
+                (app.settings.language, app.settings.size) = (language, size);
+                app.nav.open("spotify:artist:3");
+            });
+            settle(&mut runtime);
+            runtime.update(|app, _| {
+                let Some(Loadable::Ready(page)) = app.library.collections.get_mut("spotify:artist:3") else { panic!("no page") };
+                page.title = "The Orchestra of a Small Town and Everybody Who Ever Played in It for a Winter or Two".into();
+            });
+            settle(&mut runtime);
+            let mut before = None;
+            for word in words {
+                let [x, y, w, h] = rect(&runtime, "collection-follow");
+                let text = runtime.elements().into_iter().find(|element| element.text.as_deref() == Some(word)).unwrap_or_else(|| panic!("no {word}"));
+                let [left, _, wide, _] = text.rect;
+                assert!(!text.text_cut && left > x && left + wide < x + w && x + w < MIN_SIZE.0, "{word} at {size:?}");
+                let there = (rect(&runtime, "collection-shuffle"), x, y, h);
+                assert!(*before.get_or_insert(there) == there, "something moved for {word} at {size:?}");
+                turn(&mut runtime, "collection-follow");
+            }
+            for asking in [false, true] {
+                runtime.update(move |app, _| app.library.consent = Some(Consent { artist: "spotify:artist:3".into(), followed: true, asking }));
+                settle(&mut runtime);
+                let [left, top, wide, high] = rect(&runtime, "consent-remark");
+                assert!(left + wide < MIN_SIZE.0, "the note leaves the window at {size:?}");
+                for key in ["consent-allow", "consent-back"] {
+                    let [x, y, w, h] = rect(&runtime, key);
+                    assert!(x >= left && x + w <= left + wide && y >= top && y + h <= top + high, "{key} leaves its note at {size:?}");
+                }
+                let inside = |rect: [f32; 4]| rect[0] >= left && rect[0] < left + wide && rect[1] >= top && rect[1] < top + high;
+                let cut: Vec<_> = runtime.elements().into_iter().filter(|element| element.text_cut && inside(element.rect)).map(|element| element.text).collect();
+                assert!(cut.is_empty(), "{cut:?} at {size:?}");
+                // The words have room to be read in: a note is no column of single words.
+                assert!(high < 110.0, "the note is {high} tall at {size:?}, {language:?}");
+            }
+        }
+    }
 }

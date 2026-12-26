@@ -2,13 +2,13 @@
 //! was played lately, and shelves of artists and albums. The cards the shelves
 //! are made of fill the page of saved albums as well.
 
-use crate::app::{Intent, Tint};
+use crate::app::{Intent, State, Tint};
 use crate::backdrop::band::{Of, number};
 use crate::components::cover;
 use crate::fx;
-use crate::icons::{ALBUMS, ALERT, BACK, FORWARD, PAUSE, PLAY};
+use crate::icons::{ALBUMS, ALERT, ARTISTS, BACK, FORWARD, PAUSE, PLAY};
 use crate::library::song::{answering, titles};
-use crate::library::{answers, asking, face, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, pressed, remark, settle, standin, waiting};
+use crate::library::{Action, answers, asking, face, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, pressed, remark, settle, standin, waiting};
 use crate::model::{ArtId, Card, Home, Loadable, Play, Recent, Shelf, ShelfKind, Track};
 use crate::navigation::Arrival;
 use crate::theme::{BLACK, Scale, WHITE, accent, accent_hex, accent_hover, bouncy};
@@ -549,29 +549,31 @@ fn built(at: f32, count: usize, pitch: f32, width: f32) -> Range<usize> {
     first.saturating_sub(PAST).min(end)..end
 }
 
-/// How covers stand in lines on a page `width` across: how many to a line, how far from one to
-/// the next, and the height of a line. A cover keeps one size, so it is decoded once whatever the
-/// window's width; the columns share out the room that is left.
-pub(crate) fn ranks(s: Scale, width: f32) -> (usize, f32, f32) {
-    let (side, height) = card_size(s, ShelfKind::Covers);
+/// How cards of a `kind` stand in lines on a page `width` across: how many to a line, how far from
+/// one to the next, and the height of a line. A cover keeps one size, so it is decoded once whatever
+/// the window's width; the columns share out the room that is left.
+pub(crate) fn ranks(s: Scale, kind: ShelfKind, width: f32) -> (usize, f32, f32) {
+    let (side, height) = card_size(s, kind);
     let least = side + s.plate * 2.0;
     let columns = (((width + s.plate * 2.0) / least) as usize).max(1);
     (columns, (width + s.plate * 2.0) / columns as f32, height + s.plate * 2.0 + s.px(4.0))
 }
 
-/// `count` covers in lines. Only the lines near the ones in view are built, and the pictures of the
+/// `count` cards of a `kind` in lines. Only the lines near the ones in view are built, and the pictures of the
 /// line after those, which `art` tells, are had ready. `card` draws the cover at a place of the list,
 /// and the place itself is keyed by `name`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lines(
     app: &Tint,
     key: &'static str,
     name: &'static str,
+    kind: ShelfKind,
     width: f32,
     count: usize,
     art: impl Fn(&Tint, usize) -> Option<ArtId> + 'static,
     card: impl Fn(&Tint, usize) -> El + 'static,
 ) -> El {
-    let (columns, pitch, line) = ranks(app.scale(), width);
+    let (columns, pitch, line) = ranks(app.scale(), kind, width);
     col().key(key).w(width).growth(GrowthSpec::default()).virtual_rows(
         count.div_ceil(columns),
         line,
@@ -580,7 +582,7 @@ pub(crate) fn lines(
             let first = line_at * columns;
             let (before, after) = (first.saturating_sub(columns)..first, first + columns..count.min(first + columns * 2));
             for art in before.chain(after).filter_map(|index| art(app, index)) {
-                app.art.ready(&art, card_size(app.scale(), ShelfKind::Covers).0);
+                app.art.ready(&art, card_size(app.scale(), kind).0);
             }
             (first..count.min(first + columns)).fold(el().h(line), |place, index| {
                 let at = (index - first) as f32 * pitch;
@@ -590,44 +592,93 @@ pub(crate) fn lines(
     )
 }
 
-/// The place of a cover that is on its way, with its name's.
-pub(crate) fn blank(s: Scale) -> El {
-    let (side, height) = card_size(s, ShelfKind::Covers);
-    col().size(side, height).child(ghost(side, side, s.px(8.0))).child(ghost(s.px(110.0), s.px(10.0), s.px(5.0)).mt(s.px(12.0)))
+/// The place of a cover that is on its way, or of a portrait, with its name's.
+pub(crate) fn blank(s: Scale, kind: ShelfKind) -> El {
+    let (side, height) = card_size(s, kind);
+    let (radius, words) = if kind == ShelfKind::Artists { (side / 2.0, 80.0) } else { (s.px(8.0), 110.0) };
+    let words = ghost(s.px(words), s.px(10.0), s.px(5.0)).mt(s.px(12.0));
+    let words = if kind == ShelfKind::Artists { words.self_center() } else { words };
+    col().size(side, height).child(ghost(side, side, radius)).child(words)
+}
+
+/// A page with a card for everything there is of one kind.
+struct Wall {
+    /// What the page is keyed by, and one of its cards.
+    key: &'static str,
+    name: &'static str,
+    title: &'static str,
+    kind: ShelfKind,
+    glyph: &'static Icon,
+    cards: fn(&State) -> &Loadable<Vec<Card>>,
+    /// "12 albums".
+    count: fn(u64) -> String,
+    /// What it says with nothing on it.
+    nothing: (&'static str, String),
+    /// Asks for all of it again.
+    again: Intent,
 }
 
 /// Every saved album.
 pub fn albums(app: &Tint, width: f32) -> El {
+    let nothing = ("No saved albums yet", fill("Albums you save in %@ show here.", &["Spotify"]));
+    wall(app, width, Wall {
+        key: "albums",
+        name: "album",
+        title: "Albums",
+        kind: ShelfKind::Covers,
+        glyph: &ALBUMS,
+        cards: |app| &app.library.albums,
+        count: words::albums,
+        nothing,
+        again: Intent::LoadLibrary,
+    })
+}
+
+/// Everybody the listener follows.
+pub fn artists(app: &Tint, width: f32) -> El {
+    let nothing = ("No artists yet", t("You don't follow any artists yet. Open an artist's page and press Follow.").to_owned());
+    wall(app, width, Wall {
+        key: "artists",
+        name: "followed",
+        title: "Artists",
+        kind: ShelfKind::Artists,
+        glyph: &ARTISTS,
+        cards: |app| &app.library.artists,
+        count: words::artists,
+        nothing,
+        again: Intent::Library(Action::Artists),
+    })
+}
+
+fn wall(app: &Tint, width: f32, wall: Wall) -> El {
     let s = app.scale();
-    let data = &app.library.albums;
+    let Wall { key, name, title, kind, glyph, cards: list, count, nothing, again } = wall;
     let count_height = s.px(17.0);
+    let page = || col().key(format!("{key}-page"));
     let heading = |count: El| {
-        let title = s.label(t("Albums"), 32.0, 800.0, 0.94).key("albums-title").role("heading").h(s.px(38.0));
-        col().key("albums-heading").gap(s.px(6.0)).child(title).child(count)
+        let title = s.label(t(title), 32.0, 800.0, 0.94).key(format!("{key}-title")).role("heading").h(s.px(38.0));
+        col().key(format!("{key}-heading")).gap(s.px(6.0)).child(title).child(count.key(format!("{key}-count")))
     };
-    let cards = match data {
+    let cards = match list(app) {
         Loadable::Ready(cards) => cards,
-        Loadable::Failed(message) => {
-            let note = remark(app, &ALERT, message, Some(Intent::LoadLibrary), width);
-            return col().key("albums-page").gap(s.px(20.0)).child(heading(el().key("albums-count"))).child(note);
-        }
+        Loadable::Failed(message) => return page().gap(s.px(20.0)).child(heading(el())).child(remark(app, &ALERT, message, Some(again), width)),
         Loadable::Idle | Loadable::Loading => {
-            let (columns, pitch, line) = ranks(s, width);
-            let line = |_| (0..columns).fold(row().h(line), |line, _| line.child(el().w(pitch).child(blank(s))));
+            let (columns, pitch, line) = ranks(s, kind, width);
+            let line = |_| (0..columns).fold(row().h(line), |line, _| line.child(el().w(pitch).child(blank(s, kind))));
             let outline = (0..2).map(line).fold(col(), |lines, line| lines.child(line));
-            let count = row().key("albums-count").h(count_height).center_y().child(ghost(s.px(64.0), s.px(9.0), s.px(4.5)));
-            return col().key("albums-page").gap(s.section_gap).child(heading(count)).child(waiting(outline));
+            let count = row().h(count_height).center_y().child(ghost(s.px(64.0), s.px(9.0), s.px(4.5)));
+            return page().gap(s.section_gap).child(heading(count)).child(waiting(outline));
         }
     };
     if cards.is_empty() {
-        let words = fill("Albums you save in %@ show here.", &["Spotify"]);
-        return standin(app, "albums-empty", crate::library::badge("albums", &ALBUMS, s.px(72.0), s.px(20.0)), t("No saved albums yet"), &words);
+        let (title, words) = nothing;
+        return standin(app, format!("{key}-empty"), crate::library::badge(key, glyph, s.px(72.0), s.px(20.0)), t(title), &words);
     }
-    let count = s.label(words::albums(cards.len() as u64), 13.0, 400.0, 0.62).key("albums-count").h(count_height);
-    let art = |app: &Tint, index: usize| app.library.albums.ready()?.get(index)?.art.clone();
-    let lines = lines(app, "albums", "album", width, cards.len(), art, |app: &Tint, index| {
-        let album = app.library.albums.ready().and_then(|albums| albums.get(index));
-        album.map_or_else(el, |album| card(app, album, ShelfKind::Covers, format!("album-{index}"), format!("album-play-{index}")))
+    let count = s.label(count(cards.len() as u64), 13.0, 400.0, 0.62).h(count_height);
+    let art = move |app: &Tint, index: usize| list(app).ready()?.get(index)?.art.clone();
+    let lines = lines(app, key, name, kind, width, cards.len(), art, move |app: &Tint, index| {
+        let shown = list(app).ready().and_then(|cards| cards.get(index));
+        shown.map_or_else(el, |shown| card(app, shown, kind, format!("{name}-{index}"), format!("{name}-play-{index}")))
     });
-    col().key("albums-page").gap(s.section_gap).child(heading(count)).child(lines)
+    page().gap(s.section_gap).child(heading(count)).child(lines)
 }

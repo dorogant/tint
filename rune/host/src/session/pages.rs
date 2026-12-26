@@ -172,6 +172,7 @@ impl Session {
         self.showing = None;
         let artist = if let Route::Artist(id) | Route::Releases(id) = route { Some(uri::uri(Kind::Artist, id)) } else { None };
         self.look_away(artist.as_deref());
+        self.forget_consent(state);
         match route {
             Route::Home => {
                 state.hour = super::hour();
@@ -194,7 +195,12 @@ impl Session {
                 self.used(state, id);
                 self.open_album(state, id);
             }
-            Route::Artist(id) | Route::Releases(id) => self.open_artist(state, id),
+            Route::Artist(id) => {
+                self.open_artist(state, id);
+                self.look_at_artist(state, id);
+            }
+            Route::Releases(id) => self.open_artist(state, id),
+            Route::Artists => self.open_artists(state, false),
             Route::Stats => self.rank(state),
             Route::Albums if matches!(state.library.albums, Loadable::Failed(_)) => self.reload(state),
             Route::Albums => self.look_at_albums(state),

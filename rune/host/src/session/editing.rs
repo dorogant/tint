@@ -86,6 +86,7 @@ pub(super) enum Change {
     /// With how many songs were liked before.
     Like(LikeChange, Option<u32>),
     Album { uri: String, saved: bool },
+    Artist { uri: String, followed: bool },
     Create { name: String, song: String },
     Songs(Songs),
 }
@@ -116,6 +117,7 @@ enum How {
 pub(super) enum Made {
     Like(LikeChange, Option<u32>, Result<(), ApiError>),
     Album { uri: String, saved: bool, result: Result<(), ApiError> },
+    Artist { uri: String, followed: bool, result: Result<(), ApiError> },
     /// The playlist for a song, and why the song isn't in it, if it isn't.
     Playlist(String, Result<(PlaylistRef, Option<ApiError>), ApiError>),
     Songs {
@@ -135,6 +137,11 @@ struct Left {
     astray: bool,
 }
 
+fn keep(client: &Client, uri: &String, kept: bool) -> Result<(), ApiError> {
+    let uris = slice::from_ref(uri);
+    if kept { client.save_to_library(uris) } else { client.remove_from_library(uris) }
+}
+
 impl Edit {
     fn run(self, client: &Client, remote: &mut Remote, left: &mut HashMap<String, Left>) -> Loaded {
         let made = match self.change {
@@ -142,11 +149,9 @@ impl Edit {
                 let result = change.run(client);
                 Made::Like(change, total, result)
             }
-            Change::Album { uri, saved } => {
-                let album = slice::from_ref(&uri);
-                let result = if saved { client.save_to_library(album) } else { client.remove_from_library(album) };
-                Made::Album { uri, saved, result }
-            }
+            Change::Album { uri, saved } => Made::Album { result: keep(client, &uri, saved), uri, saved },
+            // Spotify has them in the library as it has the albums.
+            Change::Artist { uri, followed } => Made::Artist { result: keep(client, &uri, followed), uri, followed },
             Change::Create { name, song } => {
                 let made = client.create_playlist(&name).map(|mut playlist| {
                     let added = client.add_to_playlist(&playlist.id, slice::from_ref(&song), None);
@@ -283,6 +288,10 @@ impl Session {
             Action::Queue { song } => self.line_up(state, song),
             Action::Pin { playlist, pinned } => self.pin(state, &playlist, pinned),
             Action::Save { album, saved } => self.save_album(state, &album, saved),
+            Action::Follow { artist, followed } => self.follow_artist(state, &artist, followed),
+            Action::Artists => self.open_artists(state, true),
+            // The browser is the window's (`Live`).
+            Action::Allow(_) => {}
             Action::Add { playlist, song } => self.put(state, playlist, vec![song]),
             Action::AddLinks { playlist, text } => match catalog::songs_in(&text) {
                 songs if songs.is_empty() => state.say(NOT_SONGS, true),
@@ -469,6 +478,7 @@ impl Session {
         match made {
             Made::Like(change, total, result) => self.liked(state, change, total, result, said, together),
             Made::Album { uri, saved, result } => self.album_saved(state, &uri, saved, result, said),
+            Made::Artist { uri, followed, result } => self.artist_followed(state, &uri, followed, result, said),
             Made::Playlist(song, made) => self.created(state, &song, made),
             Made::Songs { songs, version, elsewhere } => self.edited(state, songs, version, elsewhere, said, together),
         }

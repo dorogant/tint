@@ -9,6 +9,7 @@ describe('the library', () => {
   test.each([
     ['Songs', 'Liked Songs'],
     ['Albums', 'Albums'],
+    ['Artists', 'Artists'],
     ['Stats', 'Stats'],
     ['Night Drive', 'Night Drive'],
   ])('%s opens from the sidebar', async (name, heading, { screen }) => {
@@ -84,6 +85,20 @@ describe('the library', () => {
     await screen.getByRole('switch', 'Remove from Library').tap();
     await screen.getByRole('switch', 'Save to Library').tap();
     await expect(screen.getByRole('switch', 'Remove from Library')).toBeVisible();
+  });
+
+  test('an artist is let go on their page and followed again', async ({ screen }) => {
+    await screen.getByRole('switch', 'Artists').tap();
+    await expect(screen.getByTestId('artists-count')).toContainText('7 artists');
+    await screen.getByRole('button', 'Mira Vale').first().tap();
+    await expect(screen.getByTestId('collection-follow')).toHaveAccessibleName('Following');
+    await screen.getByTestId('collection-follow').tap();
+    await expect(screen.getByTestId('collection-follow')).toHaveAccessibleName('Follow');
+    await screen.getByTestId('collection-follow').tap();
+    await expect(screen.getByTestId('collection-follow')).toHaveAccessibleName('Following');
+    await screen.getByRole('button', 'Back').tap();
+    await expect(screen.getByTestId('artists-count')).toContainText('7 artists');
+    await expect(screen.getByRole('button', 'Mira Vale').first()).toBeVisible();
   });
 
   test('a search leads to an artist, and Back to what was found', async ({ screen }) => {

@@ -12,6 +12,7 @@
 mod ahead;
 mod albums;
 mod editing;
+mod following;
 mod pages;
 mod releases;
 
@@ -29,6 +30,8 @@ use ahead::Ahead;
 use albums::Albums;
 pub use ahead::Queued;
 use editing::{Edits, Made, unix_now};
+pub use following::Followed;
+use following::Following;
 use pages::{Known, Listed, Version};
 use releases::{Front, Sight};
 use rune::Waker;
@@ -103,6 +106,8 @@ pub struct Setup {
     pub known: LibraryChanges,
     /// Where its answers are kept. None where nothing is.
     pub answers: Option<Arc<Answers>>,
+    /// The artists the listener followed then.
+    pub artists: Option<Followed>,
     /// The song that was on the bar when Tint was closed.
     pub song: Option<Song>,
     /// What was searched for, the latest first.
@@ -134,7 +139,8 @@ impl Setup {
         library.set_recents(vault.load(RECENTS).unwrap_or_default());
         let known = client.recalling().map_or(LibraryChanges::NONE, |kept| library.recall(&kept));
         let song = answers.as_ref().and_then(|answers| answers.song());
-        Setup { client, remote, lyrics, finder, library, known, answers, song, searches: searches(&vault), vault, history }
+        let artists = answers.as_ref().and_then(|answers| answers.followed());
+        Setup { client, remote, lyrics, finder, library, known, answers, artists, song, searches: searches(&vault), vault, history }
     }
 }
 
@@ -209,6 +215,11 @@ enum Loaded {
     LikedCount(Result<Option<u32>, ApiError>),
     /// The album saved last, and how many there are.
     NewestAlbum(Result<Paging<SavedAlbum>, ApiError>),
+    /// Everybody the listener follows, and whether they follow one artist.
+    Followed(Result<Followed, ApiError>),
+    Follows(String, Result<bool, ApiError>),
+    /// What came of asking the listener whether Tint may change that, the time with this number.
+    Allowed(u64, Result<(), String>),
     /// All the songs of a playlist, and the version they are of.
     Songs(String, Option<String>, Result<Vec<String>, ApiError>),
     /// A change to the library, what is said if it worked, and whether something
@@ -338,6 +349,8 @@ pub struct Session {
     remote: Remote,
     /// For what an artist put out, with a wait of its own.
     discography: Client,
+    /// For whom the listener follows.
+    followers: Client,
     answers: Option<Arc<Answers>>,
     wake: Waker,
     worker: Worker,
@@ -385,6 +398,8 @@ pub struct Session {
     edits: Edits,
     /// The albums saved or taken out here, which the library doesn't know of.
     albums: Albums,
+    /// The artists the listener follows, which it doesn't know of either.
+    following: Following,
     /// When the saved albums were last asked about, on the app clock, and how many Spotify said
     /// there are where so many were shown.
     albums_seen: (f64, Option<(u32, usize)>),
@@ -478,7 +493,7 @@ impl Drop for Session {
 
 impl Session {
     pub fn open(setup: Setup, covers: Covers, state: &mut State, wake: Waker) -> Session {
-        let Setup { client, remote, lyrics, finder, library, known, answers, song, searches, vault, history } = setup;
+        let Setup { client, remote, lyrics, finder, library, known, answers, artists, song, searches, vault, history } = setup;
         state.search.history = History::of(searches);
         let was = song.filter(|_| state.player.service == Service::Spotify && state.player.track.is_none());
         if let Some(Song { left, palette, shuffle, repeat, volume, .. }) = &was {
@@ -503,6 +518,7 @@ impl Session {
             worker: Worker::new(client.clone(), remote, wake.clone()),
             edits: Edits::new(apart(&client), versions.clone(), loads.clone(), wake.clone()),
             albums: Albums::default(),
+            following: Following::recalling(artists),
             albums_seen: (state.now, None),
             albums_moved: None,
             words: Words::new(lyrics, wake.clone()),
@@ -510,6 +526,7 @@ impl Session {
             askers: Vec::new(),
             seeker: apart(&client),
             discography: apart(&client),
+            followers: apart(&client),
             client,
             answers,
             remote: versions,
@@ -583,6 +600,7 @@ impl Session {
             playlists: Loadable::Loading,
             albums: Loadable::Loading,
             home: Loadable::Loading,
+            artists: session.following.shown().map_or(Loadable::Idle, Loadable::Ready),
             hidden: catalog::hidden(&session.library),
             pinned: catalog::pinned(&session.library),
             ..Shown::default()
@@ -897,6 +915,7 @@ impl Session {
                 // One that is on its way is as good as another, unless albums that are kept here were taken for it.
                 let kept = self.doubt_albums();
                 self.again |= kept && self.parts > 0;
+                self.doubt_artists(state);
                 self.reload(state);
             }
             Intent::LoadRanking => self.rank(state),
@@ -1592,6 +1611,9 @@ impl Session {
                 return self.place(state);
             }
             Loaded::NewestAlbum(newest) => self.compare_albums(state, newest),
+            Loaded::Followed(artists) => self.artists_read(state, artists),
+            Loaded::Follows(artist, followed) => return self.follows(state, &artist, followed),
+            Loaded::Allowed(ticket, answer) => return self.allowed(state, ticket, answer),
             Loaded::Songs(id, version, songs) => return self.read(state, id, version, songs),
             Loaded::Made(made, said, together) => self.made(state, *made, said, &together),
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
@@ -1739,10 +1761,12 @@ impl Session {
         if left.is_some() {
             self.owed = false;
         }
-        let left = left.filter(|route| matches!(route, Route::Home | Route::Albums));
         let mut changed = left.is_some();
-        if let Some(route) = left {
-            self.show(state, &route);
+        match left {
+            Some(route @ (Route::Home | Route::Albums | Route::Artists)) => self.show(state, &route),
+            // Nothing is asked about them behind a hidden window.
+            Some(Route::Artist(id)) => self.look_at_artist(state, &id),
+            _ => changed = false,
         }
         if self.visible && let Some(request) = self.queries.poll(state.now) {
             self.search(request);

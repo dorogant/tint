@@ -9,7 +9,7 @@
 use super::gleam;
 use super::order::{Look, Sort};
 use super::song::{At, Carried, credits, dots, keep, slip, way};
-use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, leads, picture, pressed, releases, remark, song, title, waiting};
+use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, leads, picture, pressed, releases, remark, remark_on, song, title, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::backdrop::band::RIB;
 use crate::components::{coin, cover, swapped, waits};
@@ -87,8 +87,25 @@ pub fn collection(app: &Tint, uri: &str, width: f32, tall: f32) -> El {
     if let Some(band) = band(app, uri) {
         page = page.child(band.h(art + s.px(BAND)));
     }
-    let page = page.child(heading(app, uri, data, width, art).key("collection-heading")).child(songs);
+    let page = page.child(heading(app, uri, data, width, art).key("collection-heading")).children(consent(app, uri, width)).child(songs);
     gleam::lit(app, page, gleam::Over::Heading, art + s.px(BAND))
+}
+
+/// What stands between a press on Follow and the artist being followed: a sign-in from before Tint could do
+/// that doesn't let it, and Spotify has to ask the listener once.
+fn consent(app: &Tint, uri: &str, width: f32) -> Option<El> {
+    let consent = app.library.consent.as_ref().filter(|consent| consent.artist == uri)?;
+    let (words, press, back) = if consent.asking {
+        ("Finish signing in to Spotify in your browser.", "Open the browser again", "Cancel")
+    } else {
+        ("Tint needs Spotify's permission once more to change which artists you follow.", "Ask Spotify", "Not now")
+    };
+    let button = |key: &'static str, name: &str, on: bool| {
+        form::push(app, key, name, true, move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Library(Action::Allow(on))))
+    };
+    let note = remark_on(app, "consent", &LOCK, words, None, width);
+    let note = note.child(button("consent-allow", press, true)).child(button("consent-back", back, false));
+    Some(note.mt(app.scale().px(24.0)))
 }
 
 /// The picture of the thing at `uri`: Some(None) for one that has no picture,
@@ -335,8 +352,8 @@ fn about(app: &Tint, collection: &Collection, width: f32) -> El {
     row().w_full().center_y().child(names).child(line(dot)).child(line(&rest))
 }
 
-/// Play, Shuffle and what keeps it: for an album a place among the saved ones, for a
-/// playlist one of its own in the sidebar.
+/// Play, Shuffle and what keeps it: for an album a place among the saved ones, for an artist one among
+/// those the listener follows, for a playlist one of its own in the sidebar.
 fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collection>) -> El {
     let s = app.scale();
     // A playlist, an album or an artist starts by its address, whether or not its
@@ -398,6 +415,16 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
             app.answer(tx, "collection-save");
             app.send(tx, Intent::Library(Action::Save { album: album.clone(), saved: !saved }));
         }));
+    }
+    // An artist is followed in words: a plus beside Shuffle doesn't say what it adds, or to what. Once they are
+    // followed there is nothing more to do here, and the button steps back.
+    if let Some(followed) = super::followed(app, uri) {
+        let artist = uri.to_owned();
+        let (mark, name) = if followed { (Some(&SAVED), "Following") } else { (None, "Follow") };
+        let follow = form::marked(app, "collection-follow", mark, name, true, move |app: &mut Tint, tx: &mut Tx| {
+            app.send(tx, Intent::Library(Action::Follow { artist: artist.clone(), followed: !followed }));
+        });
+        buttons = buttons.child(follow.checked(followed).opacity(if followed { 0.7 } else { 1.0 }).ml(s.px(4.0)));
     }
     if let Some(pinned) = super::pinned(app, uri).filter(|_| kind == CollectionKind::Playlist) {
         let name = t(if pinned { "Unpin" } else { "Pin to Sidebar" });

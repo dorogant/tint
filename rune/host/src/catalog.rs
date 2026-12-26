@@ -151,7 +151,7 @@ pub fn home(library: &tint_web::Library, albums: &[Card]) -> Home {
         })
         .collect();
     let recent = home.recent_songs.iter().map(|item| Recent { track: track(&item.track), context: resume_context(item).map(str::to_owned) }).collect();
-    let top = home.top_artists.iter().map(|artist| Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) });
+    let top = home.top_artists.iter().map(|artist| portrait(artist));
     let rest = |cards: &[Card]| cards.iter().filter(|card| shortcuts.iter().all(|tile| tile.uri != card.uri)).cloned().collect();
     let last = if albums.is_empty() {
         Shelf { title: "Playlists".into(), kind: ShelfKind::Covers, cards: rest(&playlists(library)), more: None }
@@ -187,10 +187,9 @@ fn remembered(play: &Play) -> Track {
 
 /// Spotify's ranking of the account, each song numbered by its place.
 pub fn ranking(artists: &[tint_web::Artist], songs: &[tint_web::Track]) -> Ranking {
-    let card = |artist: &tint_web::Artist| Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) };
     let songs = songs.iter().enumerate().map(|(place, song)| Entry::new(place as u64, track(song)));
     Ranking {
-        artists: Shelf { title: "Top artists".into(), kind: ShelfKind::Artists, cards: artists.iter().map(card).collect(), more: None },
+        artists: Shelf { title: "Top artists".into(), kind: ShelfKind::Artists, cards: artists.iter().map(portrait).collect(), more: None },
         songs: songs.collect(),
     }
 }
@@ -246,6 +245,11 @@ pub fn album(page: &AlbumPage) -> Collection {
         entries: entries(&page.entries),
         ..Collection::new(album.uri.clone(), CollectionKind::Album, album.name.clone())
     }
+}
+
+/// An artist among others.
+pub fn portrait(artist: &Artist) -> Card {
+    Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) }
 }
 
 /// An artist's page: the songs search ranks first for the name, which is what

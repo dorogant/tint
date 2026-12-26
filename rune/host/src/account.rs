@@ -24,10 +24,11 @@ use crate::youtube::YouTube;
 use rune::{Tx, WakeKey, Waker, WindowPlacement};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 use tint_artwork::Fetch;
 use tint_ui::app::{Backend, Farewell, Intent, Keyboard, State, Tint};
+use tint_ui::library::Action;
 use tint_ui::model::{Account, Connect, DeveloperApp, Library, Secret, Stage};
 use tint_ui::navigation::{Route, Service};
 use tint_ui::preferences::Section;
@@ -186,11 +187,28 @@ fn developer(chosen: Option<&str>) -> DeveloperApp {
     }
 }
 
-fn authorize(tokens: Tokens, id: &ClientId, cancel: &Arc<Mutex<Option<Cancel>>>, open: impl FnOnce(&str) -> bool) -> Result<Client, String> {
+/// Another sign-in that was just given up lets go of the port it listened on within a few hundredths of a second.
+const LETS_GO: Duration = Duration::from_millis(400);
+
+/// Has the listener sign in in the browser, where `open` shows them the page. `cancel` is held by whoever waits
+/// for it: once nobody does, it is over.
+pub(crate) fn authorize(
+    tokens: Tokens,
+    id: &ClientId,
+    cancel: &Arc<Mutex<Option<Cancel>>>,
+    open: impl FnOnce(&str) -> bool,
+) -> Result<Client, String> {
     // Everything at once: a song started inside a playlist, Queue and Devices,
     // and changing a playlist each need a scope, and asking for them one by one
     // would send the listener to the browser three times.
-    let sign_in = tokens.begin_sign_in(id, Access::Everything).map_err(|error| match error {
+    let since = Instant::now();
+    let begun = loop {
+        match tokens.begin_sign_in(id, Access::Everything) {
+            Err(SignInError::PortUnavailable { .. }) if since.elapsed() < LETS_GO => thread::sleep(LETS_GO / 10),
+            begun => break begun,
+        }
+    };
+    let sign_in = begun.map_err(|error| match error {
         SignInError::PortUnavailable { .. } => "The Spotify callback port is in use. Finish the other sign-in and try again.",
         _ => "Could not begin Spotify sign-in.",
     })?;
@@ -687,6 +705,12 @@ impl Backend for Live {
             }
             Intent::Genres(question) => self.looks.ask(state, question, self.session.as_ref().map(Session::client), self.wake.as_ref()),
             Intent::Updates(action) => self.updates.send(state, action, tint_history::now()),
+            Intent::Library(Action::Allow(on)) => {
+                let computer = self.errands.computer.clone();
+                if let Some(session) = &mut self.session {
+                    session.allow(state, on, move |address| computer.browse(address));
+                }
+            }
             other => match &mut self.session {
                 Some(session) => session.send(state, other),
                 None => self.prepare(state, other),

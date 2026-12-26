@@ -353,10 +353,11 @@ fn back_says_where_it_leads_from_the_player_and_leads_there() {
         assert!(shown > 0.99 && x >= left && x + w <= left + wide, "{name}: its words are at {x}, {w} wide, on a button at {left}, {wide} wide");
         assert!(named(runtime).contains(&format!("Back to {name}")), "{name}: {:?}", named(runtime));
     };
-    let pages: [Page; 6] = [
+    let pages: [Page; 7] = [
         ("Home", |app| app.nav.select(Route::Home)),
         ("Liked Songs", |app| app.nav.select(Route::Songs)),
         ("Albums", |app| app.nav.select(Route::Albums)),
+        ("Artists", |app| app.nav.select(Route::Artists)),
         ("Stats", |app| app.nav.select(Route::Stats)),
         ("Search", |app| app.nav.select(Route::Search)),
         ("On Repeat", |app| app.nav.select(Route::Playlist("3".into()))),

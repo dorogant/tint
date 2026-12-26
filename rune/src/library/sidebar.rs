@@ -6,7 +6,7 @@ use super::song::Carried;
 use super::{Action, Landing, answers, flight, flying, ghost, identities, leads, picture, pressed, retry, settle};
 use crate::app::{Intent, Tint};
 use crate::components::cover;
-use crate::icons::{ALBUMS, EXPLORE, HOME, MORE, MUSIC, PAUSE, PIN, PLAY, STAR, STATS};
+use crate::icons::{ALBUMS, ARTISTS, EXPLORE, HOME, MORE, MUSIC, PAUSE, PIN, PLAY, STAR, STATS};
 use crate::model::{Account, Card, Library, Loadable};
 use crate::navigation::{Route, Service};
 use crate::theme::{TERTIARY, TROUBLE, WHITE, accent, accent_hex, snappy};
@@ -110,10 +110,11 @@ pub(super) fn sidebar(app: &Tint, height: f32, under: f32) -> El {
     let first = leads_with(app.browse.sidebar, step);
     let near = first - step * PAST..first + step * (TURN + PAST) + tall;
     let mut stack = Stack { entries: Vec::new(), top: pad, gap, marked: None, near, ahead: step * AHEAD, passed: 0.0 };
-    let sections: [(&str, &'static str, &'static Icon, Route); 4] = [
+    let sections: [(&str, &'static str, &'static Icon, Route); 5] = [
         ("home-link", "Home", &HOME, Route::Home),
         ("songs-link", "Songs", &STAR, Route::Songs),
         ("albums-link", "Albums", &ALBUMS, Route::Albums),
+        ("artists-link", "Artists", &ARTISTS, Route::Artists),
         ("stats-link", "Stats", &STATS, Route::Stats),
     ];
     let link = |key: &'static str, name: &'static str, glyph: &'static Icon, selected: bool, jumps: bool| {

@@ -228,6 +228,10 @@ pub fn albums(number: u64) -> String {
     count(number, ["album", "albums"], ["альбом", "альбоми", "альбомів"])
 }
 
+pub fn artists(number: u64) -> String {
+    count(number, ["artist", "artists"], ["виконавець", "виконавці", "виконавців"])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -347,6 +347,7 @@ CSS and matches none of them: don't write it from memory.
 | Sidebar, Home, bar | `Sidebar`, `DiscoverPages`, `MiniPlayer` | the same; a press on the bar that is on none of its controls opens Now Playing, and the wheel over the speaker or its slider turns the volume |
 | Playlists, albums, artists, Liked Songs | `CollectionPages`, `TrackList` | a page stands in the light of its cover, and the pointer carries a lamp over that; a list loads as far as it is looked at, and finding or sorting loads all of it |
 | An artist's Discography | `DiscoverPages`: one shelf, thirty releases at most | as in Spotify's own app, asked for on 2026-12-22: Popular releases, Albums, Singles and EPs and Compilations to choose from over the shelf, and behind "Show all" a page of every release, the newest first, each with its cover, its songs and Play, or as covers alone; narrowed to a kind, sorted by day or title, searched by name (`library/releases.rs`). Spotify's Plays column can't be had: no answer of its Web API has the number |
+| Followed artists | not there | since 2026-12-26: "Artists" in the sidebar, laid out as Albums is, and Follow, in words, on an artist's page |
 | Editing, Queue and Devices | `AddToPlaylistSheet`, `PlaylistEditing`, `ConnectViews` | the same |
 | Search | `SearchView` | what was found stays, dimmed, until the next answer is in |
 | Stats | `StatsView` | the same numbers; the chart is a board of dots, a row of them a round length of time |
@@ -772,6 +773,17 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   up Play. Finding by name and sorting by it need all, and get ten at a time of each kind; after three hundred of a kind
   (`TENS`) the page says how many it has looked through and asks whether to go on. A refusal of up to 15 s is waited out
   twice, a longer one is said where the list ends, with "Try again".
+- **Followed artists** (`session/following.rs`), which the Mac app hasn't: a page of them in the sidebar, by name, and Follow on
+  an artist's page. Nothing is asked about them at the start, on Home or for a song. The page reads the list when it is opened,
+  fifty to a request, and it is kept and good for an hour; it has no order that would tell from the first fifty what changed.
+  Forty requests are the most it may cost: a longer list, or one whose pages lead to nobody new, is shown as far as it was read
+  and never says that somebody isn't followed. One that failed is left alone for ten minutes, unless the listener presses "Try
+  again". An artist's page asks about the one artist, once in a run, where no good list says it. A follow is one request on the
+  thread of the other changes; where its answer is lost, the next look asks how it came out. It needs `user-follow-modify`,
+  which no sign-in from before December 2026 has: Follow then sends nothing and offers to ask Spotify. That is a second sign-in
+  beside the one in use (`Tokens::another`), which takes its place only once it has come, is the same account's and allows no
+  less (`go_on_with`), so breaking it off costs nothing. Everybody pressed meanwhile is followed after it. None of this has met
+  the real Spotify yet.
 - **What was searched for** (`search/history.rs`) is the Search page until something is typed: the 24 latest, each once. What
   was picked from the results stands there with its cover, not the half word it was found by. Words are kept when Return was
   pressed on them, or when what they found (or a refusal) was left with nothing picked. It costs Spotify no question until

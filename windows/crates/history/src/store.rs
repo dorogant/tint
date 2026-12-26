@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 use crate::play::Play;
@@ -102,11 +102,17 @@ impl History {
             if let Some(folder) = file.parent() {
                 let _ = fs::create_dir_all(folder);
             }
-            self.handle = OpenOptions::new().create(true).append(true).open(file).ok();
+            self.handle = OpenOptions::new().create(true).read(true).append(true).open(file).ok();
+            if self.handle.as_mut().is_some_and(is_torn) {
+                line.insert(0, b'\n');
+            }
         }
         if let Some(handle) = &mut self.handle {
             // One write of the whole line, so a crash leaves at most one damaged line.
-            let _ = handle.write_all(&line);
+            if handle.write_all(&line).is_err() {
+                // Part of it may be there. The next play looks before it writes.
+                self.handle = None;
+            }
         }
     }
 
@@ -126,6 +132,13 @@ impl History {
             let _ = fs::rename(&fresh, file);
         }
     }
+}
+
+/// The file ends in the middle of a line, which the next one would be glued to
+/// and lost with.
+fn is_torn(file: &mut File) -> bool {
+    let mut last = [0];
+    file.seek(SeekFrom::End(-1)).is_ok() && file.read_exact(&mut last).is_ok() && last != *b"\n"
 }
 
 #[cfg(test)]
@@ -201,6 +214,13 @@ mod tests {
         let after = history.plays();
         assert_eq!(after[0].uri, "spotify:track:y");
         assert_eq!(after[1].uri, "spotify:track:z", "a damaged line must cost only itself");
+
+        // So does one that was cut short, as by a full disk.
+        OpenOptions::new().append(true).open(&file).unwrap().write_all(b"{\"uri\":\"spotify:tr").unwrap();
+        let mut history = History::new(Some(file.clone()));
+        history.record(play("x", 90_200.0, 60));
+        let mut history = History::new(Some(file.clone()));
+        assert_eq!(history.plays()[0].uri, "spotify:track:x", "the play after half a line must not be lost with it");
 
         history.clear();
         assert!(History::new(Some(file.clone())).plays().is_empty(), "a cleared history must stay empty");

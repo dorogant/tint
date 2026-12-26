@@ -26,17 +26,6 @@ pub struct Play {
     pub listened_seconds: i64,
 }
 
-impl Play {
-    /// The Spotify ID, for catalogue tracks.
-    pub fn track_id(&self) -> Option<&str> {
-        self.uri.strip_prefix("spotify:track:")
-    }
-
-    pub fn artist_line(&self) -> String {
-        self.artists.join(", ")
-    }
-}
-
 /// An artist as the player names them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Credit {
@@ -160,22 +149,5 @@ mod tests {
         let short = tracker.update(None, false, at(201.0)).expect("a short song counts");
         assert_eq!((short.uri.as_str(), short.listened_seconds), ("spotify:track:c", 21));
         assert!(tracker.update(None, false, at(500.0)).is_none() && tracker.until_counted().is_none(), "nothing playing is nothing to store");
-    }
-
-    #[test]
-    fn a_play_names_itself() {
-        let play = Play {
-            uri: "spotify:track:a".into(),
-            name: "Song a".into(),
-            artists: vec!["Artist".into(), "Guest".into()],
-            artist_uris: vec![],
-            album: None,
-            cover: None,
-            duration_ms: 1,
-            played_at: 0.0,
-            listened_seconds: 1,
-        };
-        assert_eq!(play.track_id(), Some("a"));
-        assert_eq!(play.artist_line(), "Artist, Guest");
     }
 }

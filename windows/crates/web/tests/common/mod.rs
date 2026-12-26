@@ -322,18 +322,6 @@ pub fn playlist(name: &str, owner: &str, count: u32) -> String {
     )
 }
 
-pub fn saved_track(name: &str, artist: &str, album: &str, added: &str) -> String {
-    format!(r#"{{"added_at":"{added}","track":{}}}"#, track(name, artist, album))
-}
-
-pub fn played(name: &str, artist: &str, album: &str, context: Option<(&str, &str)>) -> String {
-    let context = match context {
-        Some((kind, uri)) => format!(r#"{{"type":"{kind}","href":"https://api.spotify.com/v1/x","external_urls":{{}},"uri":"{uri}"}}"#),
-        None => "null".into(),
-    };
-    format!(r#"{{"track":{},"played_at":"2026-11-30T20:15:00.000Z","context":{context}}}"#, track(name, artist, album))
-}
-
 /// A paging object. `next` is only ever looked at for being there or not,
 /// except where a test says otherwise.
 pub fn page(items: &[String], total: usize, offset: usize, next: bool) -> String {

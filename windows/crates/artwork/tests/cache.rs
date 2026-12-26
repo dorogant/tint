@@ -239,7 +239,7 @@ fn what_nobody_wants_is_neither_fetched_nor_decoded() {
     let (passed, passed_answer) = ask(&cache, "scrolled-past", 96);
     let (stayed, stayed_answer) = ask(&cache, "stayed", 96);
     assert_eq!(cache.usage().loading, 3);
-    passed.cancel();
+    drop(passed);
     drop(first);
     server.shut(false);
     assert_eq!(width(&stayed_answer.recv().unwrap()), Some(96));

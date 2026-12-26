@@ -40,12 +40,6 @@ impl SpectrumFrame {
     }
 }
 
-impl Default for SpectrumFrame {
-    fn default() -> Self {
-        Self::QUIET
-    }
-}
-
 /// The loudest tones sounding now, loudest first, with their pitch to a few
 /// hertz: what a plate, a string or a glass would pick out of the music. The
 /// bands can't say this; each is two semitones wide.
@@ -69,12 +63,6 @@ impl Partials {
     pub const LOWEST: f32 = 150.0;
     pub const HIGHEST: f32 = 7000.0;
     pub const NONE: Partials = Partials { frequency: [0.0; 8], amplitude: [0.0; 8], rest: 0.0 };
-}
-
-impl Default for Partials {
-    fn default() -> Self {
-        Self::NONE
-    }
 }
 
 /// The music as the live backgrounds hear it: four layers of the spectrum,
@@ -116,12 +104,6 @@ impl MusicLayers {
         bass: 0.0, low_mid: 0.0, mid: 0.0, high: 0.0, lead: 0.0,
         kick: 0.0, snare: 0.0, hat: 0.0, beats: 0.0, tempo: 0.0, confidence: 0.0,
     };
-}
-
-impl Default for MusicLayers {
-    fn default() -> Self {
-        Self::SILENT
-    }
 }
 
 #[cfg(test)]

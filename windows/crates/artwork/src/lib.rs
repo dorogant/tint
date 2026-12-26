@@ -8,8 +8,8 @@
 //!   background, the same as the Mac's from the same pixels.
 //!
 //! There is no interface toolkit here: images are plain RGBA bytes and colours
-//! are numbers. `tint-backdrop` takes `Colors::backdrop_colors` and
-//! `Colors::is_neutral` as its `BackgroundConfiguration.colors` and `neutral`.
+//! are numbers. `tint-backdrop` takes `CoverPalette::backdrop_colors` and
+//! `CoverPalette::is_neutral` as its `BackgroundConfiguration.colors` and `neutral`.
 //!
 //! One song's cover, as `CoverAppearance` on the Mac takes it:
 //!

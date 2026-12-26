@@ -103,11 +103,6 @@ pub struct Request {
     cancel: Option<Box<dyn FnOnce() + Send>>,
 }
 
-impl Request {
-    /// The same as dropping it.
-    pub fn cancel(self) {}
-}
-
 impl Drop for Request {
     fn drop(&mut self) {
         if let Some(cancel) = self.cancel.take() {

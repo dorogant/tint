@@ -196,15 +196,11 @@ fn the_thumbnail_is_core_graphics_at_the_apps_size() {
     assert!(exact >= 30);
     // No pixels, no colours; and the shades stand in.
     let empty = Image { width: 0, height: 0, pixels: Vec::new() };
-    assert!(CoverColorExtractor::colors(&empty).is_none() && CoverColorExtractor::extract(&empty).is_none());
-    assert_eq!(CoverColorExtractor::palette(&empty, Rgb::FALLBACK), CoverColorExtractor::shades(Rgb::FALLBACK));
+    assert!(CoverColorExtractor::colors(&empty).is_none());
     assert_eq!(CoverPalette::of(&empty), CoverPalette::default());
     let cover = image(&common::cover("vivid"));
     let colors = CoverColorExtractor::colors(&cover).unwrap();
-    assert_eq!(CoverColorExtractor::extract(&cover), colors.source);
-    assert_eq!(CoverColorExtractor::palette(&cover, Rgb::FALLBACK), colors.colors);
     assert_eq!(CoverPalette::of(&cover), CoverPalette::from(&colors));
-    assert_eq!(colors.backdrop_colors()[0], colors.colors[0].to_f32());
 }
 
 // MARK: - Tests/PaletteTests.swift, on the covers it draws

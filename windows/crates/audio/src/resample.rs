@@ -81,11 +81,6 @@ impl Resampler {
         })
     }
 
-    /// The rate of the input, in Hz.
-    pub fn input_rate(&self) -> u32 {
-        self.from
-    }
-
     /// How far the output lags the input, in seconds: half the filter's length.
     pub fn delay(&self) -> f64 {
         (self.taps / 2) as f64 / self.from as f64

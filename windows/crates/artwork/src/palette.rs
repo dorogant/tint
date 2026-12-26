@@ -36,11 +36,6 @@ impl Rgb {
         self.luminance() > 0.179
     }
 
-    pub fn distance(self, other: Rgb) -> f64 {
-        ((self.r - other.r) * (self.r - other.r) + (self.g - other.g) * (self.g - other.g) + (self.b - other.b) * (self.b - other.b))
-            .sqrt()
-    }
-
     /// As `tint-backdrop`'s `Rgb` and a shader take it.
     pub fn to_f32(self) -> [f32; 3] {
         [self.r as f32, self.g as f32, self.b as f32]
@@ -171,14 +166,6 @@ pub struct Colors {
     pub is_neutral: bool,
     /// The leading colour as it appears on the cover; `None` when neutral.
     pub source: Option<Rgb>,
-}
-
-impl Colors {
-    /// `colors` as `tint-backdrop`'s `BackgroundConfiguration.colors` takes them;
-    /// `is_neutral` is its `neutral`.
-    pub fn backdrop_colors(&self) -> [[f32; 3]; CoverColorExtractor::PALETTE_SIZE] {
-        self.colors.map(Rgb::to_f32)
-    }
 }
 
 struct Sample {
@@ -404,17 +391,6 @@ impl CoverColorExtractor {
             is_neutral: false,
             source: Some(lead.color.rgb()),
         }
-    }
-
-    /// The cover's leading colour as it appears there, or `None` for a neutral cover.
-    pub fn extract(of: &Image) -> Option<Rgb> {
-        Self::colors(of)?.source
-    }
-
-    /// The live background's colours for a cover; `accent`'s shades stand in
-    /// only when the image can't be read.
-    pub fn palette(of: &Image, accent: Rgb) -> [Rgb; Self::PALETTE_SIZE] {
-        Self::colors(of).map(|c| c.colors).unwrap_or_else(|| Self::shades(accent))
     }
 
     /// Five shades of one colour, itself first: darker, lighter and paler

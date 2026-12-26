@@ -111,11 +111,22 @@ if [[ -n "$FEED" ]]; then export TINT_UPDATE_FEED="$FEED"; else unset TINT_UPDAT
 # core/.cargo/config.toml). A cargo that isn't rustup's passes over the first.
 RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/core/rust-toolchain.toml")"
 export RUSTUP_TOOLCHAIN CARGO_NET_GIT_FETCH_WITH_CLI=true
+if [[ $PUBLIC == 1 ]]; then
+    # rustc writes where each source file lies into the program, for what a panic says: this Mac's
+    # home folder, some 2,400 times over. Others get a ~ in its place.
+    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=~"
+fi
 cargo build "${FLAGS[@]}"
 BIN="$ROOT/rune/target/$CONFIG/tint-rune"
 # A library of Homebrew's would be on this Mac and not on the next.
 FOREIGN="$(otool -L "$BIN" | tail -n +2 | grep -v -e '^[[:space:]]*/usr/lib/' -e '^[[:space:]]*/System/Library/' || true)"
 [[ -z "$FOREIGN" ]] || fail "the program needs what macOS doesn't come with:"$'\n'"$FOREIGN"
+# Counted, not shown: C code and build scripts can bring in paths that rustc doesn't write.
+if [[ $PUBLIC == 1 ]]; then
+    WORDS="$(strings -a "$BIN")" || fail "the program couldn't be searched for this Mac's paths."
+    LEFT="$(grep -cF "$HOME/" <<< "$WORDS" || true)"
+    [[ "$LEFT" == 0 ]] || fail "the public program names this Mac's home folder in $LEFT places."
+fi
 
 mkdir -p "$OUT"
 # Put together beside the last one, which stays until this one is whole.

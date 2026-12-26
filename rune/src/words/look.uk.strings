@@ -42,6 +42,23 @@
 "Tint needs Spotify's permission once more to change which artists you follow." = "Щоб змінювати, за якими виконавцями ви стежите, Tint потрібен ще один дозвіл Spotify.";
 "Ask Spotify" = "Запитати Spotify";
 
+// What lights up under the pointer
+"Under the pointer" = "Під вказівником";
+"Reduce motion turns all of these off. Increased contrast turns off the light." = "Зменшення руху вимикає все це. Збільшений контраст вимикає світло.";
+"Tiles on Home" = "Плитки на головній";
+"The cover's light shines through ribbed glass." = "Світло обкладинки проступає крізь ребристе скло.";
+"Songs in lists" = "Пісні у списках";
+"The same light in the song's row." = "Те саме світло в рядку пісні.";
+"Sidebar" = "Бічна панель";
+"The same light in playlists and albums." = "Те саме світло в плейлистах і альбомах.";
+"Covers" = "Обкладинки";
+"Light spills around the cover and under its name." = "Світло розливається навколо обкладинки й під її назвою.";
+"Ring around the disc" = "Кільце навколо диска";
+"On Now Playing, it reaches toward the pointer." = "На сторінці «Зараз грає» тягнеться до вказівника.";
+"The numbers light up, and the dots near the pointer grow." = "Числа підсвічуються, а крапки біля вказівника більшають.";
+"Choice of service" = "Вибір сервісу";
+"On the welcome page, the one you point at opens wider." = "На сторінці привітання той, на який ви вказуєте, стає ширшим.";
+
 // The library in the sidebar
 "Your Library" = "Моя медіатека";
 "Fold the sidebar" = "Згорнути бічну панель";

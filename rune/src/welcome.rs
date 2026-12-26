@@ -679,7 +679,8 @@ fn choice(app: &Tint, key: &'static str, name: &'static str, about: &str, mark: 
     let s = app.scale();
     let pad = s.px(if low { 16.0 } else { 22.0 });
     // Beside the other one open its words still have the room they are set in, and don't break anew.
-    let least = if app.still.get() { width } else { (width * 2.0 * OPENS[1]).floor() };
+    let stands = app.still.get() || !app.settings.pointer.services;
+    let least = if stands { width } else { (width * 2.0 * OPENS[1]).floor() };
     let wide = evenly(t(about), TextStyle::new(s.type_size(13.0), 400.0), least - pad * 2.0);
     let words = col()
         .shrink()
@@ -688,7 +689,7 @@ fn choice(app: &Tint, key: &'static str, name: &'static str, about: &str, mark: 
         .child(s.label(name, 20.0, 700.0, 0.96))
         .child(s.label(t(about), 13.0, 400.0, SECONDARY).max_w(wide).wrap());
     let card = col().key(key).w(width);
-    let card = if app.still.get() {
+    let card = if stands {
         card
     } else {
         let gives = app.welcome.doors.wide[door].smooth(Spring::new(0.42, 0.12));
@@ -698,7 +699,7 @@ fn choice(app: &Tint, key: &'static str, name: &'static str, about: &str, mark: 
         })
     };
     // Its colour comes through ribbed glass from the side its mark is on, as if there were light in there.
-    let light = gleam::has_lamp(app).then(|| fx::under(fx::ribs(Of::Mesh(ROOMS[door], door as u32), Cast::Door), s.px(22.0)));
+    let light = gleam::lights(app, Cast::Door).then(|| fx::under(fx::ribs(Of::Mesh(ROOMS[door], door as u32), Cast::Door), s.px(22.0)));
     card.items_start()
         .gap(s.px(if low { 10.0 } else { 30.0 }))
         .px(pad)

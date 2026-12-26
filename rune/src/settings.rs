@@ -744,6 +744,28 @@ impl Equalizer {
     }
 }
 
+/// What lights up or moves under the pointer, each thing by itself. What is off has the plain plate that it has
+/// with motion off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pointer {
+    pub tiles: bool,
+    pub songs: bool,
+    pub sidebar: bool,
+    pub covers: bool,
+    /// The ring round the disc, and the light on its rim.
+    pub ring: bool,
+    pub stats: bool,
+    /// The two services on the welcome page.
+    pub services: bool,
+}
+
+impl Default for Pointer {
+    fn default() -> Pointer {
+        Pointer { tiles: true, songs: true, sidebar: true, covers: true, ring: true, stats: true, services: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -762,6 +784,7 @@ pub struct Settings {
     /// How much the panels' glass hides.
     pub glass: f32,
     pub reduce_motion: bool,
+    pub pointer: Pointer,
     /// The window is looked at while another program is in front, as on a second monitor: nothing in it
     /// stops for that.
     pub second_monitor: bool,
@@ -863,6 +886,7 @@ impl Default for Settings {
             metal: Metal::Chrome,
             glass: Self::DEFAULT_GLASS,
             reduce_motion: false,
+            pointer: Pointer::default(),
             second_monitor: false,
             // Whose account it is decides: YouTube's terms don't foresee another look (`plans/rune-migration.md`).
             youtube_original: true,
@@ -914,6 +938,7 @@ mod tests {
         settings.equalizer.tone.trim(-3.0);
         (settings.stats_period, settings.stats_range) = (Period::Month, Range::Year);
         (settings.sidebar_folded, settings.shelving) = (true, Shelving::Creator);
+        (settings.pointer.covers, settings.pointer.ring) = (false, false);
         let kept = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&kept).unwrap().held(), settings);
         // Names, not numbers: a choice added in the middle must not move the ones after it.

@@ -556,6 +556,11 @@ their plain plate then.
 - Of the two services at the first start, the one the pointer is on opens to 56 % of the width with its colour behind ribs, and
   the other steps back (`welcome.rs`, `Doors`).
 
+Each has a switch of its own in Settings, Appearance, Under the pointer, all of them on (`settings::Pointer`, asked for on
+2026-12-26): Home's tiles, songs, the sidebar, covers, the ring, Stats and the two services. `gleam::lights` is the one place
+that asks. What is off has the plain plate that it has with motion off, and a new `Cast` needs a switch as well. The group is
+under Language: over it, that was pushed out of sight.
+
 The song's bar was to have one and stays as it is, by the owner's word.
 
 None of it costs a picture anything while the pointer is elsewhere. With the hand moving there an M3 takes up to 0.1 ms more

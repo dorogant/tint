@@ -9,7 +9,7 @@ use tint_ui::faces::Face;
 use tint_ui::model::{Account, Link, Secret, Stage};
 use tint_ui::navigation::Route;
 use tint_ui::preferences::Section;
-use tint_ui::settings::{Behind, CoverShape, Heading, Language, Playhead, Preset, Size, Style};
+use tint_ui::settings::{Behind, CoverShape, Heading, Language, Playhead, Pointer, Preset, Size, Style};
 use tint_ui::transport::Command;
 
 const COMMAND: Mods = Mods::CMD;
@@ -82,7 +82,7 @@ fn every_section_fits_the_sheet_at_every_size() {
         (Section::Behind, &["behind-stage", "behind-prism", "behind-record", "behind-lands", "behind-knob-2", "behind-light", "behind-reset"]),
         (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save"]),
         (Section::Equalizer, &["equalizer-on", "equalizer-reset", "band-11", "equalizer-effect", "equalizer-view"]),
-        (Section::Appearance, &["pick-23-0", "pick-23-5", "face-modern", "face-wide", "glass", "second-monitor", "pick-24-2", "youtube-original", "accent-amber"]),
+        (Section::Appearance, &["pick-23-0", "pick-23-5", "face-modern", "face-wide", "glass", "second-monitor", "pointer-tiles", "pointer-services", "pick-24-2", "youtube-original", "accent-amber"]),
         (Section::Account, &["account-leave", "redirect-copy", "client-dashboard"]),
         (Section::About, &["about-soloist"]),
     ];
@@ -174,6 +174,33 @@ fn a_setting_takes_effect_at_once() {
     tap(&mut runtime, "settings-reduce-motion");
     tap(&mut runtime, "second-monitor");
     assert!(!runtime.state.settings.reduce_motion && runtime.state.settings.second_monitor);
+    // What answers the pointer goes off one by one, and all of it while motion is.
+    let answers = |runtime: &Runtime<Tint>| {
+        let Pointer { tiles, songs, sidebar, covers, ring, stats, services } = runtime.state.settings.pointer;
+        [tiles, songs, sidebar, covers, ring, stats, services]
+    };
+    let switches = ["tiles", "songs", "sidebar", "covers", "ring", "stats", "services"].map(|name| format!("pointer-{name}"));
+    let show = |runtime: &mut Runtime<Tint>, key: &str| {
+        let key = key.to_owned();
+        runtime.update(move |_, tx| tx.scroll_into_view(key.as_str()));
+        settle(runtime);
+    };
+    // The card has no ring round it, and there is none to turn off.
+    show(&mut runtime, "pointer-ring");
+    tap(&mut runtime, "pointer-ring");
+    assert_eq!(answers(&runtime), [true; 7]);
+    runtime.update(|app, _| app.settings.cover = CoverShape::Disc);
+    for (at, switch) in switches.iter().enumerate() {
+        show(&mut runtime, switch);
+        tap(&mut runtime, switch);
+        assert_eq!(answers(&runtime), std::array::from_fn(|other| other > at), "{switch}");
+    }
+    runtime.update(|app, _| app.settings.reduce_motion = true);
+    settle(&mut runtime);
+    tap(&mut runtime, "pointer-services");
+    assert_eq!(answers(&runtime), [false; 7]);
+    runtime.update(|app, _| app.settings.reduce_motion = false);
+    show(&mut runtime, "pick-23-0");
     for (at, &size) in Size::ALL.iter().enumerate() {
         tap(&mut runtime, &format!("pick-23-{at}"));
         assert_eq!(runtime.state.settings.size, size);

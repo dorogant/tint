@@ -54,6 +54,16 @@ describe('the settings', () => {
     await expect(screen.getByRole('switch', 'Night')).toBeChecked();
   });
 
+  test('what lights up under the pointer is turned off one by one', async ({ desktop, screen }) => {
+    await screen.getByRole('button', 'Settings').tap();
+    await screen.getByRole('tab', 'Appearance').tap();
+    // They are further down than the page shows, and e2e can't scroll it: Shift and Tab begin at its end.
+    for (let back = 0; back < 5; back += 1) await desktop.keyboard.press('Shift+Tab');
+    await screen.getByRole('switch', 'Covers').tap();
+    await expect(screen.getByRole('switch', 'Covers')).not.toBeChecked();
+    await expect(screen.getByRole('switch', 'Stats')).toBeChecked();
+  });
+
   test('the bar opens with less motion too', async ({ desktop, screen }) => {
     await screen.getByRole('button', 'Appearance').tap();
     await screen.getByRole('switch', 'Reduce motion').tap();

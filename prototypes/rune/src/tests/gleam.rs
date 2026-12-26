@@ -8,7 +8,7 @@ use rune::{Key, KeyEvent, KeyPlatform, Mods};
 use std::time::Instant;
 use tint_ui::model::{Account, Collection};
 use tint_ui::navigation::Surface;
-use tint_ui::settings::{Behind, Settings};
+use tint_ui::settings::{Behind, Pointer, Settings};
 
 /// Opens the page of a playlist whose cover is all one colour, and waits until it is at rest.
 fn page(runtime: &mut Runtime<Tint>, [r, g, b]: [u8; 3]) {
@@ -427,6 +427,46 @@ fn what_the_pointer_is_on_lights_up_builds_no_view_and_goes_dark_again() {
         point(&mut screen, AWAY, 0.0);
         assert!(rests(&mut screen, before), "{what}: it is never done going back");
         assert!(screen.draw(FRAME) == dark, "{what}: something is left of it");
+    }
+}
+
+/// Each has a switch in Settings. One that is off leaves the others lit, and has the plain plate that it has with motion
+/// off: the same picture, to the last pixel.
+#[test]
+fn each_of_them_can_be_turned_off_by_itself() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    // A song on Home has the switch of a song in a list, and an artist that of an album.
+    const SWITCH: [usize; 8] = [1, 2, 1, 3, 3, 5, 6, 4];
+    let only = |on: usize| {
+        let is = |at| at == on;
+        Pointer { tiles: is(0), songs: is(1), sidebar: is(2), covers: is(3), ring: is(4), stats: is(5), services: is(6) }
+    };
+    let others = |off: usize| {
+        let is = |at| at != off;
+        Pointer { tiles: is(0), songs: is(1), sidebar: is(2), covers: is(3), ring: is(4), stats: is(5), services: is(6) }
+    };
+    let tile: (&str, fn(&mut Tint), &str, [f32; 2]) = ("a tile", |_| {}, "tile-0", [0.6, 0.5]);
+    for ((what, shows, key, at), own) in LIT.into_iter().zip(SWITCH).chain([(tile, 0)]) {
+        // What the pointer changes there.
+        let seen = |set: Pointer| {
+            let mut runtime = counting(SIZE);
+            runtime.update(move |app, _| {
+                app.settings.pointer = set;
+                shows(app);
+            });
+            let mut screen = Screen::over(runtime, SIZE, 1.0)?;
+            screen.run(2.0);
+            let ([x, y, w, h], before) = (rect(&screen.runtime, key), builds());
+            point(&mut screen, [x + w * at[0], y + h * at[1]], 0.0);
+            assert!(rests(&mut screen, before), "{what}: it never rests, or built a view");
+            let picture = screen.draw(FRAME);
+            Some(within(&screen, &picture, [x - 4.0, y - 4.0, w + 8.0, h + 8.0]))
+        };
+        let Some(all) = seen(Pointer::default()) else { return };
+        assert!(seen(only(own)) == seen(Pointer::default()), "{what} wants another switch than its own");
+        let off = seen(others(own)).unwrap();
+        assert!(off != all, "{what} is lit with its switch off");
+        assert!(Some(off) == seen(only(9)), "{what} takes notice of another's switch");
     }
 }
 

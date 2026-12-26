@@ -358,7 +358,7 @@ impl Compositor<Tint> for Gfx {
         let hand = moment.hand.map(|at| at.map(|side| side * plan.scale));
         let lights = cache.tiles.follow(&plan.tiles, hand, step) && moment.visible;
         // The dots on Stats are drawn by Rune, and only the lamp is ours.
-        let dots = f.rt.presented(DOTS).map(|([x, y, w, h], _)| [x, y, x + w, y + h]);
+        let dots = f.rt.presented(DOTS).filter(|_| f.rt.state.settings.pointer.stats).map(|([x, y, w, h], _)| [x, y, x + w, y + h]);
         f.rt.state.browse.gleam.shows(plan.tiles.iter().map(|tile| tile.seen().map(|side| side / plan.scale)).chain(dots));
         // Once the hand has gone it settles for a second or more, and goes by the pace of a page that is there to be
         // watched. A display of 144 had the whole window drawn 144 times a second for it, over the pointer's next errand.

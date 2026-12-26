@@ -159,6 +159,20 @@ pub(crate) fn has_lamp(app: &Tint) -> bool {
     !app.still.get() && !eyes().strong
 }
 
+/// Whether the pointer lights what `cast` is for: the listener can turn each off by itself.
+pub(crate) fn lights(app: &Tint, cast: Cast) -> bool {
+    let on = &app.settings.pointer;
+    has_lamp(app)
+        && match cast {
+            Cast::Tile => on.tiles,
+            Cast::Row { .. } => on.songs,
+            Cast::Side { .. } => on.sidebar,
+            Cast::Spill { .. } => on.covers,
+            Cast::Card => on.stats,
+            Cast::Door => on.services,
+        }
+}
+
 /// `cover`, which shows `art` or a gradient, `side` points a side with its corners `radius` round: the lamp
 /// lights it. What does lies in it, and is on it while it flies.
 pub(crate) fn glossy(app: &Tint, cover: El, art: Option<&ArtId>, side: f32, radius: f32) -> El {
@@ -237,9 +251,9 @@ pub(crate) fn followed(app: &Tint, library: El) -> El {
 }
 
 /// The light of `art`, or of the gradient that what is at `uri` and has no picture has, for something under whose first
-/// child it is and whose corners are `radius` round. None where the pointer lights nothing.
+/// child it is and whose corners are `radius` round. None where the pointer doesn't light that.
 pub(crate) fn ribs(app: &Tint, art: Option<&ArtId>, uri: &str, cast: Cast, radius: f32) -> Option<El> {
-    has_lamp(app).then(|| {
+    lights(app, cast).then(|| {
         let of = art.map_or_else(
             || {
                 let (colors, seed) = super::face(uri);

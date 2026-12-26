@@ -5,6 +5,7 @@
 use super::dates;
 use super::walk::{Spark, upon};
 use crate::app::Tint;
+use crate::backdrop::tiles::Cast;
 use crate::components::swapped;
 use crate::library::gleam;
 use crate::theme::{Scale, WHITE, accent, eyes, hover};
@@ -218,6 +219,7 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
         names = names.child(row().h(s.px(14.0)).center_y().child(said).absolute(0.0, middle - s.px(7.0)));
     }
     let slot = long / count.max(1) as f32;
+    let lamp = gleam::lights(app, Cast::Card);
     for (index, seconds) in bars.iter().enumerate() {
         let left = gutter + slot * index as f32;
         let detail = format!("{}: {}", date(index, true), length(*seconds));
@@ -226,7 +228,7 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
         let plate = el().size(slot, over + tall + s.px(DATES)).radius(corner);
         names = names.child(
             // Where the hand is a lamp the dots say what it is over.
-            if gleam::has_lamp(app) { plate } else { plate.hover_fill(hover()) }
+            if lamp { plate } else { plate.hover_fill(hover()) }
                 .label(detail.clone())
                 .help(detail)
                 .absolute(left, -over),
@@ -239,7 +241,7 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
         }
     }
     let lights = app.walk.board(s, period, &bars, busiest, app.still.get()).key(DOTS).a11y_hidden().size(long, tall).absolute(gutter, 0.0);
-    let glow = gleam::has_lamp(app).then(|| app.walk.glow().a11y_hidden().size(long, tall).absolute(gutter, 0.0));
+    let glow = lamp.then(|| app.walk.glow().a11y_hidden().size(long, tall).absolute(gutter, 0.0));
     // The plates under the pointer lie on the dots, as faint as they are.
     let chart = el().size(width, tall + s.px(DATES)).child(lights).children(glow).child(swapped(app, names.key(format!("listening-{}", period.key()))));
     let header = col().w(width).child(swapped(app, header.key(format!("listening-title-{}", period.key()))));

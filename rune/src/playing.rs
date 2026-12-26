@@ -220,7 +220,7 @@ fn player(app: &Tint, plan: &Plan, height: f32, still: bool) -> El {
     let s = plan.s;
     let column = col().key("stage-player").size(plan.player, height).center().child(cover::stand(app, plan.cover, still));
     if !app.away() {
-        return if still { column } else { felt(column) };
+        return if still || !app.settings.pointer.ring { column } else { felt(column) };
     }
     let widest = (plan.player - app.scale().px(40.0)).max(0.0);
     column.child(song(app, s, widest, true).mt(under_cover(app, s)))

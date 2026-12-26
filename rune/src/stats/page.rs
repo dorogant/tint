@@ -124,7 +124,7 @@ fn card(app: &Tint, s: Scale, width: f32, face: usize) -> El {
     let corner = s.px(14.0);
     let (colors, seed) = (FACES[face % FACES.len()], face as u8);
     // Under the pointer it goes behind ribs, and its colours move out of the way.
-    let lit = gleam::has_lamp(app).then(|| fx::under(fx::ribs(Of::Mesh(colors, seed.into()), Cast::Card), corner));
+    let lit = gleam::lights(app, Cast::Card).then(|| fx::under(fx::ribs(Of::Mesh(colors, seed.into()), Cast::Card), corner));
     plate(s, width)
         .radius(corner)
         .child(fx::under(fx::mesh_of(colors, seed), corner))

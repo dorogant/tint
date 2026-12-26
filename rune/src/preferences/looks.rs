@@ -5,7 +5,8 @@ use crate::backdrop::Backdrop;
 use crate::controls::{Kit, PRESSED, Segment, segmented, spelled};
 use crate::faces::Face;
 use crate::form::{choice, dial, group, line, named, pick, push, switch, words};
-use crate::settings::{Accent, CoverShape, Language, Settings, Shape, Size, Style, Visualizer};
+use crate::library::gleam;
+use crate::settings::{Accent, CoverShape, Language, Pointer, Settings, Shape, Size, Style, Visualizer};
 use crate::theme::WHITE;
 use crate::visuals;
 use crate::words::t;
@@ -155,6 +156,12 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
         ),
         group(
             app,
+            "Under the pointer",
+            "Reduce motion turns all of these off. Increased contrast turns off the light.",
+            pointer(app),
+        ),
+        group(
+            app,
             "YouTube Music",
             "When off, YouTube Music gets Tint's colors, background, sidebar and player bar. YouTube doesn't endorse this. If its site changes, Tint shows the original look.",
             [switch(app, "youtube-original", "Use YouTube's original look", "", settings.youtube_original, true, |app, on| {
@@ -167,6 +174,32 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
             "To hide an artist from Your top artists on Home, right-click it. Spotify's own ranking doesn't change.",
             hidden,
         ),
+    ]
+}
+
+/// What answers the pointer, each with a switch of its own.
+fn pointer(app: &Tint) -> [El; 7] {
+    let on = app.settings.pointer;
+    let (lamp, moves) = (gleam::has_lamp(app), !app.still.get());
+    let one = |key, name, about, on, enabled, set: fn(&mut Pointer, bool)| {
+        switch(app, key, name, about, on, enabled, move |app, on| set(&mut app.settings.pointer, on))
+    };
+    // The card has no ring.
+    let ring = moves && app.settings.cover == CoverShape::Disc;
+    [
+        one("pointer-tiles", "Tiles on Home", "The cover's light shines through ribbed glass.", on.tiles, lamp, |pointer, on| pointer.tiles = on),
+        one("pointer-songs", "Songs in lists", "The same light in the song's row.", on.songs, lamp, |pointer, on| pointer.songs = on),
+        one("pointer-sidebar", "Sidebar", "The same light in playlists and albums.", on.sidebar, lamp, |pointer, on| pointer.sidebar = on),
+        one("pointer-covers", "Covers", "Light spills around the cover and under its name.", on.covers, lamp, |pointer, on| pointer.covers = on),
+        switch(app, "pointer-ring", "Ring around the disc", "On Now Playing, it reaches toward the pointer.", on.ring, ring, |app, on| {
+            app.settings.pointer.ring = on;
+            // A hand that lies there would hold it out for good: nobody says any more that it has gone.
+            app.meter.hand(None);
+        }),
+        one("pointer-stats", "Stats", "The numbers light up, and the dots near the pointer grow.", on.stats, lamp, |pointer, on| pointer.stats = on),
+        one("pointer-services", "Choice of service", "On the welcome page, the one you point at opens wider.", on.services, moves, |pointer, on| {
+            pointer.services = on
+        }),
     ]
 }
 

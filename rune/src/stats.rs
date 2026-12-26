@@ -10,6 +10,7 @@ mod board;
 pub(crate) mod dates;
 mod page;
 pub(crate) mod walk;
+pub(crate) use board::DOTS;
 
 use crate::model::{AlbumRef, ArtId, ArtistRef, Entry, Loadable, Shelf, Track};
 use crate::settings::Range;

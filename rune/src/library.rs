@@ -565,12 +565,13 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
     // Keyed: a notice comes and goes over it, and it must not start again at the top for that.
     // Both panels stand whole when the surface comes: the surface itself fades in, and only
     // a page turned to while they stand makes an entrance of its own.
-    row()
+    let both = row()
         .key("library")
         .size(width, height)
         .gap(s.margin)
         .child(sidebar::sidebar(app, height, under).mount_whole())
-        .child(s.panel().size(panel_width, height).mount_whole().child(top).child(turned(app, viewport)))
+        .child(s.panel().size(panel_width, height).mount_whole().child(top).child(turned(app, viewport)));
+    gleam::followed(app, both)
 }
 
 /// What a page that has nothing to list shows instead: a badge, a title and a

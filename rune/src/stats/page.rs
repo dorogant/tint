@@ -7,9 +7,11 @@ use crate::app::{Intent, Tint};
 use crate::components::{WHITE, accent, cover};
 use crate::controls::{Kit, Segment, segmented};
 use crate::form;
+use crate::backdrop::band::Of;
+use crate::backdrop::tiles::Cast;
 use crate::fx;
 use crate::icons::STATS;
-use crate::library::{collection, home, leads};
+use crate::library::{collection, gleam, home, leads};
 use crate::library::song::{answering, keep};
 use crate::model::{Account, Entry, Loadable, Play};
 use crate::settings::Range;
@@ -101,7 +103,7 @@ fn in_tint(app: &Tint, width: f32, wide: bool) -> El {
         return half.child(message(s, width, "empty-history", t("Nothing counted yet"), words));
     }
     let numbers = own.numbers(period);
-    let half = half.child(tiles(s, numbers, width, wide)).child(board(app, numbers, period, &own.calendar, width).mt(s.px(10.0)));
+    let half = half.child(tiles(app, s, numbers, width, wide)).child(board(app, numbers, period, &own.calendar, width).mt(s.px(10.0)));
     if numbers.plays == 0 {
         let words = t(if period == Period::Today { "Nothing played in Tint today yet." } else { "Nothing played in Tint in these days." });
         return half.child(s.label(words, 13.0, 400.0, 0.66).key("empty-period"));
@@ -118,15 +120,19 @@ fn plate(s: Scale, width: f32) -> El {
 
 /// A number card: a mesh gradient for its face, veiled so the figures read on
 /// any of its colours. The plate beneath is the whole card where no mesh is drawn.
-fn card(s: Scale, width: f32, face: usize) -> El {
+fn card(app: &Tint, s: Scale, width: f32, face: usize) -> El {
     let corner = s.px(14.0);
+    let (colors, seed) = (FACES[face % FACES.len()], face as u8);
+    // Under the pointer it goes behind ribs, and its colours move out of the way.
+    let lit = gleam::has_lamp(app).then(|| fx::under(fx::ribs(Of::Mesh(colors, seed.into()), Cast::Card), corner));
     plate(s, width)
         .radius(corner)
-        .child(fx::under(fx::mesh_of(FACES[face % FACES.len()], face as u8), corner))
+        .child(fx::under(fx::mesh_of(colors, seed), corner))
+        .children(lit)
         .child(el().absolute(0.0, 0.0).w_full().h_full().radius(corner).fill(Color::srgb(0x080a10).alpha(0.34)))
 }
 
-fn tiles(s: Scale, numbers: &ListeningStats, width: f32, wide: bool) -> El {
+fn tiles(app: &Tint, s: Scale, numbers: &ListeningStats, width: f32, wide: bool) -> El {
     let values = [
         (t("Time listened"), length(numbers.seconds)),
         (t("Plays"), number(numbers.plays)),
@@ -143,7 +149,7 @@ fn tiles(s: Scale, numbers: &ListeningStats, width: f32, wide: bool) -> El {
             let size = (cell - s.px(28.0)) / (value.chars().count() as f32 * 0.56);
             let figure = crate::theme::label(value, size.clamp(s.type_size(16.0), s.type_size(26.0)), 800.0, 0.98);
             line = line.child(
-                card(s, cell, line_index * columns + index)
+                card(app, s, cell, line_index * columns + index)
                     .py(s.px(14.0))
                     .gap(s.px(6.0))
                     .child(s.label(*title, 12.0, 500.0, 0.78))
@@ -165,8 +171,8 @@ fn top_list(s: Scale, width: f32, title: &str, note: &str) -> El {
 }
 
 /// A row of such a list: something to press, on a plate that reaches a little
-/// past what it holds.
-fn ranked(s: Scale, width: f32, index: usize, key: String, name: &str) -> El {
+/// past what it holds, or on what `lights` it.
+fn ranked(s: Scale, width: f32, index: usize, key: String, name: &str, lights: Option<El>) -> El {
     row()
         .key(key)
         .size(width + s.plate * 2.0, s.px(48.0))
@@ -180,6 +186,7 @@ fn ranked(s: Scale, width: f32, index: usize, key: String, name: &str) -> El {
         .focusable(true)
         .hover_group_pointer()
         .hover_fill(hover())
+        .children(lights)
         .child(row().w(s.px(NUMBER)).child(spacer()).child(s.digits((index + 1).to_string(), 12.0, 500.0, 0.52)))
 }
 
@@ -211,7 +218,7 @@ fn artists(s: Scale, numbers: &ListeningStats, width: f32) -> El {
             .child(s.digits(heard, 12.0, 400.0, 0.66));
         let meter = meter(s, fraction, track, index == 0);
         let known = artist.clone();
-        let row = ranked(s, width, index, format!("top-artist-{index}"), &artist.name);
+        let row = ranked(s, width, index, format!("top-artist-{index}"), &artist.name, None);
         let row = if let Some(uri) = &artist.uri { leads(row, uri) } else { row };
         let row = row.on_press(move |app: &mut Tint, tx: &mut Tx| visit(app, tx, &known));
         list = list.child(row.child(col().gap(s.px(6.0)).child(line).child(meter)));
@@ -237,7 +244,9 @@ fn songs(app: &Tint, own: &Own, period: Period, width: f32) -> El {
             .gap(s.px(2.0))
             .child(if playing == Some(track.uri.as_str()) { name.color(accent()) } else { name })
             .child(s.line(&track.artist_line(), 12.0, 400.0, 0.66, room).w_full());
-        let row = ranked(s, width, index, format!("top-song-{index}"), &track.name);
+        let from = s.plate + s.px(NUMBER) + s.px(APART);
+        let light = gleam::ribs(app, track.art.as_ref(), &track.uri, Cast::row(s, from, side), s.px(8.0)).filter(|_| track.playable);
+        let row = ranked(s, width, index, format!("top-song-{index}"), &track.name, light);
         let art = cover(app, track.art.as_ref(), side, corner);
         let (art, row) = if track.playable {
             // The mark of what a press does, over the cover it does it to.

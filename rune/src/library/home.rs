@@ -3,12 +3,11 @@
 //! are made of fill the page of saved albums as well.
 
 use crate::app::{Intent, State, Tint};
-use crate::backdrop::band::{Of, number};
+use crate::backdrop::tiles::Cast;
 use crate::components::cover;
-use crate::fx;
 use crate::icons::{ALBUMS, ALERT, ARTISTS, BACK, FORWARD, PAUSE, PLAY};
 use crate::library::song::{answering, titles};
-use crate::library::{Action, answers, asking, face, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, pressed, remark, settle, standin, waiting};
+use crate::library::{Action, answers, asking, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, pressed, remark, settle, standin, waiting};
 use crate::model::{ArtId, Card, Home, Loadable, Play, Recent, Shelf, ShelfKind, Track};
 use crate::navigation::Arrival;
 use crate::theme::{BLACK, Scale, WHITE, accent, accent_hex, accent_hover, bouncy};
@@ -192,8 +191,6 @@ fn tiles(app: &Tint, cards: &[Card], columns: usize, cell: f32) -> El {
     let (height, radius) = (s.px(56.0), s.px(8.0));
     let (apart, clear) = (s.px(12.0), s.px(52.0));
     let kept = identities("library-tile", cards.iter().map(|card| card.uri.as_str()));
-    // Under the pointer the cover's light comes out into the tile, behind ribbed glass.
-    let lit = gleam::has_lamp(app);
     let tiles = cards.iter().zip(kept).enumerate().map(|(index, (card, kept))| {
         let source = format!("tile-{index}");
         // An artist keeps the round portrait, inset like the picture of a person.
@@ -202,13 +199,6 @@ fn tiles(app: &Tint, cards: &[Card], columns: usize, cell: f32) -> El {
         // The tile's cover is the one its page's heading shows: it flies there and back.
         let art = picture(app, card.art.as_ref(), &card.uri, side, corner).key(format!("library-tile-cover-{index}"));
         let art = flying(app, art, flight(&source, &card.uri));
-        let of = card.art.as_ref().map_or_else(
-            || {
-                let (colors, seed) = face(&card.uri);
-                Of::Mesh(colors, seed.into())
-            },
-            |art| Of::Cover(number(art)),
-        );
         let (uri, from) = (card.uri.clone(), source.clone());
         let tile = row()
             .key(source)
@@ -231,15 +221,15 @@ fn tiles(app: &Tint, cards: &[Card], columns: usize, cell: f32) -> El {
                 move |app: &mut Tint| open(app, &uri, &from)
             })
             .on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| answers(app, tx, &uri, press))
-            .children(lit.then(|| fx::under(fx::ribs(of), radius)))
+            // Under the pointer the cover's light comes out into the tile, behind ribbed glass.
+            .children(gleam::ribs(app, card.art.as_ref(), &card.uri, Cast::Tile, radius))
             .child(el().size(height, height).center().child(art))
             // Room for the Play button, so the title never runs under it.
             .child(s.line(name(&card.uri, &card.title), 13.0, 600.0, 1.0, cell - height - apart - clear).shrink().mr(clear));
         let play = start(app, format!("tile-play-{index}"), card, s.px(32.0), false).absolute(cell - s.px(44.0), s.px(12.0)).mount_whole();
         (kept, el().size(cell, height).hover_group().child(pressed(app, leads(tile, &card.uri), 0.98)).child(play))
     });
-    let tiles = grid(app, columns, (cell, height), (s.px(12.0), s.px(12.0)), 0.0, tiles.collect());
-    gleam::lit(app, tiles, gleam::Over::Tiles, f32::INFINITY)
+    grid(app, columns, (cell, height), (s.px(12.0), s.px(12.0)), 0.0, tiles.collect())
 }
 
 /// The side of a song's cover.
@@ -316,6 +306,7 @@ fn recent(app: &Tint, home: &Home, columns: usize, cell: f32) -> El {
                 app.ripple(tx, &from);
                 resume(app, tx, &picked);
             })
+            .children(gleam::ribs(app, recent.track.art.as_ref(), &recent.track.uri, Cast::row(s, reach, art), s.px(6.0) + reach))
             .child(song(app, &recent.track, cell, lit, lit && playing, key, true));
         (kept, pressed(app, answering(plate, &recent.track, format!("recent-{index}")), 0.98))
     });
@@ -330,9 +321,9 @@ pub(crate) fn card_size(s: Scale, kind: ShelfKind) -> (f32, f32) {
     }
 }
 
-/// A cover over its name. Under the pointer a plate comes up behind it, reaching
-/// past the cover so the covers stay on the page's lines, and Play comes up in
-/// the cover's corner. `source` and `play` are the keys of the two buttons.
+/// A cover over its name. Under the pointer its light falls out from behind it, down over
+/// the name, or with motion off a plate comes up there. Both reach past the cover, so the
+/// covers stay on the page's lines, and Play comes up in the cover's corner. `source` and `play` are the keys of the two buttons.
 fn card(app: &Tint, card: &Card, kind: ShelfKind, source: String, play: String) -> El {
     saying(app, card, card.subtitle.clone(), kind, source, play)
 }
@@ -374,11 +365,10 @@ pub(crate) fn saying(app: &Tint, card: &Card, words: Option<String>, kind: Shelf
         body = body.child(s.line(&words, 12.0, 400.0, 0.63, side).h(s.px(17.0)).w_full());
     }
     let reach = s.plate;
-    let plate = el()
-        .absolute(-reach, -reach)
-        .size(side + reach * 2.0, height + reach * 2.0)
-        .radius(s.px(8.0) + reach)
-        .group_fill(WHITE.alpha(0.07));
+    // The light runs out into the room between two covers, which the plate is half of.
+    let light = gleam::ribs(app, card.art.as_ref(), &card.uri, Cast::spill(s, round), s.px(8.0) + reach).map(|light| light.effect_bleed(reach));
+    let plate = light.unwrap_or_else(|| el().radius(s.px(8.0) + reach).group_fill(WHITE.alpha(0.07)));
+    let plate = plate.absolute(-reach, -reach).size(side + reach * 2.0, height + reach * 2.0);
     let button = s.px(if round { 34.0 } else { 40.0 });
     let corner = side - button - s.px(if round { 4.0 } else { 8.0 });
     el().size(side, height)

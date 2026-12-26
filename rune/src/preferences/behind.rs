@@ -58,7 +58,7 @@ pub(super) fn stage(app: &Tint, width: f32) -> El {
             .child(spacer());
         stage = stage.child(said);
     }
-    gleam::lit(app, stage, gleam::Over::Heading, tall)
+    gleam::lit(app, stage, tall)
 }
 
 /// What stands for a version: the thing it is made of, in a few lines.

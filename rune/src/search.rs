@@ -6,13 +6,14 @@ mod history;
 pub use history::{History, Past};
 
 use crate::app::{Intent, State, Tint, is_space, play_or_pause};
+use crate::backdrop::tiles::Cast;
 use crate::components::{button, note, pill, waits};
 use crate::controls::PRESSED;
 use crate::form;
 use crate::fx::On;
 use crate::icons::{ALERT, CLOSE, SEARCH};
 use crate::library::song::answering;
-use crate::library::{answers, badge, collection, failed, flight, flying, ghost, home, is_artist, leads, open, picture, pressed, standin, waiting};
+use crate::library::{answers, badge, collection, failed, flight, flying, ghost, gleam, home, is_artist, leads, open, picture, pressed, standin, waiting};
 use crate::model::{Account, ArtistRef, Card, Entry, Loadable, Play, Shelf, Track};
 use crate::navigation::{Arrival, Route, Service, Surface};
 use crate::stats::Stats;
@@ -354,6 +355,11 @@ fn past(app: &Tint, past: &Past, width: f32) -> El {
             (&track.name, Some(about), home::song(app, &said, room, lit, sounds, format!("{source}-cover"), true))
         }
     };
+    let light = match past {
+        Past::Words(_) => None,
+        Past::Card(Card { art, uri, .. }) | Past::Song(Track { art, uri, .. }) => Some((art.as_ref(), uri)),
+    };
+    let light = light.and_then(|(picture, uri)| gleam::ribs(app, picture, uri, Cast::row(s, reach, art), s.px(6.0) + reach));
     let (again, from) = (past.clone(), source.clone());
     let plate = row()
         .key(source.clone())
@@ -366,6 +372,7 @@ fn past(app: &Tint, past: &Past, width: f32) -> El {
         .focusable(true)
         .group_fill(WHITE.alpha(0.07))
         .on_press(move |app: &mut Tint, tx: &mut Tx| repeat(app, tx, &again, &from))
+        .children(light)
         .child(body);
     let plate = match past {
         Past::Words(_) => plate,

@@ -3,8 +3,9 @@
 //! services. A song dragged onto a playlist of the listener's own is added to it.
 
 use super::song::Carried;
-use super::{Action, Landing, answers, flight, flying, ghost, identities, leads, picture, pressed, retry, settle};
+use super::{Action, Landing, answers, flight, flying, ghost, gleam, identities, leads, picture, pressed, retry, settle};
 use crate::app::{Intent, Tint};
+use crate::backdrop::tiles::Cast;
 use crate::components::cover;
 use crate::icons::{ALBUMS, ARTISTS, EXPLORE, HOME, MORE, MUSIC, PAUSE, PIN, PLAY, STAR, STATS};
 use crate::model::{Account, Card, Library, Loadable};
@@ -295,6 +296,7 @@ fn playlist(app: &Tint, card: &Card, source: String, width: f32, radius: f32, op
         // Swapped whole when the list is reordered: what moves is the place it is kept in.
         .transition(Transition::none())
         .mount_whole()
+        .children(gleam::ribs(app, card.art.as_ref(), &card.uri, Cast::side(s, pad, side), radius))
         .child(thumb)
         .child(if playing { title.color(accent()) } else { title });
     if plays.is_some() {

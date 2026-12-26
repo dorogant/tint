@@ -28,9 +28,10 @@ use crate::backdrop::pane::{self, Pane, Panes};
 use crate::backdrop::pill::{self, Pill, Pills};
 use crate::backdrop::playhead::{self, Line, Of, Playheads};
 use crate::backdrop::shed::{Drops, Row};
-use crate::backdrop::tiles::{Tile, Tiles};
+use crate::backdrop::tiles::{Cast, Tile, Tiles};
 use crate::backdrop::{self, Backdrop, SpectrumFrame, Stage};
 use crate::library::gleam;
+use crate::stats::DOTS;
 use crate::navigation::Surface;
 use crate::pace::Pace;
 use crate::player::wave;
@@ -170,6 +171,8 @@ impl Gfx {
         self.pace.draws(state.is_show(), slow);
         // What the analyzer said since the last frame moves the visualizer and the live backgrounds.
         let heard = state.hearing.take();
+        let disc = f.rt.presented("disc").filter(|_| state.nav.surface() == Surface::NowPlaying);
+        state.meter.stands_round(disc.map(|([x, y, w, h], _)| ([x + w / 2.0, y + h / 2.0], w / 2.0)));
         let sounding = state.meter.step(&heard, step as f32, alive, still) && visible;
         let settings = &state.settings;
         let swaying = alive && state.nav.surface() == Surface::NowPlaying && settings.cover == CoverShape::Card && settings.cover_motion;
@@ -195,7 +198,7 @@ impl Gfx {
         }
         // A wave crosses the whole window in a second, on whichever page it was sent.
         let ripple = state.ripple.clone();
-        self.hurried = state.hurries() || ripple.is_some() || walking || sheds || dealing || coin.is_some() || !self.settles && self.cache.as_ref().is_some_and(|cache| cache.bands.stirred());
+        self.hurried = state.hurries() || ripple.is_some() || walking || sheds || dealing || coin.is_some() || state.meter.leans() || !self.settles && self.cache.as_ref().is_some_and(|cache| cache.bands.stirred());
         // At this page's own pace they wait for the picture that `Pace` asks for: shown now, they
         // would ask for one at the next refresh. What has come to rest is shown at rest.
         if self.hurried || !(sounding || swaying) {
@@ -245,9 +248,9 @@ impl Gfx {
             heading: settings.heading,
             // Settings lies over the page, and the heading in small there over that one's.
             cover: f.rt.presented(gleam::TRIED).or_else(|| f.rt.presented("library-cover")).map(|(place, _)| place),
-            lamp: f.rt.presented(gleam::LAMP).map(|([x, y, ..], lit)| band::Lamp { at: [x, y], lit, put: state.browse.gleam.was_put() }),
-            over: [gleam::Over::Heading, gleam::Over::Tiles].map(|over| state.browse.gleam.is_over(over)),
-            tile: state.browse.gleam.pointer(gleam::Over::Tiles),
+            lamps: [gleam::Over::Heading, gleam::Over::Tiles]
+                .map(|over| f.rt.presented(over.key()).map(|([x, y, ..], lit)| band::Lamp { at: [x, y], lit, put: state.browse.gleam.was_put(over) })),
+            hand: state.browse.gleam.hand(),
             coin,
             row,
             chosen: settings.background.now.kind,
@@ -258,6 +261,9 @@ impl Gfx {
                 (0.0..RIPPLE_LIFE).contains(&age).then_some(([x + w / 2.0, y + h / 2.0], age as f32))
             }),
         };
+        let dots = f.rt.presented(DOTS).map(|(place, _)| place);
+        let lamp = moment.lamps[1].filter(|_| !still).zip(dots);
+        state.walk.lamp(lamp.map(|(lamp, [x, y, ..])| ([lamp.at[0] - x, lamp.at[1] - y], lamp.lit)));
         (moment, feed)
     }
 }
@@ -346,20 +352,24 @@ impl Compositor<Tint> for Gfx {
         // The disc isn't there while it turns over: without what draws that it would be gone.
         f.rt.state.turn.can(!slow && cache.late.is_none());
         // What a hand stirs up is drawn as often as the display refreshes, like all that it moves.
-        let lamp = moment.lamp.map(|lamp| band::Lamp { at: lamp.at.map(|side| side * plan.scale), ..lamp });
+        let [lamp, light] = moment.lamps.map(|lamp| lamp.map(|lamp| band::Lamp { at: lamp.at.map(|side| side * plan.scale), ..lamp }));
         let cover = moment.cover.map(|place| place.map(|side| side * plan.scale));
-        let stirred = cache.bands.stir(&plan.bands, moment.heading, lamp.filter(|_| moment.over[0]), cover, step, still) && moment.visible;
-        let tile = moment.tile.map(|at| at.map(|side| side * plan.scale));
-        let stirred = stirred | (cache.tiles.follow(&plan.tiles, tile, step) && moment.visible);
+        let stirred = cache.bands.stir(&plan.bands, moment.heading, lamp, cover, step, still) && moment.visible;
+        let hand = moment.hand.map(|at| at.map(|side| side * plan.scale));
+        let lights = cache.tiles.follow(&plan.tiles, hand, step) && moment.visible;
+        // The dots on Stats are drawn by Rune, and only the lamp is ours.
+        let dots = f.rt.presented(DOTS).map(|([x, y, w, h], _)| [x, y, x + w, y + h]);
+        f.rt.state.browse.gleam.shows(plan.tiles.iter().map(|tile| tile.seen().map(|side| side / plan.scale)).chain(dots));
         // Once the hand has gone it settles for a second or more, and goes by the pace of a page that is there to be
         // watched. A display of 144 had the whole window drawn 144 times a second for it, over the pointer's next errand.
-        self.settles = stirred && moment.lamp.is_none_or(|lamp| lamp.lit < DARK) && !self.pace.has_every_refresh();
+        self.settles = stirred && !lights && lamp.is_none_or(|lamp| lamp.lit < DARK) && !self.pace.has_every_refresh();
+        let stirred = stirred || lights;
         if self.settles {
             self.pace.draws(true, slow);
         }
         self.hurried |= stirred && !self.settles;
         moving |= stirred;
-        moving |= cache.prepare(f, &mut plan, &self.stage, &moment, lamp.filter(|_| moment.over[1]), feed.dusk);
+        moving |= cache.prepare(f, &mut plan, &self.stage, &moment, light, feed.dusk);
         moving |= cache.draw(f, &plan, &self.stage, step, still) && moment.visible;
         self.flowing = moving || moment.stirring;
         self.pace.drawn(moment.now, self.flowing && !self.hurried, self.flowing && self.hurried, f64::from(self.stage.since()));
@@ -387,14 +397,13 @@ struct Moment {
     heard: Vec<SpectrumFrame>,
     /// Something moves that no slot shows: the visualizer, the card, the dots on Stats, the window's colours.
     stirring: bool,
-    /// How large a point of the smallest interface is here, how wide a rib of the light behind a heading, the lamp
-    /// the pointer carries behind it, and where the cover on it is, all in points.
+    /// How large a point of the smallest interface is here, how wide a rib of the light behind a heading, the lamps
+    /// the pointer carries behind it and over the rest of the library, and where the cover on it is, all in points.
     unit: f32,
     rib: f32,
-    lamp: Option<band::Lamp>,
-    /// Whether that is behind a heading or behind Home's tiles, and where the pointer is on those.
-    over: [bool; 2],
-    tile: Option<[f32; 2]>,
+    lamps: [Option<band::Lamp>; 2],
+    /// Where the pointer is in the library.
+    hand: Option<[f32; 2]>,
     cover: Option<[f32; 4]>,
     /// The playing disc, while it turns over.
     coin: Option<turn::Side>,
@@ -439,7 +448,7 @@ impl Slot {
         let [style, color, strength, reach] = self.data;
         let round = self.radius * 2.0 > self.rect[2].max(self.rect[3]) - 1.0;
         let own = style == Glow::Aura as u32 as f32 && color < 0.0;
-        (own && round).then_some(Halo { rect: self.rect, clip: self.clip, cut: self.cut?, scale: self.scale, wide: 1.0, strength, reach })
+        (own && round).then_some(Halo { rect: self.rect, clip: self.clip, cut: self.cut?, scale: self.scale, wide: 1.0, strength, reach, side: [0.0; 3] })
     }
 }
 
@@ -515,7 +524,7 @@ enum Piece {
     Halo(usize),
     /// The bars beside what plays.
     Bars(usize),
-    /// The light of a cover in its tile on Home.
+    /// The light of what the pointer is on.
     Ribs(usize),
     /// The playing disc as it turns over.
     Flip,
@@ -631,9 +640,10 @@ impl Plan {
                 self.bands.push(Band { rect, clip, cut: slot.cut.unwrap_or(0.0), rib: moment.rib * scale, unit: moment.unit * scale, of });
             }
             RIBS => {
-                let of = if variant == 0 { band::Of::Cover([data[0], data[1]]) } else { band::Of::Mesh(data.map(hex), variant - 1) };
+                let (seed, cast) = (variant & 0x1ff, Cast::numbered(variant >> 9));
+                let of = if seed == 0 { band::Of::Cover([data[0], data[1]]) } else { band::Of::Mesh(data.map(hex), seed - 1) };
                 self.at.push((index, Piece::Ribs(self.tiles.len())));
-                self.tiles.push(Tile { rect, clip, radius, rib: moment.rib * scale, unit: moment.unit * scale, of });
+                self.tiles.push(Tile { rect, clip, radius, rib: moment.rib * scale, unit: moment.unit * scale, cast, of });
             }
             GLOSS => {
                 self.at.push((index, Piece::Gloss(self.glosses.len())));
@@ -958,7 +968,7 @@ impl Cache {
 
     /// Makes the pictures that what is in the plan looks through, and tells the graphics card of
     /// each piece. True while any of that moves by itself.
-    fn prepare(&mut self, f: &mut Frame<'_, Tint>, plan: &mut Plan, stage: &Stage, moment: &Moment, tile: Option<band::Lamp>, dusk: [f32; 4]) -> bool {
+    fn prepare(&mut self, f: &mut Frame<'_, Tint>, plan: &mut Plan, stage: &Stage, moment: &Moment, light: Option<band::Lamp>, dusk: [f32; 4]) -> bool {
         let Cache { fit: gpu::Fit { formats, linear, .. }, fx, frost, clear, panes, pills, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, sounds, flips, drops, glimpse, .. } = self;
         let (device, queue, pipelines, linear) = (f.device, f.queue, f.pipeline_cache(), *linear);
         let Moment { visible, still, alive, ref scene, .. } = *moment;
@@ -982,7 +992,7 @@ impl Cache {
         moving |= frost.deepen(&mut work, linear, &plan.pages, playing, step, still) && visible;
         moving |= bands.prepare(&mut work, window, linear, &plan.bands, scene.phase, &state.art, meshes) && alive;
         glosses.prepare(&mut work, window, linear, &plan.glosses, bands);
-        tiles.prepare(&mut work, window, linear, &plan.tiles, tile, &state.art);
+        moving |= tiles.prepare(&mut work, window, linear, &plan.tiles, light, scene.phase, &state.art, meshes) && alive;
         // Where the song is right now, unless its caret is on its way there.
         let caret = plan.lines.iter().find(|line| !matches!(line.of, Of::Sample(..))).and_then(|line| {
             let [x, y, w, h] = f.rt.presented(playhead::CARET)?.0.map(|side| side * plan.scale);
@@ -1053,6 +1063,9 @@ impl Cache {
         let place = moment.row.map(|row| Row { rect: row.map(|side| side * plan.scale), radius: 10.0 * moment.unit * plan.scale, unit: moment.unit * plan.scale });
         drops.prepare(&mut work, window, linear, &state.sheds.drops(), place);
         flips.prepare(&mut work, window, linear, coin, scene.palette[2], &state.art);
+        for halo in &mut plan.halos {
+            halo.side = state.meter.side();
+        }
         halos.prepare(&mut work, window, linear, &plan.halos, scene.rim().map(|color| color.0), scene.phase * halo::ROUNDS);
         sounds.prepare(&mut work, window, linear, &plan.sounds, state.meter.bars());
         crystals.prepare(&mut work, window, linear, &plan.crystals, seen.as_ref());

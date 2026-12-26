@@ -1,11 +1,13 @@
 //! What the pointer does to the heading of a list's page: the cover leans to it, and the lamp it carries lights
-//! that up and the ribs of the glass behind it, which swing when it passes.
+//! that up and the ribs of the glass behind it, which swing when it passes. Then what it does to everything else that
+//! is lit under it.
 
 use super::backdrop::{Screen, TURN, within};
 use super::*;
 use rune::{Key, KeyEvent, KeyPlatform, Mods};
 use std::time::Instant;
-use tint_ui::model::Collection;
+use tint_ui::model::{Account, Collection};
+use tint_ui::navigation::Surface;
 use tint_ui::settings::{Behind, Settings};
 
 /// Opens the page of a playlist whose cover is all one colour, and waits until it is at rest.
@@ -390,5 +392,109 @@ fn what_the_pointer_costs() {
             runtime.pointer_move(about[0] + wide * turn.cos(), about[1] + wide * turn.sin());
         });
         println!("{behind:?}: {chip:.2} ms, {told:.2} of it to tell, the pointer {what}; {first:.1} for the longest of the first dozen");
+    }
+}
+
+/// Everything in the library that is lit under the pointer, and the ring that reaches for it: where the pointer is put,
+/// as shares of what has that key, and what is seen to change there.
+#[allow(clippy::type_complexity)]
+const LIT: [(&str, fn(&mut Tint), &str, [f32; 2]); 8] = [
+    ("a song", |app| app.nav.select(Route::Playlist("1".into())), "row-101", [0.3, 0.5]),
+    ("a playlist", |app| app.nav.select(Route::Songs), "playlist-2", [0.5, 0.5]),
+    ("a song on Home", |_| {}, "recent-1", [0.5, 0.5]),
+    ("an album", |app| app.nav.select(Route::Albums), "album-1", [0.5, 0.5]),
+    ("an artist", |_| {}, "shelf-0-card-1", [0.5, 0.5]),
+    ("the days", |app| app.nav.select(Route::Stats), "listening-dots", [0.4, 0.5]),
+    ("a service", |app| app.library.account = Some(Account::SignedOut(None)), "welcome-youtube", [0.6, 0.5]),
+    ("the disc", |app| app.nav.show(Surface::NowPlaying), "disc", [1.1, 0.5]),
+];
+
+#[test]
+fn what_the_pointer_is_on_lights_up_builds_no_view_and_goes_dark_again() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    for (what, shows, key, at) in LIT {
+        let mut runtime = counting(SIZE);
+        runtime.update(move |app, _| shows(app));
+        let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+        screen.run(2.0);
+        let ([x, y, w, h], before) = (rect(&screen.runtime, key), builds());
+        let dark = screen.draw(FRAME);
+        point(&mut screen, [x + w * at[0], y + h * at[1]], 0.0);
+        assert!(rests(&mut screen, before), "{what}: it is never done coming out, or built a view");
+        let lit = screen.draw(FRAME);
+        let part = [x - 4.0, y - 4.0, w + 8.0, h + 8.0];
+        assert!(within(&screen, &lit, part) != within(&screen, &dark, part), "{what} takes no notice of the pointer");
+        point(&mut screen, AWAY, 0.0);
+        assert!(rests(&mut screen, before), "{what}: it is never done going back");
+        assert!(screen.draw(FRAME) == dark, "{what}: something is left of it");
+    }
+}
+
+/// What a picture of those places costs the graphics chip: with motion off, when nothing is there to be lit, with the
+/// pointer away, and with it going to and fro there.
+///
+/// `cargo test --release --offline -p tint-rune-study --features rune/tooling what_lights_up_costs -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a check"]
+fn what_lights_up_costs() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    for (what, shows, key, at) in LIT {
+        let mut told = Vec::new();
+        for (still, moves) in [(true, false), (false, false), (false, true), (true, false), (false, false), (false, true)] {
+            let mut runtime = open(SIZE, 2.0);
+            runtime.update(move |app, _| {
+                app.settings.reduce_motion = still;
+                shows(app);
+            });
+            let Some(mut screen) = Screen::over(runtime, SIZE, 2.0) else { return };
+            screen.run(1.5);
+            screen.made_ahead();
+            let [x, y, w, h] = rect(&screen.runtime, key);
+            let place = if moves { [x + w * at[0], y + h * at[1]] } else { AWAY };
+            point(&mut screen, place, 0.7);
+            let mut turn = 0.0f32;
+            told.push(screen.chip_time_as(FRAME, |runtime| {
+                turn += 0.2;
+                runtime.pointer_move(place[0] + if moves { 0.2 * w.min(300.0) * turn.sin() } else { 0.0 }, place[1]);
+            }));
+        }
+        let least = |of: usize| [0, 1].map(|one| [told[of], told[of + 3]].map(|(chip, own)| [chip, own][one]).into_iter().fold(f64::MAX, f64::min));
+        let [still, away, there] = [0, 1, 2].map(least);
+        println!("{what}: {:.2} ms with motion off, {:.2} with the pointer away, {:.2} there; to tell {:.2}, {:.2}, {:.2}", still[0], away[0], there[0], still[1], away[1], there[1]);
+    }
+}
+
+#[test]
+fn the_service_the_pointer_is_on_opens_and_the_other_steps_back() {
+    for still in [false, true] {
+        let mut runtime = counting(SIZE);
+        runtime.update(move |app, _| {
+            app.settings.reduce_motion = still;
+            app.library.account = Some(Account::SignedOut(None));
+        });
+        settle(&mut runtime);
+        let wide = |runtime: &Runtime<Tint>| ["welcome-spotify", "welcome-youtube"].map(|key| rect(runtime, key));
+        let (shut, before) = (wide(&runtime), builds());
+        assert_eq!(shut[0][2], shut[1][2]);
+        let over = |runtime: &mut Runtime<Tint>, at: [f32; 2]| {
+            runtime.pointer_move(at[0], at[1]);
+            settle(runtime);
+            wide(runtime)
+        };
+        let middle = |[x, y, w, h]: [f32; 4]| [x + w / 2.0, y + h / 2.0];
+        for open in [0, 1] {
+            let now = over(&mut runtime, middle(shut[open]));
+            if still {
+                assert_eq!(now, shut, "with motion off they move");
+                continue;
+            }
+            let share = now[open][2] / (now[0][2] + now[1][2]);
+            assert!((share - 0.56).abs() < 0.005, "{share}");
+            // Neither gets higher or lower, and both together stay as wide.
+            assert_eq!([now[0][3], now[1][3], now[0][0]], [shut[0][3], shut[1][3], shut[0][0]]);
+            assert!((now[1][0] + now[1][2] - shut[1][0] - shut[1][2]).abs() < 0.6);
+        }
+        assert_eq!(over(&mut runtime, AWAY), shut);
+        assert!(still || builds() == before, "it built a view");
     }
 }

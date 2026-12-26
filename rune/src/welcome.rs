@@ -7,17 +7,21 @@
 //! as Tint waits for the browser or the player.
 
 use crate::app::{Intent, State, Tint};
+use crate::backdrop::band::Of;
+use crate::backdrop::tiles::Cast;
 use crate::components::{coin, swapped};
 use crate::form::{self, push};
 use crate::fx;
 use crate::icons::{ALERT, CLOSE, FORWARD, SCREEN};
+use crate::library::gleam;
 use crate::model::{Account, Link, Secret, Stage};
 use crate::navigation::{Arrival, Route, Service, Surface};
 use crate::player::Notice;
 use crate::preferences::{choose, is_client_id};
 use crate::theme::{BLACK, SECONDARY, TERTIARY, TROUBLE, WHITE, accent, accent_hex, hairline, ink, smooth};
 use crate::words::{fill, relay, t};
-use rune::{Align, Color, El, TextEdit, TextStyle, Transition, Tx, WakeKey, col, el, icon, row, text};
+use rune::{Align, Color, El, Live, Spring, TextEdit, TextStyle, Transition, Tx, WakeKey, col, el, icon, row, text};
+use std::cell::Cell;
 
 /// The page's scroll view.
 pub(crate) const PAGE: &str = "page:welcome";
@@ -94,6 +98,52 @@ pub struct Welcome {
     copied: Option<f64>,
     /// What was asked at the last look.
     asked: Option<Ask>,
+    doors: Doors,
+}
+
+/// The two services to choose from: the one the pointer is on opens wider, and the other steps back.
+struct Doors {
+    wide: [Live<f32>; 2],
+    /// What the two share, and which is open.
+    room: Cell<f32>,
+    open: Cell<Option<usize>>,
+}
+
+/// The share of the open one, and of the other.
+const OPENS: [f32; 2] = [0.56, 0.44];
+
+impl Default for Doors {
+    fn default() -> Doors {
+        Doors { wide: [Live::new(0.0), Live::new(0.0)], room: Cell::default(), open: Cell::default() }
+    }
+}
+
+impl Doors {
+    fn widths(&self) -> [f32; 2] {
+        let room = self.room.get();
+        [0, 1].map(|door| self.open.get().map_or(0.5, |open| OPENS[usize::from(open != door)]) * room)
+    }
+
+    /// The two have `room` points. When that changes they are at once as wide as it makes them.
+    fn stand_in(&self, room: f32) {
+        if self.room.replace(room) != room {
+            self.wide.iter().zip(self.widths()).for_each(|(wide, width)| _ = wide.snap(width));
+        }
+    }
+
+    /// They have come: a pointer that was on one when they went didn't leave it.
+    fn close(&self) {
+        self.open.set(None);
+        self.wide.iter().zip(self.widths()).for_each(|(wide, width)| _ = wide.snap(width));
+    }
+
+    fn is_over(&self, door: usize, over: bool) {
+        // From one to the other it may have come before it is gone.
+        if over || self.open.get() == Some(door) {
+            self.open.set(over.then_some(door));
+            self.wide.iter().zip(self.widths()).for_each(|(wide, width)| _ = wide.set(width));
+        }
+    }
 }
 
 impl Default for Welcome {
@@ -113,6 +163,7 @@ impl Default for Welcome {
             key: TextEdit::new("").secure(),
             copied: None,
             asked: None,
+            doors: Doors::default(),
         }
     }
 }
@@ -596,14 +647,19 @@ fn place(app: &Tint, width: f32, low: bool) -> Sheet {
     let s = app.scale();
     let gap = s.px(14.0);
     let side = ((width - gap) / 2.0).floor();
+    app.welcome.doors.stand_in(side * 2.0);
     let once = if app.developer.id.is_none() { "Set it up once, in your browser." } else { "Sign in once, in your browser." };
     let arrow = el().size(s.px(COIN), s.px(COIN)).radius(s.px(COIN) / 2.0).center().fill(WHITE.alpha(0.09)).child(s.symbol(&FORWARD, 23.0, 0.8));
     let choices = row()
         .w(width)
         .gap(gap)
         .items_stretch()
-        .child(choice(app, "welcome-spotify", "Spotify", once, droplet(app, false), side, low, choose_spotify))
-        .child(choice(app, "welcome-youtube", "YouTube Music", "Sign in with Google, right here.", arrow, side, low, crate::youtube::begin));
+        .on_mount(|app: &mut Tint, tx: &mut Tx| {
+            app.welcome.doors.close();
+            tx.live_only();
+        })
+        .child(choice(app, "welcome-spotify", "Spotify", once, droplet(app, false), (side, 0), low, choose_spotify))
+        .child(choice(app, "welcome-youtube", "YouTube Music", "Sign in with Google, right here.", arrow, (side, 1), low, crate::youtube::begin));
     let own = link(app, "welcome-own-app", "Use your own Spotify developer app", |app, _| use_own_app(app));
     Sheet {
         over: Some(s.label(t("Welcome to Tint"), 14.0, 600.0, SECONDARY).key("welcome-hello")),
@@ -615,21 +671,35 @@ fn place(app: &Tint, width: f32, low: bool) -> Sheet {
     }
 }
 
+/// The light behind Spotify's card and behind YouTube Music's: dark, bright on the side it comes from, and between.
+const ROOMS: [[u32; 4]; 2] = [[0x0c3f22, 0x2fd06c, 0x0e7a5e, 0x0c3f22], [0x45101a, 0xff4a4f, 0xa01c58, 0x45101a]];
+
 #[allow(clippy::too_many_arguments)]
-fn choice(app: &Tint, key: &'static str, name: &'static str, about: &str, mark: El, width: f32, low: bool, press: fn(&mut Tint, &mut Tx)) -> El {
+fn choice(app: &Tint, key: &'static str, name: &'static str, about: &str, mark: El, (width, door): (f32, usize), low: bool, press: fn(&mut Tint, &mut Tx)) -> El {
     let s = app.scale();
     let pad = s.px(if low { 16.0 } else { 22.0 });
-    let wide = evenly(t(about), TextStyle::new(s.type_size(13.0), 400.0), width - pad * 2.0);
+    // Beside the other one open its words still have the room they are set in, and don't break anew.
+    let least = if app.still.get() { width } else { (width * 2.0 * OPENS[1]).floor() };
+    let wide = evenly(t(about), TextStyle::new(s.type_size(13.0), 400.0), least - pad * 2.0);
     let words = col()
         .shrink()
         .min_w(0.0)
         .gap(s.px(4.0))
         .child(s.label(name, 20.0, 700.0, 0.96))
         .child(s.label(t(about), 13.0, 400.0, SECONDARY).max_w(wide).wrap());
-    col()
-        .key(key)
-        .w(width)
-        .items_start()
+    let card = col().key(key).w(width);
+    let card = if app.still.get() {
+        card
+    } else {
+        let gives = app.welcome.doors.wide[door].smooth(Spring::new(0.42, 0.12));
+        card.live_width(gives).on_hover_change(move |app: &mut Tint, over: bool, tx: &mut Tx| {
+            tx.live_only();
+            app.welcome.doors.is_over(door, over);
+        })
+    };
+    // Its colour comes through ribbed glass from the side its mark is on, as if there were light in there.
+    let light = gleam::has_lamp(app).then(|| fx::under(fx::ribs(Of::Mesh(ROOMS[door], door as u32), Cast::Door), s.px(22.0)));
+    card.items_start()
         .gap(s.px(if low { 10.0 } else { 30.0 }))
         .px(pad)
         .py(s.px(if low { 14.0 } else { 22.0 }))
@@ -642,6 +712,7 @@ fn choice(app: &Tint, key: &'static str, name: &'static str, about: &str, mark: 
         .hover_fill(WHITE.alpha(0.1))
         .press_scale(0.985)
         .on_press(press)
+        .children(light)
         .child(mark.group_scale(1.06))
         .child(words)
 }

@@ -23,7 +23,7 @@ mod plate;
 pub use compositor::{Gfx, is_slow};
 
 use crate::backdrop::mesh::Flow;
-use crate::backdrop::{Backdrop, band, clear, frost, halo, playhead};
+use crate::backdrop::{Backdrop, band, clear, frost, halo, playhead, tiles};
 use crate::model::ArtId;
 use crate::theme::{eyes, hairline};
 use rune::{Color, El, Transition, effect, el};
@@ -333,12 +333,13 @@ pub(crate) fn band_of(colors: [u32; 4], seed: u8) -> El {
     effect(BAND + ((u32::from(seed) + 1) << 8)).effect_data(colors.map(|color| (color & 0xff_ffff) as f32))
 }
 
-/// The light of a cover, or of the gradient that what has no picture has, that comes out into its tile on Home while the
-/// pointer is there. The tile is as high as the cover is wide.
-pub(crate) fn ribs(of: band::Of) -> El {
+/// The light of a cover, or of the gradient that what has no picture has, that comes out as `cast` says while the pointer
+/// is on this, in the library (`gleam::followed`).
+pub(crate) fn ribs(of: band::Of, cast: tiles::Cast) -> El {
+    let mark = RIBS + (cast.number() << 17);
     match of {
-        band::Of::Cover([a, b]) => effect(RIBS).effect_data([a, b, 0.0, 0.0]),
-        band::Of::Mesh(colors, seed) => effect(RIBS + ((seed + 1) << 8)).effect_data(colors.map(|color| (color & 0xff_ffff) as f32)),
+        band::Of::Cover([a, b]) => effect(mark).effect_data([a, b, 0.0, 0.0]),
+        band::Of::Mesh(colors, seed) => effect(mark + ((seed + 1) << 8)).effect_data(colors.map(|color| (color & 0xff_ffff) as f32)),
     }
 }
 

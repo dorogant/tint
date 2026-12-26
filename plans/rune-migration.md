@@ -535,6 +535,29 @@ compositor moves it on, and it is over at once with motion off.
 - Home's tiles have the ribs of the headings, lit from the cover round the pointer (`backdrop/tiles.*`).
 - The dots of Stats walk to where the next period has them (`stats/walk.rs`).
 
+**What the pointer lights up,** beside the headings: the owner's picks of 2026-12-26 from sketches, after they liked the ribs on
+Home's tiles. One lamp for the whole library (`gleam::followed`), one shader (`backdrop/tiles.*`) and a `Cast` for each place,
+which says where the light starts, how strong it is and how fast it comes and goes. The names on it stand out 4.6 to 1 or
+more, which a test holds for every `Cast`. There is no light with motion off nor with more contrast: rows and cards have
+their plain plate then.
+
+- A song's row and a row of the sidebar have the ribs of the tiles, lit from the row's own cover. Not on an album's page, where
+  every row has the same cover, nor on a song that can't be played.
+- A cover on a shelf or in a grid spills its light round itself and under its name, in place of the plate. It ends before the
+  next cover.
+- The ring of sound round the disc swells towards the hand, and the light on its rim gathers there (`Meter::leans`). It does so
+  while nothing plays as well.
+- The four numbers of Stats have ribs whose colours lean away from the hand. Over the days the hand is a lamp: the dots near it
+  grow and brighten (`stats/walk.rs`, `lights`).
+- Of the two services at the first start, the one the pointer is on opens to 56 % of the width with its colour behind ribs, and
+  the other steps back (`welcome.rs`, `Doors`).
+
+The song's bar was to have one and stays as it is, by the owner's word.
+
+None of it costs a picture anything while the pointer is elsewhere. With the hand moving there an M3 takes up to 0.1 ms more
+for one, in a window of 1360x860 at 2x (a list of songs 1.03 for 0.94), and the processor 0.05 to 0.25 ms to tell it. The ring
+is the processor's work: 2.0 ms a picture for 1.6 while nothing plays (`what_lights_up_costs`, 2026-12-26). Not measured on a PC.
+
 **What a picture costs** the graphics chip, in milliseconds, over Mercury in a window of 1374x811 at 1.25x, on 2026-12-22:
 
 | | Home | A playlist | Now Playing | Lyrics |
@@ -963,6 +986,8 @@ Both builds have been used by hand on the owner's computers, the Mac's with its 
   press on the bar ever opens it when something else was meant.
 - [ ] The pointer over a list's heading, with each of the six versions: how bright it is, how far things go, and how far the
   cover leans (`LEAN` in `gleam.rs`). Most of it is a knob in Settings.
+- [ ] The light under the pointer on rows, the sidebar, covers, Stats and the first start, and the ring that reaches for the
+  hand: how strong it is, and whether it comes and goes quickly enough when one runs down a long list.
 - [ ] The coin, the card that is dealt off, the drop, the ribs on Home and the walking dots: whether they are quick enough for every day.
 - [ ] On the Mac, macOS' question about the sound (every build with a new seal asks once more), visuals that follow the song
   after that, media keys, a night's sleep.

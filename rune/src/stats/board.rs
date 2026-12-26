@@ -3,13 +3,14 @@
 //! the exact number is a hover away.
 
 use super::dates;
-use super::walk::Spark;
+use super::walk::{Spark, upon};
 use crate::app::Tint;
 use crate::components::swapped;
+use crate::library::gleam;
 use crate::theme::{Scale, WHITE, accent, eyes, hover};
 use crate::words::{fill, length, t};
 use rune::shape::Shape;
-use rune::{Color, El, canvas_with, col, el, row};
+use rune::{Color, El, LineCap, canvas_with, col, el, row};
 use tint_history::{Calendar, ListeningStats, Period, Step, labelled};
 
 /// Rows of dots.
@@ -45,9 +46,14 @@ const UNITS: [(i64, usize); 18] = [
 /// From one dot to the next, and a dot, in Compact points.
 const PITCH: f32 = 10.0;
 const DOT: f32 = 2.6;
+/// The element they are drawn in.
+pub(crate) const DOTS: &str = "listening-dots";
 /// Where the lengths of time are written, left of the dots, and the dates, under them.
 const SCALE: f32 = 46.0;
 const DATES: f32 = 20.0;
+
+/// How far the hand's lamp reaches over them, in Compact points: there it is a fiftieth of what it is under it.
+const LAMP: f32 = 101.0;
 
 /// A dot that is lit: in the accent where it is the most there is.
 fn ink(most: bool) -> Color {
@@ -119,6 +125,38 @@ impl Grid {
         places.zip(&self.inks).map(|(at, (ink, lit))| (at, *ink, *lit))
     }
 
+    /// The dots with the hand's lamp at `lamp`, lit by so much: the nearer one is, the larger it gets and the brighter,
+    /// those of a bar more than the dark ones round it. Drawn over the board, of which there is nothing to draw again.
+    /// As many parts in every picture, or Rune goes over the page for it.
+    pub fn glow(&self, [x, y]: [f32; 2], much: f32, s: Scale, mut shape: Shape) -> Shape {
+        let far = s.px(LAMP);
+        let middle = self.dot / 2.0;
+        let from = self.columns.partition_point(|left| left + middle < x - far);
+        let parts = (2.0 * far / s.px(PITCH)).ceil() as usize + 1;
+        for column in from..from + parts {
+            let Some(left) = self.columns.get(column).filter(|left| *left + middle <= x + far) else {
+                shape = (0..ROWS).fold(shape, |shape, _| shape.hidden());
+                continue;
+            };
+            for (top, (ink, lit)) in self.rows.iter().zip(&self.inks[column * ROWS..]) {
+                let away = (left + middle - x).hypot(top + middle - y) / s.px(1.0);
+                let near = much * (-away * away / 2600.0).exp();
+                if near < 0.02 {
+                    shape = shape.hidden();
+                    continue;
+                }
+                let (larger, brighter) = if *lit { (2.9, 0.3) } else { (1.3, 0.4) };
+                let wide = self.dot + near * s.px(larger);
+                let hue = accent().mix(WHITE, 0.25 + 0.5 * (-away * away / 484.0).exp());
+                let seen = ink.alpha(1.0).mix(hue, near).alpha((ink.a + near * brighter).min(1.0));
+                let (x, y) = (left + middle, top + middle);
+                // Rune puts boxes on whole pixels, and a dot would grow in steps. It leaves lines where they are.
+                shape = shape.segment([x - 0.01, y], [x + 0.01, y], wide, LineCap::Round, upon(seen, *ink));
+            }
+        }
+        shape
+    }
+
     /// The dots that are lit, from left to right and from below.
     pub fn lit(&self) -> Vec<Spark> {
         self.all().filter(|(.., lit)| *lit).map(|(at, ink, _)| Spark { at, ink }).collect()
@@ -185,10 +223,10 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
         let detail = format!("{}: {}", date(index, true), length(*seconds));
         // The plate under the pointer holds the bar with its date, and what it says comes under both.
         let (over, corner) = (s.px(6.0), s.px(6.0).min(slot / 3.0));
+        let plate = el().size(slot, over + tall + s.px(DATES)).radius(corner);
         names = names.child(
-            el().size(slot, over + tall + s.px(DATES))
-                .radius(corner)
-                .hover_fill(hover())
+            // Where the hand is a lamp the dots say what it is over.
+            if gleam::has_lamp(app) { plate } else { plate.hover_fill(hover()) }
                 .label(detail.clone())
                 .help(detail)
                 .absolute(left, -over),
@@ -200,9 +238,10 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
             names = names.child(el().size(wide, high).center().child(short).absolute(place, tall + s.px(6.0)));
         }
     }
-    let lights = app.walk.board(s, period, &bars, busiest, app.still.get()).a11y_hidden().size(long, tall).absolute(gutter, 0.0);
+    let lights = app.walk.board(s, period, &bars, busiest, app.still.get()).key(DOTS).a11y_hidden().size(long, tall).absolute(gutter, 0.0);
+    let glow = gleam::has_lamp(app).then(|| app.walk.glow().a11y_hidden().size(long, tall).absolute(gutter, 0.0));
     // The plates under the pointer lie on the dots, as faint as they are.
-    let chart = el().size(width, tall + s.px(DATES)).child(lights).child(swapped(app, names.key(format!("listening-{}", period.key()))));
+    let chart = el().size(width, tall + s.px(DATES)).child(lights).children(glow).child(swapped(app, names.key(format!("listening-{}", period.key()))));
     let header = col().w(width).child(swapped(app, header.key(format!("listening-title-{}", period.key()))));
     col().key("listening-chart").w(width).gap(s.px(18.0)).mount_whole().child(header).child(chart)
 }
@@ -235,6 +274,35 @@ mod tests {
         assert_eq!(bar(1), [1.0, 0.0, 0.0, 0.0, 0.0]);
         assert_eq!(bar(150), [1.0, 1.0, 0.5, 0.0, 0.0]);
         assert_eq!(bar(300), [1.0; 5]);
+    }
+
+    #[test]
+    fn dots_grow_round_the_hand_and_no_others() {
+        let s = crate::settings::Size::Compact.scale();
+        let tall = s.px(PITCH) * (ROWS - 1) as f32 + s.px(DOT);
+        let grid = Grid::new(&[2520, 700, 5040, 2100, 0, 3600, 2880], [994.0, tall], s, 2.0, Some(2));
+        let dots = |lamp: [f32; 2], much: f32| {
+            let ops = grid.glow(lamp, much, s, Shape::new()).ops;
+            let seen = ops.iter().filter_map(|op| match op {
+                rune::shape::Op::Segment { a: [x, y], width: wide, .. } => Some(([x - lamp[0], y - lamp[1]], *wide)),
+                _ => None,
+            });
+            (ops.len(), seen.collect::<Vec<_>>())
+        };
+        let (parts, near) = dots([355.0, 60.0], 1.0);
+        for ([x, y], wide) in &near {
+            assert!(x.hypot(*y) < s.px(LAMP) + 1.0 && *wide >= grid.dot, "{wide} wide at {x}, {y}");
+        }
+        // To all sides of it, in the busiest bar as well, and larger the nearer they are.
+        for side in [[-60.0, 0.0], [60.0, 0.0], [0.0, -40.0], [0.0, 40.0]] {
+            assert!(near.iter().any(|([x, y], _)| (x - side[0]).hypot(y - side[1]) < s.px(PITCH)), "nothing at {side:?}");
+        }
+        let largest = near.iter().max_by(|a, b| a.1.total_cmp(&b.1)).expect("dots");
+        assert!(largest.0[0].hypot(largest.0[1]) < s.px(PITCH) && largest.1 > grid.dot * 1.7);
+        // As many parts wherever it is, on the board or past its ends.
+        for lamp in [[3.0, 10.0], [990.0, 100.0], [600.5, -20.0]] {
+            assert_eq!(dots(lamp, 0.4).0, parts);
+        }
     }
 
     #[test]

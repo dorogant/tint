@@ -1000,7 +1000,7 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
         .child(if away { el().h(top) } else { crate::toolbar::toolbar(app, width, cx.chrome_insets()) }.window_drag())
         .child(body)
         .child(app.pace.pulse())
-        .children(crate::library::gleam::lamp(app));
+        .children(crate::library::gleam::lamps(app));
     if app.nav.surface() != Surface::NowPlaying && !away && !sites_bar {
         let top = height - s.margin - stand - s.px(bar::HEIGHT);
         // It comes and goes with the pages that have it: two rows of controls lay over each other.

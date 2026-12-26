@@ -12,6 +12,7 @@ use super::song::{At, Carried, credits, dots, keep, slip, way};
 use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, leads, picture, pressed, releases, remark, remark_on, song, title, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::backdrop::band::RIB;
+use crate::backdrop::tiles::Cast;
 use crate::components::{coin, cover, swapped, waits};
 use crate::form;
 use crate::fx;
@@ -88,7 +89,7 @@ pub fn collection(app: &Tint, uri: &str, width: f32, tall: f32) -> El {
         page = page.child(band.h(art + s.px(BAND)));
     }
     let page = page.child(heading(app, uri, data, width, art).key("collection-heading")).children(consent(app, uri, width)).child(songs);
-    gleam::lit(app, page, gleam::Over::Heading, art + s.px(BAND))
+    gleam::lit(app, page, art + s.px(BAND))
 }
 
 /// What stands between a press on Follow and the artist being followed: a sign-in from before Tint could do
@@ -683,6 +684,9 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
     let from = if album { format!("{key}-number") } else { cover_key };
     let place = ordinal(app, track.playable, number, current).key(format!("{key}-number"));
     let (clear, tail, long) = (s.px(12.0), s.px(34.0), s.px(48.0));
+    // An album's songs have no cover in their rows for it to come from.
+    let lit = !album && track.playable;
+    let light = || gleam::ribs(app, track.art.as_ref(), &track.uri, Cast::row(s, s.px(10.0) + s.px(30.0), s.px(home::SONG)), s.px(10.0));
     let mut line = row()
         .key(key.clone())
         .size(width, height)
@@ -691,6 +695,7 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
         .hover_group()
         .role("row")
         .label(track.name.clone())
+        .children(lit.then(light).flatten())
         .child(place)
         .child(names.key(format!("{key}-song")));
     if !album {

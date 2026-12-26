@@ -30,7 +30,7 @@ use crate::theme::{SECONDARY, Scale, WHITE, label};
 use crate::transport::Placement;
 use crate::visualizer;
 use crate::words::t;
-use rune::{Color, El, Side, Transition, col, el, row, spacer};
+use rune::{Color, El, PointerEvent, Side, Transition, Tx, col, el, row, spacer};
 
 /// The playing cover's three lights (0xRRGGBB): its palette with each colour's
 /// strongest channel raised to full, as the light round the disc shows them.
@@ -220,10 +220,25 @@ fn player(app: &Tint, plan: &Plan, height: f32, still: bool) -> El {
     let s = plan.s;
     let column = col().key("stage-player").size(plan.player, height).center().child(cover::stand(app, plan.cover, still));
     if !app.away() {
-        return column;
+        return if still { column } else { felt(column) };
     }
     let widest = (plan.player - app.scale().px(40.0)).max(0.0);
     column.child(song(app, s, widest, true).mt(under_cover(app, s)))
+}
+
+/// `column`, in which the ring round the disc and the light on its rim reach out for the pointer.
+fn felt(column: El) -> El {
+    column
+        .on_pointer_move_local(|app: &mut Tint, at: PointerEvent, tx: &mut Tx| {
+            tx.live_only();
+            app.meter.hand((!at.touch()).then_some([at.window_x, at.window_y]));
+        })
+        .on_hover_change(|app: &mut Tint, over: bool, tx: &mut Tx| {
+            tx.live_only();
+            if !over {
+                app.meter.hand(None);
+            }
+        })
 }
 
 /// The page's foot, `width` wide: the playhead, and under it one row, as on a desk and not in a hand.

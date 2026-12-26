@@ -73,19 +73,6 @@ pub struct Home<'a> {
 /// The most tiles there are, whatever the window's width.
 pub const SHORTCUT_LIMIT: usize = 8;
 
-/// How many columns the tiles and the song rows share: four across a wide
-/// window, three at the default size, two at the smallest. `width` is in the
-/// interface's unscaled points.
-pub fn columns(width: f64) -> usize {
-    if width >= 1000.0 {
-        4
-    } else if width >= 640.0 {
-        3
-    } else {
-        2
-    }
-}
-
 /// Which of the three greetings fits the hour (0 to 23) on the listener's clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Greeting {
@@ -171,7 +158,7 @@ pub fn resume_context(item: &PlayHistory) -> Option<&str> {
 }
 
 impl Library {
-    /// Home for a window `columns` wide (`home::columns`).
+    /// Home for a window `columns` wide.
     pub fn home(&self, columns: usize) -> Home<'_> {
         let mut shortcuts = shortcuts(self, SHORTCUT_LIMIT);
         shortcuts.truncate(columns * 2);

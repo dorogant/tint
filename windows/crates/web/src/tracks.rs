@@ -99,13 +99,6 @@ fn leading_number(text: &str) -> (&str, &str) {
     (text[..end].trim_start_matches('0'), &text[end..])
 }
 
-/// Whether a song's title, artists or album hold `filter`, whatever the case.
-/// An empty filter (or one of spaces) lets everything through.
-pub fn matches_filter(track: &Track, filter: &str) -> bool {
-    let query = filter.trim_matches([' ', '\t']).to_lowercase();
-    query.is_empty() || holds(track, &query)
-}
-
 fn holds(track: &Track, query: &str) -> bool {
     let has = |text: &str| text.to_lowercase().contains(query);
     has(&track.name) || has(&track.artist_line()) || track.album.as_ref().is_some_and(|album| has(&album.name))

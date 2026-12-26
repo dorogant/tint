@@ -35,7 +35,6 @@
 //! search text, a sign-out) is recognised and dropped.
 //!
 //! ```no_run
-//! use std::time::Instant;
 //! use tint_web::{Access, Client, ClientId, Endpoints, Library, LibraryPrefs, MemoryGrantStore, SIGN_IN_TIMEOUT, Tokens};
 //!
 //! // The app's store seals the grant with DPAPI; this one forgets.
@@ -52,11 +51,9 @@
 //! }
 //! for load in library.start(tokens.is_authorized()) {
 //!     let loaded = load.run(&client); // each on its own blocking thread
-//!     let changed = library.apply(loaded); // back on the library's thread
-//!     let _ = changed;
+//!     library.apply(loaded); // back on the library's thread; says what changed
 //! }
-//! let home = library.home(tint_web::home::columns(1100.0));
-//! # let _ = (home, Instant::now());
+//! let home = library.home(4);
 //! ```
 //!
 //! # Development Mode
@@ -118,4 +115,4 @@ pub use playback::{ConnectDevice, Offset, PlaybackQueue, PlaybackStart, Playback
 pub use redirect::Cancel;
 pub use search::{Search, SearchRequest};
 pub use tokens::{Grant, GrantStore, MemoryGrantStore, SIGN_IN_TIMEOUT, SignIn, Tokens};
-pub use tracks::{PageRequest, RowsPlayback, ShownTracks, TrackEntry, TrackList, TrackListCheckpoint, TrackSort, matches_filter, natural_order, play_rows};
+pub use tracks::{PageRequest, RowsPlayback, ShownTracks, TrackEntry, TrackList, TrackListCheckpoint, TrackSort, natural_order, play_rows};

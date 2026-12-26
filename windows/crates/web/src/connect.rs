@@ -101,10 +101,6 @@ impl Connect {
     /// The panel shows this much of the queue.
     pub const QUEUE_SHOWN: usize = 100;
 
-    pub fn new() -> Connect {
-        Connect::default()
-    }
-
     /// What plays after the current song.
     pub fn queue(&self) -> &[Track] {
         &self.queue

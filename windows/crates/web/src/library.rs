@@ -79,7 +79,8 @@ impl LibraryChanges {
     pub const SAVED_ALBUMS: LibraryChanges = LibraryChanges(1 << 5);
     /// `load_error`.
     pub const ERROR: LibraryChanges = LibraryChanges(1 << 6);
-    /// `liked_revision`: Liked Songs has a song more or less.
+    /// Liked Songs has a song more or less, so its page brings itself in line
+    /// (`TrackList::reconcile`).
     pub const LIKED_SONGS: LibraryChanges = LibraryChanges(1 << 7);
     /// Everything, for the first time an interface is filled in.
     pub const ALL: LibraryChanges = LibraryChanges((1 << 8) - 1);
@@ -249,7 +250,6 @@ pub struct Library {
     saved_at: HashMap<String, i64>,
     saved_albums_state: SavedAlbumsState,
     load_error: Option<ApiError>,
-    liked_revision: u64,
     prefs: LibraryPrefs,
     /// Goes up when the account goes away; answers for the old one are dropped.
     epoch: u64,
@@ -298,7 +298,6 @@ impl Library {
             saved_at: HashMap::new(),
             saved_albums_state: SavedAlbumsState::Loading,
             load_error: None,
-            liked_revision: 0,
             prefs,
             epoch: 0,
             liked: HashMap::new(),
@@ -349,12 +348,6 @@ impl Library {
     /// Why the account or a like couldn't be had, until the next refresh.
     pub fn load_error(&self) -> Option<&ApiError> {
         self.load_error.as_ref()
-    }
-
-    /// Bumped when Liked Songs changes, so its page brings itself in line
-    /// (`TrackList::reconcile`).
-    pub fn liked_revision(&self) -> u64 {
-        self.liked_revision
     }
 
     /// What to keep between runs. Save it after `toggle_pin`, `hide` and `unhide`.
@@ -786,10 +779,7 @@ impl Library {
             return LibraryChanges::NONE;
         }
         match result {
-            Ok(()) => {
-                self.liked_revision += 1;
-                LibraryChanges::LIKED_SONGS
-            }
+            Ok(()) => LibraryChanges::LIKED_SONGS,
             Err(error) => {
                 self.set_liked(&change.uri, !change.liked);
                 self.load_error = Some(error);

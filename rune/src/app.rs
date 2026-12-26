@@ -391,7 +391,7 @@ impl State {
 
     /// The ruler every view measures with: the one the listener chose, as much longer as the screen is larger.
     pub fn scale(&self) -> Scale {
-        self.settings.size.scale().grown(self.growth.get())
+        self.growth.drawn(self.settings.size).scale().grown(self.growth.get())
     }
 
     /// The colour what is on, chosen or pressed lights up in: the playing

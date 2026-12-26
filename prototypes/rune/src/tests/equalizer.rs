@@ -501,7 +501,7 @@ fn it_fits_in_every_window_size_language_and_state() {
                     let mut from = left;
                     let there = line.iter().filter_map(|key| Some((key, runtime.presented(key)?.0)));
                     // By hand and in a small window the level has a line of its own.
-                    let there: Vec<_> = there.filter(|(key, _)| line.len() != 2 || **key == "equalizer-auto" || size.0 > 1000.0).collect();
+                    let there: Vec<_> = there.filter(|(key, _)| line.len() != 2 || **key == "equalizer-auto" || rect(&runtime, "equalizer-preamp")[1] < rect(&runtime, "equalizer-auto")[1] + rect(&runtime, "equalizer-auto")[3]).collect();
                     for (key, [x, _, w, _]) in there {
                         assert!(x >= from - 0.5 && w > 20.0, "{at}: {key} begins at {x}, and before it is something until {from}");
                         from = x + w;

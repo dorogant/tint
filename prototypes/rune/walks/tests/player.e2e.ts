@@ -7,7 +7,7 @@ describe('the player', () => {
   });
 
   test('opens out of the bar, and Back leads to the page it was opened over', async ({ screen }) => {
-    await screen.getByRole('switch', 'On Repeat').tap();
+    await screen.getByRole('switch', /^On Repeat,/).tap();
     await screen.getByRole('heading', 'On Repeat').waitFor();
     await screen.getByTestId('bar-open').tap();
     await screen.getByRole('button', 'Back to On Repeat').tap();

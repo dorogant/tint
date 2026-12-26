@@ -102,7 +102,12 @@ pub fn entry(entry: &TrackEntry) -> Entry {
 }
 
 pub fn playlist_card(playlist: &PlaylistRef) -> Card {
-    Card { uri: playlist.uri.clone(), title: playlist.name.clone(), subtitle: None, art: art(&playlist.images) }
+    Card { uri: playlist.uri.clone(), title: playlist.name.clone(), subtitle: owner(playlist), art: art(&playlist.images) }
+}
+
+/// Whose playlist it is, by the name they go by.
+fn owner(playlist: &PlaylistRef) -> Option<String> {
+    playlist.owner.display_name.clone().filter(|name| !name.is_empty())
 }
 
 pub fn album_card(album: &tint_web::AlbumRef) -> Card {

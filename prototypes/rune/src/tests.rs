@@ -28,6 +28,7 @@ mod releases;
 mod search;
 mod settings;
 mod shed;
+mod sidebar;
 mod size;
 mod stage;
 mod stats;

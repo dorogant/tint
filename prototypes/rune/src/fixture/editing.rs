@@ -89,6 +89,18 @@ impl Fixture {
             list.entries.retain(|entry| entry.track.uri != song);
         }
         list.revision += 1;
+        if inside && uri != Library::SONGS {
+            self.uses(state, uri);
+        }
+    }
+
+    /// The playlist at `uri` was used later than everything else.
+    fn uses(&mut self, state: &mut State, uri: &str) {
+        self.made += 1;
+        let (library, now) = (&state.library, 1_000 + self.made as i64);
+        let kept = library.playlists.ready().into_iter().chain(library.albums.ready()).flatten();
+        let known: Vec<_> = kept.filter_map(|card| Some((card.uri.clone(), library.used.at(&card.uri)?))).collect();
+        state.library.used = known.into_iter().chain([(uri.to_owned(), now)]).collect();
     }
 
     pub(super) fn edit(&mut self, state: &mut State, action: Action) {
@@ -170,10 +182,12 @@ impl Fixture {
             Action::Create { name, song } => {
                 let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
                 let uri = format!("spotify:playlist:{}", playlists.len());
-                playlists.insert(0, Card { uri: uri.clone(), title: name.clone(), subtitle: None, art: None });
+                playlists.insert(0, Card { uri: uri.clone(), title: name.clone(), subtitle: Some("Alex".into()), art: None });
                 state.library.editable.insert(0, uri.clone());
                 let made = Collection { byline: "Alex".into(), editable: true, ..Collection::new(uri.clone(), CollectionKind::Playlist, name.clone()) };
                 state.library.collections.insert(uri.clone(), Loadable::Ready(made));
+                self.uses(state, &uri);
+                let Some(song) = song else { return state.say(fill("“%@” is in your library", &[&name]), false) };
                 self.put(state, &uri, &song, true);
                 state.library.places.list.insert(1, Place { uri, title: name, art: None, count: Some(1), holds: Some(true) });
             }

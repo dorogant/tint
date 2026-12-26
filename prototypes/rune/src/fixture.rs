@@ -122,7 +122,7 @@ fn entries(context: usize, songs: impl Iterator<Item = usize>) -> Vec<Entry> {
 fn playlist_card(index: usize) -> Card {
     let (name, cover) = PLAYLISTS[index];
     let art = (index + 1 < PLAYLISTS.len()).then(|| art(cover));
-    Card { uri: format!("spotify:playlist:{index}"), title: name.into(), subtitle: None, art }
+    Card { uri: format!("spotify:playlist:{index}"), title: name.into(), subtitle: Some(editing::owner(index).into()), art }
 }
 
 pub fn playlist(index: usize) -> Collection {
@@ -752,6 +752,11 @@ pub fn app() -> Tint {
         ],
         note: None,
     });
+    // A few albums were played between the playlists, and the others were saved long ago.
+    let playlist = |index: usize| playlists[index].uri.clone();
+    let order = [playlist(0), playlist(1), albums[2].uri.clone(), playlist(2), playlist(3), playlist(4), albums[5].uri.clone(), playlist(5)];
+    let rest = (6..playlists.len()).map(playlist).chain(albums.iter().map(|album| album.uri.clone()).filter(|uri| !order.contains(uri)));
+    app.library.used = order.iter().cloned().chain(rest).zip((0..1_000).rev()).collect();
     app.library.albums = Loadable::Ready(albums);
     app.library.following = artists.iter().enumerate().map(|(index, card)| (card.uri.clone(), index != STRANGER)).collect();
     let mut followed: Vec<Card> = artists.into_iter().enumerate().filter(|(index, _)| *index != STRANGER).map(|(_, card)| card).collect();

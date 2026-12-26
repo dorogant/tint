@@ -29,7 +29,7 @@ fn arrives(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State) + 'stati
 /// Gives the listener `count` playlists, none of them the study's own.
 pub(super) fn many_playlists(runtime: &mut Runtime<Tint>, count: usize) {
     let playlist = |index: usize| Card { uri: format!("spotify:playlist:many{index}"), title: format!("Playlist {index}"), subtitle: None, art: None };
-    arrives(runtime, move |state| state.library.playlists = Loadable::Ready((0..count).map(playlist).collect()));
+    arrives(runtime, move |state| (state.library.playlists, state.library.albums) = (Loadable::Ready((0..count).map(playlist).collect()), Loadable::Ready(Vec::new())));
     settle(runtime);
 }
 
@@ -377,6 +377,7 @@ fn a_playlist_that_heads_the_list_is_seen_going_there() {
     arrives(&mut runtime, |state| {
         let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
         playlists[..5].rotate_right(1);
+        state.library.used = playlists.iter().map(|card| card.uri.clone()).zip((0..100).rev()).collect();
         let Loadable::Ready(home) = &mut state.library.home else { return };
         home.shortcuts[..5].rotate_right(1);
         home.recent.rotate_right(1);
@@ -511,8 +512,7 @@ fn the_sidebar_builds_the_playlists_near_the_ones_in_view_and_is_where_it_was_le
     let before = rect(&runtime, &row);
     arrives(&mut runtime, move |state| {
         state.player.context = Some(format!("spotify:playlist:many{chosen}"));
-        let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
-        playlists[..=chosen].rotate_right(1);
+        state.library.used = [(format!("spotify:playlist:many{chosen}"), 1_000)].into_iter().collect();
     });
     assert!(near(rect(&runtime, &row), before, step * 20.0), "it jumped to {:?}", rect(&runtime, &row));
     settle(&mut runtime);
@@ -582,7 +582,7 @@ fn a_sidebar_that_is_flung_has_the_covers_of_what_comes_ready() {
     let art = |index: usize| ArtId::from(format!("made-{index}"));
     let mut runtime = open(SIZE, 1.0);
     let playlist = move |index: usize| Card { uri: format!("spotify:playlist:many{index}"), title: format!("Playlist {index}"), subtitle: None, art: Some(art(index)) };
-    arrives(&mut runtime, move |state| state.library.playlists = Loadable::Ready((0..300).map(playlist).collect()));
+    arrives(&mut runtime, move |state| (state.library.playlists, state.library.albums) = (Loadable::Ready((0..300).map(playlist).collect()), Loadable::Ready(Vec::new())));
     settle(&mut runtime);
     has_ready(&mut runtime, 100.0, 85.0, 4, |key| Some((art(key.strip_prefix("playlist-")?.parse().ok()?), None)));
 }
@@ -931,7 +931,7 @@ fn follow_is_written_out_and_fits_wherever_it_stands() {
                 let cut: Vec<_> = runtime.elements().into_iter().filter(|element| element.text_cut && inside(element.rect)).map(|element| element.text).collect();
                 assert!(cut.is_empty(), "{cut:?} at {size:?}");
                 // The words have room to be read in: a note is no column of single words.
-                assert!(high < 110.0, "the note is {high} tall at {size:?}, {language:?}");
+                assert!(high < runtime.state.scale().px(100.0), "the note is {high} tall at {size:?}, {language:?}");
             }
         }
     }

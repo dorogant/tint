@@ -251,7 +251,7 @@ fn a_sign_in_from_before_playlists_could_be_changed_is_told_what_to_do() {
     host.act(Action::Add { playlist: list.uri(), song: song_uri("Voyager") });
     assert_eq!(host.state.saying(), Some(advice));
     host.state.say("", false);
-    host.act(Action::Create { name: "New".into(), song: song_uri("Voyager") });
+    host.act(Action::Create { name: "New".into(), song: Some(song_uri("Voyager")) });
     assert_eq!((host.state.saying(), host.state.library.places.making), (Some(advice), false));
     assert!(host.session.rests());
     assert_eq!(changes(&host, &list), []);
@@ -365,9 +365,9 @@ fn a_playlist_is_made_with_the_song_in_it_and_stands_under_liked_songs() {
     let song = song_uri("Voyager");
     host.act(Action::Locate { song: song.clone() });
     host.rest();
-    host.act(Action::Create { name: "Fresh".into(), song: song.clone() });
+    host.act(Action::Create { name: "Fresh".into(), song: Some(song.clone()) });
     // Pressed twice it is made once.
-    host.act(Action::Create { name: "Fresh".into(), song: song.clone() });
+    host.act(Action::Create { name: "Fresh".into(), song: Some(song.clone()) });
     assert!(host.state.library.places.making);
     host.rest();
     assert_eq!(host.to("POST", "/v1/me/playlists").len(), 1);
@@ -375,7 +375,7 @@ fn a_playlist_is_made_with_the_song_in_it_and_stands_under_liked_songs() {
     assert_eq!(host.state.saying(), Some("The playlist wasn't changed. Spotify returned HTTP 500. Try again."));
 
     *refuses.lock().unwrap() = None;
-    host.act(Action::Create { name: "Fresh".into(), song: song.clone() });
+    host.act(Action::Create { name: "Fresh".into(), song: Some(song.clone()) });
     host.rest();
     assert_eq!(host.to("POST", "/v1/me/playlists")[1].json(), serde_json::json!({ "name": "Fresh" }));
     assert_eq!(host.to("POST", &format!("/v1/playlists/{}/items", id("Fresh")))[0].json(), serde_json::json!({ "uris": [song] }));
@@ -387,11 +387,28 @@ fn a_playlist_is_made_with_the_song_in_it_and_stands_under_liked_songs() {
 
     // One that was made but didn't take the song is there without it.
     *refuses.lock().unwrap() = Some(format!("/v1/playlists/{}/items", id("Playlist")));
-    host.act(Action::Create { name: "  ".into(), song });
+    host.act(Action::Create { name: "  ".into(), song: Some(song) });
     host.rest();
     assert_eq!(host.to("POST", "/v1/me/playlists")[2].json(), serde_json::json!({ "name": "My Playlist #1" }));
     assert_eq!(places(&host)[1], ("Playlist", Some(false)));
     assert_eq!(host.state.saying(), Some("The playlist wasn't changed. Spotify returned HTTP 500. Try again."));
+}
+
+/// From the sidebar there is no song to put in it, and no sheet that waits for it.
+#[test]
+fn a_playlist_is_made_without_a_song_and_heads_the_library() {
+    let list = Stored::of("Mine", &["One"]);
+    let mut host = Host::start(account(&[&list], |request| {
+        (request.method == "POST" && request.path == "/v1/me/playlists").then(|| Reply::json(playlist("Fresh", "me"))).flatten()
+    }));
+    host.rest();
+    host.act(Action::Create { name: "Fresh".into(), song: None });
+    host.rest();
+    assert_eq!(host.to("POST", "/v1/me/playlists")[0].json(), serde_json::json!({ "name": "Fresh" }));
+    assert!(host.to("POST", &format!("/v1/playlists/{}/items", id("Fresh"))).is_empty(), "something was put in it");
+    assert_eq!((host.state.saying(), host.state.library.places.making), (Some("“Fresh” is in your library"), false));
+    assert_eq!(titles(host.state.library.playlists.ready().unwrap())[0], "Fresh");
+    assert_eq!(host.state.library.used.last(), Some(format!("spotify:playlist:{}", id("Fresh")).as_str()));
 }
 
 // MARK: Ticks

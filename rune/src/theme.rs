@@ -176,7 +176,10 @@ pub struct Scale {
 }
 
 impl Scale {
-    /// Windows' own Compact, which no Mac shows.
+    /// Windows' own smallest, which no Mac shows.
+    pub const TINY: Scale =
+        Scale { factor: 0.8, margin: 6.0, gutter: 22.0, plate: 6.0, section_gap: 26.0, header_gap: 10.0, corner: 14.0 };
+    /// Windows' Compact, and the Mac's smallest.
     pub const SMALL: Scale =
         Scale { factor: 0.89, margin: 7.0, gutter: 25.0, plate: 7.0, section_gap: 28.0, header_gap: 11.0, corner: 16.0 };
     pub const COMPACT: Scale =
@@ -185,6 +188,13 @@ impl Scale {
         Scale { factor: 1.12, margin: 9.0, gutter: 32.0, plate: 9.0, section_gap: 36.0, header_gap: 14.0, corner: 20.0 };
     pub const LARGE: Scale =
         Scale { factor: 1.25, margin: 10.0, gutter: 36.0, plate: 10.0, section_gap: 40.0, header_gap: 15.0, corner: 22.0 };
+    pub const LARGER: Scale =
+        Scale { factor: 1.4, margin: 11.0, gutter: 40.0, plate: 11.0, section_gap: 45.0, header_gap: 17.0, corner: 25.0 };
+    pub const HUGE: Scale =
+        Scale { factor: 1.5, margin: 12.0, gutter: 42.0, plate: 12.0, section_gap: 48.0, header_gap: 18.0, corner: 27.0 };
+    /// The Mac's largest.
+    pub const HUGEST: Scale =
+        Scale { factor: 1.68, margin: 13.0, gutter: 47.0, plate: 13.0, section_gap: 54.0, header_gap: 20.0, corner: 30.0 };
 
     /// This ruler made shorter or longer, for a page whose parts shrink with its window.
     pub fn by(self, share: f32) -> Scale {

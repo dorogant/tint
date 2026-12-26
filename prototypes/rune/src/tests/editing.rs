@@ -291,7 +291,7 @@ fn the_sheet_gathers_its_ticks_and_sends_them_together() {
     assert!(says(&runtime, "Cancel") && !says(&runtime, "Done"));
     let name = runtime.state.entries("spotify:playlist:1").unwrap()[0].track.name.clone();
     tap(&mut runtime, "save-new");
-    assert_eq!(edits(&mut runtime), [Action::Create { name: name.clone(), song: song.into() }]);
+    assert_eq!(edits(&mut runtime), [Action::Create { name: name.clone(), song: Some(song.into()) }]);
     let made = &runtime.state.library.places.list[1];
     assert_eq!((made.title.as_str(), made.holds), (name.as_str(), Some(true)));
     let made = made.uri.clone();
@@ -457,18 +457,17 @@ fn a_searched_list_that_comes_back_in_part_asks_for_the_rest_of_it() {
 #[test]
 fn a_pinned_playlist_stands_at_the_head_of_the_sidebar() {
     let mut runtime = open(SIZE, 1.0);
-    assert!(runtime.find("pinned-0").is_none());
     let playlist = "spotify:playlist:4";
+    let (first, before) = (rect(&runtime, "playlist-0"), rect(&runtime, "playlist-4"));
     right(&mut runtime, "playlist-4");
     assert_eq!(offered(&runtime), ["play", "shuffle", "pin"]);
     pick(&mut runtime, "pin");
     assert!(edits(&mut runtime).contains(&Action::Pin { playlist: playlist.into(), pinned: true }));
     settle(&mut runtime);
-    // It is in both lists, and the plate is on the pinned one.
-    let whole = |runtime: &Runtime<Tint>| (rect(runtime, "pinned-0"), rect(runtime, "library-selection"));
-    turn(&mut runtime, "pinned-0");
+    assert!(close(rect(&runtime, "playlist-4")[1], first[1]) && rect(&runtime, "playlist-0")[1] > first[1], "it isn't on top");
+    turn(&mut runtime, "playlist-4");
     settle(&mut runtime);
-    let (row, plate) = whole(&runtime);
+    let (row, plate) = (rect(&runtime, "playlist-4"), rect(&runtime, "library-selection"));
     assert!(close(row[1], plate[1]) && close(row[3], plate[3]), "the plate is at {plate:?} and the row at {row:?}");
     assert_eq!(runtime.state.nav.section(), &Route::Playlist("4".into()));
     // Its page can let it go again.
@@ -476,8 +475,8 @@ fn a_pinned_playlist_stands_at_the_head_of_the_sidebar() {
     tap(&mut runtime, "collection-pin");
     assert_eq!(edits(&mut runtime), [Action::Pin { playlist: playlist.into(), pinned: false }]);
     settle(&mut runtime);
-    assert!(runtime.find("pinned-0").is_none());
-    assert!(close(rect(&runtime, "library-selection")[1], rect(&runtime, "playlist-4")[1]));
+    assert!(close(rect(&runtime, "playlist-4")[1], before[1]), "it didn't go back to its place");
+    assert!(close(rect(&runtime, "library-selection")[1], before[1]));
 }
 
 #[test]
@@ -491,6 +490,8 @@ fn a_song_is_carried_to_a_playlist_or_to_another_place_in_its_own() {
     let [x, y, w, h] = rect(&runtime, "playlist-1");
     carry(&mut runtime, "row-301", (x + w / 2.0, y + h / 2.0));
     assert_eq!(edits(&mut runtime), []);
+    runtime.update(|_, tx| tx.scroll_center("playlist-9"));
+    settle(&mut runtime);
     let [x, y, w, h] = rect(&runtime, "playlist-9");
     carry(&mut runtime, "row-303", (x + w / 2.0, y + h / 2.0));
     assert_eq!(edits(&mut runtime), [Action::Add { playlist: "spotify:playlist:9".into(), song: before[3].clone() }]);
@@ -609,6 +610,8 @@ fn rows_follow_a_change_that_leaves_as_many_as_there_were() {
 fn links_dropped_on_a_playlist_are_added_to_it() {
     let mut runtime = open(SIZE, 1.0);
     log(&mut runtime);
+    runtime.update(|_, tx| tx.scroll_center("playlist-9"));
+    settle(&mut runtime);
     let [x, y, w, h] = rect(&runtime, "playlist-9");
     let text = "spotify:track:7";
     let at = Some((x + w / 2.0, y + h / 2.0));

@@ -206,8 +206,11 @@ compositor's, and only the times are bound (`what_the_music_moves_is_drawn_witho
 replaces the earlier one under its key, so grep for the prefix before you take one.
 
 **Sizes.** Every length, type size and glyph goes through `app.scale()`: `px`, `label`, `digits`, `symbol`, `headline`.
-Literals are the Mac's Compact points, times 1, 1.12 (Standard, the default) or 1.25. Windows' point is larger, so each is a
-step smaller there and its Compact is 0.89. A bare literal ignores the setting (hairlines, on purpose). Never multiply by
+Literals are the Mac's Compact points. There are six sizes, by the names 80 % to 150 % (`Size`; the three in the middle were
+Compact, Standard and Large, and are stored by those names still): on the Mac times 0.89, 1, 1.12 (100 %, the default), 1.25, 1.4
+and 1.68; Windows' point is larger, so each is a step smaller there, 0.8 to 1.5. The two largest need a window with room for them:
+in a smaller one `Growth::drawn` takes the largest that fits, and Settings says so. A test measures with `runtime.state.scale()`,
+what is drawn, and not with `Size::scale()`. A bare literal ignores the setting (hairlines, on purpose). Never multiply by
 the display's density as well.
 
 **Words.** Every sentence on screen goes through `words::t`, or `fill` when it has `%@` or `%lld` in it; figures through
@@ -344,7 +347,8 @@ CSS and matches none of them: don't write it from memory.
 |---|---|---|
 | Welcome, sign-in | `OnboardingView`, `Auth/` | one page of two steps: the library first, playing on this computer second and optional |
 | Toolbar | `RootView` | it is the title bar, and has no switch for Library, Now Playing and Lyrics: the bar opens into the player, and Back says where it leads ("The bar opens", below). Search stands in its middle, over the library only; the player has TV mode and Lyrics before the tools. Queue and Devices aren't in it: with Lyrics they stand beside the volume, in the bar and on Now Playing, and have keys and places in the menus |
-| Sidebar, Home, bar | `Sidebar`, `DiscoverPages`, `MiniPlayer` | the same; a press on the bar that is on none of its controls opens Now Playing, and the wheel over the speaker or its slider turns the volume |
+| Sidebar | `Sidebar` | since 2026-12-26 as Spotify's own library ("make like this"): playlists and saved albums in one list, the one used last on top (or by name, or by whose they are), each with a cover and a second line, what is pinned first; chips for one kind alone, a field to look through it, and a plus that makes a playlist. It folds to a strip of covers, which stay in their column while the edge moves; `Settings::sidebar_folded` keeps that. Folded, nothing is left out of the list, whatever the chips and the field say, and a hint has the name (`library/sidebar.rs`) |
+| Home, bar | `DiscoverPages`, `MiniPlayer` | the same; a press on the bar that is on none of its controls opens Now Playing, and the wheel over the speaker or its slider turns the volume |
 | Playlists, albums, artists, Liked Songs | `CollectionPages`, `TrackList` | a page stands in the light of its cover, and the pointer carries a lamp over that; a list loads as far as it is looked at, and finding or sorting loads all of it |
 | An artist's Discography | `DiscoverPages`: one shelf, thirty releases at most | as in Spotify's own app, asked for on 2026-12-22: Popular releases, Albums, Singles and EPs and Compilations to choose from over the shelf, and behind "Show all" a page of every release, the newest first, each with its cover, its songs and Play, or as covers alone; narrowed to a kind, sorted by day or title, searched by name (`library/releases.rs`). Spotify's Plays column can't be had: no answer of its Web API has the number |
 | Followed artists | not there | since 2026-12-26: "Artists" in the sidebar, laid out as Albums is, and Follow, in words, on an artist's page |
@@ -988,6 +992,8 @@ Both builds have been used by hand on the owner's computers, the Mac's with its 
   cover leans (`LEAN` in `gleam.rs`). Most of it is a knob in Settings.
 - [ ] The light under the pointer on rows, the sidebar, covers, Stats and the first start, and the ring that reaches for the
   hand: how strong it is, and whether it comes and goes quickly enough when one runs down a long list.
+- [ ] The sidebar folded for an evening: whether the covers are enough to know what is what, and whether the button that folds it
+  is found. The sizes 80 %, 125 % and 150 %.
 - [ ] The coin, the card that is dealt off, the drop, the ribs on Home and the walking dots: whether they are quick enough for every day.
 - [ ] On the Mac, macOS' question about the sound (every build with a new seal asks once more), visuals that follow the song
   after that, media keys, a night's sleep.

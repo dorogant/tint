@@ -421,9 +421,10 @@ fn to_spotify(app: &Tint) -> El {
 /// what a press does.
 fn way(app: &Tint, key: &'static str, arrow: &'static Icon, place: &str) -> El {
     let s = app.scale();
+    // No lower than a finger or a hand that shakes can hit, however small all else is drawn.
     row()
         .key(key)
-        .h(s.px(24.0))
+        .h(s.px(24.0).max(24.0))
         .pl(s.px(6.0))
         .pr(s.px(11.0))
         .gap(s.px(3.0))
@@ -516,7 +517,7 @@ fn button(app: &Tint, key: &'static str, title: &str, look: Look, enabled: bool,
     let (fill, hover, ink) = if look == Look::Main { (accent(), accent_hover(), BLACK) } else { (WHITE.alpha(0.1), WHITE.alpha(0.16), WHITE.alpha(0.95)) };
     let body = el()
         .key(key)
-        .h(s.px(height))
+        .h(s.px(height).max(24.0))
         .px(s.px(inset))
         .center()
         .radius(s.px(height / 2.0))
@@ -535,7 +536,7 @@ fn button(app: &Tint, key: &'static str, title: &str, look: Look, enabled: bool,
 /// lies the site, and a web view would have a hole cut in it for the words.
 fn glyph(app: &Tint, key: &'static str, name: &str, picture: &'static Icon, enabled: bool, press: impl Fn(&mut Tint, &mut Tx) + 'static) -> El {
     let s = app.scale();
-    let side = s.px(26.0);
+    let side = s.px(26.0).max(24.0);
     let body = el().key(key).size(side, side).center().radius(side / 2.0).role("button").label(name);
     let face = |opacity: f32| icon(picture, s.px(16.0)).color(WHITE.alpha(opacity));
     if enabled {

@@ -87,7 +87,7 @@ pub(super) enum Change {
     Like(LikeChange, Option<u32>),
     Album { uri: String, saved: bool },
     Artist { uri: String, followed: bool },
-    Create { name: String, song: String },
+    Create { name: String, song: Option<String> },
     Songs(Songs),
 }
 
@@ -119,7 +119,7 @@ pub(super) enum Made {
     Album { uri: String, saved: bool, result: Result<(), ApiError> },
     Artist { uri: String, followed: bool, result: Result<(), ApiError> },
     /// The playlist for a song, and why the song isn't in it, if it isn't.
-    Playlist(String, Result<(PlaylistRef, Option<ApiError>), ApiError>),
+    Playlist(Option<String>, Result<(PlaylistRef, Option<ApiError>), ApiError>),
     Songs {
         songs: Songs,
         /// The version the change made.
@@ -154,7 +154,8 @@ impl Edit {
             Change::Artist { uri, followed } => Made::Artist { result: keep(client, &uri, followed), uri, followed },
             Change::Create { name, song } => {
                 let made = client.create_playlist(&name).map(|mut playlist| {
-                    let added = client.add_to_playlist(&playlist.id, slice::from_ref(&song), None);
+                    let Some(song) = &song else { return (playlist, None) };
+                    let added = client.add_to_playlist(&playlist.id, slice::from_ref(song), None);
                     if let Ok(version) = &added {
                         (playlist.snapshot_id, playlist.item_count) = (Some(version.clone()), Some(1));
                     }
@@ -367,7 +368,7 @@ impl Session {
     }
 
     /// Makes a playlist with a song in it, at once and not on Done, as Spotify does.
-    fn create(&mut self, state: &mut State, name: &str, song: String) {
+    fn create(&mut self, state: &mut State, name: &str, song: Option<String>) {
         if !self.client.has_editing_permission() {
             return state.say(NO_PERMISSION, true);
         }
@@ -479,7 +480,7 @@ impl Session {
             Made::Like(change, total, result) => self.liked(state, change, total, result, said, together),
             Made::Album { uri, saved, result } => self.album_saved(state, &uri, saved, result, said),
             Made::Artist { uri, followed, result } => self.artist_followed(state, &uri, followed, result, said),
-            Made::Playlist(song, made) => self.created(state, &song, made),
+            Made::Playlist(song, made) => self.created(state, song.as_deref(), made),
             Made::Songs { songs, version, elsewhere } => self.edited(state, songs, version, elsewhere, said, together),
         }
     }
@@ -571,20 +572,25 @@ impl Session {
         self.learn(state, key);
     }
 
-    fn created(&mut self, state: &mut State, song: &str, made: Result<(PlaylistRef, Option<ApiError>), ApiError>) {
+    fn created(&mut self, state: &mut State, song: Option<&str>, made: Result<(PlaylistRef, Option<ApiError>), ApiError>) {
         let places = &mut state.library.places;
         // The sheet may be open for another song by now.
-        places.making &= places.song != song;
+        places.making &= song.is_some_and(|song| places.song != song);
         let refused = match made {
             Ok((playlist, refused)) => {
                 let (id, name, version) = (playlist.id.clone(), playlist.name.clone(), playlist.snapshot_id.clone());
-                self.library.membership_mut().store(&id, version, refused.is_none().then(|| song.to_owned()));
+                self.library.membership_mut().store(&id, version, song.filter(|_| refused.is_none()).map(str::to_owned));
                 let changes = self.library.add_playlist(playlist, unix_now());
                 self.vault.save_later(RECENTS, self.library.recents());
                 self.publish(state, changes);
-                self.show_kept(state, song);
-                if refused.is_none() {
-                    state.say(fill("Added to %@", &[&name]), false);
+                match song {
+                    Some(song) => {
+                        self.show_kept(state, song);
+                        if refused.is_none() {
+                            state.say(fill("Added to %@", &[&name]), false);
+                        }
+                    }
+                    None => state.say(fill("“%@” is in your library", &[&name]), false),
                 }
                 refused
             }
@@ -729,6 +735,7 @@ impl Session {
         let (changes, fresh) = self.library.note_used(id, unix_now());
         if fresh {
             self.vault.save_later(RECENTS, self.library.recents());
+            state.library.used = self.uses();
         }
         let on = state.nav.current();
         if changes == LibraryChanges::SAVED_ALBUMS && matches!(on, Route::Home | Route::Albums) {

@@ -82,7 +82,7 @@ fn every_section_fits_the_sheet_at_every_size() {
         (Section::Behind, &["behind-stage", "behind-prism", "behind-record", "behind-lands", "behind-knob-2", "behind-light", "behind-reset"]),
         (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save"]),
         (Section::Equalizer, &["equalizer-on", "equalizer-reset", "band-11", "equalizer-effect", "equalizer-view"]),
-        (Section::Appearance, &["pick-23-2", "face-modern", "face-wide", "glass", "second-monitor", "pick-24-2", "youtube-original", "accent-amber"]),
+        (Section::Appearance, &["pick-23-0", "pick-23-5", "face-modern", "face-wide", "glass", "second-monitor", "pick-24-2", "youtube-original", "accent-amber"]),
         (Section::Account, &["account-leave", "redirect-copy", "client-dashboard"]),
         (Section::About, &["about-soloist"]),
     ];
@@ -99,7 +99,7 @@ fn every_section_fits_the_sheet_at_every_size() {
                 settle(&mut runtime);
                 let [left, top, width, height] = rect(&runtime, "settings");
                 // The window's own buttons stand in the toolbar, and are drawn over the sheet too.
-                let strip = interface.scale().px(TOOLBAR);
+                let strip = runtime.state.scale().px(TOOLBAR);
                 assert!(left >= 0.0 && top >= strip && left + width <= size.0 && top + height <= size.1, "{interface:?} at {size:?}");
                 let within = |runtime: &Runtime<Tint>, key: &str| {
                     let ([x, _, w, _], _) = runtime.presented(key).unwrap_or_else(|| panic!("{section:?} has no {key}"));
@@ -174,8 +174,10 @@ fn a_setting_takes_effect_at_once() {
     tap(&mut runtime, "settings-reduce-motion");
     tap(&mut runtime, "second-monitor");
     assert!(!runtime.state.settings.reduce_motion && runtime.state.settings.second_monitor);
-    tap(&mut runtime, "pick-23-2");
-    assert_eq!(runtime.state.settings.size, Size::Large);
+    for (at, &size) in Size::ALL.iter().enumerate() {
+        tap(&mut runtime, &format!("pick-23-{at}"));
+        assert_eq!(runtime.state.settings.size, size);
+    }
 }
 
 #[test]

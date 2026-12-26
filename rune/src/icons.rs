@@ -73,6 +73,9 @@ glyph!(SCREEN, "M2 4h20v14H2ZM9 21h6");
 glyph!(PHONE, "M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2ZM11 19h2");
 glyph!(CAR, "M3 11l3-6h12l3 6v7H3ZM3 11h18M6 14.5h2m8 0h2M5 18v2m14-2v2");
 glyph!(SORT, "M7 3v18m-4-14 4-4 4 4m6-4v18m-4-4 4 4 4-4");
+// The sidebar's panel, and which way a press sends its edge.
+glyph!(FOLD, "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16M16.5 9l-3 3 3 3");
+glyph!(UNFOLD, "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16M13.5 9l3 3-3 3");
 glyph!(SPARKLES, solid, "M10 3Q10 12 19 12Q10 12 10 21Q10 12 1 12Q10 12 10 3ZM19 1Q19 5 23 5Q19 5 19 9Q19 5 15 5Q19 5 19 1Z");
 glyph!(PERSON, "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7");
 glyph!(INFO, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5.5M12 7.5v.1");

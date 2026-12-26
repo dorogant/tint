@@ -671,7 +671,9 @@ fn the_background_goes_on_evenly_as_the_pointer_leaves_a_heading_for_the_bar() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     // Hertz, whether the graphics are slow, the refreshes a picture of the background is there for, and one more only
     // where what settles has the window drawn at a pace that isn't a multiple of the background's.
-    for (hertz, slow, stays, most) in [(60.0, false, 2, 2), (60.0, true, 2, 2), (144.0, false, 5, 6), (144.0, true, 5, 6)] {
+    // On the faster display it is two more once, as the glass comes to rest: whether it is depends on where on the
+    // heading the pointer set out, for that is how long the glass takes.
+    for (hertz, slow, stays, most) in [(60.0, false, 2, 2), (60.0, true, 2, 2), (144.0, false, 5, 7), (144.0, true, 5, 7)] {
         for (album, wait) in [(true, 0), (true, 1), (true, 2), (false, 0), (false, 1)] {
             display::NOW.set((3.0, 1.0 / hertz));
             let Some(mut window) = Window::playing(open(SIZE, 1.0), Backdrop::Mercury) else { return };
@@ -705,6 +707,7 @@ fn the_background_goes_on_evenly_as_the_pointer_leaves_a_heading_for_the_bar() {
             });
             let what = format!("{hertz} Hz, slow: {slow}, an album: {album}, {wait}");
             assert!(seen.len() > 80 && seen.iter().all(|gap| (stays - 1..=most).contains(gap)), "{what}: {seen:?}");
+            assert!(seen.iter().filter(|gap| **gap > stays + 1).count() <= 1, "{what}: {seen:?}");
             assert!(seen[seen.len() - 20..].iter().all(|gap| *gap == stays), "{what}: {seen:?}");
             // Without what settles there are 90 in three seconds, and with every refresh of the faster display it had 287.
             assert!(pictures < 230, "{what}: {pictures} pictures in three seconds");

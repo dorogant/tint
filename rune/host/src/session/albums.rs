@@ -10,8 +10,9 @@ use super::editing::{Change, unix_now};
 use crate::connect;
 use std::collections::HashSet;
 use tint_ui::app::State;
-use tint_ui::model::Card;
+use tint_ui::model::{Card, Used};
 use tint_ui::words::{fill, t};
+use tint_web::uri::{self, Kind};
 use tint_web::{ApiError, LibraryChanges};
 
 /// An album that was saved or taken out here.
@@ -93,6 +94,17 @@ impl Albums {
 }
 
 impl Session {
+    /// When each playlist and saved album was used last, with the albums that were saved here a moment ago.
+    pub(super) fn uses(&self) -> Used {
+        let playlists = self.library.playlists().iter().filter_map(|playlist| Some((playlist.uri.clone(), self.library.recents().latest(&playlist.id)?)));
+        let albums = self.library.saved_albums().iter().filter_map(|album| Some((album.uri.clone(), self.library.album_used(&album.id)?)));
+        let here = self.albums.0.iter().filter(|known| known.saved).map(|known| {
+            let used = uri::id(&known.card.uri, Kind::Album).and_then(|id| self.library.album_used(id));
+            (known.card.uri.clone(), used.unwrap_or_default().max(known.at))
+        });
+        playlists.chain(albums).chain(here).collect()
+    }
+
     /// The next time all of the list is read, and not only its first page. True if the rest of it
     /// was taken from this computer until now.
     pub(super) fn doubt_albums(&self) -> bool {

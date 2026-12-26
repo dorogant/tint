@@ -123,14 +123,7 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
             "Interface",
             "The computer's own Reduce Motion setting is always respected.",
             [
-                line(
-                    app,
-                    "Interface size",
-                    if app.growth.can() { "On a large screen it grows with the window." } else { "" },
-                    choice(app, 23, &Size::ALL.iter().map(|size| (*size, size.label())).collect::<Vec<_>>(), settings.size, |app, size| {
-                        app.settings.size = size
-                    }),
-                ),
+                sizes(app),
                 // In the smallest window the switch has no room beside its name, and stands under it.
                 line(app, "Lyrics font", "", faces(app, width - app.scale().px(28.0))).flex_wrap(),
                 dial(app, "glass", "Glass intensity", settings.glass, Settings::GLASS, true, |app, value| app.settings.glass = value),
@@ -223,4 +216,19 @@ fn accents(app: &Tint) -> El {
         );
     }
     if follows { drops.opacity(0.55) } else { drops }
+}
+
+/// How large everything is, and what the window has to say to that.
+fn sizes(app: &Tint) -> El {
+    let chosen = app.settings.size;
+    let small = app.growth.drawn(chosen) != chosen;
+    let about = match () {
+        _ if small => "This window is too small for it. Make the window larger.",
+        _ if app.growth.can() => "On a large screen it grows with the window.",
+        _ => "",
+    };
+    let sizes: Vec<_> = Size::ALL.iter().map(|size| (*size, size.label())).collect();
+    let line = line(app, "Interface size", about, choice(app, 23, &sizes, chosen, |app, size| app.settings.size = size));
+    // Beside the switch a window like that has room for one word of it to a line.
+    if small { line.flex_wrap() } else { line }
 }

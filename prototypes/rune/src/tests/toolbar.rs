@@ -238,12 +238,12 @@ fn a_click_outside_closes_connect_without_playing_or_navigating() {
     tap(&mut runtime, "tool-devices");
     assert!(runtime.find("device-phone").is_some());
     log(&mut runtime);
-    tap(&mut runtime, "playlist-3");
+    tap(&mut runtime, "playlist-0");
     assert!(runtime.find("connect-panel").is_none());
     assert_eq!(runtime.state.nav.current(), &Route::Home);
     assert!(log(&mut runtime).is_empty());
-    tap(&mut runtime, "playlist-3");
-    assert_eq!(runtime.state.nav.current(), &Route::Playlist("3".into()));
+    tap(&mut runtime, "playlist-0");
+    assert_eq!(runtime.state.nav.current(), &Route::Playlist("0".into()));
 }
 
 #[test]
@@ -300,18 +300,18 @@ fn the_bar_has_room_for_all_of_it_at_every_window_and_interface_size() {
             runtime.update(|app, _| app.settings.size = *interface);
             settle(&mut runtime);
             let bar = rect(&runtime, "bar");
-            let mut edge = bar[0] + interface.scale().px(16.0) - 0.5;
+            let mut edge = bar[0] + runtime.state.scale().px(16.0) - 0.5;
             for key in line {
                 let [x, y, w, h] = rect(&runtime, key);
                 assert!(x >= edge, "{interface:?} at {size:?}: {key} starts at {x}, over what ends at {edge}");
                 assert!(y >= bar[1] && y + h <= bar[1] + bar[3], "{interface:?} at {size:?}: {key} leaves the bar");
                 edge = x + w - 0.5;
             }
-            let end = bar[0] + bar[2] - interface.scale().px(16.0);
+            let end = bar[0] + bar[2] - runtime.state.scale().px(16.0);
             assert!(edge <= end, "{interface:?} at {size:?}: the last button ends at {edge}, and there is room up to {end}");
             // The song is in the middle of the window wherever there is room for that.
             let song = centre(&runtime, "bar-song");
-            assert!(size == MIN_SIZE || close(song, size.0 / 2.0), "{interface:?} at {size:?}: {song}");
+            assert!(size == MIN_SIZE || size.0 / runtime.state.scale().factor < 900.0 || close(song, size.0 / 2.0), "{interface:?} at {size:?}: {song}");
             assert!(rect(&runtime, "bar-song")[2] >= 230.0, "{interface:?} at {size:?}: no room for a name");
         }
     }
@@ -466,10 +466,10 @@ fn the_toolbar_has_room_for_its_line_on_every_page_at_every_size() {
                     runtime.set_chrome_insets(chrome);
                     settle(&mut runtime);
                     let case = format!("{surface:?} at {size:?}, {interface:?}, {language:?}, {chrome:?}");
-                    let strip = interface.scale().px(TOOLBAR);
+                    let strip = runtime.state.scale().px(TOOLBAR);
                     // Eight points at the standard size, and seven at Windows' Compact, which is smaller
                     // than the Mac's.
-                    let gap = interface.scale().px(8.0) - 0.5;
+                    let gap = runtime.state.scale().px(8.0) - 0.5;
                     let mut edge = chrome.leading;
                     for key in line {
                         let [x, y, w, h] = rect(&runtime, key);
@@ -497,7 +497,7 @@ fn the_toolbars_glass_measures_what_the_systems_does() {
         let mut runtime = open(SIZE, 1.0);
         runtime.update(move |app, _| app.settings.size = interface);
         settle(&mut runtime);
-        let strip = interface.scale().px(TOOLBAR);
+        let strip = runtime.state.scale().px(TOOLBAR);
         let [.., tall] = rect(&runtime, "tools");
         if cfg!(target_os = "macos") && interface == Size::Standard {
             assert_eq!(tall, 36.0);

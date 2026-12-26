@@ -47,8 +47,9 @@ choices! {
 }
 
 choices! {
-    /// How large the window draws its type, spacing and artwork.
-    Size { Compact => "Compact", #[default] Standard => "Standard", Large => "Large" }
+    /// How large the window draws its type, spacing and artwork. Said in the interface as shares of the
+    /// usual one: six sizes have no six names that tell which is the larger.
+    Size { Small => "80%", Compact => "90%", #[default] Standard => "100%", Large => "110%", Larger => "125%", Huge => "150%" }
 }
 
 impl Size {
@@ -56,12 +57,21 @@ impl Size {
     /// there Standard is the Mac's Compact.
     pub fn scale(self) -> Scale {
         match (self, cfg!(windows)) {
-            (Size::Compact, true) => Scale::SMALL,
+            (Size::Small, true) => Scale::TINY,
+            (Size::Small, false) | (Size::Compact, true) => Scale::SMALL,
             (Size::Compact, false) | (Size::Standard, true) => Scale::COMPACT,
             (Size::Standard, false) | (Size::Large, true) => Scale::STANDARD,
-            (Size::Large, false) => Scale::LARGE,
+            (Size::Large, false) | (Size::Larger, true) => Scale::LARGE,
+            (Size::Larger, false) => Scale::LARGER,
+            (Size::Huge, true) => Scale::HUGE,
+            (Size::Huge, false) => Scale::HUGEST,
         }
     }
+}
+
+choices! {
+    /// What the library in the sidebar is sorted by.
+    Shelving { #[default] Recents => "Recents", Name => "Alphabetical", Creator => "Creator" }
 }
 
 choices! {
@@ -792,6 +802,10 @@ pub struct Settings {
     pub stats_range: Range,
     /// An artist's releases are shown as covers alone, without their songs.
     pub releases_as_covers: bool,
+    /// The sidebar is a strip of covers.
+    pub sidebar_folded: bool,
+    #[serde(deserialize_with = "known")]
+    pub shelving: Shelving,
     /// Which of Tint's defaults this was kept with (`DEFAULTS`), none in a file from before they were
     /// counted. A file has every setting in it, also those nobody touched.
     #[serde(default)]
@@ -870,6 +884,8 @@ impl Default for Settings {
             stats_period: Period::Week,
             stats_range: Range::Weeks,
             releases_as_covers: false,
+            sidebar_folded: false,
+            shelving: Shelving::Recents,
             defaults: Self::DEFAULTS,
         }
     }
@@ -897,6 +913,7 @@ mod tests {
         settings.equalizer.tone.set(3, -4.5);
         settings.equalizer.tone.trim(-3.0);
         (settings.stats_period, settings.stats_range) = (Period::Month, Range::Year);
+        (settings.sidebar_folded, settings.shelving) = (true, Shelving::Creator);
         let kept = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&kept).unwrap().held(), settings);
         // Names, not numbers: a choice added in the middle must not move the ones after it.

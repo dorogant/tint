@@ -162,7 +162,7 @@ fn new(app: &Tint, song: &Track, making: bool) -> El {
     }
     let (name, song) = (song.name.clone(), song.uri.clone());
     line.focusable(true).hover_fill(hover()).press_scale(0.985).on_press(move |app: &mut Tint, tx: &mut Tx| {
-        app.send(tx, Intent::Library(Action::Create { name: name.clone(), song: song.clone() }));
+        app.send(tx, Intent::Library(Action::Create { name: name.clone(), song: Some(song.clone()) }));
         // It would not be listed under what is looked for.
         app.browse.sheet_find = TextEdit::default();
         if let Some(sheet) = &mut app.browse.sheet {

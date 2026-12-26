@@ -1676,6 +1676,7 @@ impl Session {
 
     /// Shows the parts of the library that an answer changed.
     fn publish(&mut self, state: &mut State, changes: LibraryChanges) {
+        state.library.used = self.uses();
         let shown = &mut state.library;
         if changes.intersects(LibraryChanges::CONNECTION) {
             self.expired.store(true, Ordering::Release);

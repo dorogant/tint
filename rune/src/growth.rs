@@ -1,7 +1,7 @@
 //! How much larger than the listener chose everything is drawn on a large screen.
 //!
-//! Compact, Standard and Large are measured on a laptop. A monitor has more points and no larger ones, so a window
-//! that filled one of them was the same small controls with a lot of night round them, whichever of the three was
+//! The sizes there are to choose from are measured on a laptop. A monitor has more points and no larger ones, so a window
+//! that filled one of them was the same small controls with a lot of night round them, whichever size was
 //! chosen. The ruler grows with the screen instead, so that such a window is composed as it is on a laptop, and never
 //! by more than the window has room for: a small one on a large screen stays as it was.
 
@@ -14,6 +14,9 @@ const LAPTOP: (f32, f32) = (1728.0, 1080.0);
 /// What every page has at least where anything has grown, in Compact points at the Standard size. Reckoned at the
 /// size that was chosen, a window with no room to spare took back what somebody had just made larger.
 const ROOM: (f32, f32) = (1150.0, 720.0);
+
+/// The least that every page is laid out for, in Compact points: the smallest window at `Size::Large`.
+const LEAST: (f32, f32) = (752.0, 480.0);
 
 /// However large a screen is, it is looked at from so far away and no farther.
 const MOST: f32 = 2.2;
@@ -49,11 +52,13 @@ pub(crate) struct Growth {
     now: Cell<f32>,
     /// What it would be in a window as large as the screen.
     most: Cell<f32>,
+    /// How many times a Compact point the ruler may be in the window as it is.
+    fits: Cell<f32>,
 }
 
 impl Default for Growth {
     fn default() -> Growth {
-        Growth { now: Cell::new(1.0), most: Cell::new(1.0) }
+        Growth { now: Cell::new(1.0), most: Cell::new(1.0), fits: Cell::new(f32::MAX) }
     }
 }
 
@@ -67,10 +72,19 @@ impl Growth {
         self.most.get() > 1.0
     }
 
+    /// What `chosen` is drawn at: the two largest sizes need a window with room for them, and are the largest it has
+    /// room for in one without.
+    pub fn drawn(&self, chosen: Size) -> Size {
+        let fits = |size: &Size| *size == Size::Large || size.scale().factor * self.now.get() <= self.fits.get();
+        let smaller = Size::ALL.iter().rev().copied().skip_while(|size| *size != chosen);
+        if chosen.scale().factor <= Size::Large.scale().factor { chosen } else { smaller.into_iter().find(fits).unwrap_or(chosen) }
+    }
+
     /// For a `window` on a `screen`, both in points.
     pub fn follow(&self, screen: (f32, f32), window: (f32, f32)) {
         let room = (window.0 / ROOM.0).min(window.1 / ROOM.1) / Size::Standard.scale().factor;
         let fits = self.now.get().clamp(stepped(room - SLACK), stepped(room + SLACK));
+        self.fits.set((window.0 / LEAST.0).min(window.1 / LEAST.1));
         self.most.set(on_a_screen(screen));
         self.now.set(fits.clamp(1.0, self.most.get()));
     }
@@ -113,6 +127,21 @@ mod tests {
             let left = (window.0 / (growth * size), window.1 / (growth * size));
             assert!(growth == 1.0 || (left.0 >= ROOM.0 && left.1 >= ROOM.1), "{window:?} grows {growth} times and has {left:?}");
         }
+    }
+
+    #[test]
+    fn the_largest_sizes_are_drawn_where_there_is_room_and_no_other_is_touched() {
+        let drawn = |screen, window| {
+            let growth = Growth::default();
+            growth.follow(screen, window);
+            Size::ALL.iter().map(|size| growth.drawn(*size)).collect::<Vec<_>>()
+        };
+        for (screen, window) in [((1728.0, 1080.0), (1360.0, 860.0)), ((1512.0, 982.0), (1512.0, 900.0)), ((3840.0, 2160.0), (3840.0, 2160.0))] {
+            assert_eq!(drawn(screen, window), Size::ALL, "in {window:?}");
+        }
+        let small = drawn((1728.0, 1080.0), (940.0, 600.0));
+        assert_eq!(small[..4], Size::ALL[..4]);
+        assert!(small[4..].iter().all(|size| size.scale().factor <= 1.25), "{small:?}");
     }
 
     #[test]

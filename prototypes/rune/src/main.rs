@@ -32,6 +32,13 @@ const GOOGLE: Option<&str> = Some("accounts.google.com");
 const SCENES: &[app::Scene] = &[
     ("home", |_| {}),
     ("large", |app| app.settings.size = Size::Large),
+    ("huge", |app| app.settings.size = Size::Huge),
+    ("folded", |app| app.settings.sidebar_folded = true),
+    ("folded-playing", |app| {
+        play(app);
+        app.library.pinned = vec!["spotify:playlist:3".into()];
+        app.settings.sidebar_folded = true;
+    }),
     ("playlist", |app| app.nav.select(Route::Playlist("0".into()))),
     ("stats", |app| app.nav.select(Route::Stats)),
     ("stats-today", |app| counted(app, Period::Today)),
@@ -848,7 +855,10 @@ fn dressed() -> Tint {
     let asked = |name| std::env::var(name).unwrap_or_default();
     match asked("TINT_SIZE").as_str() {
         "standard" => app.settings.size = Size::Standard,
+        "small" => app.settings.size = Size::Small,
         "large" => app.settings.size = Size::Large,
+        "larger" => app.settings.size = Size::Larger,
+        "huge" => app.settings.size = Size::Huge,
         _ => {}
     }
     if asked("TINT_LANGUAGE") == "uk" {

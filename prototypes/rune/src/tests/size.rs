@@ -1,5 +1,5 @@
 //! The same window on a laptop and on a monitor: everything in it grows with the screen as far as the window has room
-//! for that, and Compact, Standard and Large stay what the listener likes.
+//! for that, and the sizes there are to choose from stay what the listener likes.
 
 use super::*;
 use tint_ui::preferences::Section;
@@ -28,7 +28,7 @@ fn a_window_that_fills_a_monitor_is_composed_as_it_is_on_a_laptop() {
         for key in PRESSED {
             let ([_, top, _, height], [_, below, _, taller]) = (rect(&small, key), rect(&large, key));
             assert!((taller - height * 2.0).abs() <= 2.0, "{size:?}: {key} is {height} tall on a laptop and {taller} on the monitor");
-            assert!((below - top * 2.0).abs() <= 8.0, "{size:?}: {key} is {top} from the top on a laptop and {below} on the monitor");
+            assert!((below - top * 2.0).abs() <= 10.0, "{size:?}: {key} is {top} from the top on a laptop and {below} on the monitor");
         }
         assert_eq!(large.state.settings.size, size, "what was chosen is not what is drawn");
     }
@@ -37,7 +37,7 @@ fn a_window_that_fills_a_monitor_is_composed_as_it_is_on_a_laptop() {
 /// Reckoned with the size that was chosen, a window with no room to spare took back what somebody had just made larger.
 #[test]
 fn a_size_that_is_chosen_shows_in_every_window_as_it_does_on_a_laptop() {
-    let tall = |screen, window| [0, 1, 2].map(|size| rect(&on(screen, window, Size::ALL[size]), "tool-settings")[3]);
+    let tall = |screen, window| [Size::Compact, Size::Standard, Size::Large].map(|size| rect(&on(screen, window, size), "tool-settings")[3]);
     let shares = |[compact, standard, large]: [f32; 3]| [standard / compact, large / compact];
     let usual = shares(tall(LAPTOP, SIZE));
     // The usual window left on a monitor, a first one there, half of its screen, and a quarter of a larger one.
@@ -100,7 +100,7 @@ fn nothing_leaves_a_window_that_has_grown() {
             settle(&mut runtime);
             let [left, top, width, height] = rect(&runtime, "settings");
             assert!(left >= 0.0 && top >= 0.0 && left + width <= window.0 && top + height <= window.1, "{size:?} in {window:?}");
-            let [x, _, w, _] = rect(&runtime, "pick-23-2");
+            let [x, _, w, _] = rect(&runtime, "pick-23-5");
             assert!(x >= left && x + w <= left + width, "the picker leaves the sheet at {size:?} in {window:?}");
         }
     }

@@ -55,8 +55,8 @@ pub enum Action {
     Move { playlist: String, id: u64, gap: usize },
     /// The "Add to playlist" sheet is open for `song`: fill in `Library::places`.
     Locate { song: String },
-    /// Make a playlist with `song` in it, called `name` if no other is.
-    Create { name: String, song: String },
+    /// Make a playlist called `name` if no other is, with `song` in it or empty.
+    Create { name: String, song: Option<String> },
     /// Put the song in some places and take it out of others. Only the places
     /// that changed are named.
     Keep { song: String, places: Vec<(String, bool)> },
@@ -86,6 +86,8 @@ pub struct LibraryState {
     left: Vec<(String, f32)>,
     /// How far down the sidebar is scrolled.
     sidebar: f32,
+    /// How the library is looked through there.
+    shelf: sidebar::Shelf,
     song_menu: Option<song::Menu>,
     /// The open "Add to playlist" sheet, and what is typed in its field.
     sheet: Option<sheet::Sheet>,
@@ -457,6 +459,7 @@ pub(crate) fn standing(app: &State) -> u32 {
         home.and_then(|home| home.recent.first()).map(|recent| recent.track.uri.as_str()),
         home.and_then(|home| home.shortcuts.first()).map(|card| card.uri.as_str()),
         library.playlists.ready().and_then(|playlists| playlists.first()).map(|card| card.uri.as_str()),
+        library.used.last(),
     ];
     let stages = [stage(&library.home), stage(&library.playlists), stage(&library.albums), stage(&library.artists), page, u32::from(lit)];
     stages.into_iter().chain(heads.map(|head| head.map_or(0, stamp))).fold(0, |number, part| number.rotate_left(5) ^ part)
@@ -499,7 +502,7 @@ pub(crate) fn place(app: &State) -> String {
 /// there was room for half a line of a song's name.
 pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
     let s = app.scale();
-    let sidebar_width = s.px(sidebar::WIDTH);
+    let sidebar_width = sidebar::width(app);
     let panel_width = width - sidebar_width - s.margin;
     let content = panel_width - s.gutter * 2.0;
     let service = app.nav.service();

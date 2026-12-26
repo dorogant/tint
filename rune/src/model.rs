@@ -554,8 +554,38 @@ pub struct Library {
     pub pinned: Vec<String>,
     /// The addresses of the playlists whose songs the listener may change.
     pub editable: Vec<String>,
+    /// When playlists and saved albums were last played from, added to or saved.
+    pub used: Used,
     /// What the open "Add to playlist" sheet lists.
     pub places: Places,
+}
+
+/// When each playlist and saved album was used last, by address, in seconds since 1970: played from, added to, or
+/// saved. One that nobody has used since anyone counted isn't in it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Used {
+    at: HashMap<String, i64>,
+    last: Option<String>,
+}
+
+impl Used {
+    pub fn at(&self, uri: &str) -> Option<i64> {
+        self.at.get(uri).copied()
+    }
+
+    /// The one used last of all.
+    pub fn last(&self) -> Option<&str> {
+        self.last.as_deref()
+    }
+}
+
+impl FromIterator<(String, i64)> for Used {
+    fn from_iter<I: IntoIterator<Item = (String, i64)>>(uses: I) -> Used {
+        let at: HashMap<String, i64> = uses.into_iter().collect();
+        // By its address where two are of one second, or it would be another each time.
+        let last = at.iter().max_by_key(|(uri, at)| (**at, *uri)).map(|(uri, _)| uri.clone());
+        Used { at, last }
+    }
 }
 
 /// An artist to follow, or not to, that Spotify hasn't let Tint change yet: a sign-in from before

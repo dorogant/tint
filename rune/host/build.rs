@@ -12,8 +12,9 @@ fn main() {
     }
     // The one `rune/host/src/account.rs` shows in Settings.
     let version = std::env::var("TINT_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
-    // The icon is scripts/make-icon.swift's drawing. Up to 128 pixels its images are bitmaps: what
-    // Windows shows for a window it then loads without starting its picture decoder.
+    // The icon is scripts/make-icon.swift's drawing (--ico makes the file). Up to 128 pixels its
+    // images are bitmaps: what Windows shows for a window it then loads without starting its
+    // picture decoder.
     let resources = Resources::new(Path::new("assets/tint.ico"), Path::new("assets/tint.manifest"), "Tint.exe", &version)
         .names("Tint", "Tint", "");
     embed(&resources).expect("Tint.exe has its icon, name and version");

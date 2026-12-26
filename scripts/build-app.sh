@@ -109,14 +109,10 @@ step "Icon"
 ICON="$OUT/AppIcon.icns"
 if [[ ! -f "$ICON" || "$ROOT/scripts/make-icon.swift" -nt "$ICON" ]]; then
     ICONSET="$OUT/AppIcon.iconset"
-    rm -rf "$ICONSET" && mkdir -p "$ICONSET"
-    swift "$ROOT/scripts/make-icon.swift" "$OUT/AppIcon-1024.png"
-    for px in 16 32 128 256 512; do
-        sips -z $px $px "$OUT/AppIcon-1024.png" --out "$ICONSET/icon_${px}x${px}.png" >/dev/null
-        sips -z $((px * 2)) $((px * 2)) "$OUT/AppIcon-1024.png" --out "$ICONSET/icon_${px}x${px}@2x.png" >/dev/null
-    done
+    rm -rf "$ICONSET"
+    swift "$ROOT/scripts/make-icon.swift" --iconset "$ICONSET"
     iconutil -c icns "$ICONSET" -o "$ICON"
-    rm -rf "$ICONSET" "$OUT/AppIcon-1024.png"
+    rm -rf "$ICONSET"
 fi
 
 step "Assemble $APP"

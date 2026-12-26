@@ -23,9 +23,8 @@ run only while a song plays, the window is in front and can be seen, Tint's Redu
 motion is off and Windows' "Animation effects" is on. The progress bar moves four
 times a second while a song plays in sight; nothing else keeps a clock.
 
-Not there yet: the Auto preset (its switch stays off), media keys, other languages
-than English, and installing an update (the update banner links to the releases
-page).
+Not there yet: the Auto preset (its switch stays off), other languages than English,
+and installing an update (the update banner links to the releases page).
 
 - `crates/`: everything that doesn't draw the interface, in Rust. Each crate builds
   and is tested on a Mac as well as on Windows.
@@ -42,6 +41,6 @@ page).
 - `QUICKSTART.txt`: setup, where things are, and what to do on a laptop with two
   graphics chips; in the zip with `Tint.exe`. Keep it in step with the interface.
 
-Nobody working on this has a Windows PC. `.github/workflows/windows.yml` builds it on
-GitHub's Windows machine on every push to the `windows` branch, runs the tests, starts
-the app and uploads screen pictures, the app's log and `Tint-windows.zip`.
+`.github/workflows/windows.yml` builds it on GitHub's Windows machine on every push
+to the `windows` branch, runs the tests, starts the app and uploads screen
+pictures, the app's log and `Tint-windows.zip`.

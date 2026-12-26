@@ -3,8 +3,7 @@
 //! Sources/Floe/Core/SoloistBackend.swift.
 //!
 //! Both layouts are compiled on every platform, and the one for this machine is
-//! picked at run time, because the Windows build only ever runs on GitHub's
-//! machines: the Windows rules have to be testable on a Mac.
+//! picked at run time, so that the Windows rules can be tested on a Mac.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -92,8 +91,9 @@ pub(crate) fn data_directory(layout: Layout, environment: &Environment) -> Optio
                 .or_else(|| environment.path("USERPROFILE").map(|profile| profile.join("AppData").join("Roaming")))?;
             Some(roaming.join("Tint").join("Soloist"))
         }
-        // Not the Mac app's `Application Support/Floe/Soloist`: this crate on a Mac
-        // is a test or a developer's run, and must not log the real Tint out.
+        // Not the Mac app's `Application Support/Floe/Soloist`: the shipped app names
+        // its own folder, so this one is for a test or a developer's run, which must
+        // not log the real Tint out.
         Layout::Unix => {
             let data = environment
                 .path("XDG_DATA_HOME")

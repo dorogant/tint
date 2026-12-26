@@ -1,7 +1,7 @@
-//! Tint's playback engine on Windows: Spotify's official headless client `soloist`
-//! (`soloist.exe`), launched as a child process and controlled over its loopback
-//! WebSocket API. The Rust counterpart of three files of the Mac app, which stay
-//! the reference:
+//! Tint's playback engine: Spotify's official headless client `soloist`
+//! (`soloist.exe` on Windows), launched as a child process and controlled over its
+//! loopback WebSocket API. The Rust counterpart of three files of the Mac app,
+//! which stay the reference:
 //!
 //! | here       | Mac app, Sources/Floe/Core                                         |
 //! |------------|--------------------------------------------------------------------|

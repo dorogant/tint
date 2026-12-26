@@ -8,11 +8,11 @@ use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{Meter, PLAYBACK_SCOPE, LIBRARY_SCOPE, CLIENT_ID, REFRESH_TOKEN, Reply, Request, Server, album, album_track, artist, id, page, playlist, profile, slice, spotify, track};
 use tint_web::{
-    ApiError, Artist, Client, FollowedArtists, Grant, Library, LibraryChanges, LibraryPrefs, MemoryGrantStore, PlaybackStart, PlaybackStarter, PopularSongs, SavedAlbumsState, Shelf, StartError, Tokens, TopRange,
+    ApiError, Artist, Client, FollowedArtists, Grant, Library, LibraryChanges, LibraryPrefs, MemoryGrantStore, PlaybackStart, PlaybackStarter, PopularSongs, SavedAlbumsState, Search, Shelf, StartError, Tokens, TopRange,
 };
 
 /// Something valid for every endpoint, so a test of the asking has an answer.
@@ -650,6 +650,75 @@ fn search_asks_for_ten_of_each_kind() {
     assert_eq!(found.artists.unwrap().items[0].name, "Artist");
     assert_eq!(found.albums.unwrap().items[0].name, "Album");
     assert_eq!(found.playlists.unwrap().items.iter().map(|playlist| playlist.name.as_str()).collect::<Vec<_>>(), ["Mix", "Other"], "search blanks playlists it won't share");
+}
+
+/// A song Spotify blanks takes its place in the list all the same.
+#[test]
+fn more_songs_start_after_the_places_asked_for_not_after_the_songs_shown() {
+    let (server, _) = spotify(|request| {
+        let offset = common::offset(request);
+        let mut songs: Vec<String> = (offset..offset + 10).map(|place| track(&format!("s{place}"), "Artist", "Album")).collect();
+        if offset == 0 {
+            songs[4] = "null".to_owned();
+        }
+        Reply::json(format!(r#"{{"tracks":{}}}"#, page(&songs, 900, offset, true)))
+    });
+    let (client, _, _) = common::client(&server);
+    let mut search = Search::new();
+    let now = Instant::now();
+    search.set_text("song", now);
+    let first = search.poll(now + Search::DELAY).unwrap();
+    search.finish(&first, first.run(&client));
+    assert_eq!(search.songs().len(), 9);
+    for _ in 0..2 {
+        let more = search.load_more_songs().unwrap();
+        search.finish(&more, more.run(&client));
+    }
+    let names: Vec<&str> = search.songs().iter().map(|song| song.name.as_str()).collect();
+    let wanted: Vec<String> = (0..30).filter(|&place| place != 4).map(|place| format!("s{place}")).collect();
+    assert_eq!(names, wanted);
+}
+
+/// Changes made one after another, before Spotify has answered the first.
+#[test]
+fn refused_likes_leave_the_song_and_the_count_as_spotify_has_them() {
+    const SONG: &str = "spotify:track:a";
+    const OTHER: &str = "spotify:track:b";
+    let refused = || Err(ApiError::Network("offline".into()));
+    // Whether it was liked, and whether Spotify took the change and the one back.
+    for (before, there, back) in [(false, false, false), (false, true, false), (false, false, true), (true, false, false), (true, true, false), (true, true, true)] {
+        let mut library = Library::new(LibraryPrefs::default());
+        library.mark_liked([SONG]);
+        if !before {
+            let out = library.set_like(SONG, false).unwrap();
+            library.finish_like(out, Ok(()));
+        }
+        library.set_liked_total(Some(10));
+        let first = library.set_like(SONG, !before).unwrap();
+        let second = library.set_like(SONG, before).unwrap();
+        library.finish_like(first, if there { Ok(()) } else { refused() });
+        assert_eq!(library.is_liked(SONG), Some(before), "what was asked for last is shown until it is answered");
+        library.finish_like(second, if back { Ok(()) } else { refused() });
+        let expected = before != (there && !back);
+        assert_eq!(library.is_liked(SONG), Some(expected), "{before} {there} {back}");
+        let total = 10 + i64::from(expected) - i64::from(before);
+        assert_eq!(library.liked_total().map(i64::from), Some(total), "{before} {there} {back}");
+    }
+
+    // A refused like takes back its own step, not that of a like made after it.
+    let mut library = Library::new(LibraryPrefs::default());
+    library.set_liked_total(Some(10));
+    let (first, second) = (library.set_like(SONG, true).unwrap(), library.set_like(OTHER, true).unwrap());
+    assert_eq!(library.liked_total(), Some(12));
+    library.finish_like(first, refused());
+    library.finish_like(second, Ok(()));
+    assert_eq!((library.liked_total(), library.is_liked(SONG), library.is_liked(OTHER)), (Some(11), Some(false), Some(true)));
+
+    // Nothing is taken back from a total Spotify has told since.
+    let third = library.set_like(SONG, true).unwrap();
+    library.set_liked_total(Some(11));
+    library.finish_like(third, refused());
+    assert_eq!(library.liked_total(), Some(11));
 }
 
 #[test]

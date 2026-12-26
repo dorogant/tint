@@ -218,6 +218,16 @@ pub struct LikeChange {
     uri: String,
     liked: bool,
     epoch: u64,
+    /// The reading of `liked_total` this was counted onto, if it was.
+    counted: Option<u64>,
+}
+
+/// A song with changes Spotify hasn't answered.
+#[derive(Debug)]
+struct Liking {
+    pending: usize,
+    /// What Spotify has, as far as it has said.
+    agreed: bool,
 }
 
 impl LikeChange {
@@ -271,6 +281,10 @@ pub struct Library {
     membership: Membership,
     /// How many songs Liked Songs has, once anything has said.
     liked_total: Option<u32>,
+    /// Goes up whenever Spotify tells the total: what it refuses after that isn't in it.
+    liked_reading: u64,
+    /// The songs with a like or an unlike on its way, by address.
+    liking: HashMap<String, Liking>,
 }
 
 impl Library {
@@ -309,6 +323,8 @@ impl Library {
             recents: Recents::default(),
             membership: Membership::default(),
             liked_total: None,
+            liked_reading: 0,
+            liking: HashMap::new(),
         }
     }
 
@@ -417,6 +433,7 @@ impl Library {
         self.liked_checking = false;
         self.membership.clear();
         self.liked_total = None;
+        self.liking.clear();
     }
 
     // MARK: Loading
@@ -603,9 +620,11 @@ impl Library {
         self.liked_total
     }
 
+    /// Takes in what Spotify says of it.
     pub fn set_liked_total(&mut self, total: Option<u32>) {
         if total.is_some() {
             self.liked_total = total;
+            self.liked_reading += 1;
         }
     }
 
@@ -637,11 +656,23 @@ impl Library {
         if self.is_liked(uri) == Some(liked) {
             return None;
         }
-        self.set_liked(uri, liked);
+        let counted = self.liked_total.map(|_| self.liked_reading);
+        self.count_like(liked);
+        Some(LikeChange { counted, ..self.change_like(uri, liked) })
+    }
+
+    fn count_like(&mut self, liked: bool) {
         if let Some(total) = self.liked_total.as_mut() {
             *total = if liked { *total + 1 } else { total.saturating_sub(1) };
         }
-        Some(LikeChange { uri: uri.to_owned(), liked, epoch: self.epoch })
+    }
+
+    /// Shows a like or an unlike, and remembers what Spotify had before it.
+    fn change_like(&mut self, uri: &str, liked: bool) -> LikeChange {
+        let agreed = self.is_liked(uri).unwrap_or(!liked);
+        self.liking.entry(uri.to_owned()).or_insert(Liking { pending: 0, agreed }).pending += 1;
+        self.set_liked(uri, liked);
+        LikeChange { uri: uri.to_owned(), liked, epoch: self.epoch, counted: None }
     }
 
     // MARK: Pins
@@ -768,20 +799,31 @@ impl Library {
     /// the change and hand its outcome to `finish_like`.
     pub fn toggle_like(&mut self, uri: &str) -> LikeChange {
         let liked = !self.is_liked(uri).unwrap_or(false);
-        self.set_liked(uri, liked);
-        LikeChange { uri: uri.to_owned(), liked, epoch: self.epoch }
+        self.change_like(uri, liked)
     }
 
-    /// How a like went. Refused, the star goes back to what it was and
-    /// `load_error` says why.
+    /// How a like went. Refused, `load_error` says why; after the last of
+    /// several changes of a song its star shows what Spotify has.
     pub fn finish_like(&mut self, change: LikeChange, result: Result<(), ApiError>) -> LibraryChanges {
         if change.epoch != self.epoch {
             return LibraryChanges::NONE;
         }
+        if let Some(liking) = self.liking.get_mut(&change.uri) {
+            liking.pending -= 1;
+            if result.is_ok() {
+                liking.agreed = change.liked;
+            }
+            if liking.pending == 0 {
+                let agreed = liking.agreed;
+                self.liking.remove(&change.uri);
+                if self.set_liked(&change.uri, agreed) && change.counted == Some(self.liked_reading) {
+                    self.count_like(agreed);
+                }
+            }
+        }
         match result {
             Ok(()) => LibraryChanges::LIKED_SONGS,
             Err(error) => {
-                self.set_liked(&change.uri, !change.liked);
                 self.load_error = Some(error);
                 LibraryChanges::ERROR
             }

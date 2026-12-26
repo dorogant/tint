@@ -13,6 +13,7 @@
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use url::Url;
 
 /// `null`, a missing key and a value of the wrong shape all give `None`.
 pub(crate) fn lossy<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -555,8 +556,15 @@ impl<'de> Deserialize<'de> for FollowedArtists {
             artists: Page,
         }
         let Page { items, next, cursors, total } = Answer::deserialize(deserializer)?.artists;
-        // Both are null at the end of the list. Either is enough to stop at.
-        let after = cursors.and_then(|cursors| cursors.after).filter(|after| next.is_some() && !after.is_empty());
+        // The list ends where `next` is null. Where it isn't, there is more, and an answer that doesn't say
+        // from where on is no answer: taken for the end, it would say of everybody after it that they aren't followed.
+        let named = |next: &str| Url::parse(next).ok()?.query_pairs().find(|(name, _)| name == "after").map(|(_, after)| after.into_owned());
+        let own = cursors.and_then(|cursors| cursors.after).filter(|after| !after.is_empty());
+        let after = next.as_deref().map(|next| own.or_else(|| named(next)).filter(|after| !after.is_empty()));
+        if after == Some(None) {
+            return Err(serde::de::Error::custom("a next page that doesn't say where it begins"));
+        }
+        let after = after.flatten();
         Ok(FollowedArtists { artists: items, after, total })
     }
 }

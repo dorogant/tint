@@ -697,6 +697,28 @@ fn followed_artists_come_a_page_at_a_time_by_cursor() {
     assert_eq!(server.lines().len(), 2);
 }
 
+/// Where the cursor is missing, `next` has it. With neither, nobody can say that this was all of them.
+#[test]
+fn a_page_of_artists_with_more_after_it_says_where_or_is_an_error() {
+    let next = |after: &str| format!(r#""https://api.spotify.com/v1/me/following?type=artist{after}&limit=50""#);
+    let (on, off) = (next("&after=LAST"), next(""));
+    let of = |next: &str, cursors: &str| {
+        let answer = format!(r#"{{"artists":{{"items":[{}],"next":{next}{cursors},"total":9,"limit":50}}}}"#, artist("Air"));
+        serde_json::from_str::<FollowedArtists>(&answer).map(|page| page.after)
+    };
+    let missing = ["", r#","cursors":null"#, r#","cursors":{}"#, r#","cursors":{"after":null}"#, r#","cursors":{"after":""}"#];
+    for cursors in missing {
+        assert_eq!(of(&on, cursors).unwrap().as_deref(), Some("LAST"), "{cursors}");
+        for next in [&*off, &next("&after="), r#""nowhere""#] {
+            assert!(of(next, cursors).is_err(), "{next} {cursors}");
+        }
+        assert_eq!(of("null", cursors).unwrap(), None, "{cursors}");
+    }
+    // Its own word counts first, and null is the end whatever the cursor says.
+    let cursor = r#","cursors":{"after":"OWN"}"#;
+    assert_eq!((of(&on, cursor).unwrap().as_deref(), of("null", cursor).unwrap()), (Some("OWN"), None));
+}
+
 #[test]
 fn an_answer_that_is_no_list_of_artists_is_an_error() {
     let (server, _) = spotify(|_| Reply::json(page(&[], 0, 0, false)));

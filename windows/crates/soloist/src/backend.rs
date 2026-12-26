@@ -9,7 +9,6 @@
 //! step before letting go, so the rules read the same as in Swift.
 
 use futures_util::{SinkExt, StreamExt};
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -115,10 +114,8 @@ impl SoloistConfig {
     }
 }
 
-/// What to play. The JSON names are the Mac app's (`PlayRequest` in FloeCore.swift),
-/// and every field may be left out.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// What to play.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PlayRequest {
     pub context_uri: Option<String>,
     pub tracks: Option<Vec<String>>,
@@ -126,7 +123,6 @@ pub struct PlayRequest {
     pub start_index: Option<i64>,
     pub shuffle: bool,
     /// A `RepeatMode` number. Any other number leaves repeat as it is.
-    #[serde(rename = "repeat")]
     pub repeat_mode: i64,
     pub position_ms: Option<u32>,
     pub start_playing: bool,

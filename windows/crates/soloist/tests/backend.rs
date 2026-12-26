@@ -384,27 +384,6 @@ async fn every_command_reaches_soloist_in_order() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_play_request_reads_the_mac_apps_json() {
-    let request: PlayRequest = serde_json::from_str(
-        r#"{"context_uri":"spotify:playlist:list","start_uri":"spotify:track:start","repeat":2,"position_ms":7,"start_playing":false}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        request,
-        PlayRequest {
-            context_uri: Some("spotify:playlist:list".into()),
-            start_uri: Some("spotify:track:start".into()),
-            repeat_mode: 2,
-            position_ms: Some(7),
-            start_playing: false,
-            ..PlayRequest::default()
-        }
-    );
-    let bare: PlayRequest = serde_json::from_str("{}").unwrap();
-    assert!(bare.start_playing && !bare.shuffle && bare.repeat_mode == 0, "left out, a request plays");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_a_key_or_a_binary_nothing_is_started() {
     let mut rig = Rig::new("hold={hold}\n").await;
     rig.backend.start(" \n\t", 65535);
@@ -538,7 +517,6 @@ async fn the_port_may_take_a_while_to_open() {
 async fn the_key_is_kept_out_of_what_is_reported() {
     let failed = start_and_fail("echo_key=\nexit=1\n").await;
     assert_eq!(failed, CoreEvent::LoginFailed { message: "error: api key [redacted] was refused".into(), refused: true });
-    assert!(!failed.to_json().contains(KEY));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

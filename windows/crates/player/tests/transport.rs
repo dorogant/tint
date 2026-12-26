@@ -2,8 +2,8 @@
 //! machine, one test for each of its PASS lines and named after it. Where Swift
 //! had to wait or allow a second of slack for the real clock, time here is exact.
 //!
-//! Not here, because they are checked where the code is: the wire decoding of
-//! events (tint-soloist, src/event.rs) and Soloist's protocol (src/protocol.rs).
+//! Not here, because it is checked where the code is: Soloist's protocol
+//! (tint-soloist, src/protocol.rs).
 //! The three audio-engine checks keep what they say about the state; the engine
 //! they start and stop is librespot's sound output, which Windows doesn't have.
 

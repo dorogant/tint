@@ -5,7 +5,7 @@
 //!
 //! | here       | Mac app, Sources/Floe/Core                                         |
 //! |------------|--------------------------------------------------------------------|
-//! | `event`    | CoreEvent.swift: what the engine reports, and its JSON             |
+//! | `event`    | CoreEvent.swift: what the engine reports                           |
 //! | `protocol` | SoloistProtocol.swift: Soloist's messages to events, commands back |
 //! | `backend`  | SoloistBackend.swift: the process, the socket, their lifecycle     |
 //! | `paths`    | SoloistBackend.swift: where the binary and its folders are         |
@@ -17,7 +17,7 @@
 //! let (soloist, mut events) = SoloistBackend::new(SoloistConfig::default());
 //! soloist.start("the user's Soloist API key", 32768);
 //! while let Some(event) = events.recv().await {
-//!     println!("{}", event.to_json()); // what the interface is handed
+//!     println!("{event:?}");
 //! }
 //! # }
 //! ```

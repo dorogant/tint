@@ -462,11 +462,13 @@ impl Client {
         Ok(page.items)
     }
 
-    /// Songs, artists, albums and playlists for a query, ten of each at most:
-    /// Development Mode caps `limit` at 10.
+    /// How many of each kind a search asks for: Development Mode caps `limit` at 10.
+    pub(crate) const SEARCH_PAGE: usize = 10;
+
+    /// Songs, artists, albums and playlists for a query, `SEARCH_PAGE` of each at most.
     /// `GET search?q=…&type=track,artist,album,playlist&limit=10&offset=…`
     pub fn search(&self, text: &str, offset: usize) -> Result<SearchResults, ApiError> {
-        self.get(&["search"], &[("q", text), ("type", "track,artist,album,playlist"), ("limit", "10"), ("offset", &offset.to_string())])
+        self.get(&["search"], &[("q", text), ("type", "track,artist,album,playlist"), ("limit", &Client::SEARCH_PAGE.to_string()), ("offset", &offset.to_string())])
     }
 
     /// An album with the first fifty of its songs. `GET albums/{id}`

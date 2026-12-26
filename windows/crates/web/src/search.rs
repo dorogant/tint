@@ -51,6 +51,9 @@ pub struct Search {
     text: String,
     results: Option<SearchResults>,
     songs: Vec<Track>,
+    /// How many places of Spotify's list have been asked for. An entry that
+    /// can't be used takes one and leaves no song.
+    places: usize,
     can_load_more_songs: bool,
     is_searching: bool,
     is_loading_more: bool,
@@ -141,7 +144,7 @@ impl Search {
             return None;
         }
         self.is_loading_more = true;
-        Some(SearchRequest { query: self.query().to_owned(), offset: self.songs.len(), revision: self.revision })
+        Some(SearchRequest { query: self.query().to_owned(), offset: self.places, revision: self.revision })
     }
 
     /// Takes in an answer. Returns false when it was for an earlier text and
@@ -161,6 +164,7 @@ impl Search {
                 let tracks = found.tracks.take();
                 self.can_load_more_songs = tracks.as_ref().is_some_and(|page| page.next.is_some());
                 let songs = tracks.map(|page| page.items).unwrap_or_default();
+                self.places = request.offset + Client::SEARCH_PAGE;
                 if more {
                     self.songs.extend(songs);
                 } else {

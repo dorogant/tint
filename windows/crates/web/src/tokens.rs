@@ -255,7 +255,7 @@ impl Tokens {
         let verifier = auth::random_url_safe(64).map_err(|_| SignInError::NoRandomness)?;
         let state = auth::random_url_safe(16).map_err(|_| SignInError::NoRandomness)?;
         let redirect_uri = String::from(redirect);
-        let url = auth::authorize_url_for(&self.inner.endpoints, client_id, &redirect_uri, &scopes, &auth::code_challenge(&verifier), &state);
+        let url = auth::authorize_url(&self.inner.endpoints, client_id, &redirect_uri, &scopes, &auth::code_challenge(&verifier), &state);
         let scopes = scopes.join(" ");
         Ok(SignIn { tokens: self.clone(), epoch, client_id: client_id.clone(), access, scopes, redirect_uri, url, verifier, state, listener, cancel: Cancel::new() })
     }

@@ -102,7 +102,7 @@ pub mod tokens;
 pub mod tracks;
 pub mod uri;
 
-pub use auth::{Access, BadRedirect, ClientId, Endpoints, authorize_url, code_challenge};
+pub use auth::{Access, ClientId, Endpoints, authorize_url, code_challenge};
 pub use client::{AlbumPage, ArtistPage, Client, PopularSongs, Shelf, TopRange};
 pub use editing::{Membership, Recents, Reorder, SaveSheet, SaveTarget, new_playlist_name};
 pub use connect::{Connect, ConnectError, ConnectLoaded, ConnectRequest, ConnectSection, TransferRequest};

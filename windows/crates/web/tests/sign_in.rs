@@ -233,7 +233,7 @@ fn a_waiting_sign_in_can_be_cancelled_and_gives_the_port_back() {
 fn a_port_in_use_is_reported_before_the_browser_opens() {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port();
-    let endpoints = Endpoints::local(1).with_redirect(&format!("http://127.0.0.1:{port}/callback")).unwrap();
+    let endpoints = Endpoints::local(1).with_redirect(&format!("http://127.0.0.1:{port}/callback"));
     let tokens = Tokens::new(endpoints, MemoryGrantStore::new());
     match tokens.begin_sign_in(&client_id(), Access::Library) {
         Err(SignInError::PortUnavailable { port: reported, .. }) => assert_eq!(reported, port),
@@ -246,7 +246,7 @@ fn a_fixed_redirect_is_sent_as_registered() {
     // What the default does with port 8898, on a port that is surely free here.
     let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let server = accounts();
-    let endpoints = server.endpoints().with_redirect(&format!("http://127.0.0.1:{free}/done")).unwrap();
+    let endpoints = server.endpoints().with_redirect(&format!("http://127.0.0.1:{free}/done"));
     let tokens = Tokens::new(endpoints, MemoryGrantStore::new());
     let sign_in = tokens.begin_sign_in(&client_id(), Access::Library).unwrap();
     let (parameters, port) = asked(&sign_in);

@@ -137,18 +137,6 @@ pub struct Endpoints {
     pub(crate) local: bool,
 }
 
-/// Why a redirect address can't be used.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BadRedirect;
-
-impl fmt::Display for BadRedirect {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("the redirect must be http://127.0.0.1:<port>/<path>")
-    }
-}
-
-impl std::error::Error for BadRedirect {}
-
 impl Endpoints {
     /// The redirect every developer app Tint signs in through must register,
     /// exactly. It is in the instructions people already have; don't change it.
@@ -179,26 +167,10 @@ impl Endpoints {
         }
     }
 
-    /// Another redirect than `REDIRECT_URI`, for a developer app registered
-    /// with a different port. Port 0 means any free port, which only a test
-    /// can use: Spotify compares the address with the registered one.
-    pub fn with_redirect(mut self, uri: &str) -> Result<Endpoints, BadRedirect> {
-        let redirect = Url::parse(uri).map_err(|_| BadRedirect)?;
-        let usable = redirect.scheme() == "http"
-            && redirect.host_str() == Some("127.0.0.1")
-            && redirect.port().is_some()
-            && redirect.query().is_none()
-            && redirect.fragment().is_none();
-        if !usable {
-            return Err(BadRedirect);
-        }
-        self.redirect = redirect;
-        Ok(self)
-    }
-
-    /// The redirect as it is registered with Spotify.
-    pub fn redirect_uri(&self) -> &str {
-        self.redirect.as_str()
+    /// Another redirect than `REDIRECT_URI`, for a test that needs a port of its own.
+    pub fn with_redirect(mut self, uri: &str) -> Endpoints {
+        self.redirect = Url::parse(uri).expect("a valid address");
+        self
     }
 }
 
@@ -217,12 +189,7 @@ pub(crate) fn random_url_safe(bytes: usize) -> Result<String, getrandom::Error> 
 
 /// The page the browser is sent to for consent. Parameters go in the order
 /// the Mac sends them.
-pub fn authorize_url(endpoints: &Endpoints, client_id: &ClientId, redirect_uri: &str, access: Access, challenge: &str, state: &str) -> String {
-    authorize_url_for(endpoints, client_id, redirect_uri, &access.scopes(), challenge, state)
-}
-
-/// As `authorize_url`, for a list of scopes worked out beforehand.
-pub(crate) fn authorize_url_for(endpoints: &Endpoints, client_id: &ClientId, redirect_uri: &str, scopes: &[&str], challenge: &str, state: &str) -> String {
+pub fn authorize_url(endpoints: &Endpoints, client_id: &ClientId, redirect_uri: &str, scopes: &[&str], challenge: &str, state: &str) -> String {
     let mut url = endpoints.authorize.clone();
     url.query_pairs_mut()
         .append_pair("client_id", client_id.as_str())
@@ -313,7 +280,7 @@ mod tests {
     #[test]
     fn the_authorize_url_carries_what_spotify_needs_in_the_macs_order() {
         let id = ClientId::parse("0123456789abcdef0123456789abcdef").unwrap();
-        let url = authorize_url(&Endpoints::spotify(), &id, Endpoints::REDIRECT_URI, Access::Library, "the-challenge", "the-state");
+        let url = authorize_url(&Endpoints::spotify(), &id, Endpoints::REDIRECT_URI, &Access::Library.scopes(), "the-challenge", "the-state");
         let url = Url::parse(&url).unwrap();
         assert_eq!(&url[..url::Position::AfterPath], "https://accounts.spotify.com/authorize");
         let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
@@ -381,15 +348,5 @@ mod tests {
         assert!(grants_following(Some(&wider)) && grants_playback(Some(&wider)) && grants_editing(Some(&wider)));
         assert!(grants_following(Some(&Access::LibraryAndPlayback.scopes_keeping(Some(&wider)).join(" "))));
         assert!(!Access::LibraryAndEditing.scopes().contains(&"user-follow-modify"));
-    }
-
-    #[test]
-    fn only_a_loopback_redirect_is_taken() {
-        assert_eq!(Endpoints::spotify().redirect_uri(), "http://127.0.0.1:8898/callback");
-        let other = Endpoints::spotify().with_redirect("http://127.0.0.1:5173/done").unwrap();
-        assert_eq!(other.redirect_uri(), "http://127.0.0.1:5173/done");
-        for uri in ["https://127.0.0.1:8898/callback", "http://localhost:8898/callback", "http://192.168.0.2:8898/callback", "http://127.0.0.1/callback", "http://127.0.0.1:8898/callback?x=1", "nonsense"] {
-            assert_eq!(Endpoints::spotify().with_redirect(uri), Err(BadRedirect), "{uri}");
-        }
     }
 }

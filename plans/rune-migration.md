@@ -714,6 +714,11 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   while the window is made, so they are in its first picture and don't come after it.
 - **A page is asked for as the press begins** (`leads` in `library.rs`, `Intent::Expect`), not when it ends: that is about a
   tenth of a second of the two or three an answer takes. A press that ends elsewhere has asked for a page that is only kept.
+- **Which songs the listener's playlists hold**, for "Add to playlist", is kept beside those answers for two weeks, with the
+  version each is of. It counts only where Spotify itself has named that version in this run and in the last minute, and
+  never once the playlist was changed from here in this run: a song shown unticked where it is would be added twice. It
+  also counts only if it was asked for ten minutes or more after the version was first met here, for Spotify could still
+  have sent the songs of the one before. So a playlist that is new or has changed is read once more in a later run.
 - **A new default** reaches nobody who has a `settings.json`, which holds every setting, also those nobody touched. For one
   that should, `Settings::DEFAULTS` goes up by one and `held` moves whoever still stands at the old one, once.
 - **One session** (`session.rs`) answers for one account. Each load has a thread of its own and comes back through `poll`;

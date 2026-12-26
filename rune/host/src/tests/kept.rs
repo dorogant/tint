@@ -6,7 +6,9 @@ use super::*;
 use crate::shelf::{self, Answers};
 use std::fs::{self, File};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::atomic::Ordering::SeqCst;
+use std::time::SystemTime;
 use tint_ui::settings::Range;
 use tint_ui::transport::{Command, Playback};
 
@@ -49,10 +51,19 @@ impl Runs {
     }
 
     fn pass_hours(&self, hours: u64) {
+        self.pass_minutes(hours * 60);
+    }
+
+    fn pass_minutes(&self, minutes: u64) {
+        self.date(|written| written - Duration::from_secs(minutes * 60));
+    }
+
+    /// Has everything that is kept be written at another time.
+    fn date(&self, at: impl Fn(SystemTime) -> SystemTime) {
         self.vault.flush();
         for file in fs::read_dir(self.vault.cache("Answers").unwrap()).unwrap().flatten() {
             let written = file.metadata().unwrap().modified().unwrap();
-            File::options().write(true).open(file.path()).unwrap().set_modified(written - Duration::from_secs(hours * 3600)).unwrap();
+            File::options().write(true).open(file.path()).unwrap().set_modified(at(written)).unwrap();
         }
     }
 }
@@ -1210,6 +1221,377 @@ fn liked_songs_are_there_at_once_and_only_what_spotify_lists_counts_as_liked() {
     assert!(liked.lock().unwrap()[..50].iter().all(|song| host.state.saved.get(&song_uri(song)) == Some(Kept::Liked)));
 }
 
+// MARK: Where a song is kept
+
+/// Five playlists of the listener's own, seven pages in all: the first has 250 songs. "Song200" is in
+/// the first and in the third.
+fn five() -> Vec<Stored> {
+    let short = [("Ben", &["One"][..]), ("Cat", &["Song200"]), ("Dan", &["One"]), ("Eve", &[])];
+    let short = short.into_iter().map(|(name, songs)| Stored::of(name, songs));
+    std::iter::once(Stored::long("Ann", 250)).chain(short).collect()
+}
+
+const FIVE: [&str; 5] = ["Ann", "Ben", "Cat", "Dan", "Eve"];
+/// How many pages that takes, playlist by playlist.
+const EVERY_SONG: [usize; 5] = [3, 1, 1, 1, 1];
+
+/// An account with them, that answers the rest as `also` says.
+fn holding(lists: &[Stored], also: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> Box<Handler> {
+    Box::new(account(&lists.iter().collect::<Vec<_>>(), also))
+}
+
+/// Tint is started for the first time for that account. A page of a long playlist names the address of
+/// the next one, as Spotify's do.
+fn with_lists(runs: &Runs, lists: &[Stored], also: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> Host {
+    let port = Arc::new(OnceLock::new());
+    let (at, api) = (port.clone(), holding(lists, also));
+    let spotify = Spotify::start(Arc::new(move |request| {
+        let mut reply = api(request)?;
+        if request.path.ends_with("/items") {
+            let (port, path, offset) = (at.get().unwrap(), &request.path, request.offset() + 100);
+            let next = format!("http://127.0.0.1:{port}{path}?additional_types=track&limit=100&offset={offset}");
+            reply.body = reply.body.replace("https://api.spotify.com/v1/next", &next);
+        }
+        Some(reply)
+    }));
+    port.set(spotify.port).unwrap();
+    runs.start(spotify)
+}
+
+/// The list of the playlists as Spotify gives it now, to give it again later.
+fn listing(lists: &[Stored]) -> String {
+    sent(lists, "/v1/me/playlists")
+}
+
+/// What Spotify gives at `path` now.
+fn sent(lists: &[Stored], path: &str) -> String {
+    let asks = Request { method: "GET".into(), path: path.into(), query: Vec::new(), body: Vec::new(), packing: None };
+    holding(lists, |_| None)(&asks).unwrap().body
+}
+
+/// "Add to playlist" is opened for "Song200", and says of each of the five whether it is there.
+fn ticks(host: &mut Host) -> Vec<Option<bool>> {
+    host.act(Action::Locate { song: song_uri("Song200") });
+    host.rest();
+    ticked(host)
+}
+
+fn ticked(host: &Host) -> Vec<Option<bool>> {
+    let list = &host.state.library.places.list;
+    FIVE.iter().filter_map(|name| list.iter().find(|place| place.title == *name)).map(|place| place.holds).collect()
+}
+
+/// How many pages of songs Spotify was asked for, playlist by playlist.
+fn pages_read(host: &Host, lists: &[Stored]) -> Vec<usize> {
+    lists.iter().map(|list| host.to("GET", &list.items()).len()).collect()
+}
+
+fn lists_read(host: &Host) -> usize {
+    host.to("GET", "/v1/me/playlists").len()
+}
+
+/// The sheet has read every playlist, and once more in a run an hour later: from now on what is kept of
+/// them counts.
+fn read_twice(runs: &Runs, mut host: Host) -> Host {
+    host.rest();
+    ticks(&mut host);
+    runs.pass_hours(1);
+    let mut host = runs.next(host);
+    host.rest();
+    ticks(&mut host);
+    host
+}
+
+const IN_TWO: [Option<bool>; 5] = [Some(true), Some(false), Some(true), Some(false), Some(false)];
+
+/// The first sheet of each run read every page of every playlist: 40 requests for 40 of them.
+#[test]
+fn the_sheet_knows_where_a_song_is_from_the_last_run_and_reads_only_what_has_changed() {
+    let (runs, lists) = (Runs::new("sheet"), five());
+    let mut host = read_twice(&runs, with_lists(&runs, &lists, |_| None));
+    assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (IN_TWO.to_vec(), EVERY_SONG.to_vec()));
+
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (IN_TWO.to_vec(), vec![0; 5]));
+    assert_eq!(lists_read(&host), 1, "the list from the start will do");
+
+    // On a phone it is put into one of them.
+    lists[3].change(|songs| songs.push(Some("Song200".into())));
+    let now = [Some(true), Some(false), Some(true), Some(true), Some(false)];
+    for read in [[0, 0, 0, 1, 0], [0, 0, 0, 1, 0], [0; 5]] {
+        runs.pass_hours(1);
+        host = runs.next(host);
+        host.rest();
+        assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (now.to_vec(), read.to_vec()));
+    }
+}
+
+/// Spotify could name the new version of a playlist while it still hands out the songs of the one before.
+/// Kept as those of the new one they would be believed for two weeks, and the song added a second time.
+#[test]
+fn songs_that_come_too_soon_after_their_version_was_met_are_read_again_in_the_next_run() {
+    let (runs, lists, late) = (Runs::new("sheet-behind"), five(), Arc::new(AtomicBool::new(false)));
+    let (path, behind) = (lists[3].items(), late.clone());
+    let before = sent(&lists, &path);
+    let host = with_lists(&runs, &lists, move |request| {
+        if behind.load(SeqCst) && request.is("GET", &path) { Reply::json(before.clone()) } else { None }
+    });
+    let mut host = read_twice(&runs, host);
+    lists[3].change(|songs| songs.push(Some("Song200".into())));
+    let now = [Some(true), Some(false), Some(true), Some(true), Some(false)];
+    for (minutes, sends, ticked, read) in [(60, false, IN_TWO, 1), (5, false, IN_TWO, 1), (6, true, now, 1), (0, true, now, 0)] {
+        runs.pass_minutes(minutes);
+        late.store(!sends, SeqCst);
+        host = runs.next(host);
+        host.rest();
+        let got = (ticks(&mut host), pages_read(&host, &lists));
+        assert_eq!(got, (ticked.to_vec(), vec![0, 0, 0, read, 0]), "after {minutes} minutes, the new songs: {sends}");
+    }
+}
+
+#[test]
+fn playlists_that_were_read_twice_ten_minutes_apart_arent_read_in_the_third_run() {
+    for (minutes, third) in [(9, EVERY_SONG), (11, [0; 5])] {
+        let (runs, lists) = (Runs::new(&format!("sheet-twice-{minutes}")), five());
+        let mut host = with_lists(&runs, &lists, |_| None);
+        host.rest();
+        assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (IN_TWO.to_vec(), EVERY_SONG.to_vec()));
+        for (wait, read) in [(minutes, EVERY_SONG), (0, third)] {
+            runs.pass_minutes(wait);
+            host = runs.next(host);
+            host.rest();
+            assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (IN_TWO.to_vec(), read.to_vec()), "{minutes} minutes apart");
+        }
+    }
+}
+
+/// How long a version is known can't be told then, so it counts as met anew.
+#[test]
+fn a_clock_that_was_put_back_costs_requests_and_no_tick() {
+    let (runs, lists) = (Runs::new("sheet-clock"), five());
+    let mut host = read_twice(&runs, with_lists(&runs, &lists, |_| None));
+    runs.date(|written| written + Duration::from_secs(3 * 3600));
+    lists[3].change(|songs| songs.push(Some("Song200".into())));
+    let now = [Some(true), Some(false), Some(true), Some(true), Some(false)];
+    for (hours, read) in [(0, EVERY_SONG), (1, EVERY_SONG), (0, [0; 5])] {
+        runs.pass_hours(hours);
+        host = runs.next(host);
+        host.rest();
+        assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (now.to_vec(), read.to_vec()));
+    }
+}
+
+/// Shown unticked where it is, the song would be added a second time.
+#[test]
+fn a_song_added_here_is_ticked_in_the_next_run_though_spotify_still_lists_the_version_before() {
+    let (runs, lists) = (Runs::new("sheet-added"), five());
+    let (before, late) = (listing(&lists), Arc::new(AtomicBool::new(false)));
+    let lags = late.clone();
+    let host = with_lists(&runs, &lists, move |request| {
+        if lags.load(SeqCst) && request.is("GET", "/v1/me/playlists") { Reply::json(before.clone()) } else { None }
+    });
+    let mut host = read_twice(&runs, host);
+    host.act(Action::Keep { song: song_uri("Song200"), places: vec![(lists[1].uri(), true)] });
+    host.rest();
+    let now = [Some(true), Some(true), Some(true), Some(false), Some(false)];
+    late.store(true, SeqCst);
+    // The same run hears of the old version, and mustn't keep the songs under it.
+    host.send(Intent::LoadLibrary);
+    host.rest();
+    assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (now.to_vec(), vec![3, 2, 1, 1, 1]));
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (now.to_vec(), vec![0, 1, 0, 0, 0]));
+}
+
+/// The same for one that still waited for the playlist's page as Tint was closed.
+#[test]
+fn a_song_added_as_tint_closed_is_ticked_in_the_next_run_though_spotify_still_lists_the_version_before() {
+    let (gate, lists, late) = (Gate::default(), five(), Arc::new(AtomicBool::new(false)));
+    let (before, held, path) = (listing(&lists), gate.clone(), lists[1].items());
+    let (closing, lags) = (Arc::new(AtomicBool::new(false)), late.clone());
+    let closes = closing.clone();
+    let runs = Runs::new("sheet-closing");
+    let host = with_lists(&runs, &lists, move |request| {
+        if closes.load(SeqCst) && request.is("GET", &path) {
+            held.wait();
+        }
+        if lags.load(SeqCst) && request.is("GET", "/v1/me/playlists") { Reply::json(before.clone()) } else { None }
+    });
+    let mut host = read_twice(&runs, host);
+    closing.store(true, SeqCst);
+    host.show(Route::Playlist(id("Ben")));
+    host.act(Action::Add { playlist: lists[1].uri(), song: song_uri("Song200") });
+    let end = host.session.unfinished().expect("something to wait for");
+    assert_eq!(end.recv_timeout(Duration::from_secs(10)), Err(mpsc::RecvTimeoutError::Disconnected));
+    assert_eq!(lists[1].songs(), ["One", "Song200"]);
+    late.store(true, SeqCst);
+    gate.open();
+    let mut host = runs.next(host);
+    host.rest();
+    assert_eq!(ticks(&mut host), [Some(true), Some(true), Some(true), Some(false), Some(false)]);
+}
+
+/// Until Spotify has said which versions there are, what is kept may be of one from before.
+#[test]
+fn a_sheet_opened_before_spotify_has_listed_the_playlists_reads_them_from_spotify() {
+    let (runs, lists, slow) = (Runs::new("sheet-early"), five(), Slow::default());
+    let waits = slow.clone();
+    let host = with_lists(&runs, &lists, move |request| {
+        if request.is("GET", "/v1/me/playlists") {
+            waits.wait();
+        }
+        None
+    });
+    let host = read_twice(&runs, host);
+    lists[3].change(|songs| songs.push(Some("Song200".into())));
+    slow.hold();
+    let mut host = runs.next(host);
+    host.act(Action::Locate { song: song_uri("Song200") });
+    host.until("a word on each of them", |host| ticked(host).iter().all(Option::is_some));
+    let now = vec![Some(true), Some(false), Some(true), Some(true), Some(false)];
+    assert_eq!((ticked(&host), pages_read(&host, &lists), lists_read(&host)), (now.clone(), EVERY_SONG.to_vec(), 1));
+    slow.let_go();
+    host.rest();
+    assert_eq!((ticked(&host), lists_read(&host)), (now, 1));
+}
+
+#[test]
+fn a_list_of_the_playlists_from_a_while_ago_is_asked_for_again_before_what_is_kept_is_trusted() {
+    let (runs, lists, refuses) = (Runs::new("sheet-old"), five(), Arc::new(AtomicBool::new(false)));
+    let silent = refuses.clone();
+    let host = with_lists(&runs, &lists, move |request| {
+        if silent.load(SeqCst) && request.is("GET", "/v1/me/playlists") { Reply::status(500) } else { None }
+    });
+    let host = read_twice(&runs, host);
+    let mut host = runs.next(host);
+    host.rest();
+    host.state.now += 700.0;
+    lists[3].change(|songs| songs.push(Some("Song200".into())));
+    let now = vec![Some(true), Some(false), Some(true), Some(true), Some(false)];
+    assert_eq!((ticks(&mut host), pages_read(&host, &lists), lists_read(&host)), (now.clone(), vec![0, 0, 0, 1, 0], 2));
+    // All of them are known now, however old the list is.
+    host.state.now += 700.0;
+    assert_eq!((ticks(&mut host), pages_read(&host, &lists), lists_read(&host)), (now.clone(), vec![0, 0, 0, 1, 0], 2));
+
+    // It can't be had: they are read as if nothing were kept.
+    let mut host = runs.next(host);
+    host.rest();
+    host.state.now += 700.0;
+    refuses.store(true, SeqCst);
+    assert_eq!((ticks(&mut host), pages_read(&host, &lists), lists_read(&host)), (now, EVERY_SONG.to_vec(), 2));
+
+    // For three of them it isn't worth a question.
+    let (runs, few) = (Runs::new("sheet-few"), five().split_off(2));
+    let host = with_lists(&runs, &few, |_| None);
+    let host = read_twice(&runs, host);
+    let mut host = runs.next(host);
+    host.rest();
+    host.state.now += 700.0;
+    assert_eq!((ticks(&mut host), pages_read(&host, &few), lists_read(&host)), (IN_TWO[2..].to_vec(), vec![1; 3], 1));
+}
+
+/// Within a minute the version Spotify named is taken for the one there is. After it a song that was put
+/// into a playlist on a phone would be shown unticked, and added a second time.
+#[test]
+fn a_song_added_on_a_phone_after_the_list_was_named_is_ticked_a_minute_later() {
+    for (later, changes, dan, read, asked) in [(50.0, true, false, 0, 1), (70.0, true, true, 1, 2), (70.0, false, false, 0, 2)] {
+        let (runs, lists) = (Runs::new(&format!("sheet-minute-{later}-{changes}")), five());
+        let host = with_lists(&runs, &lists, |_| None);
+        let host = read_twice(&runs, host);
+        let mut host = runs.next(host);
+        host.rest();
+        if changes {
+            lists[3].change(|songs| songs.push(Some("Song200".into())));
+        }
+        host.state.now += later;
+        let now = vec![Some(true), Some(false), Some(true), Some(dan), Some(false)];
+        let got = (ticks(&mut host), pages_read(&host, &lists), lists_read(&host));
+        assert_eq!(got, (now, vec![0, 0, 0, read, 0], asked), "after {later} s, changed: {changes}");
+    }
+}
+
+/// Spotify can refuse the list for hours and give the songs of each playlist all the same. Unread, they
+/// would all be shown without the song, and it would be added a second time.
+#[test]
+fn playlists_are_read_while_their_list_is_refused_for_hours() {
+    // From the start of the run, and only as the sheet asks for it.
+    for (early, asked) in [(true, 1), (false, 2)] {
+        let (runs, lists) = (Runs::new(&format!("sheet-refused-{early}")), five());
+        let refuses = Arc::new(AtomicBool::new(false));
+        let silent = refuses.clone();
+        let host = with_lists(&runs, &lists, move |request| {
+            if silent.load(SeqCst) && request.is("GET", "/v1/me/playlists") { Reply::in_hours(10) } else { None }
+        });
+        let host = read_twice(&runs, host);
+        refuses.store(early, SeqCst);
+        let mut host = runs.next(host);
+        host.rest();
+        refuses.store(true, SeqCst);
+        host.state.now += 70.0;
+        let got = (ticks(&mut host), pages_read(&host, &lists), lists_read(&host));
+        assert_eq!(got, (IN_TWO.to_vec(), EVERY_SONG.to_vec(), asked), "refused from the start: {early}");
+    }
+}
+
+/// The page of a playlist has told of a newer version, and the list of them names the one before again.
+#[test]
+fn songs_that_were_kept_dont_come_back_once_tint_knows_of_a_newer_version() {
+    let (runs, lists) = (Runs::new("sheet-lags"), five());
+    let before = listing(&lists);
+    let host = with_lists(&runs, &lists, move |request| {
+        if request.is("GET", "/v1/me/playlists") { Reply::json(before.clone()) } else { None }
+    });
+    let host = read_twice(&runs, host);
+    let mut host = runs.next(host);
+    host.rest();
+    lists[3].change(|songs| songs.push(Some("Song200".into())));
+    host.show(Route::Playlist(id("Dan")));
+    host.rest();
+    host.state.now += 70.0;
+    let now = [Some(true), Some(false), Some(true), Some(true), Some(false)];
+    assert_eq!((ticks(&mut host), pages_read(&host, &lists), lists_read(&host)), (now.to_vec(), vec![0, 0, 0, 2, 0], 2));
+
+    // The page is left before it has its new songs, and all it has learned is that there are some.
+    host.show(Route::Playlist(id("Ann")));
+    host.rest();
+    let mut host = runs.next(host);
+    host.rest();
+    lists[0].change(|songs| songs.retain(|song| song.as_deref() != Some("Song200")));
+    host.show(Route::Playlist(id("Ann")));
+    host.show(Route::Home);
+    host.rest();
+    let now = vec![Some(false), Some(false), Some(true), Some(true), Some(false)];
+    assert_eq!((ticks(&mut host), pages_read(&host, &lists), lists_read(&host)), (now, vec![3, 0, 0, 1, 0], 1));
+}
+
+/// What was taken from here is no younger for it.
+#[test]
+fn the_songs_of_playlists_are_read_again_after_two_weeks_and_each_time_where_spotify_names_no_version() {
+    let (runs, lists) = (Runs::new("sheet-weeks"), five());
+    let host = with_lists(&runs, &lists, |_| None);
+    let mut host = read_twice(&runs, host);
+    for read in [[0; 5], EVERY_SONG] {
+        runs.pass(8);
+        host = runs.next(host);
+        host.rest();
+        assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (IN_TWO.to_vec(), read.to_vec()));
+    }
+
+    let runs = Runs::new("sheet-nameless");
+    let nameless = listing(&lists).replace(r#""snapshot_id":"v0""#, r#""snapshot_id":null"#);
+    assert!(!nameless.contains("v0"));
+    let mut host = with_lists(&runs, &lists, move |request| {
+        if request.is("GET", "/v1/me/playlists") { Reply::json(nameless.clone()) } else { None }
+    });
+    for _ in 0..2 {
+        host = runs.next(host);
+        host.rest();
+        assert_eq!((ticks(&mut host), pages_read(&host, &lists)), (IN_TWO.to_vec(), EVERY_SONG.to_vec()));
+    }
+}
+
 // MARK: Whose it is
 
 /// The account is signed out of while answers are on their way: they aren't there for the next one.
@@ -1232,4 +1614,37 @@ fn a_session_that_ended_keeps_nothing_that_comes_late() {
     host.rest();
     runs.vault.flush();
     assert!(!runs.vault.cache("Answers").unwrap().exists());
+}
+
+#[test]
+fn a_sign_out_leaves_nothing_of_what_the_playlists_hold() {
+    let (runs, lists, slow) = (Runs::new("sheet-sign-out"), five(), Slow::default());
+    let waits = slow.clone();
+    let host = with_lists(&runs, &lists, move |request| {
+        if request.path.ends_with("/items") {
+            waits.wait();
+        }
+        None
+    });
+    let mut host = read_twice(&runs, host);
+    runs.vault.flush();
+    let kept = |list: &Stored| Answers::of(&runs.vault).unwrap().songs(list.uri().rsplit(':').next().unwrap(), "v0");
+    let counts: Vec<_> = lists.iter().map(|list| kept(list).map(|songs| songs.len())).collect();
+    assert_eq!(counts, [250, 1, 1, 1, 0].map(Some));
+
+    // Two of them have changed, and are being read again for the open sheet as the listener leaves.
+    for list in &lists[1..3] {
+        list.change(|songs| songs.clear());
+    }
+    slow.hold();
+    host.send(Intent::LoadLibrary);
+    host.until("the questions", |host| pages_read(host, &lists)[1..3] == [2, 2]);
+    assert!(!host.session.rests());
+    host.session.sign_out();
+    shelf::forget(&runs.vault);
+    slow.let_go();
+    host.rest();
+    runs.vault.flush();
+    assert!(!runs.vault.cache("Answers").unwrap().exists());
+    assert!(lists.iter().all(|list| kept(list).is_none()));
 }

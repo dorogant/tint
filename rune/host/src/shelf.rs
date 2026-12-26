@@ -172,18 +172,7 @@ impl Answers {
 
     /// What was kept at `address`, and how long ago.
     fn find(&self, address: &str) -> Option<(Vec<u8>, Duration)> {
-        let path = self.folder.join(name(address));
-        let mut kept = fs::read(&path).ok()?;
-        // Two addresses could have one name, and another program could have been in the folder.
-        let head = address.len() + 1;
-        if kept.get(..head)? != [address.as_bytes(), b"\n"].concat() {
-            return None;
-        }
-        let written = fs::metadata(&path).ok()?.modified().ok()?;
-        // One from the future is of a clock that was wrong, and counts as old.
-        let age = SystemTime::now().duration_since(written).unwrap_or(Duration::MAX);
-        kept.drain(..head);
-        Some((kept, age))
+        find(&self.folder, address, SystemTime::now())
     }
 
     /// The album at `address` out of the saved albums, where one of their pages younger than `lasts` has
@@ -201,10 +190,16 @@ impl Answers {
     }
 
     fn put(&self, address: &str, answer: &[u8]) {
+        let file = [address.as_bytes(), b"\n", answer].concat();
+        self.put_file(address, move || file);
+    }
+
+    /// Puts what `file` gives there, address and all. It is asked as its turn to be written comes, so
+    /// it can go by what is there until then.
+    fn put_file(&self, address: &str, file: impl FnOnce() -> Vec<u8> + Send + 'static) {
         if self.closed.load(Ordering::Acquire) {
             return;
         }
-        let file = [address.as_bytes(), b"\n", answer].concat();
         let (folder, name, swept, closed) = (self.folder.clone(), name(address), self.swept.clone(), self.closed.clone());
         self.vault.later(move || {
             // It was on its way when the folder was emptied.
@@ -213,7 +208,7 @@ impl Answers {
             }
             // One that can't be kept is asked for again. The one before it goes: a playlist's songs
             // would stay behind the version that is noted for them.
-            if vault::stash(&folder, &name, &file).is_err() {
+            if vault::stash(&folder, &name, &file()).is_err() {
                 let _ = fs::remove_file(folder.join(&name));
             }
             swept.call_once(|| sweep(&folder, CAPACITY));
@@ -301,6 +296,51 @@ impl Answers {
         serde_json::from_slice(&self.find(SONG)?.0).ok()
     }
 
+    /// The addresses of all songs of a playlist as they were kept, if those are of `version` and were
+    /// read long enough after it was first met. That they are still its songs is for Spotify to say, by
+    /// naming that version. Reads a file.
+    pub fn songs(&self, playlist: &str, version: &str) -> Option<Vec<String>> {
+        let (kept, _) = self.find(&songs_of(playlist)).filter(|(_, age)| *age < SONGS_LAST)?;
+        let (of, known, songs): (String, u64, Vec<String>) = serde_json::from_slice(&kept).ok()?;
+        (of == version && known >= SETTLED).then_some(songs)
+    }
+
+    /// Keeps them, with the version they are of. They were `asked` for at that moment, and for how long
+    /// the version had been known here by then is kept too: what was known as those before them were
+    /// read, and the time since. Those of a version that is new here are the first that is known of it.
+    pub fn set_songs(&self, playlist: &str, version: &str, songs: &[String], asked: SystemTime) {
+        let (folder, address) = (self.folder.clone(), songs_of(playlist));
+        let (version, songs, place) = (version.to_owned(), songs.to_vec(), address.clone());
+        self.put_file(&place, move || {
+            // By a clock that was put back they were asked for before those there were written.
+            let before = find(&folder, &address, asked).filter(|(_, since)| *since < Duration::MAX);
+            let before = before.and_then(|(kept, since)| Some((version_in(&kept)?, since)));
+            let known = match before {
+                Some(((of, known), since)) if of == version => known.saturating_add(since.as_secs()),
+                _ => 0,
+            };
+            let kept = serde_json::to_vec(&(version, known, songs)).unwrap_or_default();
+            [address.as_bytes(), b"\n", &kept].concat()
+        });
+    }
+
+    /// The playlist is of `version` now. Those of another are no longer its songs. That is looked up
+    /// once all that was to be kept until now has been, so the songs of this one stay.
+    pub fn forget_other_songs(&self, playlist: &str, version: &str) {
+        let (folder, address, version) = (self.folder.clone(), songs_of(playlist), version.to_owned());
+        self.vault.later(move || {
+            let kept = find(&folder, &address, SystemTime::now()).and_then(|(kept, _)| version_in(&kept));
+            if kept.is_none_or(|(of, _)| of != version) {
+                let _ = fs::remove_file(folder.join(name(&address)));
+            }
+        });
+    }
+
+    /// The playlist is changed from here. Spotify may go on naming the version before for a moment.
+    pub fn forget_songs(&self, playlist: &str) {
+        self.remove(&songs_of(playlist));
+    }
+
     /// Nothing is put here any more, whatever is still on its way.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
@@ -364,6 +404,42 @@ const FIRST_ALBUMS: &str = "first page of the saved albums";
 /// Nor is what this gives.
 fn version_of(playlist: &str) -> String {
     format!("version of {playlist}")
+}
+
+/// Nor this. The first songs alone, with all that is said of them, are kept as Spotify's answer.
+fn songs_of(playlist: &str) -> String {
+    format!("songs of {playlist}")
+}
+
+/// For how long the songs of a playlist that hasn't changed are taken from here. They are what the
+/// sheet goes by, and a mistake in them is not to stay for ever.
+const SONGS_LAST: Duration = DAY.saturating_mul(14);
+
+/// For how many seconds a version must have been known here as its songs were asked for. Spotify could
+/// name a new one while it still hands out the songs of the one before, and that mistake would stay.
+const SETTLED: u64 = 10 * 60;
+
+/// Which version the songs kept of a playlist are of, and for how many seconds it had been known here as
+/// they were asked for.
+fn version_in(kept: &[u8]) -> Option<(String, u64)> {
+    let (version, known, _): (String, u64, IgnoredAny) = serde_json::from_slice(kept).ok()?;
+    Some((version, known))
+}
+
+/// What was kept in `folder` at `address`, and how long before `at`.
+fn find(folder: &Path, address: &str, at: SystemTime) -> Option<(Vec<u8>, Duration)> {
+    let path = folder.join(name(address));
+    let mut kept = fs::read(&path).ok()?;
+    // Two addresses could have one name, and another program could have been in the folder.
+    let head = address.len() + 1;
+    if kept.get(..head)? != [address.as_bytes(), b"\n"].concat() {
+        return None;
+    }
+    let written = fs::metadata(&path).ok()?.modified().ok()?;
+    // One from the future is of a clock that was wrong, and counts as old.
+    let age = at.duration_since(written).unwrap_or(Duration::MAX);
+    kept.drain(..head);
+    Some((kept, age))
 }
 
 /// Forgets what was kept of the listener who signs out, their covers too.
@@ -600,6 +676,72 @@ mod tests {
         answers.set_version("p", None);
         answers.vault.flush();
         assert_eq!(folder.answers().version("p"), None);
+    }
+
+    #[test]
+    fn all_songs_of_a_playlist_are_there_for_the_version_they_are_of_and_for_two_weeks() {
+        let folder = Folder::new("songs");
+        let answers = folder.answers();
+        let songs = ["spotify:track:a".to_owned(), "spotify:local:b::c:1".into()];
+        for asked in [SystemTime::now(), SystemTime::now() + HOUR] {
+            answers.set_songs("p", "one", &songs, asked);
+            answers.set_songs("empty", "one", &[], asked);
+        }
+        answers.vault.flush();
+        let answers = folder.answers();
+        assert_eq!(answers.songs("p", "one").as_deref(), Some(&songs[..]));
+        assert_eq!(answers.songs("empty", "one"), Some(Vec::new()));
+        assert!([("p", "two"), ("p", ""), ("q", "one")].iter().all(|(list, version)| answers.songs(list, version).is_none()));
+        date(&answers, &songs_of("p"), 13 * DAY);
+        assert!(answers.songs("p", "one").is_some());
+        date(&answers, &songs_of("p"), 14 * DAY);
+        assert!(answers.songs("p", "one").is_none());
+        // The new version's are written and the old one's forgotten in the order that was asked for.
+        answers.set_songs("p", "two", &songs, SystemTime::now());
+        answers.set_songs("p", "two", &songs, SystemTime::now() + HOUR);
+        answers.forget_other_songs("p", "two");
+        answers.vault.flush();
+        assert!(answers.songs("p", "two").is_some());
+        answers.forget_other_songs("p", "three");
+        answers.forget_songs("empty");
+        answers.vault.flush();
+        assert!(answers.songs("p", "two").is_none());
+        assert!(answers.songs("empty", "one").is_none());
+    }
+
+    #[test]
+    fn songs_of_a_playlist_count_once_they_were_asked_for_ten_minutes_after_their_version_was_met() {
+        let folder = Folder::new("settled");
+        let answers = folder.answers();
+        // The minutes that have passed since the songs before were kept, and those that these took to come.
+        let read = |version: &str, since: u64, took: u64| {
+            answers.vault.flush();
+            if answers.find(&songs_of("p")).is_some() {
+                date(&answers, &songs_of("p"), Duration::from_secs(since * 60));
+            }
+            answers.set_songs("p", version, &[], SystemTime::now() - Duration::from_secs(took * 60));
+            answers.vault.flush();
+            answers.songs("p", version).is_some()
+        };
+        assert!(!read("one", 0, 0));
+        assert!(!read("one", 9, 0));
+        assert!(read("one", 2, 0), "nine minutes were known already");
+        assert!(read("one", 0, 0) && read("one", 20 * 24 * 60, 0), "it stays known");
+        assert!(!read("two", 60, 0), "another version is new here");
+        assert!(!read("two", 60, 55), "they began to come after five minutes");
+        assert!(read("two", 6, 0));
+        // They were asked for before those there were written: the clock was put back.
+        assert!(!read("two", 5, 10));
+        assert!(!read("two", 9, 0));
+        assert!(read("two", 2, 0));
+        // Kept by a clock that ran ahead, they neither count nor help those that come after them.
+        let path = folder.answers().folder.join(name(&songs_of("p")));
+        let ahead = SystemTime::now() + HOUR;
+        File::options().write(true).open(path).unwrap().set_modified(ahead).unwrap();
+        assert!(answers.songs("p", "two").is_none());
+        answers.set_songs("p", "two", &[], SystemTime::now());
+        answers.vault.flush();
+        assert!(answers.songs("p", "two").is_none());
     }
 
     #[test]

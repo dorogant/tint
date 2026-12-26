@@ -528,11 +528,14 @@ impl Session {
         listed.noted = true;
     }
 
-    /// The songs of a playlist are changed from here. Those that were kept aren't its first any more.
+    /// The songs of a playlist are changed from here. Those that were kept aren't its first any more,
+    /// nor all of them.
     pub(super) fn outdate(&mut self, key: &str, playlist: &str) {
         if let Some(answers) = &self.answers {
             answers.set_version(playlist, None);
+            answers.forget_songs(playlist);
         }
+        self.edits.touch(playlist);
         if let Some(listed) = self.lists.get_mut(key) {
             listed.noted = true;
         }
@@ -627,6 +630,13 @@ impl Session {
         let Version { key, playlist: id, serial, again } = asked;
         let Some(listed) = self.lists.get_mut(&key).filter(|listed| listed.serial == serial) else { return false };
         listed.asking = false;
+        if let Ok(version) = &answer {
+            // What was kept with the version before is of no use any more, also in the next run.
+            self.edits.tell(&id, version);
+            if let Some(answers) = &self.answers {
+                answers.forget_other_songs(&id, version);
+            }
+        }
         let known = listed.playlist.as_mut().map(|playlist| &mut playlist.snapshot_id);
         match (answer, known) {
             // Changed elsewhere since its songs were read. A change made here since it

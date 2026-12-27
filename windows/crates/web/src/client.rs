@@ -491,6 +491,18 @@ impl Client {
         self.get(&["artists", id], &[])
     }
 
+    /// These artists by ID, fifty at most, in the order asked. One that Spotify has no longer is
+    /// left out. Development Mode refused this from February 2026 until it became the Personal
+    /// tier that December. `GET artists?ids=…`
+    pub fn artists(&self, ids: &[String]) -> Result<Vec<Artist>, ApiError> {
+        #[derive(Deserialize)]
+        struct Found {
+            #[serde(deserialize_with = "crate::models::lenient_list")]
+            artists: Vec<Artist>,
+        }
+        Ok(self.get::<Found>(&["artists"], &[("ids", &ids.join(","))])?.artists)
+    }
+
     /// An artist's songs as search ranks them, which is roughly by popularity.
     /// Asked for ten, search answers with about five of them, and its `next`
     /// and `total` claim there's nothing further when there is (checked

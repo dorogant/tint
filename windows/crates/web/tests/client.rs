@@ -30,6 +30,7 @@ fn anything(request: &Request) -> Reply {
         ["playlists", _] => Reply::json(playlist("Mix", "fake-user", 3)),
         ["albums", _] => Reply::json(album("Album", "Artist", &[], 0, false)),
         ["tracks", _] => Reply::json(track("Song", "Artist", "Album")),
+        ["artists"] => Reply::json(r#"{"artists":[]}"#),
         ["artists", _] => Reply::json(artist("Artist")),
         _ => Reply::json(page(&[], 0, 0, false)),
     }
@@ -70,6 +71,7 @@ fn every_call_asks_what_the_mac_asks() {
     client.album_tracks("ALBUM", 50).unwrap();
     client.track("TRACK").unwrap();
     client.artist("ARTIST").unwrap();
+    client.artists(&["ONE".to_owned(), "OTHER".to_owned()]).unwrap();
     client.songs_by(&an_artist("Daft Punk"), 20).unwrap();
     client.artist_albums("ARTIST").unwrap();
     client.artist_releases("ARTIST", "single", 20).unwrap();
@@ -100,6 +102,7 @@ fn every_call_asks_what_the_mac_asks() {
         "GET /v1/albums/ALBUM/tracks?limit=50&offset=50",
         "GET /v1/tracks/TRACK",
         "GET /v1/artists/ARTIST",
+        "GET /v1/artists?ids=ONE,OTHER",
         "GET /v1/search?limit=10&offset=20&q=artist:\"Daft Punk\"&type=track",
         "GET /v1/artists/ARTIST/albums?include_groups=album,single&limit=10",
         "GET /v1/artists/ARTIST/albums?include_groups=single&limit=10&offset=20",
@@ -739,6 +742,15 @@ fn liked_state_is_asked_forty_uris_a_call() {
     assert_eq!(sizes, [40, 40, 15]);
     assert!(client.library_contains(&[]).unwrap().is_empty());
     assert_eq!(server.to("/v1/me/library/contains").len(), 3, "nothing to ask, nothing sent");
+}
+
+#[test]
+fn several_artists_come_in_one_answer_without_those_that_are_gone() {
+    let (server, _) = spotify(|_| Reply::json(format!(r#"{{"artists":[{},null,{}]}}"#, artist("Air"), artist("Zaz"))));
+    let (client, _, _) = common::client(&server);
+    let found = client.artists(&["Air", "Gone", "Zaz"].map(id)).unwrap();
+    assert_eq!(found.iter().map(|artist| artist.name.as_str()).collect::<Vec<_>>(), ["Air", "Zaz"]);
+    assert_eq!(server.lines().len(), 1);
 }
 
 #[test]

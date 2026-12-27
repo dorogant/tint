@@ -61,7 +61,8 @@ impl Queries {
             return Some(request);
         }
         let now = self.instant(state.now);
-        if action == Action::Retry && matches!(shown.results, Loadable::Failed(_)) {
+        // Asked for again by name after a failure, too: the words are the same, and it would stay as it is.
+        if action != Action::Changed && matches!(shown.results, Loadable::Failed(_)) {
             self.search.set_text("", now);
         }
         if self.search.set_text(&shown.field.text, now) {

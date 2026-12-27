@@ -71,7 +71,7 @@ fn search_debounces_and_drops_late_first_and_later_pages_even_when_the_text_retu
             host.send(Intent::Search(Action::More));
             host.send(Intent::Search(Action::More));
             host.until("show more", |host| host.to("GET", "/v1/search").len() == 3);
-            assert_eq!(host.to("GET", "/v1/search")[2].offset(), 1);
+            assert_eq!(host.to("GET", "/v1/search")[2].offset(), 10, "after the ten places, not after the one song");
         }
     }
     let taken = host.session.taken();
@@ -174,6 +174,21 @@ fn search_retries_without_losing_previous_rows_or_exposing_error_bodies() {
     let results = host.state.search.results.ready().unwrap();
     assert_eq!(results.songs.iter().map(|entry| entry.track.name.as_str()).collect::<Vec<_>>(), ["First", "Next"]);
     assert!(results.error.is_none());
+}
+
+/// From Statistics an artist without an address is searched for by name, which may be the one that just failed.
+#[test]
+fn words_that_failed_are_searched_for_again_when_they_are_looked_up() {
+    let calls = AtomicUsize::new(0);
+    let mut host = Host::start(move |request| {
+        if !request.is("GET", "/v1/search") { return None; }
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 { Reply::status(500) } else { found("First", false) }
+    });
+    edit(&mut host, "Days");
+    host.send(Intent::Search(Action::Whole));
+    host.until("failed", |host| matches!(host.state.search.results, Loadable::Failed(_)));
+    host.send(Intent::Search(Action::Whole));
+    host.until("found", |host| host.state.search.results.ready().is_some());
 }
 
 /// Rows of what was typed before are up while the next search runs. One that fails takes

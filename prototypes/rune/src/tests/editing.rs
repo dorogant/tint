@@ -102,6 +102,19 @@ fn a_right_click_offers_what_can_be_done_with_a_song_wherever_it_is() {
     assert_eq!(edits(&mut runtime), [Action::Remove { playlist: OWN.into(), song: gone.clone() }]);
     assert!(!songs(&runtime, OWN).contains(&gone));
 
+    // A file of the listener's own has nothing else to offer, and nothing to set that apart from.
+    runtime.update(|app, _| {
+        let Some(Loadable::Ready(page)) = app.library.collections.get_mut(OWN) else { panic!("the list") };
+        let track = &mut page.entries[0].track;
+        (track.uri, track.album, track.playable) = ("spotify:local:Somebody::A+file:200".into(), None, false);
+        track.artists.iter_mut().for_each(|artist| artist.uri = None);
+    });
+    runtime.frame(FRAME);
+    right(&mut runtime, "row-300");
+    let menu = runtime.state.browse.song_menu().or_else(|| runtime.popup_menu()).expect("a menu");
+    assert!(matches!(menu.entries(), [PopupEntry::Item(only)] if only.id() == "remove"), "{} entries", menu.entries().len());
+    key(&mut runtime, Key::Escape);
+
     // The bar's song, the queue's and Home's have the same menu, without a list to be taken from.
     for place in ["bar-song", "recent-1"] {
         turn(&mut runtime, "home-link");

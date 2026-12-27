@@ -277,7 +277,7 @@ jobs:
           # can: a release has no such switch, and would open its window.
           rune/target/debug/tint-rune.exe --snap build/pages/first-page.png --size 1360x860 --scale 1 --at 2 || failed=1
           "$study" --list-scenes | photograph "" --size 1360x860 --scale 1 || failed=1
-          printf '%s\n' home playlist now-playing stats queue devices visuals welcome welcome-own-app welcome-connected \
+          printf '%s\n' home playlist now-playing stats queue devices visuals welcome welcome-no-app welcome-client welcome-player welcome-key \
               settings settings-playback settings-appearance settings-account settings-about update-by-hand \
             | TINT_LANGUAGE=uk photograph uk- --size 940x600 --scale 1.5 || failed=1
           exit $failed

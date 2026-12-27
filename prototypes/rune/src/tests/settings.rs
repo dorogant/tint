@@ -6,7 +6,7 @@ use rune::{Key, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, TOOLBAR, Tint};
 use tint_ui::backdrop::Backdrop;
 use tint_ui::faces::Face;
-use tint_ui::model::{Account, Link, Secret, Stage};
+use tint_ui::model::{Account, Artwork, Link, Secret, Stage};
 use tint_ui::navigation::Route;
 use tint_ui::preferences::Section;
 use tint_ui::settings::{Behind, CoverShape, Heading, Language, Playhead, Pointer, Preset, Size, Style};
@@ -212,6 +212,17 @@ fn what_is_behind_an_album_is_chosen_tried_and_set_on_one_page() {
         assert_eq!(runtime.state.settings.heading.behind, behind);
         assert!(runtime.find("behind-stage").is_some() && runtime.find("behind-knob-2").is_some());
     }
+    // The cover fills the glass there, and is asked for as large as that is, whatever the interface's size.
+    runtime.update(|app, _| (app.settings.size, app.settings.heading.behind) = (Size::ALL[0], Behind::Blocks));
+    settle(&mut runtime);
+    runtime.state.art.take_wanted();
+    runtime.update(|app, _| app.art = Artwork::default());
+    runtime.frame(FRAME);
+    let ([_, _, across, _], wanted) = (rect(&runtime, "behind-stage"), runtime.state.art.take_wanted());
+    let cover = runtime.state.player.track.as_ref().and_then(|track| track.art.clone()).expect("a cover");
+    let side = wanted.iter().filter(|(art, _)| *art == cover).map(|(_, side)| *side).max();
+    assert_eq!(side, Some(across.ceil() as u32), "of {wanted:?}");
+    runtime.update(|app, _| app.settings.size = Size::default());
     tap(&mut runtime, "behind-koi");
     settle(&mut runtime);
     let stands = rect(&runtime, "behind-stage");

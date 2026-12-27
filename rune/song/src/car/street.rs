@@ -388,11 +388,15 @@ impl Street {
         }
         let from = self.gone - BEHIND + 10.0;
         if self.after.0.len() < 2 && self.after.tail() - from > self.gaps[1] {
-            self.after.0.push_back(Car { at: from, speed: 10.0, fast: self.dice.range(9.6, 12.0), own: (self.dice.next() * 1e6) as i64 });
+            // As much faster than us at a high speed as at the plain one, or nobody would keep up.
+            let fast = self.dice.range(9.6, 12.0) * (self.wanted / 9.5).max(1.0);
+            self.after.0.push_back(Car { at: from, speed: self.speed.max(10.0), fast, own: (self.dice.next() * 1e6) as i64 });
             self.gaps[1] = self.dice.range(30.0, 120.0);
         }
         let last = -(self.gone - BEHIND);
         self.towards.0.retain(|car| car.at < last);
+        // One that fell behind would keep the next ones from coming.
+        self.after.0.retain(|car| car.at > self.gone - BEHIND);
     }
 
     /// Lays out what comes and forgets what has gone.
@@ -790,6 +794,23 @@ mod tests {
             println!("{pace} m/s, open {open}: {} stops of {mean:.1} s, {longest:.1} at the most; {:.0} m", stops.len(), street.gone);
             assert!(if open { stops.len() < 2 } else { (6..40).contains(&stops.len()) }, "{} stops", stops.len());
             assert!(longest < LONGEST + 12.0, "it stands for {longest} s");
+        }
+    }
+
+    /// The Speed knob goes to twice the pace of a loud song, which nobody in the street drives by themselves.
+    #[test]
+    fn somebody_follows_however_fast_the_knob_has_us_go() {
+        for pace in [9.5, 19.0] {
+            let mut street = Street::new();
+            let (mut followed, minutes) = (0, 20);
+            for _ in 0..minutes * 3600 {
+                street.go(FRAME, pace, true);
+                followed += usize::from(street.after.0.iter().any(|car| street.gone - car.at < 120.0));
+                assert!(street.after.0.iter().all(|car| street.gone - car.at < BEHIND + 1.0), "somebody is left behind");
+            }
+            let share = followed as f64 / (minutes * 3600) as f64;
+            println!("{pace} m/s: somebody is in the mirror {:.0}% of the time", share * 100.0);
+            assert!(share > 0.5, "at {pace} m/s only {share:.2}");
         }
     }
 

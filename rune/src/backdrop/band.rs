@@ -366,7 +366,11 @@ impl Bands {
             on.cover = there.map(f32::round);
         }
         let Some(front) = bands.last().filter(|_| !still) else {
-            self.on.iter_mut().for_each(|on| on.play.calm());
+            for on in &mut self.on {
+                on.play.calm();
+                // Another version is there at once.
+                on.come = 1.0;
+            }
             (self.flight, self.pace) = (None, [0.0; 2]);
             return waits;
         };
@@ -825,6 +829,24 @@ mod tests {
                 assert_eq!([left, right], [0.0; 2], "{behind:?} shows past the glass");
             }
         }
+    }
+
+    /// Nothing comes in where nothing may move.
+    #[test]
+    fn a_version_chosen_with_motion_off_is_there_at_once() {
+        let Some(mut rig) = Rig::new() else { return };
+        let glass = [band(Of::Mesh([0x103060, 0x2060c0, 0x4080ff, 0x102040], 3))];
+        rig.lights.ready(Behind::Blocks);
+        let mut shown = |behind| {
+            let mut heading = Heading::default();
+            heading.behind = behind;
+            rig.lights.stir(&glass, heading, None, None, FRAME, true);
+            let first = rig.draw(&glass, 0.0).0;
+            (0..60).for_each(|_| _ = rig.lights.stir(&glass, heading, None, None, FRAME, true));
+            assert!(rig.draw(&glass, 0.0).0 == first, "{behind:?} is still coming in");
+            first
+        };
+        assert!(shown(Behind::Wave) != shown(Behind::Blocks), "the version before is still there");
     }
 
     /// A page is seen going as the next one comes.

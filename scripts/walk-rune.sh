@@ -61,9 +61,12 @@ rm -rf "$APP"
 mv "$NEW" "$APP"
 
 cd "$WALKS"
-if [[ -n $EXPLORE && ! -d node_modules/@e2e-dev/acp ]]; then
-    npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
-elif [[ ! node_modules/.package-lock.json -nt package-lock.json ]]; then
+fresh=
+[[ node_modules/.package-lock.json -nt package-lock.json ]] && fresh=1
+# What exploring needs besides is left out of plain walks, and `npm ci` takes away what it leaves out.
+if [[ -n $EXPLORE ]]; then
+    [[ -n $fresh && -d node_modules/@e2e-dev/acp ]] || npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+elif [[ -z $fresh ]]; then
     npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error
 fi
 [[ -n $EXPLORE ]] || exec node_modules/.bin/e2e run "$@"

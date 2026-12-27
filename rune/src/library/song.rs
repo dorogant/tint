@@ -339,7 +339,8 @@ fn items(app: &State, track: &Track, list: Option<&str>) -> PopupMenu {
         menu = if menu.entries().is_empty() { menu } else { menu.separator() }.item(item("copy", t("Copy Song Link")));
     }
     if list.is_some_and(|list| app.library.collection(list).ready().is_some_and(|list| list.editable)) {
-        menu = menu.separator().item(item("remove", t("Remove from this playlist")).destructive(true));
+        // A file of the listener's own has nothing above it.
+        menu = if menu.entries().is_empty() { menu } else { menu.separator() }.item(item("remove", t("Remove from this playlist")).destructive(true));
     }
     menu
 }

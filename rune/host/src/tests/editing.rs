@@ -237,6 +237,38 @@ fn links_dropped_on_a_playlist_are_added_and_other_text_isnt() {
     assert_eq!(titles(host.state.library.playlists.ready().unwrap())[0], "Mine");
 }
 
+/// Spotify takes a hundred at a time. What it took stays, is said and isn't sent again.
+#[test]
+fn songs_that_were_added_before_the_rest_was_refused_are_there() {
+    for open in [true, false] {
+        let list = Stored::of("Mine", &["One"]);
+        let (items, posts) = (list.items(), AtomicUsize::new(0));
+        let mut host = Host::start(account(&[&list], move |request| {
+            (request.is("POST", &items) && posts.fetch_add(1, Ordering::SeqCst) == 1).then(|| Reply::status(502)).flatten()
+        }));
+        host.rest();
+        if open {
+            host.show(Route::Playlist(id("Mine")));
+            host.rest();
+        }
+        let links: Vec<String> = (1..=150).map(|number| song_uri(&format!("Song{number}"))).collect();
+        let drop = |host: &mut Host| {
+            host.act(Action::AddLinks { playlist: list.uri(), text: links.join("\n") });
+            host.rest();
+        };
+        drop(&mut host);
+        assert_eq!(list.songs().len(), 101);
+        assert_eq!(host.state.saying(), Some("Only 100 of 150 songs were added. Spotify returned HTTP 502. Try again."));
+        if open {
+            assert_eq!(rows(&host, &list.uri()).len(), 100, "read again, a page of it");
+            assert_eq!(host.collection(&list.uri()).unwrap().total, Some(101));
+        }
+
+        drop(&mut host);
+        assert_eq!((list.songs().len(), host.state.saying()), (151, Some("Added to Mine")), "each is in it once");
+    }
+}
+
 #[test]
 fn a_sign_in_from_before_playlists_could_be_changed_is_told_what_to_do() {
     let list = Stored::of("Mine", &["One"]);
@@ -407,6 +439,20 @@ fn a_playlist_is_made_without_a_song_and_heads_the_library() {
     assert_eq!(host.state.library.used.last(), Some(format!("spotify:playlist:{}", id("Fresh")).as_str()));
 }
 
+#[test]
+fn a_second_playlist_is_made_while_the_first_is_on_its_way() {
+    let mut host = Host::start(account(&[], |request| {
+        (request.method == "POST" && request.path == "/v1/me/playlists").then(|| Reply::json(playlist(request.json()["name"].as_str().unwrap(), "me"))).flatten()
+    }));
+    host.rest();
+    for name in ["Fresh", "Later"] {
+        host.act(Action::Create { name: name.into(), song: None });
+    }
+    host.rest();
+    assert_eq!(host.to("POST", "/v1/me/playlists").len(), 2);
+    assert_eq!(titles(host.state.library.playlists.ready().unwrap())[..2], ["Later", "Fresh"]);
+}
+
 // MARK: Ticks
 
 #[test]
@@ -465,6 +511,30 @@ fn a_refused_like_of_a_song_nobody_had_asked_about_leaves_no_tick_behind() {
     host.rest();
     assert!(host.state.saying().is_some_and(|words| words.starts_with("Liked Songs wasn't changed.")));
     assert_eq!(tick(&mut host, "One"), Some(Kept::Nowhere));
+}
+
+#[test]
+fn a_refused_like_leaves_the_count_with_the_like_made_after_it() {
+    let calls = AtomicUsize::new(0);
+    let mut host = Host::start(account(&[], move |request| {
+        if request.is("GET", "/v1/me/tracks") {
+            return Reply::json(page(&[], 10, 0, false));
+        }
+        (request.is("PUT", "/v1/me/library") && calls.fetch_add(1, Ordering::SeqCst) == 0).then(|| Reply::status(500)).flatten()
+    }));
+    host.rest();
+    let count = |host: &mut Host| {
+        host.act(Action::Locate { song: song_uri("Other") });
+        host.rest();
+        host.state.library.places.list[0].count
+    };
+    assert_eq!(count(&mut host), Some(10));
+    for name in ["One", "Two"] {
+        host.send(Intent::SetLiked { uri: song_uri(name), liked: true });
+    }
+    host.rest();
+    assert_eq!(count(&mut host), Some(11));
+    assert_eq!([host.state.saved.get(&song_uri("One")), host.state.saved.get(&song_uri("Two"))], [Some(Kept::Nowhere), Some(Kept::Liked)]);
 }
 
 // MARK: Saved albums

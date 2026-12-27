@@ -34,6 +34,10 @@ const NO_PERMISSION: &str = "Tint needs your permission to change playlists. Con
 const CHANGED_ELSEWHERE: &str = "This playlist has just been changed somewhere else. Try again.";
 const NOT_SONGS: &str = "Only links to Spotify songs can be added to a playlist.";
 
+/// How many songs Spotify takes into a playlist in one go. More are sent a go at a time, for
+/// what it has taken stays when a later one is refused.
+const ADDED_AT_ONCE: usize = 100;
+
 /// Seconds since 1970, as Spotify dates things.
 pub(super) fn unix_now() -> i64 {
     tint_history::now() as i64
@@ -83,8 +87,7 @@ struct Edit {
 }
 
 pub(super) enum Change {
-    /// With how many songs were liked before.
-    Like(LikeChange, Option<u32>),
+    Like(LikeChange),
     Album { uri: String, saved: bool },
     Artist { uri: String, followed: bool },
     Create { name: String, song: Option<String> },
@@ -115,7 +118,7 @@ enum How {
 
 /// A change and what Spotify made of it.
 pub(super) enum Made {
-    Like(LikeChange, Option<u32>, Result<(), ApiError>),
+    Like(LikeChange, Result<(), ApiError>),
     Album { uri: String, saved: bool, result: Result<(), ApiError> },
     Artist { uri: String, followed: bool, result: Result<(), ApiError> },
     /// The playlist for a song, and why the song isn't in it, if it isn't.
@@ -124,6 +127,8 @@ pub(super) enum Made {
         songs: Songs,
         /// The version the change made.
         version: Result<String, ApiError>,
+        /// Refused after so many of the songs were in, and the version with those.
+        part: Option<(usize, String)>,
         /// Somebody had changed the playlist since the version on screen.
         elsewhere: bool,
     },
@@ -145,9 +150,9 @@ fn keep(client: &Client, uri: &String, kept: bool) -> Result<(), ApiError> {
 impl Edit {
     fn run(self, client: &Client, remote: &mut Remote, left: &mut HashMap<String, Left>) -> Loaded {
         let made = match self.change {
-            Change::Like(change, total) => {
+            Change::Like(change) => {
                 let result = change.run(client);
-                Made::Like(change, total, result)
+                Made::Like(change, result)
             }
             Change::Album { uri, saved } => Made::Album { result: keep(client, &uri, saved), uri, saved },
             // Spotify has them in the library as it has the albums.
@@ -164,8 +169,8 @@ impl Edit {
                 Made::Playlist(song, made)
             }
             Change::Songs(songs) => {
-                let (version, elsewhere) = songs.send(client, remote, left);
-                Made::Songs { songs, version, elsewhere }
+                let (version, part, elsewhere) = songs.send(client, remote, left);
+                Made::Songs { songs, version, part, elsewhere }
             }
         };
         Loaded::Made(Box::new(made), self.said, self.together)
@@ -173,8 +178,9 @@ impl Edit {
 }
 
 impl Songs {
-    /// The version it made, and whether somebody else had made another before.
-    fn send(&self, client: &Client, remote: &mut Remote, left: &mut HashMap<String, Left>) -> (Result<String, ApiError>, bool) {
+    /// The version it made, what of it was made before it was refused, and whether somebody
+    /// else had made another before.
+    fn send(&self, client: &Client, remote: &mut Remote, left: &mut HashMap<String, Left>) -> (Result<String, ApiError>, Option<(usize, String)>, bool) {
         let id = self.playlist.as_str();
         let (version, astray, elsewhere) = match left.remove(id).filter(|_| self.follows) {
             Some(Left { version, astray }) => (version, astray, false),
@@ -186,15 +192,22 @@ impl Songs {
             }
         };
         let astray = astray || elsewhere;
+        let mut part = None;
         let made = match &self.how {
             How::Move(_) if astray => Err(ApiError::Cancelled),
             How::Move(places) => client.reorder_playlist(id, places.range_start, places.insert_before, version.as_deref()),
             How::Remove { song, .. } => client.remove_from_playlist(id, slice::from_ref(song), None),
-            How::Add { songs, .. } => client.add_to_playlist(id, songs, None),
+            How::Add { songs, .. } => songs.chunks(ADDED_AT_ONCE).try_fold(String::new(), |_, some| {
+                let version = client.add_to_playlist(id, some, None)?;
+                let before = part.take().map_or(0, |(count, _)| count);
+                part = Some((before + some.len(), version.clone()));
+                Ok(version)
+            }),
         };
-        let after = made.as_ref().ok().cloned().or(version);
+        part.take_if(|_| made.is_ok());
+        let after = made.as_ref().ok().or(part.as_ref().map(|(_, version)| version)).cloned().or(version);
         left.insert(id.to_owned(), Left { version: after, astray: astray || made.is_err() });
-        (made, elsewhere)
+        (made, part, elsewhere)
     }
 }
 
@@ -211,6 +224,8 @@ pub(super) struct Edits {
     liking: Vec<String>,
     /// Changes that wait for a page of their list, or to know its version.
     later: Vec<Asked>,
+    /// What a playlist took of songs whose rest was refused: they are likely to be sent again.
+    taken: HashMap<String, Vec<String>>,
     /// Playlists whose songs are being read, and those whose songs couldn't be.
     reading: HashSet<String>,
     unreadable: HashSet<String>,
@@ -237,6 +252,7 @@ impl Edits {
             unanswered: HashMap::new(),
             liking: Vec::new(),
             later: Vec::new(),
+            taken: HashMap::new(),
             reading: HashSet::new(),
             unreadable: HashSet::new(),
         }
@@ -327,7 +343,8 @@ impl Session {
     fn put(&mut self, state: &mut State, list: String, mut songs: Vec<String>) {
         let Some(playlist) = uri::id(&list, Kind::Playlist).and_then(|id| self.library.playlist(id)) else { return };
         let membership = self.library.membership();
-        songs.retain(|song| membership.holds(playlist, song) != Some(true));
+        let taken = self.edits.taken.get(&list).map_or(&[][..], Vec::as_slice);
+        songs.retain(|song| !membership.holds(playlist, song).unwrap_or_else(|| taken.contains(song)));
         if songs.is_empty() {
             return state.say(fill("Already in %@", &[&playlist.name]), false);
         }
@@ -359,12 +376,11 @@ impl Session {
     }
 
     fn like(&mut self, state: &mut State, song: &str, liked: bool, said: Option<String>, together: Together) {
-        let total = self.library.liked_total();
         let Some(change) = self.library.set_like(song, liked) else { return tell(state, said, &together) };
         self.edits.liking.push(song.to_owned());
         self.checking.retain(|asked| asked != song);
         self.show_kept(state, song);
-        self.edits.send(Change::Like(change, total), said, together);
+        self.edits.send(Change::Like(change), said, together);
     }
 
     /// Makes a playlist with a song in it, at once and not on Done, as Spotify does.
@@ -372,7 +388,8 @@ impl Session {
         if !self.client.has_editing_permission() {
             return state.say(NO_PERMISSION, true);
         }
-        if std::mem::replace(&mut state.library.places.making, true) {
+        // The sheet's button can be pressed twice. The sidebar's field is gone with its name.
+        if song.is_some() && std::mem::replace(&mut state.library.places.making, true) {
             return;
         }
         let name = new_playlist_name(name, self.library.playlists().iter().map(|playlist| playlist.name.as_str()));
@@ -477,15 +494,15 @@ impl Session {
     pub(super) fn made(&mut self, state: &mut State, made: Made, said: Option<String>, together: &Together) {
         self.edits.pending -= 1;
         match made {
-            Made::Like(change, total, result) => self.liked(state, change, total, result, said, together),
+            Made::Like(change, result) => self.liked(state, change, result, said, together),
             Made::Album { uri, saved, result } => self.album_saved(state, &uri, saved, result, said),
             Made::Artist { uri, followed, result } => self.artist_followed(state, &uri, followed, result, said),
             Made::Playlist(song, made) => self.created(state, song.as_deref(), made),
-            Made::Songs { songs, version, elsewhere } => self.edited(state, songs, version, elsewhere, said, together),
+            Made::Songs { songs, version, part, elsewhere } => self.edited(state, songs, (version, part, elsewhere), said, together),
         }
     }
 
-    fn liked(&mut self, state: &mut State, change: LikeChange, total: Option<u32>, result: Result<(), ApiError>, said: Option<String>, together: &Together) {
+    fn liked(&mut self, state: &mut State, change: LikeChange, result: Result<(), ApiError>, said: Option<String>, together: &Together) {
         let song = change.uri().to_owned();
         if let Some(at) = self.edits.liking.iter().position(|known| *known == song) {
             self.edits.liking.remove(at);
@@ -495,7 +512,6 @@ impl Session {
         match refused {
             Some(error) => {
                 together.store(true, Ordering::Relaxed);
-                self.library.set_liked_total(total);
                 self.heard(&error);
                 state.say(format!("Liked Songs wasn't changed. {}", connect::message(&error)), true);
             }
@@ -507,46 +523,63 @@ impl Session {
         self.show_kept(state, &song);
     }
 
-    fn edited(&mut self, state: &mut State, songs: Songs, version: Result<String, ApiError>, elsewhere: bool, said: Option<String>, together: &Together) {
+    fn edited(&mut self, state: &mut State, songs: Songs, made: (Result<String, ApiError>, Option<(usize, String)>, bool), said: Option<String>, together: &Together) {
+        let (version, part, elsewhere) = made;
         let Songs { playlist: id, how, before, .. } = songs;
         let key = uri::uri(Kind::Playlist, &id);
         let last = self.edits.finish(&key);
-        match version {
-            Ok(version) => {
-                let (added, removed, count): (&[String], &[String], i64) = match &how {
-                    How::Add { songs, .. } => (songs, &[], songs.len() as i64),
-                    How::Remove { song, copies } => (&[], slice::from_ref(song), -(*copies as i64)),
-                    How::Move(_) => (&[], &[], 0),
-                };
-                let changes = self.library.playlist_edited(&id, &version, added, removed, count);
-                if elsewhere {
-                    // It holds what somebody else put there as well.
-                    self.library.membership_mut().forget(&id);
+        let whole = part.is_none();
+        let (error, version) = match version {
+            Ok(version) => (None, Some(version)),
+            Err(error) => (Some(error), part.as_ref().map(|(_, version)| version.clone())),
+        };
+        if let Some(version) = version {
+            let (added, removed, count): (&[String], &[String], i64) = match &how {
+                How::Add { songs, .. } => {
+                    let count = part.as_ref().map_or(songs.len(), |(count, _)| *count);
+                    (&songs[..count], &[], count as i64)
                 }
-                if let Some(listed) = self.lists.get_mut(&key) {
-                    listed.stale |= elsewhere || matches!(how, How::Add { unseen: true, .. });
-                    if let Some(playlist) = &mut listed.playlist {
-                        playlist.snapshot_id = Some(version);
-                    }
-                }
-                self.publish(state, changes);
-                if !added.is_empty() {
-                    self.used(state, &id);
-                }
-                for song in added.iter().chain(removed) {
-                    self.show_kept(state, song);
-                }
-                tell(state, said, together);
+                How::Remove { song, copies } => (&[], slice::from_ref(song), -(*copies as i64)),
+                How::Move(_) => (&[], &[], 0),
+            };
+            let changes = self.library.playlist_edited(&id, &version, added, removed, count);
+            if elsewhere {
+                // It holds what somebody else put there as well.
+                self.library.membership_mut().forget(&id);
             }
-            Err(error) => {
+            if let Some(listed) = self.lists.get_mut(&key) {
+                listed.stale |= elsewhere || matches!(how, How::Add { unseen: true, .. });
+                if let Some(playlist) = &mut listed.playlist {
+                    playlist.snapshot_id = Some(version);
+                }
+            }
+            self.publish(state, changes);
+            if !added.is_empty() {
+                self.used(state, &id);
+            }
+            self.edits.taken.remove(&key);
+            if !whole {
+                self.edits.taken.insert(key.clone(), added.to_vec());
+            }
+            for song in added.iter().chain(removed) {
+                self.show_kept(state, song);
+            }
+        }
+        match error {
+            None => tell(state, said, together),
+            Some(error) => {
                 together.store(true, Ordering::Relaxed);
                 self.heard(&error);
-                self.undo(state, &key, before.filter(|_| last && !elsewhere));
-                match &error {
-                    ApiError::Cancelled if elsewhere => state.say(CHANGED_ELSEWHERE, true),
+                self.undo(state, &key, before.filter(|_| last && !elsewhere && whole));
+                match (&error, &how, part) {
+                    (ApiError::Cancelled, ..) if elsewhere => state.say(CHANGED_ELSEWHERE, true),
                     // It was made on top of one that was refused, and that has been said.
-                    ApiError::Cancelled => {}
-                    error => state.say(refusal(error), true),
+                    (ApiError::Cancelled, ..) => {}
+                    (error, How::Add { songs, .. }, Some((count, _))) => {
+                        self.count(&key, count as i64 - songs.len() as i64);
+                        state.say(format!("Only {count} of {} songs were added. {}", songs.len(), connect::message(error)), true);
+                    }
+                    (error, ..) => state.say(refusal(error), true),
                 }
                 if error.status() == Some(404) {
                     self.reload(state);
@@ -574,8 +607,8 @@ impl Session {
 
     fn created(&mut self, state: &mut State, song: Option<&str>, made: Result<(PlaylistRef, Option<ApiError>), ApiError>) {
         let places = &mut state.library.places;
-        // The sheet may be open for another song by now.
-        places.making &= song.is_some_and(|song| places.song != song);
+        // The sheet may be open for another song by now, and has no part in a playlist without one.
+        places.making &= song.is_none_or(|song| places.song != song);
         let refused = match made {
             Ok((playlist, refused)) => {
                 let (id, name, version) = (playlist.id.clone(), playlist.name.clone(), playlist.snapshot_id.clone());

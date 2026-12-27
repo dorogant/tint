@@ -144,7 +144,7 @@
     const back = () => send(mac ? {} : {back: !!window.navigation?.canGoBack});
     if (mac) addEventListener('popstate', back); else window.navigation?.addEventListener('currententrychange', back);
     // A page the web view had kept, shown again by Back. Tint forgot it when it went.
-    addEventListener('pageshow', event => { if (event.persisted) { loaded = fresh(); active = null; signed(); back(); } });
+    addEventListener('pageshow', event => { if (event.persisted) { loaded = fresh(); active = null; signed(); back(); there = undefined; placed(); } });
     // Whether somebody is signed in: the page has it in its own source, before there is a button to tell it by.
     const signed = () => {
         for (const script of document.scripts) {

@@ -225,6 +225,7 @@ fn either_of_tint_s_two_names_takes_the_other_s_place_and_no_third_does() {
 /// The whole of it, from GitHub's answer to the new copy in place.
 #[test]
 fn an_offer_that_is_taken_ends_with_the_new_copy_in_place() {
+    let _alone = alone();
     thread_local! {
         static INSTALLED: RefCell<Option<Bundle>> = const { RefCell::new(None) };
     }

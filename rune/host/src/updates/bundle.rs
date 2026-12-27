@@ -125,11 +125,24 @@ fn said(path: &Path) -> Retained<NSString> {
 /// permissions and seal.
 fn unpack(archive: &Path, staging: &Path) -> Result<PathBuf, Problem> {
     let folder = staging.join("Unpacked");
-    if !ran(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(archive).arg(&folder)) {
-        return Err(Problem::Damaged);
+    let mut ditto = Command::new("/usr/bin/ditto");
+    let told = quiet(ditto.args(["-x", "-k"]).arg(archive).arg(&folder)).stderr(Stdio::piped()).output();
+    match told {
+        Ok(told) if told.status.success() => {}
+        Ok(told) if is_full(&String::from_utf8_lossy(&told.stderr)) => return Err(Problem::NoRoom),
+        _ => return Err(Problem::Damaged),
     }
     let mut unpacked = fs::read_dir(&folder).map_err(|_| Problem::Damaged)?.flatten().map(|entry| entry.path());
     unpacked.find(|path| is_app(path)).ok_or(Problem::Damaged)
+}
+
+/// What ditto said means that the disk is full. It ends with 1 whatever went wrong.
+fn is_full(said: &str) -> bool {
+    [libc::ENOSPC, libc::EDQUOT].iter().any(|&code| {
+        // SAFETY: the system's own words for a number, copied before anything else is asked.
+        let words = unsafe { std::ffi::CStr::from_ptr(libc::strerror(code)) };
+        said.contains(&*words.to_string_lossy())
+    })
 }
 
 /// This Mac's system, as it calls itself: a program is told an older number than the real
@@ -175,4 +188,14 @@ fn quiet(command: &mut Command) -> &mut Command {
 
 fn ran(command: &mut Command) -> bool {
     quiet(command).status().is_ok_and(|status| status.success())
+}
+
+#[cfg(test)]
+mod tests {
+    /// The first as ditto said it on a disk of 3 MB, the second of an archive that ends too soon.
+    #[test]
+    fn a_full_disk_is_told_from_a_broken_archive() {
+        assert!(super::is_full("ditto: /Volumes/Small/Unpacked/big: No space left on device\nditto: Couldn't read pkzip signature."));
+        assert!(!super::is_full("ditto: Couldn't read pkzip signature."));
+    }
 }

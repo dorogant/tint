@@ -526,6 +526,10 @@ mod mac {
         assert_eq!(bench.script(PLAYER), "function");
         bench.state.settings.youtube_original = false;
         bench.until("Home before the first song", |bench| bench.state.youtube.place == Some(Place::Home));
+        // Back from another page, one the web view had kept is new to Tint and wears its look already.
+        bench.state.youtube.place = None;
+        bench.script("dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})); ''");
+        bench.until("the place of a kept page", |bench| bench.state.youtube.place == Some(Place::Home));
         assert_eq!(bench.script("const next = bar.querySelector('.next-button'); next.remove(); video.play(); ''"), "");
         bench.until("the first song with the site's controls", |bench| bench.youtube.sounds() && bench.state.youtube.site_bar);
         assert_eq!(bench.script(shown), "true,true");

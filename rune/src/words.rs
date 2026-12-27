@@ -142,8 +142,15 @@ pub(crate) fn relay(message: &str) -> String {
     if !UKRAINIAN.get() {
         return message.to_owned();
     }
+    let ends = message.match_indices(". ").map(|(at, _)| message.split_at(at + 1));
+    let known = |(first, rest): (&str, &str)| looked_up(first).map(|first| format!("{first} {}", relay(rest.trim_start())));
+    looked_up(message).or_else(|| ends.into_iter().find_map(known)).unwrap_or_else(|| message.to_owned())
+}
+
+/// A finished message in the table, as it is or with its numbers taken out.
+fn looked_up(message: &str) -> Option<String> {
     if let Some(known) = table().get(message) {
-        return known.clone();
+        return Some(known.clone());
     }
     let digit = |letter: char| letter.is_ascii_digit();
     let numbers: Vec<&str> = message.split(|letter| !digit(letter)).filter(|number| !number.is_empty()).collect();
@@ -154,12 +161,10 @@ pub(crate) fn relay(message: &str) -> String {
         });
         let sentence = sentence.0 + sentence.1;
         if table().contains_key(&sentence) {
-            return fill(&sentence, &numbers);
+            return Some(fill(&sentence, &numbers));
         }
     }
-    let ends = message.match_indices(". ").map(|(at, _)| message.split_at(at + 1));
-    let known = |(first, rest): (&str, &str)| table().get(first).map(|first| format!("{first} {}", relay(rest.trim_start())));
-    ends.into_iter().find_map(known).unwrap_or_else(|| message.to_owned())
+    None
 }
 
 /// The window speaks Ukrainian: for what is built from a language's own rules
@@ -339,6 +344,7 @@ mod tests {
         assert_eq!(relay("The rest couldn't be loaded. Spotify returned HTTP 502. Try again."), "Решту не вдалося завантажити. Spotify відповів помилкою HTTP 502. Спробуйте ще раз.");
         // A time of day keeps its noughts.
         assert_eq!(relay("Liked Songs wasn't changed. Spotify's request limit was reached. Try again at 01:05."), "Улюблені пісні не змінено. Вичерпано ліміт запитів до Spotify. Спробуйте після 01:05.");
+        assert_eq!(relay("Only 100 of 150 songs were added. Spotify returned HTTP 502. Try again."), "Додано лише 100 пісень зі 150. Spotify відповів помилкою HTTP 502. Спробуйте ще раз.");
         // What another program said, alone or after words of ours.
         assert_eq!(relay("Error: 2 taps failed."), "Error: 2 taps failed.");
         assert_eq!(relay("Liked Songs wasn't changed. Nobody knows why."), "Улюблені пісні не змінено. Nobody knows why.");

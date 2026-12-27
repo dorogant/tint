@@ -16,6 +16,11 @@ const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Those played with the first one most often, of a hundred that ListenBrainz names.
 const ARTISTS: usize = 30;
+/// Wikidata takes up to a fifth of a second for each artist nobody asked about lately, 9 to 18 s for all the
+/// hundred on 2026-12-27, and turns away whoever keeps it busy for more than a minute in one. So it is asked about
+/// as many as a row shows at once, and then about so many at a time until there are enough.
+const FIRST: usize = 12;
+const MORE: usize = 24;
 /// With fewer MusicBrainz is asked too. Of the first fifty Wikidata knew between 29 and all, for the five
 /// artists that were tried on 2026-12-27.
 const ENOUGH: usize = 10;
@@ -73,8 +78,8 @@ impl Source {
 
     /// Those most like the artist whose ID on Spotify is `artist`, the likest first, each as the IDs of
     /// their pages there. Nobody, where the artist or whom they are played with isn't known.
-    /// It takes some seconds.
-    pub fn of(&self, artist: &str) -> Result<Vec<Vec<String>>, Unavailable> {
+    /// It takes some seconds, and `first` is told the first of them on the way.
+    pub fn of(&self, artist: &str, first: impl FnOnce(Vec<Vec<String>>)) -> Result<Vec<Vec<String>>, Unavailable> {
         let Some(own) = self.whose(artist)? else { return Ok(Vec::new()) };
         let mut like = self.listenbrainz.clone();
         like.query_pairs_mut().append_pair("artist_mbids", &own).append_pair("algorithm", WAY);
@@ -83,7 +88,17 @@ impl Source {
             return Ok(Vec::new());
         }
         let ids: Vec<&str> = like.iter().map(|artist| artist.artist_mbid.as_str()).collect();
-        let mut pages = self.wikidata_pages(&ids);
+        let (row, rest) = ids.split_at(ids.len().min(FIRST));
+        let mut pages = self.wikidata_pages(row);
+        if !pages.is_empty() && !rest.is_empty() {
+            first(in_order(&ids, &pages));
+        }
+        for more in rest.chunks(MORE) {
+            if in_order(&ids, &pages).len() == ARTISTS {
+                break;
+            }
+            pages.extend(self.wikidata_pages(more));
+        }
         let (known, lacks): (Vec<&str>, Vec<&str>) = ids.iter().partition(|id| pages.iter().any(|page| page.artist == **id));
         if known.len() < ENOUGH && !lacks.is_empty() {
             match self.musicbrainz_pages(&lacks[..lacks.len().min(ARTISTS)]) {
@@ -92,13 +107,7 @@ impl Source {
                 Err(Unavailable) => {}
             }
         }
-        let mut room = PAGES;
-        let pages = ids.into_iter().map(|id| {
-            let pages: Vec<String> = pages.iter().filter(|page| page.artist == id).map(|page| page.spotify.clone()).take(room).collect();
-            room -= pages.len();
-            pages
-        });
-        Ok(pages.filter(|pages| !pages.is_empty()).take(ARTISTS).collect())
+        Ok(in_order(&ids, &pages))
     }
 
     /// The ID at MusicBrainz of the artist with this one on Spotify.
@@ -193,6 +202,17 @@ enum Answer<Data> {
 struct Page {
     artist: String,
     spotify: String,
+}
+
+/// What is known of these artists' pages on Spotify, for as many of them as are wanted.
+fn in_order(ids: &[&str], pages: &[Page]) -> Vec<Vec<String>> {
+    let mut room = PAGES;
+    let pages = ids.iter().map(|id| {
+        let pages: Vec<String> = pages.iter().filter(|page| page.artist == *id).map(|page| page.spotify.clone()).take(room).collect();
+        room -= pages.len();
+        pages
+    });
+    pages.filter(|pages| !pages.is_empty()).take(ARTISTS).collect()
 }
 
 fn spotify_id(id: &str) -> Option<String> {

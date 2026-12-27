@@ -232,6 +232,7 @@ enum Loaded {
     Album(String, Result<AlbumPage, ApiError>),
     Artist(String, Result<Box<Front>, ApiError>),
     /// Those like an artist.
+    FirstAlike(String, Vec<Card>),
     Alike(String, Result<Vec<Card>, alike::Trouble>),
     /// Ten more of one kind of an artist's releases, from a place on.
     Releases(String, ReleaseKind, usize, Result<Paging<AlbumRef>, ApiError>),
@@ -392,9 +393,9 @@ pub struct Session {
     lists: HashMap<String, Listed>,
     /// The artists whose pages are kept, to find more of their songs and releases by.
     artists: HashMap<String, Known>,
-    /// Who is asked for others like them, and whether that is going on.
+    /// Who is asked for others like them, and the artist whose first ones are being looked for.
     alike: alike_source::Source,
-    asks_alike: bool,
+    asks_alike: Option<String>,
     /// The releases whose songs are wanted.
     sight: Sight,
     serial: u64,
@@ -558,7 +559,7 @@ impl Session {
             lists: HashMap::new(),
             artists: HashMap::new(),
             alike,
-            asks_alike: false,
+            asks_alike: None,
             sight: Sight::default(),
             serial: 0,
             kept: Vec::new(),
@@ -1629,6 +1630,7 @@ impl Session {
             Loaded::Made(made, said, together) => self.made(state, *made, said, &together),
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
             Loaded::Artist(key, page) => return self.artist(state, key, page),
+            Loaded::FirstAlike(key, cards) => return self.found_first_alike(state, key, cards),
             Loaded::Alike(key, cards) => return self.found_alike(state, key, cards),
             Loaded::Kept(kept) => return self.recalled(state, *kept),
             Loaded::Releases(artist, kind, from, answer) => return self.released(state, &artist, kind, from, answer),
@@ -1786,7 +1788,7 @@ impl Session {
         }
         while let Ok(loaded) = self.loaded.try_recv() {
             #[cfg(test)]
-            if !matches!(loaded, Loaded::Made(..) | Loaded::Kept(..)) {
+            if !matches!(loaded, Loaded::Made(..) | Loaded::Kept(..) | Loaded::FirstAlike(..)) {
                 self.taken += 1;
             }
             changed |= self.arrived(state, loaded);

@@ -87,7 +87,7 @@ boundary, both target checks and a comparison with the reference, not a convinci
 
 One workspace, `rune/Cargo.toml`, with four packages. Rune is pinned at `ab5a2f6`. The shared crates (`tint-player`,
 `tint-web`, `tint-artwork`, `tint-audio` and four more) come from GitHub, from this repository's `windows` branch at
-`ba1f00c`.
+`28aff3d`.
 
 ```
 rune/  tint-ui, the interface: no account, address, file path or sample data in it
@@ -130,6 +130,7 @@ rune/song/  tint-song: how a song is heard and what the live backgrounds make of
 rune/host/  tint-rune, the program, for both systems
   src/account.rs                Live, the window's Backend: sign-in, settings, who has the sound, quitting
   src/session.rs, session/      one signed-in account: pages, releases, editing
+  src/alike.rs                  who else an artist's listeners play, from ListenBrainz, Wikidata and MusicBrainz
   src/connect.rs, remote.rs     sends commands to Spotify's player, in order; that player as the bar shows it
   src/{catalog,search,artwork,lyrics,history,looks}.rs   what is loaded, and from where
   src/engine.rs, computer.rs    Soloist; the computer as a trait, so tests get a made-up one
@@ -748,6 +749,12 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   that should, `Settings::DEFAULTS` goes up by one and `held` moves whoever still stands at the old one, once.
 - **One session** (`session.rs`) answers for one account. Each load has a thread of its own and comes back through `poll`;
   an answer for a page, a search or a song that is gone is dropped. Commands go out one after the other, in order.
+- **Similar artists** (`alike.rs`, `session/alike.rs`) aren't Spotify's: it keeps them from an app like this one. ListenBrainz
+  names them by MusicBrainz's IDs, and Wikidata, or MusicBrainz where that knows too few, says which artists of Spotify's they
+  are. Wikidata takes its time over whoever nobody asked about lately: all hundred at once took it 9 to 18 s on 2026-12-27, and
+  it turns away whoever keeps it busy for more than a minute in one. So the first twelve are asked about by themselves and
+  shown, which took 2 to 4 s for five artists, and the rest follow for "Show all", after 3 to 16 s in all. MusicBrainz alone
+  took 7 to 52 s. Whoever turns Tint away is left alone for as long as they say.
 - **Another device plays:** the bar is what Spotify last said, plus what was just asked. It is looked at every 5 s while a
   song plays and every 10 s otherwise, as long as the window is seen. Spotify answers a command before its player has caught
   up, so the next look waits 0.8 s and another follows within 2.5 s; one already on its way is dropped. A song that was

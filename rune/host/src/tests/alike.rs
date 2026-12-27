@@ -96,8 +96,12 @@ fn rows(rows: impl IntoIterator<Item = (String, String)>) -> Option<Reply> {
 fn hundred(request: &Request, known: usize) -> Option<Reply> {
     let name = |number: usize| format!("N{number}");
     match request.path.as_str() {
-        WIKIDATA if request.param("query")?.contains("VALUES") => rows((100 - known..100).map(|number| (format!("mb-{}", name(number)), id(&name(number))))),
-        WIKIDATA if request.param("query")?.contains(&id("Air")) => rows([("mb-Air".to_owned(), id("Air"))]),
+        WIKIDATA if request.param("query")?.contains("VALUES") => {
+            let query = request.param("query")?;
+            let asked = (100 - known..100).filter(|number| query.contains(&format!("\"mb-{}\"", name(*number))));
+            rows(asked.map(|number| (format!("mb-{}", name(number)), id(&name(number)))))
+        }
+        WIKIDATA => rows(["Air", "Moon"].into_iter().filter(|name| request.param("query").unwrap().contains(&id(name))).map(|name| (format!("mb-{name}"), id(name)))),
         LISTENBRAINZ => Reply::json(format!("[{}]", (0..100).map(|number| format!(r#"{{"artist_mbid":"mb-{}"}}"#, name(number))).collect::<Vec<_>>().join(","))),
         MUSICBRAINZ => {
             let query = request.param("query")?;
@@ -122,7 +126,40 @@ fn musicbrainz_is_left_alone_where_wikidata_knows_enough() {
     meet(&mut host, "Air");
     let like = like(&host, "Air").unwrap();
     assert_eq!((like, asked(&host)), (numbered(40..70).iter().map(String::as_str).collect(), [0, 1, 1]));
-    assert_eq!(host.to("GET", WIKIDATA).len(), 2);
+    // Whose the page is, the first twelve, and three times twenty-four: that is the first seventy and no more than needed.
+    assert_eq!(host.to("GET", WIKIDATA).len(), 5);
+}
+
+#[test]
+fn a_row_of_them_is_there_while_the_rest_are_looked_for() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let mut host = Host::start(move |request| {
+        if request.path == WIKIDATA && request.param("query").unwrap().contains("\"mb-N12\"") {
+            held.wait();
+        }
+        hundred(request, 100)
+    });
+    host.show(Route::Artist(id("Air")));
+    host.until("a row is there", |host| like(host, "Air").is_some());
+    assert_eq!(like(&host, "Air").unwrap(), numbered(0..12));
+    // Nor does the next page wait for them.
+    host.show(Route::Artist(id("Moon")));
+    host.until("the next has a row too", |host| like(host, "Moon").is_some());
+    gate.open();
+    host.rest();
+    assert_eq!((like(&host, "Air").unwrap(), like(&host, "Moon").unwrap()), (numbered(0..30).iter().map(String::as_str).collect(), numbered(0..30).iter().map(String::as_str).collect()));
+    assert_eq!((host.to("GET", WIKIDATA).len(), asked(&host)), (6, [0, 2, 4]));
+}
+
+#[test]
+fn a_row_stays_where_spotify_refuses_the_rest() {
+    let mut host = Host::start(|request| {
+        let all = request.path == "/v1/artists" && request.param("ids").unwrap().contains(&id("N12"));
+        if all { Reply::status(500) } else { hundred(request, 100) }
+    });
+    meet(&mut host, "Air");
+    assert_eq!(like(&host, "Air").unwrap(), numbered(0..12));
 }
 
 #[test]

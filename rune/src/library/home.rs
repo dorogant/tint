@@ -447,23 +447,28 @@ fn moved(app: &Tint, strip: &str) -> f32 {
     if left { app.browse.strips.get(strip).copied().unwrap_or(0.0) } else { 0.0 }
 }
 
-/// What a strip of cards `height` tall scrolls sideways in, under the panel's edges, while the
-/// first cover rests on the page's own line. `news` says whether going from one place to another
+/// What a strip of cards `height` tall scrolls sideways in, while the first cover rests on the page's
+/// own line. It ends a gap past the last cover's place, short of the end of the bar over the page: run on
+/// to the panel's edge, the next cover showed beside the bar as a sliver, cut off at the bar's foot. There
+/// is no edge there to go under, so covers fade out. `news` says whether going from one place to another
 /// is worth a view.
 pub(crate) fn sideways(app: &Tint, key: String, strip: String, width: f32, height: f32, news: impl Fn(f32, f32) -> bool + 'static) -> El {
     let s = app.scale();
     let reach = s.plate;
+    let past = reach * 2.0;
     // As the page is built for the first time. Once it is there, whatever it was left at is where it is.
     let left = moved(app, &strip);
     let (this, place) = (key.clone(), strip.clone());
     row()
         .key(key)
         .absolute(-s.gutter, -reach)
-        .size(width + s.gutter * 2.0, height + reach * 2.0)
-        .px(s.gutter)
+        .size(s.gutter + width + past, height + reach * 2.0)
+        .pl(s.gutter)
+        .pr(past)
         .py(reach)
-        .gap(reach * 2.0)
+        .gap(past)
         .scroll_x()
+        .scroll_edge_fade(past)
         // As with the page: gone back to, it is where it was left, and a card has its place to
         // fly back to.
         .on_mount(move |app: &mut Tint, tx: &mut Tx| {

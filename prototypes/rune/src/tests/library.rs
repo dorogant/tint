@@ -923,3 +923,23 @@ fn follow_is_written_out_and_fits_wherever_it_stands() {
         }
     }
 }
+
+/// Covers ran on to the page's edge, a little further than the bar does, and one that scrolled down there
+/// showed beside the bar as a sliver, cut off at the bar's foot.
+#[test]
+fn a_row_of_covers_ends_before_the_bar_does() {
+    for &size in Size::ALL {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(|app, _| app.settings.size = size);
+        settle(&mut runtime);
+        let end = |key: &str| {
+            let [left, _, wide, _] = rect(&runtime, key);
+            left + wide
+        };
+        let (bar, line) = (end("bar"), end("shelf-1-on"));
+        for row in ["shelf-0", "shelf-1"] {
+            assert!(end(row) < bar, "{size:?}: {row} ends at {}, the bar at {bar}", end(row));
+            assert!(end(row) > line, "{size:?}: a cover on the page's line is cut");
+        }
+    }
+}

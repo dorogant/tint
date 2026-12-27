@@ -9,10 +9,11 @@ use super::cover::{FOOT, INSET, turning};
 use crate::app::Tint;
 use crate::components;
 use crate::model::ArtId;
+use crate::motion::sprung;
 use crate::theme::{BLACK, WHITE};
 use rune::{El, Live, Transition, Tx, WakeKey, el};
 use std::cell::{Cell, RefCell};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 /// Seconds one takes over about once and a half its own width.
 const FLIES: f32 = 0.52;
@@ -277,11 +278,7 @@ impl Deal {
         let to = self.to();
         let (mut near, mut pace) = (self.near.get(), self.pace.get());
         if !waits {
-            let pull = TAU / ANSWERS;
-            for _ in 0..4 {
-                pace += (pull * pull * (to - near) - 2.0 * DAMPED * pull * pace) * dt / 4.0;
-                near += pace * dt / 4.0;
-            }
+            [near, pace] = sprung([near, pace], to, ANSWERS, DAMPED, dt);
         }
         if !seen || ((near - to).abs() < 0.002 && pace.abs() < 0.02) {
             (near, pace) = (if seen { to } else { 1.0 }, 0.0);

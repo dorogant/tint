@@ -145,7 +145,7 @@ mod tests {
     fn it_runs_from_the_plus_to_the_row_and_nothing_of_it_is_cut_off() {
         let Some(card) = Gpu::test_headless() else { return };
         for at in [[700.0, 480.0], [330.0, 570.0], [860.0, 110.0]] {
-            for step in 0..14 {
+            for step in 0..16 {
                 let age = step as f32 * 0.1;
                 let picture = drawn(&card, at, age, false);
                 // A quad of another size rounds a pixel's place otherwise, by one step of a channel at most.

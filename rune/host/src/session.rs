@@ -18,7 +18,7 @@ mod releases;
 
 use crate::artwork::Covers;
 use crate::catalog;
-use crate::connect::{self, Job, Panel, Reply, Worker, apart};
+use crate::connect::{self, Job, Panel, Reply, Worker};
 use crate::engine::{self, Finder, Found, Missing, Process};
 use crate::history::Keeper;
 use crate::lyrics::{Source, Words};
@@ -63,8 +63,8 @@ mod aside;
 use aside::Aside;
 
 /// Seconds between looks at what Spotify is playing while a song runs, and
-/// while nothing does. Spotify counts requests over a rolling half minute; six
-/// to twelve of them is far inside what it allows one listener.
+/// while nothing does. Spotify counts requests over a rolling half minute; three
+/// to six of them is far inside what it allows one listener.
 const PLAYING_EVERY: f64 = 5.0;
 const RESTING_EVERY: f64 = 10.0;
 
@@ -516,7 +516,7 @@ impl Session {
         let versions = remote.apart();
         let mut session = Session {
             worker: Worker::new(client.clone(), remote, wake.clone()),
-            edits: Edits::new(apart(&client), versions.clone(), loads.clone(), wake.clone()),
+            edits: Edits::new(client.apart(), versions.clone(), loads.clone(), wake.clone()),
             albums: Albums::default(),
             following: Following::recalling(artists),
             albums_seen: (state.now, None),
@@ -524,9 +524,9 @@ impl Session {
             words: Words::new(lyrics, wake.clone()),
             history,
             askers: Vec::new(),
-            seeker: apart(&client),
-            discography: apart(&client),
-            followers: apart(&client),
+            seeker: client.apart(),
+            discography: client.apart(),
+            followers: client.apart(),
             client,
             answers,
             remote: versions,
@@ -760,7 +760,7 @@ impl Session {
         // They come in the same order each time.
         for (place, part) in parts.into_iter().enumerate() {
             if place == self.askers.len() {
-                self.askers.push(apart(&self.client));
+                self.askers.push(self.client.apart());
             }
             let client = self.askers[place].clone();
             self.run(move |_| Loaded::Part(part.run(&client)));

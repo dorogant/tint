@@ -1055,11 +1055,12 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rune::Env;
 
-    struct Nobody;
+    /// Answers nothing, for every test in this crate that needs somebody behind the window.
+    pub(crate) struct Nobody;
 
     impl Backend for Nobody {
         fn send(&mut self, _: &mut State, _: Intent) {}

@@ -1,7 +1,6 @@
 //! The pages of the library, clicked through over the made-up session.
 
 use super::*;
-use tint_ui::app::State;
 use tint_ui::library::Action;
 use tint_ui::model::{Account, ArtId, Card, Collection, CollectionKind, Consent, Entry, Library};
 use tint_ui::settings::{Language, Size};
@@ -9,21 +8,9 @@ use tint_ui::transport::Command;
 
 const PAGE: &str = "spotify:playlist:1";
 
-fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
-    for _ in 0..(seconds / FRAME).round() as usize {
-        runtime.frame(FRAME);
-    }
-}
-
 /// How much of the element keyed `key` is seen, 0 to 1. Nothing where it isn't.
 fn seen(runtime: &Runtime<Tint>, key: &str) -> f32 {
     runtime.presented(key).map_or(0.0, |(_, opacity)| opacity)
-}
-
-/// What the next poll brings, as another thread's answer would.
-fn arrives(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State) + 'static) {
-    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(change));
-    runtime.frame(FRAME);
 }
 
 /// Gives the listener `count` playlists, none of them the study's own.
@@ -34,7 +21,7 @@ pub(super) fn many_playlists(runtime: &mut Runtime<Tint>, count: usize) {
 }
 
 /// Presses `key` and follows the element keyed `cover` for a second and a half.
-fn flight(runtime: &mut Runtime<Tint>, key: &str, cover: &str) -> Vec<[f32; 4]> {
+pub(super) fn flight(runtime: &mut Runtime<Tint>, key: &str, cover: &str) -> Vec<[f32; 4]> {
     tap(runtime, key);
     let way = |_| {
         let at = rect(runtime, cover);
@@ -45,7 +32,7 @@ fn flight(runtime: &mut Runtime<Tint>, key: &str, cover: &str) -> Vec<[f32; 4]> 
 }
 
 /// Whether two places are within `reach` points of each other, sizes too.
-fn near(a: [f32; 4], b: [f32; 4], reach: f32) -> bool {
+pub(super) fn near(a: [f32; 4], b: [f32; 4], reach: f32) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() <= reach)
 }
 

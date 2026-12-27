@@ -1,8 +1,8 @@
 //! The equalizer's page over the made-up session: pulled at, pressed, typed into and looked at in
 //! every size and state it has.
 
-use super::{FRAME, builds, close, counting, offered, open, pick, rect, right, settle, tap};
-use rune::{Key, KeyEvent, Mods, Runtime};
+use super::{FRAME, builds, close, counting, key, offered, open, pick, rect, right, settle, tap};
+use rune::{Key, Runtime};
 use tint_ui::app::{MIN_SIZE, SIZE, Tint};
 use tint_ui::model::Shaping;
 use tint_ui::preferences::Section;
@@ -26,11 +26,6 @@ fn equalizer(runtime: &Runtime<Tint>) -> &Equalizer {
 
 fn gain(runtime: &Runtime<Tint>, band: usize) -> f32 {
     equalizer(runtime).tone.gains[band]
-}
-
-fn key(runtime: &mut Runtime<Tint>, key: Key) {
-    runtime.key(KeyEvent { key, mods: Mods::default() });
-    runtime.frame(FRAME);
 }
 
 fn write(runtime: &mut Runtime<Tint>, text: &str) {

@@ -165,7 +165,7 @@ fn copy_theirs(vault: &Vault) {
 fn together(ours: &Path, theirs: &Path) -> io::Result<Option<Vec<Play>>> {
     let read = |path: &Path| match File::open(path) {
         // Times are only compared here, so one ahead of the clock is as good as any.
-        Ok(file) => Ok(stats::read(file, f64::INFINITY)?.plays),
+        Ok(file) => stats::read(file, f64::INFINITY),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     };
@@ -202,37 +202,23 @@ fn lines(plays: &[Play]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::tests::Folder;
     use std::path::PathBuf;
     use tint_ui::model::{AlbumRef, ArtId, ArtistRef};
 
-    struct Folder(PathBuf);
-
     impl Folder {
-        fn new(name: &str) -> Folder {
-            let folder = std::env::temp_dir().join(format!("tint-rune-history-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            fs::create_dir_all(&folder).unwrap();
-            Folder(folder)
-        }
-
         /// This app's own folder beside a made-up other Tint's.
-        fn vault(&self) -> Vault {
+        fn beside_theirs(&self) -> Vault {
             Vault::beside(self.0.join("Rune"), &self.0)
         }
 
         fn theirs(&self) -> PathBuf {
-            self.vault().their_plays().unwrap().to_owned()
+            self.beside_theirs().their_plays().unwrap().to_owned()
         }
 
         fn write_theirs(&self, plays: &[Play]) {
             fs::create_dir_all(self.theirs().parent().unwrap()).unwrap();
             fs::write(self.theirs(), lines(plays)).unwrap();
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
@@ -324,12 +310,12 @@ mod tests {
     #[test]
     fn plays_are_there_the_next_time_and_counted() {
         let folder = Folder::new("kept");
-        let keeper = Keeper::new(folder.vault());
+        let keeper = Keeper::new(folder.beside_theirs());
         keeper.keep(play("a", -300.0, 31));
         keeper.keep(play("a", -300.0, 180));
         keeper.keep(play("b", -60.0, 60));
         keeper.flush();
-        let again = Keeper::new(folder.vault());
+        let again = Keeper::new(folder.beside_theirs());
         assert_eq!(kept(&again), pairs(&[("b", 60), ("a", 180)]));
         let (woken, wake) = mpsc::channel();
         let woken = std::sync::Mutex::new(woken);
@@ -351,35 +337,35 @@ mod tests {
     fn the_other_tints_plays_are_copied_and_its_file_is_only_read() {
         let folder = Folder::new("copied");
         folder.write_theirs(&[play("old", -9000.0, 200), play("on", -5000.0, 40)]);
-        let keeper = Keeper::new(folder.vault());
+        let keeper = Keeper::new(folder.beside_theirs());
         keeper.keep(play("here", -3000.0, 50));
         assert_eq!(kept(&keeper), pairs(&[("here", 50), ("on", 40), ("old", 200)]));
         drop(keeper);
         // The song that was on there went on, and others were played before and after the one here.
         let theirs = [play("old", -9000.0, 200), play("on", -5000.0, 170), play("before", -4000.0, 35), play("after", -2000.0, 60)];
         folder.write_theirs(&theirs);
-        let keeper = Keeper::new(folder.vault());
+        let keeper = Keeper::new(folder.beside_theirs());
         assert_eq!(kept(&keeper), pairs(&[("after", 60), ("here", 50), ("before", 35), ("on", 170), ("old", 200)]));
         assert_eq!(fs::read(folder.theirs()).unwrap(), lines(&theirs), "it is the other app's");
         // One that hasn't changed isn't read again: what is cleared here stays cleared.
         keeper.ask(Duration::from_secs(5), History::clear);
-        assert_eq!(kept(&Keeper::new(folder.vault())), []);
+        assert_eq!(kept(&Keeper::new(folder.beside_theirs())), []);
     }
 
     #[test]
     fn a_history_that_cannot_be_read_costs_nothing_of_ones_own() {
         let folder = Folder::new("damaged");
-        let keeper = Keeper::new(folder.vault());
+        let keeper = Keeper::new(folder.beside_theirs());
         keeper.keep(play("here", -3000.0, 50));
         keeper.flush();
         fs::create_dir_all(folder.theirs().parent().unwrap()).unwrap();
         fs::write(folder.theirs(), b"{}\nnot a play\n").unwrap();
-        assert_eq!(kept(&Keeper::new(folder.vault())), pairs(&[("here", 50)]));
+        assert_eq!(kept(&Keeper::new(folder.beside_theirs())), pairs(&[("here", 50)]));
         // A damaged line among good ones costs itself alone.
         let mut lines = lines(&[play("there", -10.0, 60)]);
         lines.extend(b"{ half a pl");
         fs::write(folder.theirs(), lines).unwrap();
-        assert_eq!(kept(&Keeper::new(folder.vault())), pairs(&[("there", 60), ("here", 50)]));
+        assert_eq!(kept(&Keeper::new(folder.beside_theirs())), pairs(&[("there", 60), ("here", 50)]));
     }
 
     #[test]
@@ -388,7 +374,7 @@ mod tests {
         let theirs: Vec<Play> = (0..LIMIT).map(|index| play("theirs", -100_000.0 + index as f64 * 2.0, 60)).collect();
         folder.write_theirs(&theirs);
         let ours: Vec<Play> = (0..100).map(|index| play("ours", -99_999.0 + index as f64 * 2.0, 60)).collect();
-        let vault = folder.vault();
+        let vault = folder.beside_theirs();
         assert!(vault.put(PLAYS, &lines(&ours)));
         let plays = kept(&Keeper::new(vault));
         assert_eq!(plays.len(), LIMIT);

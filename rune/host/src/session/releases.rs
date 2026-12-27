@@ -47,8 +47,7 @@ pub(super) struct Front {
 }
 
 impl Front {
-    /// All of it at once. That is as many requests as there were for albums and singles together, or
-    /// one fewer: an artist who is `known` isn't asked for, and the songs don't wait for the answer.
+    /// All of it at once. An artist who is `known` isn't asked for, and the songs don't wait for the answer.
     pub(super) fn ask(client: &Client, discography: &Client, id: &str, known: Option<&Artist>) -> Result<Front, ApiError> {
         thread::scope(|scope| {
             let releases = ReleaseKind::ALL.map(|kind| scope.spawn(move || ten(discography, id, kind, 0)));

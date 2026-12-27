@@ -6,7 +6,7 @@
 
 use super::order::{natural, plain};
 use super::song::Carried;
-use super::{Action, Landing, answers, flight, flying, ghost, gleam, identities, leads, picture, pressed, retry, settle};
+use super::{Action, Landing, answers, flight, flying, ghost, gleam, identities, leads, picture, retry, settle};
 use crate::app::{Intent, Tint};
 use crate::backdrop::tiles::Cast;
 use crate::components::cover;
@@ -233,11 +233,11 @@ pub(super) fn sidebar(app: &Tint, height: f32, under: f32) -> El {
             let selected = app.youtube.place == Some(place);
             let item = link(key, name, glyph, selected, false);
             let item = item.on_press(move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::YouTube(youtube::Action::Go(place))));
-            stack.push(pressed(app, item, 0.98), section_height, selected);
+            stack.push(item.press_scale(0.98), section_height, selected);
         }
         if youtube::has_the_bar(app) {
             let item = link("youtube-player", "Now Playing", &PLAY, false, false).on_press(|app: &mut Tint, tx: &mut Tx| app.open_player(tx));
-            stack.push(pressed(app, item, 0.98), section_height, false);
+            stack.push(item.press_scale(0.98), section_height, false);
         }
     }
     for (key, name, glyph, route) in sections.into_iter().filter(|_| !site) {
@@ -248,7 +248,7 @@ pub(super) fn sidebar(app: &Tint, height: f32, under: f32) -> El {
             app.nav.show_service(Service::Spotify);
             app.nav.select(route.clone());
         });
-        stack.push(pressed(app, item, 0.98), section_height, selected);
+        stack.push(item.press_scale(0.98), section_height, selected);
     }
     let library = &app.library;
     let listed = !site && (library.playlists.ready().is_some_and(|all| !all.is_empty()) || library.albums.ready().is_some_and(|all| !all.is_empty()));
@@ -347,7 +347,7 @@ fn icon_button(app: &Tint, key: &'static str, name: &'static str, glyph: &'stati
     let side = s.px(28.0).max(24.0);
     let mark = icon(glyph, s.px(16.0)).color(if on { accent() } else { WHITE.alpha(0.65) });
     let button = el().key(key).size(side, side).radius(side / 2.0).center().role("button").label(t(name)).help(t(name)).focusable(true);
-    pressed(app, button.hover_fill(WHITE.alpha(0.08)).child(mark), 0.93)
+    button.hover_fill(WHITE.alpha(0.08)).child(mark).press_scale(0.93)
 }
 
 /// Over the list: what folds the sidebar, whose edge it is, the library's name, and what makes a playlist. Without a
@@ -425,7 +425,7 @@ fn looking(app: &Tint, width: f32, height: f32) -> El {
         let on = shelf.only == Some(only);
         let chip = row().key(key).h(s.px(26.0).max(24.0)).px(s.px(10.0)).center_y().radius(s.px(13.0)).role("button").label(format!("{}: {}", t("Your Library"), t(name))).focusable(true).checked(on);
         let chip = if on { chip.fill(accent().mix(WHITE, 0.4).alpha(0.24)) } else { chip.fill(choice()).hover_fill(WHITE.alpha(0.13)) };
-        pressed(app, chip, 0.96).child(s.label(t(name), 11.5, 600.0, if on { 1.0 } else { 0.78 })).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        chip.press_scale(0.96).child(s.label(t(name), 11.5, 600.0, if on { 1.0 } else { 0.78 })).on_press(move |app: &mut Tint, tx: &mut Tx| {
             app.browse.shelf.only = (!on).then_some(only);
             tx.scroll_into_view("library-tools");
         })
@@ -515,7 +515,7 @@ fn item(app: &Tint, kept: &Kept, width: f32, radius: f32, open: bool) -> El {
         });
     let item = if app.library.editable.contains(&card.uri) { receiving(app, item, uri, width, radius) } else { item };
     // In a group whether or not it plays, so that the row stays the same one when it begins to.
-    let item = el().size(width, s.px(ROW)).hover_group().child(pressed(app, leads(item, &card.uri), 0.98));
+    let item = el().size(width, s.px(ROW)).hover_group().child(leads(item, &card.uri).press_scale(0.98));
     let Some(plays) = plays else { return item };
     if folded {
         // On the cover, for there is nowhere else: darker, so that they are seen on a pale one.
@@ -535,7 +535,7 @@ fn item(app: &Tint, kept: &Kept, width: f32, radius: f32, open: bool) -> El {
         .on_press(|app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Transport(Command::TogglePlayPause)))
         .child(s.symbol(glyph, 14.0, 0.95));
     let bars = plays.then(|| place().key(format!("{held}-bars")).inert().group_opacity(1.0, 0.0).child(visualizer::sounding(s.px(14.0), accent_hex())));
-    item.children(bars).child(pressed(app, press, 0.92))
+    item.children(bars).child(press.press_scale(0.92))
 }
 
 /// `item` taking the songs that are dropped on it.
@@ -630,10 +630,10 @@ fn service(app: &Tint, target: Service, width: f32, radius: f32) -> El {
         .child(photo);
     let item = if folded { item.help(name).help_side(Side::Right) } else { item.child(words).child(hint) };
     if !has_menu {
-        return pressed(app, item, 0.98);
+        return item.press_scale(0.98);
     }
     if folded {
-        return pressed(app, item.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| menu(app, tx, press.into())), 0.98);
+        return item.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| menu(app, tx, press.into())).press_scale(0.98);
     }
     let side = s.px(24.0);
     let dots = if target == Service::Spotify { "account-menu" } else { "youtube-menu" };
@@ -650,7 +650,7 @@ fn service(app: &Tint, target: Service, width: f32, radius: f32) -> El {
         .on_press(move |app: &mut Tint, tx: &mut Tx| menu(app, tx, dots.into()))
         .child(s.symbol(&MORE, 15.0, 0.85));
     let item = item.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| menu(app, tx, press.into()));
-    el().size(width, s.px(38.0)).hover_group().child(pressed(app, item, 0.98)).child(button)
+    el().size(width, s.px(38.0)).hover_group().child(item.press_scale(0.98)).child(button)
 }
 
 /// What can be done about the account as a whole.

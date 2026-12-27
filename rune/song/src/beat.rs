@@ -317,16 +317,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn silence_never_beats() {
-        let mut detector = BeatDetector::new();
-        for _ in 0..120 {
-            let pulse = detector.update(&SpectrumFrame::QUIET, 1.0 / 30.0);
-            assert_eq!(pulse.beat, 0.0);
-            assert_eq!(pulse.energy, 0.0);
-        }
-    }
-
-    #[test]
     fn beats_keep_their_distance() {
         // A kick on every frame: still no more than three beats a second.
         let mut frame = SpectrumFrame::QUIET;

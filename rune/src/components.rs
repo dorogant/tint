@@ -10,22 +10,6 @@ use rune::{Beat, Curve, Easing, El, Icon, Sequence, Transition, el, icon, row};
 use crate::theme::accent_hex;
 pub use crate::theme::{BLACK, WHITE, accent, label, symbol};
 
-/// A page panel at Compact size, for windows that have no interface scale.
-pub fn panel() -> El {
-    crate::theme::Scale::COMPACT.panel()
-}
-
-/// A pressable `body` for any window's state. Views of the main window build
-/// their own, since most of theirs send an `Intent` and need the event's clock.
-pub fn button<State: 'static>(key: impl Into<String>, name: &str, body: El, press: impl Fn(&mut State) + 'static) -> El {
-    body.key(key.into())
-        .role("button")
-        .label(name.to_string())
-        .focusable(true)
-        .hover_fill(WHITE.alpha(0.09))
-        .on_press(press)
-}
-
 /// A cover `side` points square. Until its picture is decoded it is a quiet well
 /// with a note in it, the same size, so nothing moves when the picture arrives:
 /// it fades in over that, or over the smaller copy that stood in for it.

@@ -1,7 +1,7 @@
 //! The song that comes next: known before it does, on the bar as soon as it is asked for, and its
 //! words there already.
 
-use super::here::{CONNECTED, Deck, chosen, finds, open_gate};
+use super::here::{CONNECTED, Deck, chosen, finds, open_gate, words};
 use super::*;
 
 /// A device called desk with a song on, which plays `next` one after the other. Its answers may
@@ -52,13 +52,6 @@ fn shown(host: &Host) -> (&str, Playback) {
     (player.track.as_ref().map_or("", |track| track.name.as_str()), player.transport.playback)
 }
 
-fn words(host: &Host) -> Option<&str> {
-    match &host.state.player.lyrics {
-        Lyrics::Synced(lines) => lines.first().map(|line| line.text.as_str()),
-        _ => None,
-    }
-}
-
 fn looked_for(host: &Host) -> Vec<String> {
     let mut songs: Vec<String> = host.to("GET", "/api/get").iter().map(|request| request.param("track_name").unwrap().to_owned()).collect();
     songs.sort();
@@ -70,7 +63,7 @@ fn asked(host: &Host) -> usize {
 }
 
 /// Looks again once that is due, and at nothing before.
-fn look(host: &mut Host) {
+pub(super) fn look(host: &mut Host) {
     let looks = host.to("GET", "/v1/me/player").len();
     while host.to("GET", "/v1/me/player").len() == looks {
         host.state.now = host.session.wake_at().expect("a next look");

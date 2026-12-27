@@ -844,17 +844,8 @@ impl Settings {
     /// then shows only round the panes.
     pub const DEFAULT_GLASS: f32 = if cfg!(windows) { 0.4 } else { 0.62 };
 
-    /// Every number inside its range, for settings that came from a file, and today's defaults in the
-    /// place of older ones.
+    /// Every number inside its range, for settings that came from a file.
     pub fn held(mut self) -> Settings {
-        if self.defaults == 0 {
-            // The accent was a fixed blue, and lyrics were in Modern. A listener who has those was given
-            // them: whoever picked an accent has another, and it stays.
-            self.accent_from_cover |= self.accent == Accent::Blue;
-            if self.face == Face::Modern {
-                self.face = Face::default();
-            }
-        }
         self.defaults = Self::DEFAULTS;
         self.glass = held(self.glass, Self::GLASS, Self::DEFAULT_GLASS);
         self.volume = held(self.volume, 0.0..=1.0, 0.7);
@@ -954,18 +945,6 @@ mod tests {
             let settings: Settings = serde_json::from_str(&format!(r#"{{"background":{{"now":{{"kind":"{before}"}}}}}}"#)).unwrap();
             assert_eq!(settings.held().background.now.kind, now);
         }
-    }
-
-    #[test]
-    fn a_file_kept_with_older_defaults_gets_todays_and_keeps_what_was_chosen() {
-        let open = |file: &str| serde_json::from_str::<Settings>(file).unwrap().held();
-        let given = open(r#"{"accent_from_cover":false,"accent":"blue","face":"modern"}"#);
-        assert_eq!((given.accent_from_cover, given.face), (true, Face::Rounded));
-        let chosen = open(r#"{"accent_from_cover":false,"accent":"violet","face":"serif"}"#);
-        assert_eq!((chosen.accent_from_cover, chosen.accent, chosen.face), (false, Accent::Violet, Face::Serif));
-        // It happens once: who goes back to what was the default finds it there the next time.
-        let back = Settings { accent_from_cover: false, face: Face::Modern, ..given };
-        assert_eq!(open(&serde_json::to_string(&back).unwrap()), back);
     }
 
     #[test]

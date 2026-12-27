@@ -311,10 +311,7 @@ pub(super) fn stand(app: &Tint, size: f32, still: bool) -> El {
         // Over the badge, on the cover itself: under the cover is the song's name.
         press = press.help(name).help_anchor("cover-badge").help_above();
     }
-    if !still {
-        press = press.hover_scale(1.02).press_scale(0.985);
-    }
-    stage.child(press)
+    stage.child(press.hover_scale(1.02).press_scale(0.985))
 }
 
 /// What dips as another song's cover arrives on it.
@@ -474,16 +471,9 @@ pub(crate) fn options(app: &Tint) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{self, Backend, Intent};
+    use crate::app::{self, tests::Nobody};
     use crate::model::{Palette, Track};
     use rune::{Env, Runtime};
-
-    /// Brings nothing by itself: a test does, as a poll would.
-    struct Shelf;
-
-    impl Backend for Shelf {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     const FRAME: f64 = 1.0 / 60.0;
 
@@ -524,7 +514,7 @@ mod tests {
 
     /// Now Playing, with the first of two songs on it.
     fn open() -> Runtime<Tint> {
-        let window = app::window("test", || Tint::new(Shelf), &[]);
+        let window = app::window("test", || Tint::new(Nobody), &[]);
         let mut window = window.headless_runtime(app::SIZE, Env { system_dark: true, scale: 1.0 });
         window.update(|app, _| {
             app.settings.cover = CoverShape::Disc;

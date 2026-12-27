@@ -790,10 +790,7 @@ fn signing_out_ends_the_page_and_waits_for_what_it_kept_to_go() {
     old.say(Event::Cleared);
     assert!(bench.poll());
     assert_eq!(bench.state.youtube.stage, Stage::Unopened);
-    bench.youtube.vault.flush();
-    let mut next = Bench::over(bench.folder.clone());
-    next.send(shown());
-    assert_eq!(next.state.youtube.stage, Stage::Unopened, "it doesn't come back by itself");
+    assert_eq!(bench.next().state.youtube.stage, Stage::Unopened, "it doesn't come back by itself");
 }
 
 #[test]
@@ -873,7 +870,6 @@ fn links_keys_and_albums_go_where_they_belong() {
 #[test]
 fn asking_for_the_queue_shows_it_and_never_puts_it_away() {
     let mut bench = Bench::playing("queue");
-    bench.told();
     bench.send(Intent::YouTube(Action::Queue));
     assert!(bench.state.nav.web_library());
     assert_eq!(bench.told(), ["page 0.000 1"]);
@@ -1074,7 +1070,6 @@ fn the_page_is_as_large_as_the_interface_round_it() {
 #[test]
 fn a_place_in_the_sidebar_is_pressed_in_the_sites_menu() {
     let mut bench = Bench::open("look-go");
-    bench.told();
     bench.send(Intent::YouTube(Action::Go(tint_ui::youtube::Place::Library)));
     assert_eq!(bench.told(), ["go 2.000 0"]);
     assert!(bench.state.nav.web_library());

@@ -13,8 +13,6 @@ struct Bars {
 }
 
 @group(0) @binding(0) var<uniform> bars: Bars;
-@group(1) @binding(0) var nothing: texture_2d<f32>;
-@group(1) @binding(1) var smoothing: sampler;
 
 struct Corner {
     @builtin(position) position: vec4<f32>,

@@ -34,13 +34,12 @@ struct Reference {
             case "close": nav.closeSearch()
             case "player": nav.surface = .nowPlaying
             case "lyrics": nav.surface = .lyrics
-            case "hide": nav.controlsHidden = true
             case "spotify": nav.show(.spotify)
             case "back": nav.back()
             default: nav.open(uri: action)
             }
             trace.append(["\(nav.surface)", "\(nav.service)", "\(nav.current)", "\(nav.section)", "\(nav.arrival)",
-                          "\(nav.controlsHidden)", "\(nav.canGoBack)", "\(nav.searchFocusRequest)"].map { $0.lowercased() })
+                          "\(nav.canGoBack)", "\(nav.searchFocusRequest)"].map { $0.lowercased() })
         }
         expected["navigation"] = trace
         FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: expected))

@@ -1,7 +1,7 @@
-//! The Mac's live backgrounds. Their motion and their shaders are the Mac's own
-//! (`tint-song`, held to its numbers by a test there): they go by the beat, the
-//! melody and the chords, by the phrases that come back in a song and by its
-//! changes of instruments. Only the passes that run the shaders are Rune's.
+//! The live backgrounds but for Mercury. Fluid, Beams and Chladni are the Mac's, held
+//! to its numbers by a test in `tint-song`; Prism, Train and Car were made for this app.
+//! They go by the beat, the melody and the chords, by the phrases that come back in a
+//! song and by its changes of instruments.
 //! Fluid and Beams are drawn here. Chladni, Prism, Train and Car have files of
 //! their own, for what they show moves by itself.
 
@@ -215,7 +215,7 @@ struct Smoke {
     haze: Option<([u32; 2], Canvas, g::BindGroup)>,
 }
 
-/// The passes that draw one of the Mac's backgrounds into its picture.
+/// The passes that draw one of these backgrounds into its picture.
 pub(crate) enum Painter {
     Plain(Plain),
     Chladni(Box<Sand>),

@@ -1,8 +1,8 @@
 //! The song's bar is the player folded up: a press on it opens Now Playing, and Back, which says where it
 //! leads, folds it up again.
 
-use super::{FRAME, close, log, open, rect, settle, tap, to_words, turn};
-use rune::{Key, KeyEvent, Mods, Runtime};
+use super::{FRAME, close, log, open, press, rect, settle, tap, to_words, turn};
+use rune::{Key, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, State, Tint};
 use tint_ui::model::Loadable;
 use tint_ui::navigation::{Route, Surface};
@@ -16,11 +16,6 @@ const NAMES: [&str; 2] = ["bar-title", "bar-artist-0"];
 fn click(runtime: &mut Runtime<Tint>, x: f32, y: f32) {
     runtime.pointer_down(x, y);
     runtime.pointer_up(x, y);
-    runtime.frame(FRAME);
-}
-
-fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
-    runtime.key(KeyEvent { key, mods });
     runtime.frame(FRAME);
 }
 

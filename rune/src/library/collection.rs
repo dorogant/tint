@@ -9,7 +9,7 @@
 use super::gleam;
 use super::order::{Look, Sort};
 use super::song::{At, Carried, credits, dots, keep, slip, way};
-use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, leads, picture, pressed, releases, remark, remark_on, song, title, waiting};
+use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, leads, picture, releases, remark, remark_on, song, title, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::backdrop::band::RIB;
 use crate::backdrop::tiles::Cast;
@@ -370,7 +370,7 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
             return body.disabled(true).opacity(0.4);
         }
         let uri = uri.to_owned();
-        pressed(app, body.focusable(true).help(t(name)), 0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        body.focusable(true).help(t(name)).press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
             // The wave leaves the button that started the music.
             app.ripple(tx, key);
             if shuffled {
@@ -383,12 +383,11 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
     // button, as on Spotify: it pauses, and goes on from there.
     let here = app.player.plays_from(uri);
     let plays = here == Some(true);
-    let play = coin(app, if plays { &PAUSE } else { &PLAY }, s.px(48.0), s.px(22.0));
-    let play = if app.still.get() { play } else { play.hover_scale(1.05) };
+    let play = coin(app, if plays { &PAUSE } else { &PLAY }, s.px(48.0), s.px(22.0)).hover_scale(1.05);
     let play = if here.is_some() {
         let name = t(if plays { "Pause" } else { "Play" });
         let body = play.key("collection-play").role("button").label(name).help(name).focusable(true);
-        pressed(app, body, 0.93).on_press(|app: &mut Tint, tx: &mut Tx| {
+        body.press_scale(0.93).on_press(|app: &mut Tint, tx: &mut Tx| {
             if app.player.transport.playback != Playback::Playing {
                 app.ripple(tx, "collection-play");
             }
@@ -412,7 +411,7 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
         let glyph = replaces(if saved { &SAVED } else { &ADD }, answers(app, "collection-save", BOUNCE, glyph));
         let album = uri.to_owned();
         let save = round().key("collection-save").role("button").label(name).help(name).focusable(true).checked(saved).child(glyph);
-        buttons = buttons.child(pressed(app, save, 0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        buttons = buttons.child(save.press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
             app.answer(tx, "collection-save");
             app.send(tx, Intent::Library(Action::Save { album: album.clone(), saved: !saved }));
         }));
@@ -433,7 +432,7 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
         let glyph = answers(app, "collection-pin", BOUNCE, glyph);
         let playlist = uri.to_owned();
         let pin = round().key("collection-pin").role("button").label(name).help(name).focusable(true).checked(pinned).child(glyph);
-        buttons = buttons.child(pressed(app, pin, 0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        buttons = buttons.child(pin.press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
             app.answer(tx, "collection-pin");
             app.send(tx, Intent::Library(Action::Pin { playlist: playlist.clone(), pinned: !pinned }));
         }));
@@ -459,25 +458,8 @@ fn tools(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
         move |app: &mut Tint, tx: &mut Tx| looked(app, tx, &narrowed),
         |_: &mut Tint, tx: &mut Tx| tx.blur(),
     );
-    let sorted = look.sort != Sort::Custom;
-    let ink = if sorted { accent() } else { WHITE.alpha(0.66) };
     let list = uri.to_owned();
-    let order = row()
-        .key("collection-sort")
-        .h(s.px(28.0))
-        .px(s.px(10.0))
-        .gap(s.px(6.0))
-        .center_y()
-        .radius(s.px(14.0))
-        .role("button")
-        .label(format!("{}: {}", t("Sort by"), t(look.sort.label())))
-        .help(t("Sort by"))
-        .focusable(true)
-        .hover_fill(WHITE.alpha(0.08))
-        .child(icon(&SORT, s.px(16.0)).color(ink))
-        .child(s.label(t(look.sort.label()), 12.0, 600.0, 1.0).color(ink))
-        .child(icon(&DOWN, s.px(11.0)).color(ink));
-    let order = pressed(app, order, 0.97).on_press(move |app: &mut Tint, tx: &mut Tx| {
+    let order = sorter(app, "collection-sort", look.sort.label(), look.sort != Sort::Custom).on_press(move |app: &mut Tint, tx: &mut Tx| {
         let now = app.browse.look(&list).map_or(Sort::Custom, |look| look.sort);
         let list = list.clone();
         let orders = Sort::ALL.map(|sort| (sort.label(), t(sort.label())));
@@ -499,6 +481,28 @@ fn tools(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
     line.child(spacer()).child(order).on_mount(move |app: &mut Tint, tx: &mut Tx| {
         if app.browse.look(&list).is_none_or(Look::is_plain) { tx.live_only() } else { looked(app, tx, &list) }
     })
+}
+
+/// The button that says what a page is sorted `by`, lit once that is not the order it comes in.
+pub(super) fn sorter(app: &Tint, key: &'static str, by: &'static str, sorted: bool) -> El {
+    let s = app.scale();
+    let ink = if sorted { accent() } else { WHITE.alpha(0.66) };
+    row()
+        .key(key)
+        .h(s.px(28.0))
+        .px(s.px(10.0))
+        .gap(s.px(6.0))
+        .center_y()
+        .radius(s.px(14.0))
+        .role("button")
+        .label(format!("{}: {}", t("Sort by"), t(by)))
+        .help(t("Sort by"))
+        .focusable(true)
+        .press_scale(0.97)
+        .hover_fill(WHITE.alpha(0.08))
+        .child(icon(&SORT, s.px(16.0)).color(ink))
+        .child(s.label(t(by), 12.0, 600.0, 1.0).color(ink))
+        .child(icon(&DOWN, s.px(11.0)).color(ink))
 }
 
 /// The listener changed how the list at `uri` is looked through, or came back to one they do.
@@ -728,7 +732,7 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
     }
     let line = line.hover_fill(WHITE.alpha(if current { 0.13 } else { 0.06 }));
     let revision = (uri == crate::search::Search::SONGS).then_some(app.search.revision);
-    pressed(app, line, 0.994).on_press(move |app: &mut Tint, tx: &mut Tx| {
+    line.press_scale(0.994).on_press(move |app: &mut Tint, tx: &mut Tx| {
         if revision.is_none_or(|revision| app.search.revision == revision) {
             picked(app, tx, &list, id, &from);
         }

@@ -2,7 +2,7 @@
 //! whose copy of Tint has no developer app in it, and somebody whose sign-in came to nothing or who comes
 //! back. Then playing on this computer, from where it is offered to the first song.
 
-use super::{FRAME, builds, close, counting, log, open, rect, settle, tap, turn};
+use super::{FRAME, arrives, builds, close, counting, key, log, open, rect, settle, tap, turn};
 use crate::fixture::Fixture;
 use crate::{SCENES, first_run, here, settings, without_an_app};
 use rune::{Key, KeyEvent, Mods, Runtime};
@@ -19,15 +19,10 @@ use tint_ui::welcome::{self, Ask};
 const CLIENT: &str = "fedcba9876543210fedcba9876543210";
 const KEY: &str = "a-made-up-key-of-some-length";
 
-fn press(runtime: &mut Runtime<Tint>, key: Key) {
-    runtime.key(KeyEvent { key, mods: Mods::default() });
-    runtime.frame(FRAME);
-}
-
 fn type_in(runtime: &mut Runtime<Tint>, field: &str, text: &str) {
     tap(runtime, field);
     for letter in text.chars() {
-        press(runtime, Key::Text(letter.to_string()));
+        key(runtime, Key::Text(letter.to_string()));
     }
 }
 
@@ -88,12 +83,6 @@ fn launch() -> Runtime<Tint> {
 
 fn bare(runtime: &mut Runtime<Tint>, bare: bool) {
     runtime.state.backend::<Fixture>().expect("the fixture").bare = bare;
-}
-
-/// What the browser or the player brings, on the next frame.
-fn arrives(runtime: &mut Runtime<Tint>, answer: impl FnOnce(&mut State) + 'static) {
-    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(answer));
-    runtime.frame(FRAME);
 }
 
 fn is_refused(runtime: &mut Runtime<Tint>, why: &'static str) {
@@ -239,14 +228,14 @@ fn a_client_id_is_taken_however_it_comes_and_nothing_else_is() {
         let mut runtime = client();
         type_in(&mut runtime, "welcome-client", CLIENT);
         assert!(!there(&runtime, "welcome-client-wrong") && !there(&runtime, "welcome-paste"));
-        if with_return { press(&mut runtime, Key::Enter) } else { tap(&mut runtime, "welcome-connect") }
+        if with_return { key(&mut runtime, Key::Enter) } else { tap(&mut runtime, "welcome-connect") }
         assert_eq!(log(&mut runtime), [Intent::ClientId(Some(CLIENT.into())), Intent::GrantConnect]);
     }
     // Something else that was copied stands there to be seen for what it is, and the right thing goes over it.
     let mut runtime = client();
     paste_by_button(&mut runtime, "the client secret, say");
     assert!(there(&runtime, "welcome-client-wrong") && says(&mut runtime, "the client secret, say"));
-    press(&mut runtime, Key::Enter);
+    key(&mut runtime, Key::Enter);
     assert_eq!(log(&mut runtime), []);
     paste_by_button(&mut runtime, CLIENT);
     assert_eq!(log(&mut runtime), [Intent::ClientId(Some(CLIENT.into())), Intent::GrantConnect]);

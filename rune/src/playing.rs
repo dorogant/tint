@@ -30,7 +30,7 @@ use crate::theme::{SECONDARY, Scale, WHITE, label};
 use crate::transport::Placement;
 use crate::visualizer;
 use crate::words::t;
-use rune::{Color, El, PointerEvent, Side, Transition, Tx, col, el, row, spacer};
+use rune::{Color, El, PointerEvent, Transition, Tx, col, el, row, spacer};
 
 /// The playing cover's three lights (0xRRGGBB): its palette with each colour's
 /// strongest channel raised to full, as the light round the disc shows them.
@@ -251,8 +251,8 @@ fn deck(app: &Tint, s: Scale, width: f32, still: bool) -> El {
     let tools = row()
         .center_y()
         .gap(s.px(BETWEEN))
-        .children(queue_tool(app, s, TOOL, Side::Top))
-        .children(devices_tool(app, s, TOOL, Side::Top));
+        .children(queue_tool(app, s, TOOL))
+        .children(devices_tool(app, s, TOOL));
     let sound = beside_the_panel(app, volume(app, s, Placement::Stage, volume::longest(s, room), still));
     let controls = row()
         .key("stage-row")
@@ -357,15 +357,9 @@ fn slab(app: &Tint, width: f32, height: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Backend, Intent, State};
+    use crate::app::tests::Nobody;
     use crate::model::{AlbumRef, ArtistRef, Line, Lyrics};
     use crate::player::{Disconnect, Notice};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     /// The stage, the lyrics, the bar and every notice, asked for in Ukrainian.
     #[test]
@@ -415,7 +409,7 @@ mod tests {
                 }
                 drop(cover::options(&app));
             }
-            for notice in reasons.map(|reason| Notice::Disconnected { reason, signing_in: false }).into_iter().chain([Notice::Error("x".into()), Notice::Message("x".into())]) {
+            for notice in reasons.map(|reason| Notice::Disconnected { reason }).into_iter().chain([Notice::Error("x".into()), Notice::Message("x".into())]) {
                 app.player.notice = Some(notice);
                 drop(crate::player::notice::notice(&app, 1200.0));
             }

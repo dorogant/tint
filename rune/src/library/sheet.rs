@@ -227,14 +227,8 @@ fn choice(app: &Tint, sheet: &Sheet, place: &Place) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Backend;
+    use crate::app::tests::Nobody;
     use crate::words::untranslated;
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     fn place(uri: &str, holds: Option<bool>) -> Place {
         Place { uri: uri.into(), title: "Rain".into(), art: None, count: Some(3), holds }

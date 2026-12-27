@@ -131,7 +131,6 @@ notices = {}                               # crate -> copyright lines
 candidates = collections.defaultdict(collections.Counter)  # licence -> text -> count
 for pid in crates:
     pkg = packages[pid]
-    declared = pkg["license"] or "(none declared)"
     chosen = choose(parse(pkg["license"])) if pkg["license"] else ["(none declared)"]
     rows[" AND ".join(chosen)].append(pkg)
     lines = []

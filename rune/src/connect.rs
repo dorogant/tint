@@ -19,11 +19,11 @@ use rune::{Align, El, Icon, ScrollSpec, Side, Tx, col, el, row, spacer};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::discriminant;
 
-/// One of the buttons that stand with the volume, in the bar and on Now Playing alike: the song's
-/// words, what comes after it and where it plays. They were in the toolbar, among the tools for
-/// how the window looks and as far from the song as the window allows.
+/// How large one of these buttons is in the bar. Now Playing has larger ones.
 pub(crate) const TOOL: f32 = 26.0;
 
+/// One of the buttons that stand with the volume and near the song, in the bar and on Now Playing alike:
+/// the song's words, what comes after it and where it plays.
 fn tool(app: &Tint, s: Scale, side: f32, key: &'static str, name: &'static str, glyph: &'static Icon, lit: bool) -> El {
     let tool = face(answers(app, key, BOUNCE, mark(glyph, s.px(side * 0.62), lit, true)), s.px(side), lit, true)
         .key(key)
@@ -51,20 +51,20 @@ pub(crate) fn lyrics_tool(app: &Tint, s: Scale) -> El {
 }
 
 /// What comes next, `side` across. For a song of YouTube Music's the site has a page for that.
-pub(crate) fn queue_tool(app: &Tint, s: Scale, side: f32, hint: Side) -> Option<El> {
+pub(crate) fn queue_tool(app: &Tint, s: Scale, side: f32) -> Option<El> {
     if app.player.service == Service::YouTubeMusic {
-        let site = tool(app, s, side, "bar-queue", "Show queue", &QUEUE, false).help(t("Show queue")).help_side(hint);
+        let site = tool(app, s, side, "bar-queue", "Show queue", &QUEUE, false).help(t("Show queue")).help_above();
         return Some(site.on_press(|app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::YouTube(Action::Queue))));
     }
-    app.can_connect().then(|| opens(app, s, side, ConnectSection::Queue, hint))
+    app.can_connect().then(|| opens(app, s, side, ConnectSection::Queue))
 }
 
 /// Where it plays, lit while that is another device.
-pub(crate) fn devices_tool(app: &Tint, s: Scale, side: f32, hint: Side) -> Option<El> {
-    app.can_connect().then(|| opens(app, s, side, ConnectSection::Devices, hint))
+pub(crate) fn devices_tool(app: &Tint, s: Scale, side: f32) -> Option<El> {
+    app.can_connect().then(|| opens(app, s, side, ConnectSection::Devices))
 }
 
-fn opens(app: &Tint, s: Scale, side: f32, section: ConnectSection, hint: Side) -> El {
+fn opens(app: &Tint, s: Scale, side: f32, section: ConnectSection) -> El {
     let (key, name, glyph) = match section {
         ConnectSection::Queue => ("tool-queue", "Queue", &QUEUE),
         ConnectSection::Devices => ("tool-devices", "Devices", &DEVICE),
@@ -77,7 +77,7 @@ fn opens(app: &Tint, s: Scale, side: f32, section: ConnectSection, hint: Side) -
         }
     });
     // Open, the panel's title says what it is, and a hint would lie across its corner.
-    if open { button } else { button.help(t(if away { "Playing on another device" } else { name })).help_side(hint) }
+    if open { button } else { button.help(t(if away { "Playing on another device" } else { name })).help_above() }
 }
 
 /// Opens the panel of `section`, or closes it. True when it opened.

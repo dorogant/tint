@@ -18,7 +18,7 @@ pub struct Slides(RefCell<HashMap<&'static str, Slide>>);
 
 impl Slides {
     pub(crate) fn of(&self, key: &'static str) -> Slide {
-        self.0.borrow_mut().entry(key).or_insert_with(Slide::shown).clone()
+        self.0.borrow_mut().entry(key).or_default().clone()
     }
 }
 
@@ -252,13 +252,14 @@ pub fn chief(app: &Tint, key: impl Into<String>, name: &str, enabled: bool, pres
     }
 }
 
-/// Where something is typed, in letters of `size`: every field in the window begins with this.
+/// Where something is typed, in letters of `size` on one line `height` high: every field in the window begins with this.
 ///
 /// Its caret stands still while a song moves what is behind the page. Each time one comes or goes the window is
 /// drawn, on a time of its own. Between the pictures the music has every thirtieth of a second that is one more,
 /// four times in two seconds, and now and then the background's next came a refresh early and the one after it late.
-pub(crate) fn typed(app: &Tint, text: &TextEdit, size: f32) -> El {
-    text_input(text, TextStyle::new(app.scale().type_size(size), 500.0)).caret_blink(!app.flows())
+pub(crate) fn typed(app: &Tint, text: &TextEdit, size: f32, height: f32) -> El {
+    let input = text_input(text, TextStyle::new(app.scale().type_size(size), 500.0)).caret_blink(!app.flows());
+    input.single_line().color(WHITE).grow(1.0).shrink().min_w(0.0).h(height).align_y(Align::Center)
 }
 
 /// A field for one line of text. `secret` shows dots and keeps the text out of
@@ -274,18 +275,11 @@ pub fn field(
 ) -> El {
     let s = app.scale();
     let height = s.px(30.0);
-    let mut input = typed(app, text, 12.5)
+    let mut input = typed(app, text, 12.5, height)
         .key(key)
         .label(t(prompt))
-        .single_line()
         .max_len(512)
         .placeholder(t(prompt), WHITE.alpha(0.45))
-        .color(WHITE)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h(height)
-        .align_y(Align::Center)
         .on_edit(edit)
         .on_submit(submit);
     if secret {
@@ -319,18 +313,11 @@ pub fn finder(
         }
     };
     let (escape, held) = (clear.clone(), edit.clone());
-    let input = typed(app, text, 12.5)
+    let input = typed(app, text, 12.5, height)
         .key(key)
         .label(prompt)
-        .single_line()
         .max_len(128)
         .placeholder(prompt, WHITE.alpha(0.6))
-        .color(WHITE)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h(height)
-        .align_y(Align::Center)
         .on_edit(edit)
         .on_key_preview(move |app: &mut Tint, event, tx: &mut Tx| {
             let field = held(app);

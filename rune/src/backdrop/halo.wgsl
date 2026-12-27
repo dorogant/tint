@@ -24,8 +24,6 @@ struct Halo {
 }
 
 @group(0) @binding(0) var<uniform> halo: Halo;
-@group(1) @binding(0) var nothing: texture_2d<f32>;
-@group(1) @binding(1) var smoothing: sampler;
 
 struct Corner {
     @builtin(position) position: vec4<f32>,
@@ -112,17 +110,11 @@ fn quad_vertex(@builtin(vertex_index) id: u32) -> Corner {
     return Corner(vec4<f32>(clip.x, -clip.y, 0.0, 1.0), from, vec4<f32>(along(round - halo.light.z), strong * halo.light.x * 1.1));
 }
 
-// Pixels from the edge of a box round its middle, less than nothing inside it.
-fn beyond(from: vec2<f32>, half: vec2<f32>, round: f32) -> f32 {
-    let corner = abs(from) - (half - min(round, min(half.x, half.y)));
-    return length(max(corner, vec2<f32>(0.0))) + min(max(corner.x, corner.y), 0.0) - min(round, min(half.x, half.y));
-}
-
 // How much of the pixel that lies there from the disc's middle may be drawn.
 fn kept(from: vec2<f32>) -> f32 {
     let at = halo.rect.xy + halo.rect.zw * 0.5 + from * vec2<f32>(halo.three.w, 1.0) * halo.window.z;
     let half = (halo.clip.zw - halo.clip.xy) * 0.5;
-    return clamp(0.5 - beyond(at - halo.clip.xy - half, half, halo.one.w), 0.0, 1.0);
+    return clamp(0.5 - past(at - halo.clip.xy - half, half, halo.one.w), 0.0, 1.0);
 }
 
 @fragment

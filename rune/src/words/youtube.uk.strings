@@ -1,6 +1,5 @@
 // YouTube Music's page, where it says what the Mac app doesn't.
 "Show the %@ library (Ctrl+%lld)" = "Показати медіатеку %1$@ (Ctrl+%2$lld)";
-"Loading…" = "Завантаження…";
 "Check your connection, then try again." = "Перевірте з’єднання й спробуйте ще раз.";
 "Signing out…" = "Вихід…";
 // The way in: the card, the strip above Google's pages and the offer of Tint's look.

@@ -80,6 +80,24 @@ pub(super) struct Listed {
 }
 
 impl Listed {
+    /// One whose reading, called `serial`, has just begun.
+    fn new(playlist: Option<PlaylistRef>, list: TrackList, serial: u64) -> Listed {
+        Listed {
+            playlist,
+            list,
+            serial,
+            all: false,
+            wanted: false,
+            stale: false,
+            refill: None,
+            asking: false,
+            sure: false,
+            noted: false,
+            renew: false,
+            renewing: false,
+        }
+    }
+
     /// Its songs are being read, or read again: a change made now would count places
     /// in a list that isn't the one on screen.
     pub(super) fn is_reading(&self) -> bool {
@@ -271,22 +289,12 @@ impl Session {
 
     fn open_album(&mut self, state: &mut State, id: &str) {
         let (key, id) = (uri::uri(Kind::Album, id), id.to_owned());
-        if self.open_page(state, &key) {
-            self.run(move |client| Loaded::Album(key, client.album_page(&id)));
+        self.keep(state, &key);
+        if matches!(state.library.collection(&key), Loadable::Loading | Loadable::Ready(_)) {
+            return;
         }
-    }
-
-    /// True when the page has to be asked for.
-    fn open_page(&mut self, state: &mut State, key: &str) -> bool {
-        self.keep(state, key);
-        match state.library.collection(key) {
-            Loadable::Loading => return false,
-            // One that says it isn't whole is asked for again from the start.
-            Loadable::Ready(page) if page.note.is_none() => return false,
-            _ => {}
-        }
-        state.library.collections.insert(key.to_owned(), Loadable::Loading);
-        true
+        state.library.collections.insert(key.clone(), Loadable::Loading);
+        self.run(move |client| Loaded::Album(key, client.album_page(&id)));
     }
 
     /// An album's or an artist's page has come, or hasn't.
@@ -388,22 +396,7 @@ impl Session {
 
     fn list(&mut self, key: &str, playlist: Option<PlaylistRef>, list: TrackList) {
         self.serial += 1;
-        let serial = self.serial;
-        let listed = Listed {
-            playlist,
-            list,
-            serial,
-            all: false,
-            wanted: false,
-            stale: false,
-            refill: None,
-            asking: false,
-            sure: false,
-            noted: false,
-            renew: false,
-            renewing: false,
-        };
-        self.lists.insert(key.to_owned(), listed);
+        self.lists.insert(key.to_owned(), Listed::new(playlist, list, self.serial));
     }
 
     fn open_songs(&mut self, state: &mut State) {
@@ -588,20 +581,8 @@ impl Session {
                 answers.set_version(&playlist.id, None);
             }
         }
-        *listed = Listed {
-            playlist,
-            list: std::mem::replace(&mut listed.list, TrackList::playlist()),
-            serial: self.serial,
-            all: listed.all,
-            wanted: false,
-            stale: false,
-            refill: (shown > 0).then_some(shown),
-            asking: false,
-            sure: false,
-            noted: false,
-            renew: false,
-            renewing: false,
-        };
+        let list = std::mem::replace(&mut listed.list, TrackList::playlist());
+        *listed = Listed { all: listed.all, refill: (shown > 0).then_some(shown), ..Listed::new(playlist, list, self.serial) };
         match state.library.collections.get_mut(key) {
             Some(Loadable::Ready(page)) if shown > 0 => {
                 // The listener asked for the rest again: it is on its way.

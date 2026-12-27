@@ -7,13 +7,13 @@ pub use history::{History, Past};
 
 use crate::app::{Intent, State, Tint, is_space, play_or_pause};
 use crate::backdrop::tiles::Cast;
-use crate::components::{button, note, pill, waits};
+use crate::components::{note, pill, waits};
 use crate::controls::PRESSED;
 use crate::form;
 use crate::fx::On;
 use crate::icons::{ALERT, CLOSE, SEARCH};
 use crate::library::song::answering;
-use crate::library::{answers, badge, collection, failed, flight, flying, ghost, gleam, home, is_artist, leads, open, picture, pressed, standin, waiting};
+use crate::library::{answers, badge, collection, failed, flight, flying, ghost, gleam, home, is_artist, leads, open, picture, standin, waiting};
 use crate::model::{Account, ArtistRef, Card, Entry, Loadable, Play, Shelf, Track};
 use crate::navigation::{Arrival, Route, Service, Surface};
 use crate::stats::Stats;
@@ -21,7 +21,7 @@ use crate::theme::{WHITE, accent};
 use crate::toolbar::WORDS;
 use crate::transport::Playback;
 use crate::words::{fill, relay, t};
-use rune::{Align, El, Key, KeyEvent, TextEdit, Tx, col, el, row, spacer};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, spacer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -240,10 +240,8 @@ pub(crate) fn field(app: &Tint, width: f32, height: f32) -> El {
     } else {
         capsule = capsule.help(t("Search (F)"));
     }
-    let input = form::typed(app, field, WORDS)
-        .key("search").label(t("Search")).single_line().max_len(256)
-        .placeholder(t("Search"), WHITE.alpha(0.72)).color(WHITE)
-        .grow(1.0).shrink().min_w(0.0).h(height).align_y(Align::Center)
+    let input = form::typed(app, field, WORDS, height)
+        .key("search").label(t("Search")).max_len(256).placeholder(t("Search"), WHITE.alpha(0.72))
         .on_edit(|app: &mut Tint| &mut app.search.field)
         .on_key_preview(on_key)
         // Having the keyboard opens Search, so on its way through any other page Tab passes it by:
@@ -265,7 +263,8 @@ pub(crate) fn field(app: &Tint, width: f32, height: f32) -> El {
             let failed = matches!(app.search.results, Loadable::Failed(_));
             app.send(tx, Intent::Search(if failed { Action::Retry } else { Action::Whole }));
         });
-    let icon = button("search-focus", t("Focus search"), icon.radius(height / 2.0), |app: &mut Tint| app.nav.select(Route::Search));
+    let icon = icon.radius(height / 2.0).key("search-focus").role("button").label(t("Focus search")).focusable(true)
+        .hover_fill(WHITE.alpha(0.09)).on_press(|app: &mut Tint| app.nav.select(Route::Search));
     capsule = capsule.child(icon).child(input);
     if !field.text.is_empty() {
         let close = el().size(scale.px(24.0), scale.px(24.0)).mr(scale.px(6.0)).radius(scale.px(12.0)).center()
@@ -397,7 +396,7 @@ fn past(app: &Tint, past: &Past, width: f32) -> El {
         .group_opacity(0.0, 1.0)
         .child(s.symbol(&CLOSE, 11.0, 0.85))
         .on_press(move |app: &mut Tint, _: &mut Tx| app.search.history.forget(&key));
-    el().size(width + reach * 2.0, art + reach * 2.0).hover_group().child(pressed(app, plate, 0.98)).child(cross)
+    el().size(width + reach * 2.0, art + reach * 2.0).hover_group().child(plate.press_scale(0.98)).child(cross)
 }
 
 /// What the thing on `card` is, and whose.

@@ -4,7 +4,7 @@ use super::*;
 use crate::fixture::Fixture;
 use rune::{App, AppSpec, Cx, El, Env, Key, KeyEvent, Mods, PopupEntry, Runtime};
 use std::cell::Cell;
-use tint_ui::app::{Intent, MIN_SIZE, SIZE};
+use tint_ui::app::{Intent, MIN_SIZE, SIZE, State};
 use tint_ui::model::{Loadable, Play};
 use tint_ui::navigation::Service;
 use tint_ui::stats::Period;
@@ -46,10 +46,32 @@ fn open(size: (f32, f32), scale: f32) -> Runtime<Tint> {
     runtime
 }
 
-fn tap(runtime: &mut Runtime<Tint>, key: &str) {
+fn tap<S>(runtime: &mut Runtime<S>, key: &str) {
     let ([x, y, w, h], _) = runtime.presented(key).unwrap_or_else(|| panic!("missing {key}"));
     runtime.pointer_down(x + w / 2.0, y + h / 2.0);
     runtime.pointer_up(x + w / 2.0, y + h / 2.0);
+    runtime.frame(FRAME);
+}
+
+fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
+    runtime.key(KeyEvent { key, mods });
+    runtime.frame(FRAME);
+}
+
+/// The same with nothing held.
+fn key(runtime: &mut Runtime<Tint>, key: Key) {
+    press(runtime, key, Mods::default());
+}
+
+fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
+    for _ in 0..(seconds / FRAME).round() as usize {
+        runtime.frame(FRAME);
+    }
+}
+
+/// What the next poll brings, as another thread's answer would.
+fn arrives(runtime: &mut Runtime<Tint>, news: impl FnOnce(&mut State) + 'static) {
+    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(news));
     runtime.frame(FRAME);
 }
 

@@ -339,7 +339,7 @@ fn what_was_searched_for_is_kept_for_the_next_run_with_its_covers() {
     let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
     let mut host = Host::open(|request| request.is("GET", "/v1/search").then(|| found("One", false)).flatten(), State::default(), nobody(), vault.clone());
     assert_eq!(before(&host.state), ["\"rain\""]);
-    // Words that find something and are left, and some Spotify wouldn't look for.
+    // Words that find something and are left.
     edit(&mut host, "days");
     host.state.now = 0.3;
     host.until("found", |host| host.state.search.results.ready().is_some());

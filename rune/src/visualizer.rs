@@ -8,6 +8,7 @@
 
 use crate::app::{State, Tint};
 use crate::backdrop::SpectrumFrame;
+use crate::motion::sprung;
 use crate::player::progress::Played;
 use crate::settings::{Shape as Kind, Style};
 use crate::theme::{BLACK, WHITE, accent};
@@ -16,6 +17,7 @@ use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 use tint_song::BANDS;
+use tint_song::beat::BeatDetector;
 
 /// One level per band of the spectrum, bass first, 0 to 1.
 type Levels = [f32; BANDS];
@@ -105,11 +107,6 @@ const CALM: f32 = 0.7;
 const FELT: [f32; 2] = [2.05, 1.16];
 const LOST: [f32; 2] = [0.18, 0.62];
 
-fn eased(from: f32, to: f32, at: f32) -> f32 {
-    let share = ((at - from) / (to - from)).clamp(0.0, 1.0);
-    share * share * (3.0 - 2.0 * share)
-}
-
 /// `angle` less whole turns, the short way round.
 fn turned(angle: f32) -> f32 {
     angle - TAU * (angle / TAU).round()
@@ -138,7 +135,7 @@ impl Meter {
         let (Some([x, y]), Some(([left, top], radius))) = (self.0.hand.get(), self.0.disc.get()) else { return (0.0, 0.0) };
         let (across, down) = (x - left, y - top);
         let far = across.hypot(down) / radius.max(1.0);
-        (eased(FELT[0], FELT[1], far) * eased(LOST[0], LOST[1], far), down.atan2(across))
+        (BeatDetector::smoothstep(FELT[0], FELT[1], far) * BeatDetector::smoothstep(LOST[0], LOST[1], far), down.atan2(across))
     }
 
     /// Whether the ring is still on its way to where the hand is, or back from there.
@@ -161,13 +158,8 @@ impl Meter {
             (now.toward, turns) = (at, 0.0);
         }
         let toward = if near > 0.0 { now.toward + turned(at - now.toward) } else { now.toward };
-        let (pull, swing) = (TAU / 0.28, TAU / 0.18);
-        for _ in 0..4 {
-            nears += (pull * pull * (near - now.near) - 2.0 * pull * nears) * dt / 4.0;
-            now.near += nears * dt / 4.0;
-            turns += (swing * swing * (toward - now.toward) - 1.76 * swing * turns) * dt / 4.0;
-            now.toward += turns * dt / 4.0;
-        }
+        [now.near, nears] = sprung([now.near, nears], near, 0.28, 1.0, dt);
+        [now.toward, turns] = sprung([now.toward, turns], toward, 0.18, 0.88, dt);
         let there = |at: f32, goal: f32, goes: f32| (at - goal).abs() < THERE && goes.abs() < 5.0 * THERE;
         let moves = !still && !(there(now.near, near, nears) && there(now.toward, toward, turns));
         if !moves {
@@ -225,11 +217,7 @@ impl Meter {
         now.hears += (hears - now.hears) * ease(5.0);
         now.flow += f64::from(dt * now.awake * if hearing { dial.pace.get() } else { 0.6 });
         let (goal_up, mut rises) = dial.stands.get();
-        let pull = std::f32::consts::TAU / 0.36;
-        for _ in 0..4 {
-            rises += (pull * pull * (goal_up - now.up) - 1.64 * pull * rises) * dt / 4.0;
-            now.up += rises * dt / 4.0;
-        }
+        [now.up, rises] = sprung([now.up, rises], goal_up, 0.36, 0.82, dt);
         let stands = (now.up - goal_up).abs() < THERE && rises.abs() < THERE;
         if stands {
             (now.up, rises) = (goal_up, 0.0);

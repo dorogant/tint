@@ -22,7 +22,6 @@ pub struct Snapshot {
     shuffle_state: Option<bool>,
     repeat_state: Option<String>,
     progress_ms: Option<u32>,
-    #[serde(default)]
     context: Option<Context>,
     /// None for an episode, an advertisement and anything else that isn't a song.
     #[serde(default, deserialize_with = "song")]
@@ -210,7 +209,7 @@ impl Remote {
         Self { agent: config.build().into(), base: Url::parse(&format!("http://127.0.0.1:{port}/v1/")).unwrap(), retry: Arc::default() }
     }
 
-    /// Another one with a wait of its own, as `connect::apart` makes of a client. Spotify can refuse
+    /// Another one with a wait of its own, as each of `connect`'s `Clients` has. Spotify can refuse
     /// to say anything of a playlist for hours and still tell what plays and take commands: with
     /// one wait for all of it, opening a playlist left the other device out of reach for as long.
     pub fn apart(&self) -> Self {

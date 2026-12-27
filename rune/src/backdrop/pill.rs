@@ -26,8 +26,8 @@ pub(crate) struct Pill {
 pub(crate) enum Ground {
     /// The window's background.
     Background,
-    /// A pane on that which is veiled so much, and only half as blurred where words are read on it (`sheer`).
-    Pane { veil: f32, sheer: bool },
+    /// A pane on that which is veiled so much, and only half as blurred, for words are read on it.
+    Pane { veil: f32 },
     /// Something soft that is drawn there. The glass doesn't look at it, it is only laid over it.
     Drawn,
 }
@@ -72,7 +72,7 @@ impl Pill {
         let [width, height] = window.size.map(|side| side as f32);
         let [keeps, adds] = tone(self.on);
         let [r, g, b, much] = dusk;
-        let much = if let Ground::Pane { veil, .. } = self.on { 1.0 - (1.0 - veil) * (1.0 - much) } else { much };
+        let much = if let Ground::Pane { veil } = self.on { 1.0 - (1.0 - veil) * (1.0 - much) } else { much };
         let looks = if sharp.is_some() { 1.0 } else { 0.0 };
         // A pane shows the blurred background as it is.
         let deeper = if self.on == Ground::Background { 1.0 } else { 0.0 };
@@ -318,7 +318,7 @@ mod tests {
         let Some(card) = Gpu::test_headless() else { return };
         let mut encoder = card.device.create_command_encoder(&Default::default());
         let mut pills = Pills::new(&card.device, &mut encoder);
-        let places = [Ground::Background, Ground::Drawn, Ground::Background, Ground::Pane { veil: 0.3, sheer: true }];
+        let places = [Ground::Background, Ground::Drawn, Ground::Background, Ground::Pane { veil: 0.3 }];
         let view = || gpu::written(&card.device, "picture", [8, 8]).create_view(&Default::default());
         for _ in 0..3 {
             let (soft, sheer, sharp) = (view(), view(), view());

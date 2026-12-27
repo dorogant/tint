@@ -3,6 +3,8 @@
 //! of a kind come at a time.
 
 use super::backdrop::{Screen, TURN};
+use super::editing::edits as asked;
+use super::library::{flight, near};
 use super::*;
 use crate::fixture::releases::{COUNTS, album, discography, release};
 use rune::{Key, KeyEvent, Mods};
@@ -14,12 +16,6 @@ use tint_ui::settings::{Language, Size};
 
 const ARTIST: &str = "spotify:artist:0";
 
-fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
-    for _ in 0..(seconds / FRAME).round() as usize {
-        runtime.frame(FRAME);
-    }
-}
-
 fn page(route: Route, size: (f32, f32)) -> Runtime<Tint> {
     let mut runtime = open(size, 1.0);
     runtime.state.nav.select(route);
@@ -30,11 +26,6 @@ fn page(route: Route, size: (f32, f32)) -> Runtime<Tint> {
 /// The page of all of the artist's releases, with the songs of the first of them.
 fn all() -> Runtime<Tint> {
     page(Route::Releases("0".into()), SIZE)
-}
-
-/// What the page asked the library for since the last look.
-fn asked(runtime: &mut Runtime<Tint>) -> Vec<Action> {
-    log(runtime).into_iter().filter_map(|intent| if let Intent::Library(action) = intent { Some(action) } else { None }).collect()
 }
 
 /// Everything the artist put out, the newest first, as nothing the interface does could change it.
@@ -97,21 +88,6 @@ fn write(runtime: &mut Runtime<Tint>, words: &str) {
 
 fn enabled(runtime: &Runtime<Tint>, key: &str) -> bool {
     runtime.elements().iter().any(|element| element.key.as_deref() == Some(key) && !element.disabled)
-}
-
-/// Follows the element keyed `cover` for a second and a half after `key` is pressed.
-fn flight(runtime: &mut Runtime<Tint>, key: &str, cover: &str) -> Vec<[f32; 4]> {
-    tap(runtime, key);
-    let way = |_| {
-        let at = rect(runtime, cover);
-        runtime.frame(FRAME);
-        at
-    };
-    (0..90).map(way).collect()
-}
-
-fn near(a: [f32; 4], b: [f32; 4], reach: f32) -> bool {
-    a.iter().zip(b).all(|(a, b)| (a - b).abs() <= reach)
 }
 
 // MARK: On the artist's page

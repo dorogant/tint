@@ -6,11 +6,6 @@ use tint_ui::app::State;
 use tint_ui::library::Action;
 use tint_ui::settings::{Language, Shelving, Size};
 
-fn press(runtime: &mut Runtime<Tint>, key: Key) {
-    runtime.key(KeyEvent { key, mods: Mods::default() });
-    runtime.frame(FRAME);
-}
-
 /// What the list has now, from the top. A row that is far from what is in view isn't there.
 fn listed(runtime: &Runtime<Tint>) -> Vec<String> {
     let own = |key: &str| (key.starts_with("playlist-") || key.starts_with("saved-")) && !key.contains("play-") && !key.ends_with("-play") && !key.ends_with("-bars");
@@ -164,11 +159,11 @@ fn what_is_typed_is_looked_for_in_names_and_in_whose_they_are() {
     let mut runtime = open(SIZE, 1.0);
     let whole = listed(&runtime);
     turn(&mut runtime, "library-search");
-    press(&mut runtime, Key::Text("night".into()));
+    key(&mut runtime, Key::Text("night".into()));
     settle(&mut runtime);
     assert!(says(&runtime, "Night Drive") && listed(&runtime).len() < 4 && !listed(&runtime).is_empty(), "{:?}", listed(&runtime));
     assert!(runtime.state.nav.current() == &Route::Home, "it opened something");
-    press(&mut runtime, Key::Text("zzz".into()));
+    key(&mut runtime, Key::Text("zzz".into()));
     settle(&mut runtime);
     assert!(listed(&runtime).is_empty() && says(&runtime, "Nothing found"));
     // Escape takes the words back, and the cross puts the field away.
@@ -177,7 +172,7 @@ fn what_is_typed_is_looked_for_in_names_and_in_whose_they_are() {
     assert!(runtime.find("library-find").is_none());
     assert_eq!(listed(&runtime), whole);
     turn(&mut runtime, "library-search");
-    press(&mut runtime, Key::Text("alex".into()));
+    key(&mut runtime, Key::Text("alex".into()));
     settle(&mut runtime);
     assert!(listed(&runtime).iter().all(|key| ["playlist-3", "playlist-5", "playlist-8", "playlist-9"].contains(&key.as_str())), "{:?}", listed(&runtime));
 }
@@ -209,8 +204,8 @@ fn a_playlist_is_made_right_there() {
     let mut runtime = open(SIZE, 1.0);
     log(&mut runtime);
     turn(&mut runtime, "library-new");
-    press(&mut runtime, Key::Text("  Rainy days ".into()));
-    press(&mut runtime, Key::Enter);
+    key(&mut runtime, Key::Text("  Rainy days ".into()));
+    key(&mut runtime, Key::Enter);
     settle(&mut runtime);
     assert_eq!(log(&mut runtime), [Intent::Library(Action::Create { name: "Rainy days".into(), song: None })]);
     assert!(runtime.find("library-name").is_none() && says(&runtime, "Rainy days"));
@@ -218,7 +213,7 @@ fn a_playlist_is_made_right_there() {
     assert_eq!(runtime.state.library.playlists.ready().unwrap()[0].title, "Rainy days");
     // Thought better of, nothing is made.
     turn(&mut runtime, "library-new");
-    press(&mut runtime, Key::Text("Never".into()));
+    key(&mut runtime, Key::Text("Never".into()));
     turn(&mut runtime, "library-close");
     assert_eq!(log(&mut runtime), []);
     assert!(runtime.find("library-name").is_none());

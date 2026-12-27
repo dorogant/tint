@@ -154,10 +154,7 @@ impl LibraryState {
     }
 
     pub(crate) fn look_mut(&mut self, uri: &str) -> &mut Look {
-        if !self.looks.contains_key(uri) {
-            self.looks.insert(uri.to_owned(), Look::default());
-        }
-        self.looks.get_mut(uri).expect("it was just put there")
+        self.looks.entry(uri.to_owned()).or_default()
     }
 
     /// Notes where a carried song is held, or that it has left there. True when
@@ -270,11 +267,6 @@ pub(crate) fn flight(source: &str, uri: &str) -> String {
 /// by the app's own setting as by the system's, which Rune sees for itself.
 pub(crate) fn flying(app: &Tint, cover: El, name: String) -> El {
     if app.still.get() { cover } else { cover.matched(name).matched_motion(smooth()) }
-}
-
-/// `body` answering a press by shrinking to `scale`, where motion is allowed.
-pub(crate) fn pressed(app: &Tint, body: El, scale: f32) -> El {
-    if app.still.get() { body } else { body.press_scale(scale) }
 }
 
 /// The spring a keyed thing moves on when its list changes under it, or none.
@@ -636,15 +628,9 @@ pub(crate) fn waiting(outline: El) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Backend;
+    use crate::app::tests::Nobody;
     use crate::model::{Collection, CollectionKind, Discography, Entry, Home, Profile, Recent, Release, ReleaseKind, Releases, Shelf, ShelfKind, Track};
     use crate::words::untranslated;
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     fn track() -> Track {
         Track { uri: "spotify:track:1".into(), name: "Rain".into(), artists: Vec::new(), album: None, duration_ms: 1000.0, explicit: false, art: None, playable: true }

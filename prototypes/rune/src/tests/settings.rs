@@ -1,8 +1,8 @@
 //! The Settings sheet and this computer in Devices, clicked through over the
 //! made-up session.
 
-use super::{FRAME, close, log, open, rect, settle, tap};
-use rune::{Key, KeyEvent, Mods, Runtime};
+use super::{FRAME, close, log, open, press, rect, settle, tap};
+use rune::{Key, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, TOOLBAR, Tint};
 use tint_ui::backdrop::Backdrop;
 use tint_ui::faces::Face;
@@ -12,17 +12,10 @@ use tint_ui::preferences::Section;
 use tint_ui::settings::{Behind, CoverShape, Heading, Language, Playhead, Pointer, Preset, Size, Style};
 use tint_ui::transport::Command;
 
-const COMMAND: Mods = Mods::CMD;
-
-fn key(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
-    runtime.key(KeyEvent { key, mods });
-    runtime.frame(FRAME);
-}
-
 fn type_in(runtime: &mut Runtime<Tint>, field: &str, text: &str) {
     tap(runtime, field);
     for letter in text.chars() {
-        key(runtime, Key::Text(letter.to_string()), Mods::default());
+        press(runtime, Key::Text(letter.to_string()), Mods::default());
     }
 }
 
@@ -39,14 +32,14 @@ fn settings_open_from_the_toolbar_and_the_comma_and_close_every_way_there_is() {
     assert_eq!((section(&runtime), runtime.state.toolbar.is_open()), (Some(Section::Visualizer), false));
     tap(&mut runtime, "settings-close");
     assert!(runtime.find("settings").is_none());
-    key(&mut runtime, Key::Command(','), COMMAND);
+    press(&mut runtime, Key::Command(','), Mods::CMD);
     tap(&mut runtime, "settings-about");
-    key(&mut runtime, Key::Escape, Mods::default());
+    press(&mut runtime, Key::Escape, Mods::default());
     assert_eq!(section(&runtime), None);
     // It opens again where it was left.
-    key(&mut runtime, Key::Command(','), COMMAND);
+    press(&mut runtime, Key::Command(','), Mods::CMD);
     assert_eq!(section(&runtime), Some(Section::About));
-    key(&mut runtime, Key::Command(','), COMMAND);
+    press(&mut runtime, Key::Command(','), Mods::CMD);
     assert_eq!(section(&runtime), None);
     // A press beside it closes it and presses nothing else.
     tap(&mut runtime, "tool-settings");
@@ -62,11 +55,11 @@ fn the_window_behind_settings_hears_no_key_but_the_musics() {
     tap(&mut runtime, "playlist-3");
     tap(&mut runtime, "tool-settings");
     log(&mut runtime);
-    key(&mut runtime, Key::Command('['), COMMAND);
-    key(&mut runtime, Key::Command('2'), COMMAND);
+    press(&mut runtime, Key::Command('['), Mods::CMD);
+    press(&mut runtime, Key::Command('2'), Mods::CMD);
     assert_eq!(log(&mut runtime), []);
     assert_eq!(runtime.state.nav.current(), &Route::Playlist("3".into()));
-    key(&mut runtime, Key::Text(" ".into()), Mods::default());
+    press(&mut runtime, Key::Text(" ".into()), Mods::default());
     assert_eq!(log(&mut runtime), [Intent::Transport(Command::TogglePlayPause)]);
 }
 
@@ -271,7 +264,7 @@ fn only_a_client_id_can_be_used_as_one() {
     log(&mut runtime);
     type_in(&mut runtime, "client-id", "not an ID");
     tap(&mut runtime, "client-id-use");
-    key(&mut runtime, Key::Enter, Mods::default());
+    press(&mut runtime, Key::Enter, Mods::default());
     assert_eq!(log(&mut runtime), []);
     tap(&mut runtime, "settings-close");
     runtime.update(|app, tx| app.open_settings(Some(Section::Account), tx));

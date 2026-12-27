@@ -433,19 +433,7 @@ impl Sand {
         }
         {
             let load = if plan.trail { g::LoadOp::Load } else { g::LoadOp::Clear(g::Color::TRANSPARENT) };
-            let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
-                label: Some("chladni grains"),
-                color_attachments: &[Some(g::RenderPassColorAttachment {
-                    view: &light.sizes.each[0],
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: g::Operations { load, store: g::StoreOp::Store },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = gpu::begin(encoder, &light.sizes.each[0], load);
             pass.set_bind_group(0, &self.looked, &[]);
             if plan.trail {
                 pass.set_pipeline(&self.fade);

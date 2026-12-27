@@ -502,7 +502,6 @@ mod seal {
 
     /// What `isExcludedFromBackup` writes: the string "com.apple.backupd" as a
     /// binary property list, in an attribute Time Machine looks for.
-    #[cfg(target_os = "macos")]
     fn out_of_backups(path: &Path) {
         const NAME: &std::ffi::CStr = c"com.apple.metadata:com_apple_backup_excludeItem";
         const VALUE: &[u8; 61] = b"bplist00_\x10\x11com.apple.backupd\x08\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1c";
@@ -510,28 +509,29 @@ mod seal {
         // SAFETY: both strings end in a zero, and `VALUE` is read for its own length.
         unsafe { libc::setxattr(path.as_ptr(), NAME.as_ptr(), VALUE.as_ptr().cast(), VALUE.len(), 0, 0) };
     }
-
-    #[cfg(not(target_os = "macos"))]
-    fn out_of_backups(_: &Path) {}
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde::Deserialize;
+    use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
 
-    /// A folder of its own, gone when the test is.
-    struct Folder(PathBuf);
+    /// A folder of its own for a test, gone when the test is. The number keeps two of one name apart.
+    pub(crate) struct Folder(pub(crate) PathBuf);
 
     impl Folder {
-        fn new(name: &str) -> Folder {
-            let folder = std::env::temp_dir().join(format!("tint-rune-vault-{name}-{}", std::process::id()));
+        pub(crate) fn new(name: &str) -> Folder {
+            static MADE: AtomicUsize = AtomicUsize::new(0);
+            let number = MADE.fetch_add(1, Ordering::Relaxed);
+            let folder = std::env::temp_dir().join(format!("tint-rune-{name}-{}-{number}", std::process::id()));
             let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder).expect("a folder for the test");
             Folder(folder)
         }
 
-        fn vault(&self) -> Vault {
+        pub(crate) fn vault(&self) -> Vault {
             Vault::at(self.0.join("Rune"))
         }
     }
@@ -693,7 +693,6 @@ mod tests {
     #[test]
     fn what_the_disk_wont_take_is_written_when_it_will() {
         let folder = Folder::new("full");
-        fs::create_dir_all(&folder.0).unwrap();
         folder.vault().save(&grant("made-up-one"));
         let vault = folder.vault();
         let (inside, aside) = (folder.0.join("Rune"), folder.0.join("aside"));

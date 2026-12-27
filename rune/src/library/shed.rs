@@ -6,10 +6,10 @@
 
 use crate::app::Tint;
 use crate::model::Track;
+use crate::motion::sprung;
 use crate::theme::accent_hex;
 use rune::{El, Live, Tx, WakeKey};
 use std::cell::{Cell, RefCell};
-use std::f32::consts::TAU;
 
 /// Seconds until it is at the row, and until nothing of it is left there.
 pub(crate) const RUNS: f32 = 0.46;
@@ -92,11 +92,7 @@ impl Sheds {
         // Gone at once where they can't be seen.
         drops.retain(|drop| seen && drop.at.is_some() && drop.age < LIVES);
         let (mut size, mut pace) = (self.star.0.get(), self.pace.get() + if hit && seen { KICK } else { 0.0 });
-        let pull = TAU / ANSWERS;
-        for _ in 0..4 {
-            pace += (pull * pull * (1.0 - size) - 2.0 * DAMPED * pull * pace) * dt / 4.0;
-            size += pace * dt / 4.0;
-        }
+        [size, pace] = sprung([size, pace], 1.0, ANSWERS, DAMPED, dt);
         if !seen || ((size - 1.0).abs() < 0.002 && pace.abs() < 0.02) {
             (size, pace) = (1.0, 0.0);
         }

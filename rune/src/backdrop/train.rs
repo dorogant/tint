@@ -51,6 +51,8 @@ struct Views {
     drawn_out: Vec<Step>,
     wide: View,
     direct: View,
+    /// How wide a pixel of the direct view is, as a share of it.
+    pixel: f32,
     after: Vec<Step>,
     pane: Glazed,
 }
@@ -158,7 +160,7 @@ impl Train {
         f.write_buffer(&self.pane, 0, bytemuck::bytes_of(&scene.pane));
         self.outside.tell(f, [width, height]);
         let Some(views) = &self.views else { return };
-        f.write_buffer(&self.moves, 0, bytemuck::bytes_of(&[scene.moves, views.pixel(), 0.0, 0.0]));
+        f.write_buffer(&self.moves, 0, bytemuck::bytes_of(&[scene.moves, views.pixel, 0.0, 0.0]));
 
         let (encoder, outside) = (&mut *f.encoder, &self.outside);
         outside.look(encoder, &views.mirrored);
@@ -218,14 +220,6 @@ impl Train {
             (13, &self.room[1]),
         ];
         let pane = bench.glazed(f.encoder, picture, &self.pane, &beyond);
-        Views { picture, late, mirrored: from_water, drawn_out, wide: from_drop, direct: from_glass, after, pane }
-    }
-}
-
-impl Views {
-    /// How wide a pixel of the direct view is, as a share of it.
-    fn pixel(&self) -> f32 {
-        let aspect = self.picture[0] as f32 / self.picture[1].max(1) as f32;
-        1.0 / (high(self.picture)[0] as f32 * aspect).round().max(1.0)
+        Views { picture, late, mirrored: from_water, drawn_out, wide: from_drop, direct: from_glass, pixel: 1.0 / direct.size[0] as f32, after, pane }
     }
 }

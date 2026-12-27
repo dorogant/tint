@@ -1,8 +1,5 @@
 # Tint: one Rune UI on Mac and Windows
 
-**Working branch:** `liquid-look`, started at `87b3304` (main), never pushed; there is no pull request. It carries on from
-`codex/rune-migration`, which stopped at `8d6cc68`. What follows was checked against `a20d8d3` (2026-12-22).
-
 Tint is a Spotify player. It began as a SwiftUI app for the Mac and one drawn in Slint for Windows, on the `windows`
 branch. This port put one interface in the place of both, in Rust on the UI framework Rune.
 
@@ -12,10 +9,8 @@ any more, look up with `git show v0.4.13:<path>`. What stayed is read by somethi
 `rune/tests/swift.rs` and `rune/song/tests/swift.rs` compile and compare with, the updater of the 0.4 copies
 (`scripts/try-swift-update.sh`), `Tests/StemScore.swift` (`scripts/score-layers.sh`), `Support/` and the pinned Rust.
 
-- **Where it is.** Every page of the Mac app has moved, and a program of its own signs in, plays and saves. About 880 tests
-  pass on made-up data, on a Mac and on Windows. On the owner's Mac and on their Windows PC it is signed in, plays, and was
-  used by hand on 2026-12-22, page by page and background by background. On the Mac nobody has heard it yet: it was muted,
-  and macOS' question about the sound is the owner's to answer.
+- **Where it is.** Every page of the Swift app has moved, and this is the app the README downloads, for both systems. About
+  1,450 tests pass on made-up data.
 - **To read this in an hour:** read to the end of the safety rules, then "The code" and "How the shared interface is built"
   with `rune/src/app.rs` open beside them. Build the study, photograph a few scenes, and read the section on what you came
   to change. Nearly every source file starts with a `//!` paragraph on what it is for: trust that over this.
@@ -34,7 +29,7 @@ One Rust/Rune window tree, one set of navigation and interaction rules, one shar
 | Platform | Window lifecycle, audio output/tap, media keys, secure storage, browser integration, power/motion settings, update/install | A second set of pages or business rules |
 | Study/example + tests | Invented content, fixed clock/time zone, deterministic interactions and screenshots | Default launch, real logins, network, real players or writes to user state |
 
-Use the Swift app at tag `v0.4.13` as the behavior oracle. Start from its `docs/REFERENCE.md` and `Sources/Floe/App/FloeApp.swift`, not just the screenshots. Read the corresponding Rust implementation at `git show windows:windows/...` or `git show a05b777:windows/...`. That branch has a **Slint** shell, not Rune. Reuse its headless crates, not its global UI bindings. Never depend on a sibling checkout, symlink or absolute path. Initially pin proven crates to exact revisions; consolidate into a common local workspace when both consumers can follow it. Do not import unrelated Windows branch history, its patched graphics stack or a second copy of the Swift tree.
+Use the Swift app at tag `v0.4.13` as the behavior oracle. Start from its `docs/REFERENCE.md` and `Sources/Floe/App/FloeApp.swift`, not just the screenshots. Never depend on a sibling checkout, symlink or absolute path.
 
 ### Non-negotiable safety rules
 
@@ -85,15 +80,14 @@ boundary, both target checks and a comparison with the reference, not a convinci
    - [~] YouTube Music: the site in a web view, heard and steered. Left: a person signing in there, its sound, its keyboard.
    - [~] Settings, both languages, updates, the Mac bundle and its release script. Left: somebody's own update, after 0.5.0.
    - [~] A Windows job on GitHub. Left: running it, a Mac job; install, upgrade and rollback on throwaway profiles.
-   - [ ] Switch the defaults only after the owner has seen results side by side, the differences that remain and a tested
-     way back. Remove old modules only in reviewed changes of their own, once nothing imports them. Until then the way back
-     is the existing app and its build script, not a data migration.
+   - [~] The change-over: the Swift app's copies update to this one ("A release, for both systems"). Left: removing old
+     modules, only in reviewed changes of their own, once nothing imports them.
 
 ## The code
 
 One workspace, `rune/Cargo.toml`, with four packages. Rune is pinned at `ab5a2f6`. The shared crates (`tint-player`,
 `tint-web`, `tint-artwork`, `tint-audio` and four more) come from GitHub, from this repository's `windows` branch at
-`a05b777`.
+`ba1f00c`.
 
 ```
 rune/  tint-ui, the interface: no account, address, file path or sample data in it
@@ -206,7 +200,7 @@ text, Rune goes over all of the page: 1.8 ms on an M3's small cores. So what goe
 compositor's, and only the times are bound (`what_the_music_moves_is_drawn_without_going_over_the_page`; it asks
 `core().last_frame_paint_passes()`, 0 for the first two kinds). `live_range_value` doesn't count as a change.
 
-**Wakes** have keys, `0x7469_6e74_…`: 0001 to 000e are the interface's (0009 is the window's pace), 0101 the host's. A wake
+**Wakes** have keys, `0x7469_6e74_…`: 0001 to 000f and 0011 are the interface's (0009 is the window's pace), 0101 the host's. A wake
 replaces the earlier one under its key, so grep for the prefix before you take one.
 
 **Sizes.** Every length, type size and glyph goes through `app.scale()`: `px`, `label`, `digits`, `symbol`, `headline`.
@@ -220,7 +214,7 @@ the display's density as well.
 **Words.** Every sentence on screen goes through `words::t`, or `fill` when it has `%@` or `%lld` in it; figures through
 `count`, `number` and `length`. The English sentence is the key. Its Ukrainian is in the Mac's table
 (`Support/Localizations/uk.lproj/Localizable.strings`) or in `rune/src/words/*.uk.strings`. A backend writes English,
-translated when it is drawn (`relay`). Tests in `words.rs` name what is missing or no longer used.
+translated when it is drawn (`relay`). Tests in `words.rs` name what is missing, but not what is no longer used.
 
 ## Changing or adding a view
 
@@ -414,7 +408,7 @@ without paint whose rectangle and corners the material takes. Rune lays it out, 
 and the compositor (`fx::Gfx`) draws it, with no view build. `fx::under(material, radius)` is one to put under a box.
 
 **What a piece of glass stands on** is said by `On`, and decides what it costs. `On::BACKGROUND` is the window's background
-as it is, `On::MIST` that background blurred, and `.sheet(veil)` or `.film(veil)` say that such glass lies in between. None
+as it is, and `.sheer(veil)` says that a pane for words lies in between. Neither
 of these needs the window itself: the background is blurred once, small, for all of them (`backdrop/frost.rs`: three passes,
 at most 30 times a second). Words are read on a pane half as frosted, where what moves keeps its shapes (`.sheer(veil)`, and
 one more small picture while there is one). `On::SOFT` is something soft already, the copy of the cover that lies on Now
@@ -431,7 +425,6 @@ for as long as it runs. Keep it to one at a time: a second place that looks at t
 | `fx::sheet`, `fx::film`, `fx::haze` | frosted; only darker; a sheet's colours over something already soft |
 | `fx::sheer` | the pane the lyrics are read on, half as frosted: the owner chose it between the old one and one nearly clear |
 | `fx::crystal` | the bar of clear glass round the line being sung: the background sharp, bent at its rim, lit at two corners only (`backdrop/crystal.rs`) |
-| `fx::fluted` | ribbed glass over colour, with at most a large title on it: the band behind a page's heading |
 | `fx::gloss(cover)` | the pointer's lamp on the cover that heads a page: brighter near it, in the picture's own colours (`backdrop/gloss.rs`) |
 | `coin(…)`, `fx::metal_own` | liquid metal: Play and the few buttons that matter most, knobs |
 | `fx::mesh_of(colors, seed)` | a cover for what has no picture; Stats' tiles |
@@ -1021,9 +1014,6 @@ Both builds have been used by hand on the owner's computers, the Mac's with its 
   that puts the song's page away again, the live background behind a page that scrolls. On Windows: the dark ground.
 - [ ] Activity Monitor and Task Manager over an evening: playing, paused and hidden.
 
-Decided on 2026-12-22: Highway has no lightning, and releases are on GitHub. The first, 0.5.0, is a pre-release that stands
-beside the Swift app and is installed by hand once.
-
 ## Next, smallest first
 
 1. What is on GitHub is the branch `tint-rune`: one commit for each push, with the files of `liquid-look` in it. Never push
@@ -1031,8 +1021,6 @@ beside the Swift app and is installed by hand once.
    from its history, and what was pushed once stays.
 2. What the owner's first days with it turn up. For each, first a test in `rune/host/src/tests` with the shape Spotify really
    answered, without real names, IDs or tokens, then the fix.
-3. The change-over. A Swift copy refuses an app with another bundle ID, and so does a copy of this one: either this app takes
-   the old ID, or a last Swift version lets the new one through. Its users sign in once more either way.
-4. One local workspace for the shared crates in place of revisions from GitHub. `tint-audio` still brings the analysis from
+3. One local workspace for the shared crates in place of revisions from GitHub. `tint-audio` still brings the analysis from
    before `tint-song`, unused.
-5. The last box of step 5.
+4. The last box of step 5.

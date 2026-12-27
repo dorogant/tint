@@ -1,6 +1,6 @@
 // Port of `ReactiveShader.prelude` (Sources/Floe/Visualization/ReactiveShader.swift at tag v0.4.13):
 // the full-screen triangle, value noise, anti-aliased lines, dithering and the
-// legibility limiter. Metal's `half` is f32 here; the notes say where that shows.
+// legibility limiter. Metal's `half` is f32 here.
 
 struct Vertex {
     @builtin(position) position: vec4<f32>,
@@ -16,12 +16,6 @@ fn background_vertex(@builtin(vertex_index) id: u32) -> Vertex {
         p = vec2<f32>(-1.0, 3.0);
     }
     return Vertex(vec4<f32>(p, 0.0, 1.0), p * 0.5 + 0.5);
-}
-
-fn hash21(at: vec2<f32>) -> f32 {
-    var p = fract(at * vec2<f32>(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
 }
 
 // A number from 0 to 1 for each corner of a cell: the first two along its lower line, then the two

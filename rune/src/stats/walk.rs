@@ -344,14 +344,13 @@ mod tests {
             page.0.step(FRAME, true);
             page.picture();
         }
-        let mut there = page.sparks();
+        let there = page.sparks();
         page.turn(Period::Week, &WEEK, false);
         page.0.step(FRAME, true);
         page.picture();
         let mut here = page.sparks();
         here.retain(|spark| !there.iter().any(|other| (other.at[0] - spark.at[0]).hypot(other.at[1] - spark.at[1]) < 1.0));
         assert!(here.is_empty(), "{} dots jump", here.len());
-        there.clear();
         while page.0.step(FRAME, true) {
             page.picture();
         }

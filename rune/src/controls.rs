@@ -1,7 +1,7 @@
 //! Small controls in the liquid look: a segmented switch whose glass bulges
 //! round the choice, a toggle, a chip, a slider with a metal ball. Each is a
 //! function from what it shows to an `El`, generic over the window's state where
-//! it can be, so the Stats window and the pages share them.
+//! it can be, so the pages share them and a test can draw them over its own.
 //!
 //! What they are made of follows the cost rule. A group gets one glass (the
 //! segmented switch's pill); a control that comes one to a row (a toggle, a chip,
@@ -238,37 +238,26 @@ pub fn chip<S: 'static>(
     chip.child(sheen(height / 2.0).opacity(if selected { 0.0 } else { 1.0 })).child(name_el)
 }
 
-/// What a `slider` keeps between view builds: where its ball and fill are
-/// drawn. The drag moves these and builds no view.
+/// What a `slider` keeps between view builds: where its ball and fill are drawn.
 #[derive(Clone)]
 pub struct Slide {
     level: Live<f32>,
     ball: Live<[f32; 2]>,
     /// The hand holds the ball, so the value the view was built with is behind it.
     held: Rc<Cell<bool>>,
-    /// The view shows more of the value than the ball does, so it is built at every step.
-    shown: bool,
 }
 
 impl Default for Slide {
     fn default() -> Slide {
-        Slide { level: Live::new(0.0), ball: Live::new([0.0; 2]), held: Default::default(), shown: false }
-    }
-}
-
-impl Slide {
-    /// For a slider whose value is read elsewhere while the hand moves it: a
-    /// number beside it, or the glass it sets. The view is built at every step.
-    pub fn shown() -> Slide {
-        Slide { shown: true, ..Slide::default() }
+        Slide { level: Live::new(0.0), ball: Live::new([0.0; 2]), held: Default::default() }
     }
 }
 
 /// A slider `width` points long with a ball of the trim metal, for a `value`
 /// from 0 to 1. `change` hears every value the hand passes, with `true` while it
 /// still holds the ball and `false` for the one it lets go at. The ball follows
-/// the hand through bound values, so a view is built on the press and on the
-/// release only: show the number in something bound, or after the release.
+/// the hand through bound values, and the view is built at every step, for the
+/// number beside it or the glass it sets.
 pub fn slider<S: 'static>(
     kit: Kit,
     key: impl Into<String>,
@@ -297,9 +286,6 @@ pub fn slider<S: 'static>(
         // Under the hand the ball jumps; only a value set from outside glides.
         hand.level.snap(level);
         hand.ball.snap([level * travel, 0.0]);
-        if drag.phase == Phase::Move && !hand.shown {
-            tx.live_only();
-        }
         dragged(state, level, held, tx);
     };
     let capsule = |color: Color| el().size(width, bar).radius(bar / 2.0).fill(color).absolute(0.0, (hit - bar) / 2.0);

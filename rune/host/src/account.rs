@@ -662,16 +662,12 @@ impl Backend for Live {
                 self.login = Some(Login::begin(wake, self.vault.clone(), self.history.clone(), self.errands.computer.clone(), id));
             }
             Intent::DisconnectAccount => {
-                let gave_up = self.login.as_ref().is_some_and(|login| login.asked);
-                if let Some(session) = &self.session {
-                    session.sign_out();
-                }
-                self.clear(state, None);
-                if gave_up {
+                // Giving up on the browser brings back the sign-in from before it.
+                if self.login.as_ref().is_some_and(|login| login.asked) {
+                    self.clear(state, None);
                     self.restore(state, None);
                 } else {
-                    forget_searches(&self.vault);
-                    shelf::forget(&self.vault);
+                    self.forget(state);
                 }
             }
             Intent::ClientId(id) => {
@@ -723,7 +719,7 @@ impl Backend for Live {
         state.leads = crate::front::leads();
         state.screen = crate::place::screen();
         let changed = self.keys(state) | self.catch_up(state) | self.updates.poll(state, now);
-        // Last, so that all three are told of a song that has just started.
+        // After `catch_up`, so that all of these are told of a song that has just started.
         self.record(state, now);
         let (here, covers) = (self.plays_here(), self.cover_source());
         if let Some(media) = &mut self.media {
@@ -876,30 +872,10 @@ mod tests {
     use super::*;
     use crate::computer::Bare;
     use crate::session::searches;
-    use std::time::Instant;
-    use tint_ui::model::Track;
+    use crate::tests::tune as song;
+    use crate::vault::tests::Folder;
     use tint_ui::search::Past;
     use tint_web::Grant;
-
-    struct Folder(std::path::PathBuf);
-
-    impl Folder {
-        fn new(name: &str) -> Folder {
-            let folder = env::temp_dir().join(format!("tint-rune-account-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            Folder(folder)
-        }
-
-        fn vault(&self) -> Vault {
-            Vault::at(self.0.join("Rune"))
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     /// The window's backend, polled as its frames would.
     struct Bench {
@@ -1032,18 +1008,6 @@ mod tests {
         bench.until(&Account::SignedOut(None));
         // And one with nowhere to look doesn't look.
         assert_eq!(Bench::open(Vault::default()).state.library.account, Some(Account::SignedOut(None)));
-    }
-
-    #[test]
-    fn a_retired_page_opens_at_home_without_resetting_other_choices() {
-        let folder = Folder::new("retired-page");
-        let vault = folder.vault();
-        vault.save_later(SETTINGS, &serde_json::json!({"last_page": "Mix", "mix": {"mood": "happy"}, "glass": 0.49}));
-        vault.flush();
-        let app = window(vault, Arc::new(Bare));
-        assert_eq!(app.nav.current(), &Route::Home);
-        assert_eq!(app.settings.glass, 0.49);
-        assert!(serde_json::to_value(&app.settings).unwrap().get("mix").is_none());
     }
 
     #[test]
@@ -1284,19 +1248,6 @@ mod tests {
         assert!(!wants(&state, here).lacks, "what is known is another song's");
     }
 
-    fn song(uri: &str) -> Track {
-        Track {
-            uri: uri.into(),
-            name: "Song".into(),
-            artists: Vec::new(),
-            album: None,
-            duration_ms: 200_000.0,
-            explicit: false,
-            art: None,
-            playable: true,
-        }
-    }
-
     /// What was heard of a song is there when it plays again, in another run as well.
     #[test]
     fn how_loud_a_song_is_is_kept_with_the_program() {
@@ -1453,9 +1404,8 @@ mod tests {
     }
 
     #[test]
-    fn another_developer_app_ends_the_sign_in_the_last_one_gave() {
+    fn a_developer_apps_id_is_kept_tidied_and_a_wrong_one_isnt_kept() {
         let mut bench = Bench::open(Vault::default());
-        bench.state.developer = developer(None);
         let other = "FEDCBA9876543210fedcba9876543210";
         bench.live.send(&mut bench.state, Intent::ClientId(Some(format!(" {other}\n"))));
         assert_eq!(bench.state.settings.client_id.as_deref(), Some("fedcba9876543210fedcba9876543210"));

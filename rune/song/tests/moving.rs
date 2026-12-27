@@ -118,22 +118,21 @@ fn a_break_a_drop_and_other_instruments_are_told_once_each_and_loudness_alone_is
 // What each part of the music moves
 
 #[test]
-fn a_wide_sound_a_high_note_a_chord_and_a_hiss_each_move_their_own_part_of_the_picture() {
+fn a_wide_sound_moves_the_pools_and_opens_the_rig() {
     let centred = *play(&[(Track { vocal: 0.2, ..Track::NONE }, 3.0)]).last().unwrap();
-    let both = |kind: BackgroundKind, count: usize, change: &dyn Fn(usize, &mut SpectrumFrame), frame: SpectrumFrame| {
+    let mut wide = centred;
+    wide.layers.width = 1.0;
+    let both = |kind| {
         let (mut plain, mut changed) = (animator(of(kind)), animator(of(kind)));
-        for i in 0..count {
-            let mut other = frame;
-            change(i, &mut other);
-            plain.advance(TICK, &frame);
-            changed.advance(TICK, &other);
+        for _ in 0..90 {
+            plain.advance(TICK, &centred);
+            changed.advance(TICK, &wide);
         }
         (plain, changed)
     };
-    let wide = |_: usize, frame: &mut SpectrumFrame| frame.layers.width = 1.0;
-    let (a, b) = both(BackgroundKind::Fluid, 90, &wide, centred);
+    let (a, b) = both(BackgroundKind::Fluid);
     assert!(b.fluid().width() > 0.9 && a.fluid().body() == b.fluid().body(), "a wide sound moves the pools and not the ink");
-    let (a, b) = both(BackgroundKind::Beams, 90, &wide, centred);
+    let (a, b) = both(BackgroundKind::Beams);
     assert!(b.beams().reach() > a.beams().reach() + 0.1 && a.beams().haze_fill() == b.beams().haze_fill(), "it opens the rig and not the haze");
 }
 
@@ -356,8 +355,7 @@ fn a_pause_lets_everything_glide_to_a_stop_and_a_song_that_goes_on_picks_it_up()
             before = travelled(animator);
         });
         assert!(animator.momentum() == 1.0 && !animator.is_at_rest() && playing > 0.0, "{kind:?}");
-        let flashed = |animator: &BackgroundAnimator| animator.beams().flashes();
-        let (flashes, mut moved, mut momentum) = (flashed(&animator), Vec::new(), 1.0);
+        let (flashes, mut moved, mut momentum) = (animator.beams().flashes(), Vec::new(), 1.0);
         for step in 0..steps {
             let before = travelled(&animator);
             animator.coast(1.0 / 60.0);
@@ -369,7 +367,7 @@ fn a_pause_lets_everything_glide_to_a_stop_and_a_song_that_goes_on_picks_it_up()
         assert!(moved[0] > 0.9 * playing, "{kind:?} jolts: {} on the first picture, {playing} before", moved[0]);
         assert!(halfway < 0.6 * moved[0] && halfway > 0.02 * moved[0], "{kind:?}: {halfway} of {} halfway", moved[0]);
         assert!(*moved.last().unwrap() == 0.0 && momentum == 0.0, "{kind:?} is still moving at the end");
-        assert!(flashed(&animator) == flashes && animator.beams().flash() < 0.001, "{kind:?}");
+        assert!(animator.beams().flashes() == flashes && animator.beams().flash() < 0.001, "{kind:?}");
 
         for (i, frame) in frames[..30].iter().enumerate() {
             animator.advance(TICK, frame);

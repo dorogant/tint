@@ -10,7 +10,6 @@ use crate::controls::{Kit, toggle};
 use crate::form::{chief, group, line, named, push, trouble};
 use crate::fx;
 use crate::icons::UPDATE;
-use crate::library::pressed;
 use crate::preferences::Section;
 use crate::stats::{Calendar, dates};
 use crate::theme::{SECONDARY, WHITE, accent, accent_hex, snappy};
@@ -291,7 +290,7 @@ pub(crate) fn offered(app: &Tint, width: f32, folded: bool) -> (Option<El>, f32)
         .on_press(|app: &mut Tint, tx: &mut Tx| app.open_settings(Some(Section::About), tx))
         .child(icon(&UPDATE, s.px(18.0)).color(accent()));
     let link = if folded { link.help(name).help_side(Side::Right) } else { link.child(s.label(name, 12.5, 600.0, 0.88).shrink().truncate()) };
-    (Some(el().key("update-place").size(width, height + pad).px(pad).pt(pad).child(pressed(app, link, 0.98))), height + pad)
+    (Some(el().key("update-place").size(width, height + pad).px(pad).pt(pad).child(link.press_scale(0.98))), height + pad)
 }
 
 #[cfg(test)]

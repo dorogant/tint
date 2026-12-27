@@ -9,7 +9,6 @@ pub mod relief;
 pub mod search;
 
 use crate::catalog::{self, ARTISTS, LINES, PLAYLISTS, SONGS};
-use editing::sleeve;
 use rune::NativeView;
 use std::collections::HashSet;
 use tint_ui::app::{Backend, Intent, State, Tint};
@@ -125,6 +124,16 @@ fn playlist_card(index: usize) -> Card {
     Card { uri: format!("spotify:playlist:{index}"), title: name.into(), subtitle: Some(editing::owner(index).into()), art }
 }
 
+fn artist_card(index: usize) -> Card {
+    let (name, photo) = ARTISTS[index];
+    Card { uri: format!("spotify:artist:{index}"), title: name.into(), subtitle: None, art: Some(art(photo)) }
+}
+
+fn album_card(index: usize) -> Card {
+    let song = &SONGS[index];
+    Card { uri: format!("spotify:album:{index}"), title: song.album.into(), subtitle: Some(song.artist.into()), art: Some(art(song.art)) }
+}
+
 pub fn playlist(index: usize) -> Collection {
     editing::page(index, entries(index, editing::songs_of(index).into_iter()))
 }
@@ -158,7 +167,7 @@ fn album(index: usize) -> Collection {
         artists: vec![by(song.artist)],
         year: Some((2016 + index % 9).to_string()),
         single: index % 3 == 2,
-        art: Some(sleeve(index)),
+        art: Some(art(song.art)),
         entries: entries(PLAYLISTS.len() + index, std::iter::once(index).chain(rest)),
         ..Collection::new(format!("spotify:album:{index}"), CollectionKind::Album, song.album)
     }
@@ -166,11 +175,7 @@ fn album(index: usize) -> Collection {
 
 /// What Spotify would rank, the same names in another order for each stretch.
 fn ranking(turn: usize) -> Ranking {
-    let artists = (0..ARTISTS.len()).map(|index| {
-        let index = (index + turn) % ARTISTS.len();
-        let (name, photo) = ARTISTS[index];
-        Card { uri: format!("spotify:artist:{index}"), title: name.into(), subtitle: None, art: Some(art(photo)) }
-    });
+    let artists = (0..ARTISTS.len()).map(|index| artist_card((index + turn) % ARTISTS.len()));
     Ranking {
         artists: Shelf { title: "Top artists".into(), kind: ShelfKind::Artists, cards: artists.collect(), more: None },
         songs: entries(900 + turn, (0..SONGS.len()).map(|position| (position * 5 + turn) % SONGS.len())),
@@ -715,32 +720,18 @@ pub fn app() -> Tint {
         app.art.set_palette(art(index), colors);
     }
     let mut history = stats::read(&include_bytes!("../plays.jsonl")[..], NOW).expect("valid study history");
-    for play in &mut history.plays {
+    for play in &mut history {
         // The study's covers have no addresses to keep in a file, and its songs have one, by their place.
         let Some(index) = SONGS.iter().position(|song| song.title == play.name) else { continue };
         play.uri = track(index).uri;
         play.cover = Some(art(SONGS[index].art).0.to_string());
     }
-    app.stats.own = Some(Own::new(&history.plays, NOW, Calendar::new(FixedZone(0), 0)));
+    app.stats.own = Some(Own::new(&history, NOW, Calendar::new(FixedZone(0), 0)));
     app.stats.rankings = [0, 3, 5].map(|turn| Loadable::Ready(ranking(turn)));
     let playlists: Vec<Card> = (0..PLAYLISTS.len()).map(playlist_card).collect();
     let liked = Card { uri: Library::SONGS.into(), title: "Liked Songs".into(), subtitle: None, art: None };
-    let artists: Vec<Card> = ARTISTS.iter().enumerate().map(|(index, &(name, photo))| Card {
-        uri: format!("spotify:artist:{index}"),
-        title: name.into(),
-        subtitle: None,
-        art: Some(art(photo)),
-    }).collect();
-    let albums: Vec<Card> = SONGS
-        .iter()
-        .enumerate()
-        .map(|(index, song)| Card {
-            uri: format!("spotify:album:{index}"),
-            title: song.album.into(),
-            subtitle: Some(song.artist.into()),
-            art: Some(art(song.art)),
-        })
-        .collect();
+    let artists: Vec<Card> = (0..ARTISTS.len()).map(artist_card).collect();
+    let albums: Vec<Card> = (0..SONGS.len()).map(album_card).collect();
     app.library.account = Some(Account::Connected);
     app.library.profile = Some(Profile { name: "Alex".into(), art: Some(art(ARTISTS[0].1)) });
     app.library.home = Loadable::Ready(Home {

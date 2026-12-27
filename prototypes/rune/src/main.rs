@@ -634,28 +634,21 @@ fn loading(app: &mut Tint, of: Option<u64>) {
     app.updates.progress.set(3_900_000, of);
 }
 
-/// The same in a copy of Tint that has no developer app in it, as every release is.
+/// A first run in a copy of Tint that has no developer app in it, as every release is.
 fn without_an_app(app: &mut Tint, ask: Option<Ask>) {
     first_run(app, Account::SignedOut(None));
     (app.developer.id, app.developer.built_in) = (None, false);
     app.welcome.own_app = ask;
 }
 
-fn has_soloist(app: &mut Tint) {
-    if let Some(fixture) = app.backend::<fixture::Fixture>() {
-        fixture.bare = false;
-    }
-    app.engine.found = Some("Soloist 1.4.2 (made up)".into());
-}
-
 /// Playing on this computer being set up, with the player as far as `stage`. Before it is asked to play it
 /// has no key.
 fn here(app: &mut Tint, stage: Stage, soloist: bool) {
     if let Some(fixture) = app.backend::<fixture::Fixture>() {
-        fixture.bare = true;
+        fixture.bare = !soloist;
     }
     if soloist {
-        has_soloist(app);
+        app.engine.found = Some("Soloist 1.4.2 (made up)".into());
     }
     let asked = stage != Stage::Off;
     (app.engine.has_key, app.settings.plays_here) = (asked, asked);
@@ -730,7 +723,7 @@ fn refused(app: &mut Tint) {
 }
 
 fn troubled(app: &mut Tint, reason: Disconnect) {
-    app.player.notice = Some(Notice::Disconnected { reason, signing_in: false });
+    app.player.notice = Some(Notice::Disconnected { reason });
 }
 
 fn trimmed(app: &mut Tint, metal: Metal) {
@@ -791,7 +784,7 @@ fn colourless(app: &mut Tint) {
     app.art.insert(art, Pixels::from_rgba(SIDE, SIDE, rgba));
 }
 
-/// The same while nobody here hears the song.
+/// A background behind a song that nobody here hears.
 fn unheard(app: &mut Tint, backdrop: Backdrop) {
     if let Some(fixture) = app.backend::<fixture::Fixture>() {
         fixture.unheard = true;

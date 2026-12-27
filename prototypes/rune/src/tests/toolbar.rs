@@ -1,9 +1,9 @@
 //! The toolbar and what it opens, clicked through over the made-up session.
 
-use super::{FRAME, centre, close, log, open, playing, rect, settle, tap, turn};
+use super::{FRAME, arrives, centre, close, log, open, playing, rect, settle, tap, turn};
 use crate::fixture::Fixture;
 use rune::{ChromeInsets, Key, KeyEvent, Mods, Runtime};
-use tint_ui::app::{Intent, MIN_SIZE, SIZE, State, TOOLBAR, Tint};
+use tint_ui::app::{Intent, MIN_SIZE, SIZE, TOOLBAR, Tint};
 use tint_ui::fx::Metal;
 use tint_ui::model::{Connect, ConnectSection, Device, Loadable};
 use tint_ui::navigation::{Route, Service, Surface};
@@ -162,12 +162,6 @@ fn what_the_panel_shows_stays_where_it_is_while_it_is_asked_for_again() {
         tap(&mut runtime, row);
         assert_eq!(log(&mut runtime).len(), 1);
     }
-}
-
-/// What the next poll brings, as another thread's answer would.
-fn arrives(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State) + 'static) {
-    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(change));
-    runtime.frame(FRAME);
 }
 
 /// Spotify answers some time after the press, often while the panel is still on its way from

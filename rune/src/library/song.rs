@@ -177,7 +177,7 @@ pub(crate) fn dots(app: &Tint, key: String, body: impl Fn(&mut Tint, &mut Tx, &s
 }
 
 /// `body` answering a right click, or the menu key while it has the keyboard,
-/// with the menu of `track`. `near` is as for `menu`.
+/// with the menu of `track`. `near` is the key of what the "Add to playlist" sheet will hang from.
 pub(crate) fn answering(body: El, track: &Track, near: impl Into<String>) -> El {
     let (track, near) = (track.clone(), near.into());
     body.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| menu(app, tx, &track, None, &near, At::Pointer(press)))

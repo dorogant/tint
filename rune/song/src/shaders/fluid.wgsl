@@ -1,10 +1,10 @@
-// Port of `ReactiveShader.fluid`, in its order and with its numbers; only the
-// two loops over the blobs are written out. Ink in water: the cover's
+// Port of `ReactiveShader.fluid` with the two loops over the blobs written out; how the
+// ink fades far from them differs from the Mac's. Ink in water: the cover's
 // colours ride slow blobs through a domain-warped current and merge where they
 // meet. The bass breathes the field in from the centre, the glow swells on the
-// brightest ink, the mids fill it out and the highs bring up its fine strands.
+// brightest ink, the lead fills it out and the highs bring up its fine strands.
 //
-// motion: flow clock, energy, glow, detail (highs). size: width, height, breath (bass), body (mids).
+// motion: flow clock, energy, glow, detail (highs). size: width, height, breath (bass), body (the lead).
 // look: blur (1 as designed, 0 clearest, 2 a smooth wash), spares.
 // blobs: precomputed centre x (aspect-scaled), centre y, inverse squared radius, spare.
 struct FluidUniforms {
@@ -27,7 +27,8 @@ fn glow_of(reach: f32, falloff: f32) -> f32 {
     return exp2(reach * (-falloff * 1.44269504));
 }
 
-fn fluid(in: Vertex) -> vec4<f32> {
+@fragment
+fn fluid_fragment(in: Vertex) -> @location(0) vec4<f32> {
     let t = u.motion.x;
     let energy = u.motion.y;
     let glow = u.motion.z;
@@ -70,9 +71,6 @@ fn fluid(in: Vertex) -> vec4<f32> {
     let r4 = reach(w, u.blobs[4]);
     let r5 = reach(w, u.blobs[5]);
     let nearest = min(min(min(r0, r1), min(r2, r3)), min(r4, r5));
-    // The smallest `half` is 2^-24, so beyond a reach of 17 a blob adds nothing
-    // to Metal's field and here still a little: under 4e-8, which the 10000
-    // below turns into 0.0004 of the ink's light, a hundredth of a code value.
     let field = glow_of(r0, 1.0) + glow_of(r1, 1.0) + glow_of(r2, 1.0) + glow_of(r3, 1.0) + glow_of(r4, 1.0) + glow_of(r5, 1.0);
     let halo = glow_of(r0, 0.22) + glow_of(r1, 0.22) + glow_of(r2, 0.22) + glow_of(r3, 0.22) + glow_of(r4, 0.22) + glow_of(r5, 0.22);
     // Measured from the nearest blob, so a steep `keep` can't run every
@@ -114,9 +112,4 @@ fn fluid(in: Vertex) -> vec4<f32> {
     let alpha = 0.9;
     // Premultiplied, to lie over the cover backdrop.
     return vec4<f32>(min(color, vec3<f32>(1.0)) * alpha + dither(in.position.xy), alpha);
-}
-
-@fragment
-fn fluid_fragment(in: Vertex) -> @location(0) vec4<f32> {
-    return fluid(in);
 }

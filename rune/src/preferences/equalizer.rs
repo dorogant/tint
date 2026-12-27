@@ -10,12 +10,11 @@ use crate::components::swapped;
 use crate::controls::{Kit, PRESSED, Segment, chip, segmented, sheen, slider, toggle};
 use crate::form::{self, chief, dimmed, marked, push, segment, words};
 use crate::icons::{CLOSE, DOWN, PLUS, REDO, REPEAT, UNDO, VOLUME, WAVES};
-use crate::library::pressed;
 use crate::model::Shaping;
 use crate::settings::{Curve, Effect, Equalizer, Tone};
 use crate::theme::{INK, SECONDARY, TERTIARY, WHITE, accent, hairline, well};
 use crate::words::{decimal, fill, t};
-use rune::{Align, Color, El, Icon, Key, PopupItem, PopupMenu, TextEdit, Tx, col, el, icon, row, spacer};
+use rune::{Color, El, Icon, Key, PopupItem, PopupMenu, TextEdit, Tx, col, el, icon, row, spacer};
 
 mod chart;
 
@@ -124,7 +123,7 @@ fn decibels(gain: f32) -> String {
     format!("{} {}", signed(gain), t("dB"))
 }
 
-/// The page, in `width` points. Below 520 inside, two of its buttons have their marks alone.
+/// The page, in `width` points. Below 520 inside, three of its buttons have their marks alone.
 pub(super) fn equalizer(app: &Tint, width: f32) -> Vec<El> {
     let s = app.scale();
     let edge = s.px(14.0);
@@ -198,7 +197,7 @@ fn menu(app: &Tint, key: &'static str, what: &str, chosen: &str, width: f32, ope
         .child(s.label(chosen, 12.0, 600.0, 0.95).shrink().truncate())
         .child(spacer())
         .child(icon(&DOWN, s.px(11.0)).color(WHITE.alpha(0.66)));
-    pressed(app, capsule, 0.97).on_press(open)
+    capsule.press_scale(0.97).on_press(open)
 }
 
 /// A round button with a mark. Lit, what it stands for is on.
@@ -349,18 +348,11 @@ fn naming(app: &Tint) -> El {
     let s = app.scale();
     let text = &app.preferences.equalizer.name;
     let height = s.px(30.0);
-    let input = form::typed(app, text, 12.5)
+    let input = form::typed(app, text, 12.5, height)
         .key("equalizer-name")
         .label(t("Preset name"))
-        .single_line()
         .max_len(Equalizer::NAME)
         .placeholder(t("Preset name"), WHITE.alpha(0.45))
-        .color(WHITE)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h(height)
-        .align_y(Align::Center)
         .on_edit(|app: &mut Tint| &mut app.preferences.equalizer.name)
         .on_key_preview(|app: &mut Tint, event, _: &mut Tx| {
             // This and not the sheet is what Escape closes.
@@ -498,13 +490,7 @@ fn foot(app: &Tint) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Backend, Intent};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
+    use crate::app::tests::Nobody;
 
     /// The page in every state it can be in, asked for in Ukrainian. What the menus offer is what
     /// their buttons say once it is chosen.

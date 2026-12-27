@@ -5,7 +5,7 @@
 
 use crate::app::{Intent, Tint};
 use crate::components::coin;
-use crate::fx::{self, Glow};
+use crate::fx;
 use crate::icons::{NEXT, PAUSE, PLAY, PREV, REPEAT, REPEAT_ONE, SHUFFLE};
 use crate::motion::{BOUNCE, KICK, answers, moves, replaces, ring};
 use crate::player::advert;
@@ -183,7 +183,7 @@ pub(crate) fn face(mark: El, side: f32, lit: bool, live: bool) -> El {
             .key("lamp")
             .absolute(left, top)
             .size(across, across)
-            .child(fx::glow(Glow::Soft, accent_hex(), 0.55, across).absolute(inset, inset).size(lit, lit).radius(lit / 2.0))
+            .child(fx::glow(accent_hex(), 0.55, across).absolute(inset, inset).size(lit, lit).radius(lit / 2.0))
             .child(el().absolute(0.0, 0.0).size(across, across).radius(across / 2.0).fill(accent()))
             .transition(Transition::offset(0.0, 2.0).combined(Transition::opacity()))
             .transition_motion(release(), hover_out());

@@ -5,7 +5,7 @@
 struct Lamp {
     // Where it is, and its radius.
     @location(0) at: vec4<f32>,
-    // Its light, and which of the three it is.
+    // Its light, and which of the four it is.
     @location(1) color: vec4<f32>,
 }
 
@@ -19,7 +19,7 @@ struct Lit {
 
 @vertex
 fn lamp_vertex(@builtin(vertex_index) i: u32, lamp: Lamp) -> Lit {
-    let q = vec2<f32>(select(-1.0, 1.0, i == 1u || i >= 4u), select(-1.0, 1.0, i == 2u || i == 3u || i == 5u));
+    let q = corner(i);
     let at = placed(lamp.at.xyz);
     let light = ink(lamp.color.rgb) * place.beat.z * exp(-max(at.w, 0.0) * place.air.a);
     let kind = lamp.color.a;

@@ -57,6 +57,11 @@ fn cover(p: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>, soft: vec2<f32>) -> f32 {
     return span(p.x, lo.x, hi.x, soft.x) * span(p.y, lo.y, hi.y, soft.y);
 }
 
+// The six corners of a card, as two triangles.
+fn corner(i: u32) -> vec2<f32> {
+    return vec2<f32>(select(-1.0, 1.0, i == 1u || i >= 4u), select(-1.0, 1.0, i == 2u || i == 3u || i == 5u));
+}
+
 // How far one is from the middle of the nearest of a row of things.
 fn astray(x: f32, each: f32) -> f32 {
     return abs(fract(x / each) - 0.5) * each;

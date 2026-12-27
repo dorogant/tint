@@ -1,10 +1,8 @@
-# Builds Tint on Rune (rune/) for Windows on a machine of GitHub's. The one Windows PC at hand
-# is a slow laptop, so this is the quicker compiler and a second screen: read what a run leaves
-# behind to see what a change did. A push builds the program and no more. The tests take one to two
-# hours here, without a graphics card, and most runs were called off by the next push before they had
-# ended, so they run when asked for (gh workflow run rune-windows.yml --ref tint-rune):
-# A push with [skip ci] in its message starts nothing, and the next one without it that changes a file
-# named below builds everything that has come since.
+# Builds Tint on Rune (rune/) for Windows on a machine of GitHub's, which is a second screen beside the one
+# Windows PC at hand. A push builds the program and no more. The tests take one to two hours here, without a
+# graphics card, so they run when asked for (gh workflow run rune-windows.yml --ref tint-rune). A push with
+# [skip ci] in its message starts nothing, and the next one without it that changes a file named below builds
+# everything that has come since. What a run leaves behind:
 #
 #   Tint.exe                        the program, all in one file, with its licences and a quick start. A release
 #                                   hands on this very one (scripts/release-rune.sh)
@@ -25,7 +23,6 @@ on:
       - 'rune/**'
       # Written after a release, for the copies that look for one: no program has it in it.
       - '!rune/latest.json'
-      - 'prototypes/rune/**'
       - 'Support/Localizations/**'
       - 'core/rust-toolchain.toml'
       - 'scripts/third-party-licenses.sh'

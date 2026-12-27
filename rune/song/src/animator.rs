@@ -120,7 +120,7 @@ pub struct FluidUniforms {
     pub colors: [[f32; 4]; PALETTE_SIZE],
     /// Flow clock, energy, glow, fine detail (the highs).
     pub motion: [f32; 4],
-    /// Drawable width and height, the bass breath, the ink's body (the mids).
+    /// Drawable width and height, the bass breath, the ink's body (the lead).
     pub size: [f32; 4],
     /// The blur setting, then spares.
     pub look: [f32; 4],
@@ -507,37 +507,19 @@ impl FluidMotion {
         self.flow
     }
 
-    pub fn glow(&self) -> f32 {
-        self.glow
-    }
-
-    /// The bass breath: 0 at rest, about 1 on a full kick.
-    pub fn breath(&self) -> Spring {
-        self.breath
-    }
-
     /// The voice or lead, filling the ink.
     pub fn body(&self) -> f32 {
         self.body
     }
 
-    /// The melody's height and the chords under it.
+    /// The melody's height.
     pub fn contour(&self) -> f32 {
         self.contour
-    }
-
-    pub fn harmony(&self) -> f32 {
-        self.harmony
     }
 
     /// Stereo spread moves the pools apart without changing the flow clock.
     pub fn width(&self) -> f32 {
         self.width
-    }
-
-    /// The highs, sharpening the strands.
-    pub fn detail(&self) -> f32 {
-        self.detail
     }
 
     pub fn receive(&mut self, pulse: &Pulse, configuration: &BackgroundConfiguration) {

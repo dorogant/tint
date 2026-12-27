@@ -28,7 +28,7 @@ fn compare_with_production_swift_models() {
     assert!(status.success());
 
     let actions = [
-        "spotify:playlist:first", "stats", "player", "hide", "lyrics", "back", "back", "search", "search",
+        "spotify:playlist:first", "stats", "player", "lyrics", "back", "back", "search", "search",
         "spotify:artist:second", "search", "close", "back", "ytmusic:album:third", "spotify", "back", "back",
     ];
     let fixture = "../prototypes/rune/plays.jsonl";
@@ -37,7 +37,7 @@ fn compare_with_production_swift_models() {
     let reference: Value = serde_json::from_slice(&output.stdout).unwrap();
     let now = 1_797_789_600.0;
     let history = stats::read(File::open(fixture).unwrap(), now).unwrap();
-    let own = Own::new(&history.plays, now, Calendar::new(FixedZone(0), 0));
+    let own = Own::new(&history, now, Calendar::new(FixedZone(0), 0));
     for period in Period::ALL {
         let numbers = own.numbers(period);
         let bars: Vec<_> = numbers.bars.iter().map(|bar| [bar.start as i64, bar.plays, bar.seconds]).collect();
@@ -57,14 +57,13 @@ fn compare_with_production_swift_models() {
             "close" => nav.close_search(),
             "player" => nav.show(Surface::NowPlaying),
             "lyrics" => nav.show(Surface::Lyrics),
-            "hide" => nav.set_controls_hidden(true),
             "spotify" => nav.show_service(Service::Spotify),
             "back" => nav.back(),
             uri => assert!(nav.open(uri)),
         }
         let state = [
             format!("{:?}", nav.surface()), format!("{:?}", nav.service()), format!("{:?}", nav.current()),
-            format!("{:?}", nav.section()), format!("{:?}", nav.arrival()), nav.controls_hidden().to_string(),
+            format!("{:?}", nav.section()), format!("{:?}", nav.arrival()),
             nav.can_go_back().to_string(), nav.search_focus_request().to_string(),
         ].map(|field| field.to_lowercase());
         assert_eq!(json!(state), reference["navigation"][index], "step {index}: {action}");

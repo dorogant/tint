@@ -114,7 +114,6 @@ struct History {
 pub struct Navigator {
     surface: Surface,
     trail: Vec<Surface>,
-    controls_hidden: bool,
     service: Service,
     spotify: History,
     youtube: History,
@@ -160,21 +159,12 @@ impl Navigator {
         if self.surface == surface {
             return;
         }
-        self.controls_hidden = false;
         if let Some(index) = self.trail.iter().position(|previous| *previous == surface) {
             self.trail.truncate(index);
         } else {
             self.trail.push(self.surface);
         }
         self.surface = surface;
-    }
-
-    pub fn controls_hidden(&self) -> bool {
-        self.controls_hidden
-    }
-
-    pub fn set_controls_hidden(&mut self, hidden: bool) {
-        self.controls_hidden = hidden && self.surface != Surface::Library;
     }
 
     pub fn arrival(&self) -> Arrival {

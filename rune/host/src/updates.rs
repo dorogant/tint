@@ -129,7 +129,6 @@ pub trait Install: Send + Sync {
 
 /// An archive that carries a signature made with the private half of `key`. What is in one that
 /// doesn't is never looked at.
-#[cfg(any(target_os = "macos", windows, test))]
 fn signed(archive: &Path, signature: &str, key: &str) -> Result<Vec<u8>, Problem> {
     let key = BASE64_STANDARD.decode(key).ok().and_then(|key| key.try_into().ok()).ok_or(Problem::Damaged)?;
     let zip = fs::read(archive).map_err(|_| Problem::Damaged)?;
@@ -153,8 +152,6 @@ impl Source {
         let installer = bundle::Bundle::this(version.clone()).map(|bundle| Box::new(bundle) as Box<dyn Install>);
         #[cfg(windows)]
         let installer = program::Program::this(version.clone()).map(|program| Box::new(program) as Box<dyn Install>);
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let installer = None;
         Some(Source { feed: Feed::new(address, Web::new(&version)), installer, version })
     }
 

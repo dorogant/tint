@@ -133,7 +133,7 @@ fn look_up(asked: &Receiver<Job>, vault: &Vault, tell: impl Fn(Answer) -> bool) 
                 vault.put(GENRES, known.to_json().as_bytes());
             }
         }
-        if !tell(Answer { song: question.song, genres: found.genres }) {
+        if !tell(Answer { song: question.song, genres: found }) {
             return;
         }
         next = asked.recv().ok();

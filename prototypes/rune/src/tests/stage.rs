@@ -9,11 +9,6 @@ use tint_ui::model::{ArtistRef, Lyrics};
 use tint_ui::settings::{CoverShape, Shape, Size, Style};
 use tint_ui::transport::{Command, Playback};
 
-fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
-    runtime.key(KeyEvent { key, mods });
-    runtime.frame(FRAME);
-}
-
 /// The same key as the system repeats it while it is held.
 fn hold(runtime: &mut Runtime<Tint>, key: Key, code: PhysicalKeyCode) {
     let mods = Mods::NONE;
@@ -23,12 +18,6 @@ fn hold(runtime: &mut Runtime<Tint>, key: Key, code: PhysicalKeyCode) {
 }
 
 const TV: (Key, Mods) = (Key::Command('h'), Mods { shift: true, ..Mods::CMD });
-
-fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
-    for _ in 0..(seconds / FRAME).round() as usize {
-        runtime.frame(FRAME);
-    }
-}
 
 /// Now Playing, at rest, paused.
 fn stage(size: (f32, f32)) -> Runtime<Tint> {
@@ -128,7 +117,6 @@ fn everything_on_the_stage_has_room_at_every_size() {
 fn many_names_have_their_line_to_themselves_and_the_row_ends_where_the_window_does() {
     for size in [MIN_SIZE, SIZE, (2200.0, 1240.0)] {
         let mut runtime = stage(size);
-        settle(&mut runtime);
         let [_, _, song, _] = rect(&runtime, "stage-song");
         let [_, _, album, _] = rect(&runtime, "stage-album");
         assert!(album > 40.0, "one short name leaves the album {album} of {song} at {size:?}");
@@ -726,7 +714,8 @@ fn a_hairline_under_the_pointer_says_where_a_press_would_take_the_song() {
 fn the_caret_stays_while_a_song_loads_and_cannot_be_moved() {
     let mut runtime = stage(SIZE);
     runtime.update(|app, _| app.player.transport.playback = Playback::Loading);
-    settle_waiting(&mut runtime);
+    // What waits keeps a clock of its own and never comes to rest.
+    run(&mut runtime, 1.0);
     let caret = rect(&runtime, "wave-caret");
     runtime.pointer_down(caret[0] + 200.0, caret[1] + caret[3] / 2.0);
     runtime.pointer_up(caret[0] + 200.0, caret[1] + caret[3] / 2.0);
@@ -734,11 +723,6 @@ fn the_caret_stays_while_a_song_loads_and_cannot_be_moved() {
     run(&mut runtime, 0.5);
     assert_eq!(rect(&runtime, "wave-caret"), caret);
     assert!(log(&mut runtime).is_empty());
-}
-
-/// A while: what waits keeps a clock of its own and never comes to rest.
-fn settle_waiting(runtime: &mut Runtime<Tint>) {
-    run(runtime, 1.0);
 }
 
 #[test]

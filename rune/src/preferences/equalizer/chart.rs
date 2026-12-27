@@ -282,10 +282,11 @@ fn column(app: &Tint, plan: Plan, band: usize, width: f32, hue: Color) -> El {
     let side = s.px(POINT.0);
     let halo = s.px(4.0);
     let around = side + halo * 2.0;
-    let mut point = el()
+    let point = el()
         .key(format!("band-point-{band}"))
         .absolute((width - side) / 2.0, down - side / 2.0)
         .size(side, side)
+        .group_scale(POINT.1)
         .motion(spring)
         .child(el().absolute(-halo, -halo).size(around, around).radius(around / 2.0).fill(hue.alpha(0.13)).group_fill(hue.alpha(0.29)))
         .child(
@@ -296,9 +297,6 @@ fn column(app: &Tint, plan: Plan, band: usize, width: f32, hue: Color) -> El {
                 .border(1.0, WHITE)
                 .shadow(0.0, 11.0, hue.alpha(0.42)),
         );
-    if !app.still.get() {
-        point = point.group_scale(POINT.1);
-    }
     el().key(format!("band-column-{band}"))
         .size(width, plan.height)
         .hover_group_pointer()

@@ -314,9 +314,8 @@ impl Pass {
         }))
     }
 
-    /// A shader given one block of numbers at binding 0 and, when it reads an
-    /// earlier pass, that pass's texture at binding 1, with a smoothing sampler
-    /// at binding 2 if it reads between cells.
+    /// A shader given one block of numbers at binding 0 and, when it reads an earlier pass,
+    /// that pass's texture at binding 1 with a smoothing sampler at binding 2.
     pub fn new(
         device: &g::Device,
         cache: Option<&g::PipelineCache>,
@@ -647,6 +646,7 @@ impl Blit {
         Blit::reading(device, label, source, numbers, (2..2 + more).map(|binding| texture_entry(binding, true)))
     }
 
+    /// Every one of these shaders begins with `quad.wgsl`.
     fn reading(
         device: &g::Device,
         label: &'static str,
@@ -661,9 +661,10 @@ impl Blit {
         let entries: Vec<_> = [texture_entry(0, true), sampler_entry(1, true)].into_iter().chain(more).collect();
         let pictures = device.create_bind_group_layout(&g::BindGroupLayoutDescriptor { label: Some(label), entries: &entries });
         let blend = g::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+        let source = [include_str!("quad.wgsl"), source].concat();
         Blit {
             numbers,
-            recipe: Recipe { label, module: module(device, label, source), places, pictures, blend },
+            recipe: Recipe { label, module: module(device, label, &source), places, pictures, blend },
             sampler: smooth_sampler(device),
             beside: None,
             pipelines: HashMap::new(),

@@ -285,8 +285,7 @@
             case 'seek': if (!advert() && Number.isFinite(media.duration)) media.currentTime = value; break;
             case 'volume': media.volume = value; break;
             case 'next': case 'previous': if (!advert()) press(action); break;
-            case 'shuffle': case 'like': press(action); break;
-            case 'repeat': for (let step = 0; step < value; step++) press('repeat'); break;
+            case 'shuffle': case 'like': case 'repeat': press(action); break;
             // The newer bar has no button for it: pressed where there is none, it opens the page itself.
             case 'page': { const bar = controls(); (older(bar) ? bar.querySelector('.toggle-player-page-button') : bar)?.click(); break; }
         }

@@ -21,7 +21,7 @@ use crate::playing::cover::{flying, picture};
 use crate::theme::{BLACK, SECONDARY, TERTIARY, WHITE, accent};
 use crate::transport::{Placement, mark};
 use crate::words::t;
-use rune::{El, Side, Tx, WakeKey, col, el, icon, row, spacer};
+use rune::{El, Tx, WakeKey, col, el, icon, row, spacer};
 
 const WAKE: WakeKey = WakeKey::new(0x7469_6e74_000d);
 
@@ -83,8 +83,8 @@ pub fn bar(app: &Tint, width: f32, still: bool) -> El {
         .center_y()
         .gap(s.px(BETWEEN))
         .child(lyrics_tool(app, s))
-        .children(queue_tool(app, s, TOOL, Side::Top))
-        .children(devices_tool(app, s, TOOL, Side::Top));
+        .children(queue_tool(app, s, TOOL))
+        .children(devices_tool(app, s, TOOL));
     let transport = beside_the_panel(app, crate::transport::controls(app, s, Placement::Mini));
     let sound = beside_the_panel(app, volume(app, s, Placement::Mini, s.px(LONG) - from_slider, still));
     let tools = row().center_y().gap(s.px(APART)).child(tools).child(sound);
@@ -98,7 +98,7 @@ pub fn bar(app: &Tint, width: f32, still: bool) -> El {
         .justify_center()
         .hover_group_pointer()
         .press_group()
-        .on_background_press(open)
+        .on_background_press(Tint::open_player)
         .child(light)
         .child(
             row()
@@ -111,11 +111,6 @@ pub fn bar(app: &Tint, width: f32, still: bool) -> El {
                 .child(spacer())
                 .child(row().w(right).center_y().justify_end().gap(s.px(APART)).child(apart(tools, near)).child(handle(app))),
         )
-}
-
-/// The bar opens into the player.
-fn open(app: &mut Tint, tx: &mut Tx) {
-    app.open_player(tx);
 }
 
 /// What the bar and the player both have, and the toolbar's tools, which are there on every page.
@@ -218,7 +213,7 @@ fn handle(app: &Tint) -> El {
         .help_above()
         .focusable(true)
         .press_scale(0.9)
-        .on_press(open)
+        .on_press(Tint::open_player)
         .child(face)
 }
 
@@ -243,7 +238,7 @@ fn now_playing(app: &Tint, width: f32, still: bool) -> El {
         .hover_scale(1.03)
         .press_scale(0.96)
         .shadow(1.5, 3.0, BLACK.alpha(0.25))
-        .on_press(open)
+        .on_press(Tint::open_player)
         // Cut to its corners by the frame that flies and not by the picture in it: only the
         // frame's own go from the round of Now Playing's disc to these on the way.
         .child(flying(app, el().key("bar-cover").size(art, art).radius(s.px(7.0)).clip_rounded(s.px(7.0)).child(picture(app, "bar", art, 0.0))))

@@ -738,7 +738,7 @@ fn the_panels_cover_of_the_sites_song_comes_of_the_windows_download() {
             let shown = told.borrow().iter().any(|line: &String| line.starts_with("the picture"));
             shown && window.state.art.palette(&ArtId::from(art)).is_some()
         });
-        let asked = [sessions.asked(), window.pictures.asked(), paper.asked()].concat();
+        let asked = [sessions.asked(), window.pictures.asked()].concat();
         downloads.push(asked.iter().filter(|address| *address == art).count());
     }
     assert_eq!(downloads, [1, 1], "downloads with somebody signed in, and with nobody");

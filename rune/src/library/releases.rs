@@ -5,22 +5,22 @@
 //! Spotify counts requests, tells ten releases at a time and the songs of one. Both load as far as
 //! they are looked at. Finding a release and sorting by name need all of them, and ask for them.
 
-use super::collection::{ALBUM_ROW, again, track_row};
+use super::collection::{ALBUM_ROW, again, sorter, track_row};
 use super::home::{all, arrows, blank, card_size, lines, play, ranks, saying, sideways};
 use super::order::{natural, plain};
 use super::song::way;
-use super::{Action, answers, flight, flying, ghost, leads, open, picture, place, pressed, remark, remark_on, waiting};
+use super::{Action, answers, flight, flying, ghost, leads, open, picture, place, remark, remark_on, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::components::{swapped, waits};
 use crate::controls::{Kit, Segment, segmented};
 use crate::form;
-use crate::icons::{ALERT, DOWN, GRID, MUSIC, QUEUE, SHUFFLE, SORT};
+use crate::icons::{ALERT, GRID, MUSIC, QUEUE, SHUFFLE};
 use crate::model::{Collection, Discography, Loadable, Play, Release, ReleaseKind, Releases, ShelfKind};
 use crate::motion::{KICK, answers as answering};
 use crate::navigation::Route;
-use crate::theme::{Scale, WHITE, accent, choice};
+use crate::theme::{Scale, WHITE, choice};
 use crate::words::{self, fill, t};
-use rune::{El, GrowthSpec, Icon, PopupMenu, TextEdit, Tx, col, el, icon, row, spacer};
+use rune::{El, GrowthSpec, Icon, PopupMenu, TextEdit, Tx, col, el, row, spacer};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -411,7 +411,7 @@ fn heading(app: &Tint, artist: &str, data: &Loadable<Collection>, browse: &Brows
             app.nav.open(&home);
         })
         .child(portrait);
-    let portrait = pressed(app, portrait, 0.96);
+    let portrait = portrait.press_scale(0.96);
 
     let narrow = width < s.px(620.0);
     let tools = row().gap(s.px(8.0)).center_y().child(sorting(app, artist, browse)).child(views(app));
@@ -511,26 +511,8 @@ fn finder(app: &Tint, artist: &str, browse: &Browse, width: f32) -> El {
 
 /// The order they are in, which opens a menu of the two there are.
 fn sorting(app: &Tint, artist: &str, browse: &Browse) -> El {
-    let s = app.scale();
-    let sorted = browse.by != By::Date;
-    let ink = if sorted { accent() } else { WHITE.alpha(0.66) };
     let artist = artist.to_owned();
-    let order = row()
-        .key("releases-sort")
-        .h(s.px(28.0))
-        .px(s.px(10.0))
-        .gap(s.px(6.0))
-        .center_y()
-        .radius(s.px(14.0))
-        .role("button")
-        .label(format!("{}: {}", t("Sort by"), t(browse.by.label())))
-        .help(t("Sort by"))
-        .focusable(true)
-        .hover_fill(WHITE.alpha(0.08))
-        .child(icon(&SORT, s.px(16.0)).color(ink))
-        .child(s.label(t(browse.by.label()), 12.0, 600.0, 1.0).color(ink))
-        .child(icon(&DOWN, s.px(11.0)).color(ink));
-    pressed(app, order, 0.97).on_press(move |app: &mut Tint, tx: &mut Tx| {
+    sorter(app, "releases-sort", browse.by.label(), browse.by != By::Date).on_press(move |app: &mut Tint, tx: &mut Tx| {
         let now = self::browse(app, &artist).map_or(By::Date, |browse| browse.by);
         let artist = artist.clone();
         let orders = By::ALL.map(|by| (by.label(), t(by.label())));
@@ -551,7 +533,7 @@ fn views(app: &Tint) -> El {
         let view = el().key(key).size(side, side).radius(side / 2.0).center().role("button").label(t(name)).help(t(name));
         let view = view.focusable(true).checked(chosen);
         let view = if chosen { view.fill(choice()) } else { view.hover_fill(WHITE.alpha(0.08)) };
-        pressed(app, view, 0.93).child(s.symbol(glyph, 15.0, if chosen { 1.0 } else { 0.62 })).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        view.press_scale(0.93).child(s.symbol(glyph, 15.0, if chosen { 1.0 } else { 0.62 })).on_press(move |app: &mut Tint, tx: &mut Tx| {
             app.settings.releases_as_covers = covers;
             let artist = app.nav.current().source(app.nav.service());
             if let Some(artist) = artist.filter(|_| covers) {
@@ -775,7 +757,7 @@ fn head(app: &Tint, release: &Release, first: bool, width: f32) -> El {
         let uri = uri.clone();
         move |app: &mut Tint| open(app, &uri, &source)
     };
-    let art = if app.still.get() { el().size(side, side).child(art) } else { el().size(side, side).group_scale(1.02).child(art) };
+    let art = el().size(side, side).group_scale(1.02).child(art);
     let cover = el()
         .key(format!("{key}-open"))
         .size(side, side)
@@ -786,7 +768,7 @@ fn head(app: &Tint, release: &Release, first: bool, width: f32) -> El {
         .focusable(true)
         .on_press(opens(source.clone()))
         .child(art);
-    let cover = pressed(app, leads(cover, uri), 0.97);
+    let cover = leads(cover, uri).press_scale(0.97);
 
     let room = width - side - s.px(22.0);
     let (name, size, weight, lines) = (&release.card.title, 24.0, 800.0, 2);
@@ -806,7 +788,7 @@ fn head(app: &Tint, release: &Release, first: bool, width: f32) -> El {
         app.send(tx, Intent::Play(Play::Context { uri: shuffled.clone(), shuffled: true }));
     });
     let start = play(app, format!("{key}-play"), &release.card, s.px(38.0));
-    let buttons = row().gap(s.px(8.0)).center_y().mt(s.px(14.0)).child(start).child(pressed(app, round, 0.93));
+    let buttons = row().gap(s.px(8.0)).center_y().mt(s.px(14.0)).child(start).child(round.press_scale(0.93));
 
     // As tall as the cover and no taller: the buttons stand on its lower edge.
     let facts = s.label(facts, 12.5, 500.0, 0.68).mt(s.px(5.0)).truncate();

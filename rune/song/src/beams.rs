@@ -32,7 +32,7 @@ use crate::beat::{BeatDetector, Change, Pulse, SWIFT_PI as PI, Spring};
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct BeamUniforms {
     pub colors: [[f32; 4]; PALETTE_SIZE],
-    /// Haze clock, the haze fill (the mids), strobe flash, glow.
+    /// Haze clock, the haze fill (the lead), strobe flash, glow.
     pub motion: [f32; 4],
     /// Drawable width and height, head count, floor head count.
     pub size: [f32; 4],
@@ -192,10 +192,6 @@ impl BeamRig {
         self.haze
     }
 
-    pub fn level(&self) -> f32 {
-        self.level
-    }
-
     pub fn flash(&self) -> f32 {
         self.flash
     }
@@ -205,30 +201,12 @@ impl BeamRig {
         self.flashes
     }
 
-    pub fn floor_level(&self) -> f32 {
-        self.floor_level
-    }
-
     pub fn haze_fill(&self) -> f32 {
         self.haze_fill
     }
 
-    pub fn kick_glow(&self) -> f32 {
-        self.kick_glow
-    }
-
-    /// Each head's choreographed aim, and the hits riding on it.
-    pub fn aim_springs(&self) -> &[Spring; Self::MAXIMUM_HEADS] {
-        &self.aim
-    }
-
     pub fn swing_springs(&self) -> &[Spring; Self::MAXIMUM_HEADS] {
         &self.swing
-    }
-
-    /// Each floor pair's lean toward the centre; the right wing mirrors the left.
-    pub fn floor_aim_springs(&self) -> &[Spring; Self::MAXIMUM_FLOOR_PAIRS] {
-        &self.floor_aim
     }
 
     pub fn reach(&self) -> f32 {

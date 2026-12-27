@@ -124,8 +124,6 @@ type Handler = dyn Fn(&Request) -> Option<Reply> + Send + Sync;
 struct Spotify {
     port: u16,
     requests: Arc<Mutex<Vec<Request>>>,
-    /// The bytes of all answers so far as they went over the wire, without their headers.
-    sent: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
 }
 
@@ -135,19 +133,18 @@ impl Spotify {
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let sent = Arc::new(AtomicUsize::new(0));
-        let (log, count, stopped) = (requests.clone(), sent.clone(), stop.clone());
+        let (log, stopped) = (requests.clone(), stop.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if stopped.load(Ordering::Acquire) {
                     break;
                 }
                 let Ok(stream) = stream else { continue };
-                let (handler, log, count) = (handler.clone(), log.clone(), count.clone());
-                std::thread::spawn(move || serve(stream, &*handler, &log, &count));
+                let (handler, log) = (handler.clone(), log.clone());
+                std::thread::spawn(move || serve(stream, &*handler, &log));
             }
         });
-        Spotify { port, requests, sent, stop }
+        Spotify { port, requests, stop }
     }
 }
 
@@ -159,7 +156,7 @@ impl Drop for Spotify {
     }
 }
 
-fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>, sent: &AtomicUsize) {
+fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
@@ -202,7 +199,6 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>, sent: 
         reply.status,
         body.len()
     );
-    sent.fetch_add(body.len(), Ordering::Relaxed);
     let mut stream = &stream;
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.write_all(&body);
@@ -266,6 +262,20 @@ fn track(name: &str, artist: &str, album: &str) -> String {
         r#"{{"album":{album},"artists":[{artist}],"duration_ms":215000,"explicit":false,"id":"{0}","is_local":false,"name":"{name}","type":"track","uri":"spotify:track:{0}"}}"#,
         id(name)
     )
+}
+
+/// Any song at all, at this address.
+pub(crate) fn tune(uri: &str) -> tint_ui::model::Track {
+    tint_ui::model::Track {
+        uri: uri.into(),
+        name: "Song".into(),
+        artists: Vec::new(),
+        album: None,
+        duration_ms: 200_000.0,
+        explicit: false,
+        art: None,
+        playable: true,
+    }
 }
 
 fn song_uri(name: &str) -> String {
@@ -414,7 +424,7 @@ impl Fetch for Pictures {
     }
 }
 
-/// What a sign-in of today asks for.
+/// What a sign-in asked for before artists could be followed.
 const SCOPE: &str = "user-library-read user-library-modify user-read-playback-state user-read-currently-playing user-modify-playback-state \
     playlist-read-private playlist-modify-private playlist-modify-public";
 
@@ -571,7 +581,7 @@ fn the_library_fills_home_the_sidebar_and_the_albums() {
 #[test]
 fn an_artist_hidden_from_home_stays_hidden_until_they_are_taken_back() {
     let folder = std::env::temp_dir().join(format!("tint-rune-hidden-{}", std::process::id()));
-    let vault = || Vault::at(folder.clone());
+    let vault = Vault::at(folder.clone());
     let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
     let ranked = |host: &Host| -> Vec<String> {
         let home = host.state.library.home.ready().expect("Home");
@@ -579,7 +589,7 @@ fn an_artist_hidden_from_home_stays_hidden_until_they_are_taken_back() {
         shelf.map_or(Vec::new(), |shelf| shelf.cards.iter().map(|card| card.title.clone()).collect())
     };
     let uri = format!("spotify:artist:{}", id("DaftPunk"));
-    let mut host = Host::open(|_| None, State::default(), nobody(), vault());
+    let mut host = Host::open(|_| None, State::default(), nobody(), vault.clone());
     host.until("Home is whole", |host| host.state.library.home.ready().is_some());
     host.send(Intent::HideArtist { uri: uri.clone(), hidden: true });
     assert_eq!(ranked(&host), ["MassiveAttack"]);
@@ -590,20 +600,14 @@ fn an_artist_hidden_from_home_stays_hidden_until_they_are_taken_back() {
     // Told nothing of it, Spotify still ranks them; the next run remembers all the same.
     assert_eq!(host.to("PUT", "/v1/me/library").len(), 0);
     drop(host);
-    let kept = vault();
-    let mut host = loop {
-        // Saved on a thread of its own, which ends with the vault it wrote for.
-        if kept.load::<Value>("library.json").is_some() {
-            break Host::open(|_| None, State::default(), nobody(), kept.clone());
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    vault.flush();
+    let mut host = Host::open(|_| None, State::default(), nobody(), vault.clone());
     host.until("Home is whole", |host| host.state.library.home.ready().is_some());
     assert_eq!((ranked(&host), host.state.library.hidden.len()), (vec!["MassiveAttack".into()], 1));
     host.send(Intent::HideArtist { uri, hidden: false });
     assert_eq!((ranked(&host).len(), host.state.library.hidden.len()), (2, 0));
     // A save still on its way would make the folder again after it is gone.
-    kept.flush();
+    vault.flush();
     drop(host);
     let _ = std::fs::remove_dir_all(&folder);
 }
@@ -635,12 +639,11 @@ fn remembering(name: &str) -> (std::path::PathBuf, Vault) {
         played_at: tint_history::now() - ago,
         listened_seconds: 100,
     };
-    let song = |name: &str| format!("spotify:track:{}", id(name));
-    history.keep(play(song("Aerodynamic"), 900.0));
-    history.keep(play(song("Voyager"), 600.0));
+    history.keep(play(song_uri("Aerodynamic"), 900.0));
+    history.keep(play(song_uri("Voyager"), 600.0));
     // Only the page of YouTube Music can play this one.
     history.keep(play("youtube:made-up".into(), 300.0));
-    history.keep(play(song("Aerodynamic"), 60.0));
+    history.keep(play(song_uri("Aerodynamic"), 60.0));
     history.flush();
     (folder, vault)
 }
@@ -865,8 +868,7 @@ fn a_playlist_loads_page_after_page_and_its_second_copy_of_a_song_starts_where_i
     assert_eq!((page.more, page.loading), (false, false));
     assert_eq!((page.kind, page.title.as_str(), page.byline.as_str(), &page.note), (CollectionKind::Playlist, "Mine", "me", &None));
     // Two rows of one song are two rows.
-    let mut ids: Vec<u64> = page.entries.iter().map(|entry| entry.id).collect();
-    ids.dedup();
+    let ids: std::collections::HashSet<u64> = page.entries.iter().map(|entry| entry.id).collect();
     assert_eq!(ids.len(), 149);
     assert_eq!(page.entries[119].track.uri, page.entries[0].track.uri);
 
@@ -1243,10 +1245,7 @@ fn a_picked_song_stays_on_the_bar_until_spotify_has_it_and_not_for_ever() {
         "/v1/me/player/devices" => devices(&[device("desk", true, false)]),
         _ => None,
     });
-    let pick = |name: &str| {
-        let song: tint_web::Track = serde_json::from_str(&track(name, "DaftPunk", "Discovery")).unwrap();
-        Intent::Play(Play::Track(catalog::track(&song)))
-    };
+    let pick = |name: &str| Intent::Play(Play::Track(here::song(name)));
     let shown = |host: &Host| host.state.player.track.as_ref().map(|track| track.name.clone());
     host.until("the song", |host| host.state.player.track.is_some() && host.settled());
     assert_eq!((shown(&host).as_deref(), host.state.player.generation), (Some("Voyager"), 1));
@@ -1296,14 +1295,13 @@ fn a_device_that_plays_what_has_no_name_is_looked_at_as_often_as_one_with_a_song
 #[test]
 fn a_home_that_was_left_open_is_read_again_when_the_window_is_back_in_view() {
     let mut host = Host::start(|_| None);
-    let asked = |host: &Host| host.to("GET", "/v1/me/player/recently-played").len();
     host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
     for (away, times) in [(300.0, 1), (301.0, 2), (300.0, 2)] {
         host.state.visible = false;
         host.session.poll(&mut host.state);
         host.state.now += away;
         host.state.visible = true;
-        host.until("the window back in view", |host| asked(host) == times && host.settled());
+        host.until("the window back in view", |host| libraries(host) == times && host.settled());
         assert!(matches!(host.state.library.home, Loadable::Ready(_)), "what was there stays until then");
     }
 }
@@ -1434,8 +1432,7 @@ fn with_no_device_and_no_history_the_transport_is_off_and_a_start_says_why() {
     host.send(Intent::Transport(Command::TogglePlayPause));
     assert_eq!(host.session.wake_at(), Some(10.0));
 
-    let song: tint_web::Track = serde_json::from_str(&track("Voyager", "DaftPunk", "Discovery")).unwrap();
-    host.send(Intent::Play(Play::Track(catalog::track(&song))));
+    host.send(Intent::Play(Play::Track(here::song("Voyager"))));
     assert_eq!(host.state.player.transport.playback, Playback::Loading);
     host.until("the refusal", |host| host.message().is_some());
     assert!(host.message().unwrap().starts_with("No Spotify device is active."), "{:?}", host.message());
@@ -1452,8 +1449,7 @@ fn with_no_device_and_no_history_the_transport_is_off_and_a_start_says_why() {
 fn a_start_goes_to_the_only_device_when_none_is_active() {
     let mut host = Host::start(|request| if request.path == "/v1/me/player/devices" { devices(&[device("kitchen", false, false), device("car", false, true)]) } else { None });
     host.until("the first look", Host::settled);
-    let song: tint_web::Track = serde_json::from_str(&track("Voyager", "DaftPunk", "Discovery")).unwrap();
-    host.send(Intent::Play(Play::Track(catalog::track(&song))));
+    host.send(Intent::Play(Play::Track(here::song("Voyager"))));
     host.until("the start is sent", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
     let start = &host.to("PUT", "/v1/me/player/play")[0];
     assert_eq!(start.line(), "PUT /v1/me/player/play?device_id=kitchen");
@@ -1881,8 +1877,7 @@ fn a_queue_answered_after_its_panel_closed_isnt_shown_and_a_queued_song_starts_t
         "/v1/me/player/devices" => devices(&[device("desk", true, false)]),
         "/v1/me/player/queue" => {
             held.wait();
-            let next = [track("Aerodynamic", "DaftPunk", "Discovery"), track("Teardrop", "MassiveAttack", "Mezzanine")];
-            Reply::json(format!(r#"{{"currently_playing":{},"queue":[{}]}}"#, track("Voyager", "DaftPunk", "Discovery"), next.join(",")))
+            queue("Voyager", &["Aerodynamic", "Teardrop"])
         }
         _ => None,
     });
@@ -1941,10 +1936,7 @@ fn an_open_panel_is_asked_for_again_once_spotify_has_done_what_it_was_told() {
                 Some(Reply { body: reply.body.replace("desk", active), ..reply })
             }
             "/v1/me/player/devices" => devices(&[device("desk", active == "desk", false), device("phone", active == "phone", false)]),
-            "/v1/me/player/queue" => {
-                let next = track(if song == "Voyager" { "Aerodynamic" } else { "Windowlicker" }, "DaftPunk", "Discovery");
-                Reply::json(format!(r#"{{"currently_playing":{},"queue":[{next}]}}"#, track(song, "DaftPunk", "Discovery")))
-            }
+            "/v1/me/player/queue" => queue(song, &[if song == "Voyager" { "Aerodynamic" } else { "Windowlicker" }]),
             _ => None,
         }
     });
@@ -1972,6 +1964,14 @@ fn an_open_panel_is_asked_for_again_once_spotify_has_done_what_it_was_told() {
 
 // MARK: Covers
 
+/// Covers that come from `Pictures`, and a window that has none yet.
+fn covering() -> (Covers, Pictures, Receiver<()>, State) {
+    let (wake, woken) = waker();
+    let pictures = Pictures::default();
+    let source = pictures.clone();
+    (Covers::new(move || source.clone(), wake), pictures, woken, State::default())
+}
+
 fn until(woken: &Receiver<()>, what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done() {
@@ -1982,11 +1982,7 @@ fn until(woken: &Receiver<()>, what: &str, mut done: impl FnMut() -> bool) {
 
 #[test]
 fn a_missed_cover_is_fetched_at_the_size_it_is_drawn_and_a_broken_one_is_left_alone_for_a_while() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     state.art.set_density(2.0);
     let images: Vec<tint_web::Image> = serde_json::from_str(IMAGES).unwrap();
     let cover = catalog::art(&images).unwrap();
@@ -2014,8 +2010,7 @@ fn a_missed_cover_is_fetched_at_the_size_it_is_drawn_and_a_broken_one_is_left_al
     assert_eq!(pictures.asked(), ["https://covers.test/300", "https://covers.test/640"]);
 
     // The playing song's cover is also read for the backdrop's colours.
-    let song: tint_web::Track = serde_json::from_str(&track("Voyager", "DaftPunk", "Discovery")).unwrap();
-    state.player.track = Some(catalog::track(&song));
+    state.player.track = Some(here::song("Voyager"));
     until(&woken, "the colours", || {
         covers.poll(&mut state);
         state.art.palette(&cover).is_some()
@@ -2045,11 +2040,7 @@ fn a_missed_cover_is_fetched_at_the_size_it_is_drawn_and_a_broken_one_is_left_al
 
 #[test]
 fn a_cover_scrolled_past_before_it_arrived_is_no_longer_waited_for() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     let (shown, passed) = (ArtId::from("https://covers.test/shown"), ArtId::from("https://covers.test/slow"));
     assert!(state.art.get(&shown, 40.0).is_none());
     until(&woken, "the cover that stays", || {
@@ -2093,11 +2084,7 @@ fn a_cover_scrolled_past_before_it_arrived_is_no_longer_waited_for() {
 /// Each view is of the whole page.
 #[test]
 fn covers_that_come_one_after_another_share_a_view() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     let of = |name: &str| ArtId::from(format!("https://covers.test/{name}").as_str());
     let (first, second, third, slow) = (of("first"), of("second"), of("third"), of("slow"));
     // A page with four covers, one of which takes its time.
@@ -2145,11 +2132,7 @@ fn covers_that_come_one_after_another_share_a_view() {
 /// again, and be built again for the answer, for as long as it was open.
 #[test]
 fn a_cover_drawn_larger_than_any_is_decoded_is_asked_for_once() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, _, woken, mut state) = covering();
     state.art.set_density(2.0);
     let cover = ArtId::from("https://covers.test/large");
     until(&woken, "the cover", || {
@@ -2166,11 +2149,7 @@ fn a_cover_drawn_larger_than_any_is_decoded_is_asked_for_once() {
 /// Nothing on the screen asks for it yet.
 #[test]
 fn the_next_songs_cover_is_ready_as_large_as_the_one_that_is_on_and_its_colours_with_it() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     let cover = |name: &str| ArtId::from(format!("https://covers.test/{name}").as_str());
     let (on, next, slow) = (cover("on"), cover("next"), cover("slow"));
     state.player.track = Some(tint_ui::model::Track { art: Some(on.clone()), ..here::song("Voyager") });
@@ -2209,11 +2188,7 @@ fn the_next_songs_cover_is_ready_as_large_as_the_one_that_is_on_and_its_colours_
 /// They come while the window is made.
 #[test]
 fn covers_that_were_got_ready_are_in_the_first_picture_and_the_ones_it_has_no_use_for_are_let_go() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     let cover = |name: &str| ArtId::from(format!("https://covers.test/{name}").as_str());
     let (tile, row, slow) = (cover("tile"), cover("row"), cover("slow"));
     covers.prepare(vec![(tile.clone(), 300), (row.clone(), 80), (slow.clone(), 80)]);

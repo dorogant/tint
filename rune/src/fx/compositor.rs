@@ -7,7 +7,7 @@
 //! for any of it: a slot that Rune moves on a spring or a `Tween` carries its material along.
 
 use super::{
-    BACKDROP, BAND, BARS, CLEAR, CRYSTAL, DEPTH, EDGED, FLIP, FROSTED, GLASS, GLIMPSE, GLOSS, GLOW, Glow, MESH, METAL,
+    BACKDROP, BAND, BARS, CLEAR, CRYSTAL, DEPTH, EDGED, FLIP, FROSTED, GLASS, GLIMPSE, GLOSS, GLOW, MESH, METAL,
     MISTED, OWN_PALETTE, PILL, PLAYHEAD, PULSE, RIBS, RIPPLE, RIPPLE_LIFE, SHED, SHEER, Scene, VEIL, both, channels, flow_of, hex, layer,
     metal_of, packed, plate,
 };
@@ -445,10 +445,9 @@ impl Slot {
 
     /// The light round a disc in the cover's colours, if that is what this is.
     fn halo(&self) -> Option<Halo> {
-        let [style, color, strength, reach] = self.data;
+        let [color, strength, reach, _] = self.data;
         let round = self.radius * 2.0 > self.rect[2].max(self.rect[3]) - 1.0;
-        let own = style == Glow::Aura as u32 as f32 && color < 0.0;
-        (own && round).then_some(Halo { rect: self.rect, clip: self.clip, cut: self.cut?, scale: self.scale, wide: 1.0, strength, reach, side: [0.0; 3] })
+        (color < 0.0 && round).then_some(Halo { rect: self.rect, clip: self.clip, cut: self.cut?, scale: self.scale, wide: 1.0, strength, reach, side: [0.0; 3] })
     }
 }
 
@@ -657,7 +656,7 @@ impl Plan {
             PILL => {
                 let on = match variant {
                     CLEAR => pill::Ground::Background,
-                    MISTED | SHEER => pill::Ground::Pane { veil: data[0], sheer: variant == SHEER },
+                    SHEER => pill::Ground::Pane { veil: data[0] },
                     _ => pill::Ground::Drawn,
                 };
                 self.at.push((index, Piece::Pill(self.pills.len())));
@@ -683,7 +682,7 @@ impl Plan {
                 self.moving |= moment.alive;
             }
             // Metal as its slot wears it, wherever that is.
-            METAL if let Some(cut) = slot.cut && data[1] <= 0.0 && data[3] > 0.5 => {
+            METAL if let Some(cut) = slot.cut => {
                 self.at.push((index, Piece::Coin(self.coins.len())));
                 self.coins.push(Coin { rect, radius, clip, cut, scale, metal: metal_of(data, slot.least) });
                 self.moving |= moment.alive;
@@ -777,8 +776,8 @@ impl Plan {
     /// Whether any glass in it looks through one of these.
     fn looks_through(&self, these: &[u32]) -> bool {
         let small = self.pills.iter().filter_map(|pill| match pill.on {
-            pill::Ground::Background | pill::Ground::Pane { sheer: false, .. } => Some(&MISTED),
-            pill::Ground::Pane { sheer: true, .. } => Some(&SHEER),
+            pill::Ground::Background => Some(&MISTED),
+            pill::Ground::Pane { .. } => Some(&SHEER),
             pill::Ground::Drawn => None,
         });
         self.through.iter().chain(self.glass.iter().flatten().map(|(looks, _)| looks)).chain(small).any(|looks| these.contains(looks))
@@ -1043,10 +1042,7 @@ impl Cache {
             let (sharp, soft) = (background.as_ref().map(|(.., view)| view), frost.background());
             match on {
                 pill::Ground::Background => Some(pill::Through { soft: soft?, sharp: (sharp?, come) }),
-                pill::Ground::Pane { sheer, .. } => {
-                    let soft = if sheer { frost.sheer() } else { soft }?;
-                    Some(pill::Through { soft, sharp: (soft, 0.0) })
-                }
+                pill::Ground::Pane { .. } => frost.sheer().map(|soft| pill::Through { soft, sharp: (soft, 0.0) }),
                 pill::Ground::Drawn => None,
             }
         });

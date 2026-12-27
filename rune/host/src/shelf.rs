@@ -415,25 +415,12 @@ fn sweep(folder: &Path, capacity: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::tests::Folder;
     use std::fs::File;
 
-    struct Folder(PathBuf);
-
     impl Folder {
-        fn new(name: &str) -> Folder {
-            let folder = std::env::temp_dir().join(format!("tint-shelf-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            Folder(folder)
-        }
-
         fn answers(&self) -> Arc<Answers> {
             Answers::of(&Vault::at(self.0.clone())).unwrap()
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

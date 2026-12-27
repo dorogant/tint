@@ -130,7 +130,7 @@ impl Media {
         Media { computer, keys, pressed, panel: None, shown: None, told: None, cover: None, address: None }
     }
 
-    /// With no window whose covers it could share.
+    /// With no window to have a cover from.
     #[cfg(test)]
     pub fn follow(&mut self, state: &State, here: bool) {
         self.follow_from(state, here, None);
@@ -183,12 +183,9 @@ impl Media {
 
     fn fetch(&self, address: String, covers: Option<Arc<dyn Fetch>>) -> Receiver<Vec<u8>> {
         let (sender, cover) = mpsc::channel();
-        let (computer, wake) = (self.computer.clone(), self.keys.wake.clone());
+        let wake = self.keys.wake.clone();
         thread::spawn(move || {
-            let file = match covers {
-                Some(covers) => covers.fetch(&address).ok(),
-                None => computer.fetch(&address),
-            };
+            let file = covers.and_then(|covers| covers.fetch(&address).ok());
             if file.is_some_and(|file| sender.send(file).is_ok()) {
                 wake();
             }
@@ -226,11 +223,6 @@ pub fn this_computer(keys: Keys) -> Option<Box<dyn Panel>> {
     return Some(Box::new(mac::Center::join(keys)));
     #[cfg(windows)]
     return windows::Controls::join(keys).ok().map(|controls| Box::new(controls) as Box<dyn Panel>);
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = keys;
-        None
-    }
 }
 
 /// The window the songs belong to, for a system whose panel belongs to one.
@@ -252,6 +244,7 @@ pub mod tests {
     use super::*;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
+    use tint_artwork::FetchError;
     use tint_ui::model::{AlbumRef, ArtId, ArtistRef};
     use tint_ui::player::Clock;
 
@@ -270,10 +263,6 @@ pub mod tests {
         pub fn told(&self) -> Vec<String> {
             std::mem::take(&mut self.told.lock().unwrap())
         }
-        /// The covers it had to download by itself.
-        pub fn asked(&self) -> Vec<String> {
-            self.asked.lock().unwrap().clone()
-        }
         pub fn press(&self, key: Key) {
             self.keys.lock().unwrap().as_ref().expect("a panel that was joined").press(key);
         }
@@ -291,7 +280,7 @@ pub mod tests {
             true
         }
         fn cover(&mut self, file: Vec<u8>) {
-            // This computer's are a line of words. The window's own source brings pictures.
+            // Its own are a line of words. The window's source brings pictures.
             let line = String::from_utf8(file).unwrap_or_else(|file| format!("the picture, {} bytes", file.as_bytes().len()));
             self.told.lock().unwrap().push(line);
         }
@@ -302,10 +291,14 @@ pub mod tests {
             *self.keys.lock().unwrap() = Some(keys);
             Some(Box::new(self.clone()))
         }
-        fn fetch(&self, address: &str) -> Option<Vec<u8>> {
+    }
+
+    /// Covers for the tests that have no window to share them with.
+    impl Fetch for Paper {
+        fn fetch(&self, address: &str) -> Result<Vec<u8>, FetchError> {
             self.asked.lock().unwrap().push(address.to_owned());
             drop(self.slow.lock());
-            (!address.ends_with("none")).then(|| format!("the picture at {address}").into_bytes())
+            if address.ends_with("none") { Err(FetchError::Status(404)) } else { Ok(format!("the picture at {address}").into_bytes()) }
         }
     }
 
@@ -343,7 +336,7 @@ pub mod tests {
         start(&mut state, "Rain");
         let slow = paper.slow.clone();
         let slow = slow.lock().unwrap();
-        media.follow(&state, true);
+        media.follow_from(&state, true, Some(Arc::new(paper.clone())));
         assert_eq!(paper.told(), ["Rain by One, Two on Album, https://covers.test/300", "plays at 0"]);
         drop(slow);
 
@@ -430,7 +423,7 @@ pub mod tests {
         // Every cover asked for until nothing more is on its way.
         let mut asked = |state: &State| {
             let until = Instant::now() + Duration::from_secs(5);
-            media.follow(state, true);
+            media.follow_from(state, true, Some(Arc::new(paper.clone())));
             while media.cover.is_some() && Instant::now() < until {
                 media.follow(state, true);
             }

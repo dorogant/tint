@@ -27,8 +27,6 @@ struct Coin {
 }
 
 @group(0) @binding(0) var<uniform> coin: Coin;
-@group(1) @binding(0) var nothing: texture_2d<f32>;
-@group(1) @binding(1) var smoothing: sampler;
 
 struct Corner {
     @builtin(position) position: vec4<f32>,
@@ -43,13 +41,6 @@ fn quad_vertex(@builtin(vertex_index) id: u32) -> Corner {
     let at = mix(from, to, vec2<f32>(f32(id & 1u), f32(id >> 1u)));
     let clip = at / coin.window.xy * 2.0 - 1.0;
     return Corner(vec4<f32>(clip.x, -clip.y, 0.0, 1.0), at);
-}
-
-// Pixels from the edge of a box round its middle, less than nothing inside it.
-fn past(from: vec2<f32>, half: vec2<f32>, round: f32) -> f32 {
-    let radius = min(round, min(half.x, half.y));
-    let corner = abs(from) - (half - radius);
-    return length(max(corner, vec2<f32>(0.0))) + min(max(corner.x, corner.y), 0.0) - radius;
 }
 
 // The arrangement `rune-fx` gives every coin, hashed: the two that bend the ripples, the broad

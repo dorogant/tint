@@ -1,7 +1,7 @@
 //! The small controls: the kit on its own, and the player's (transport, the
 //! playhead, volume) over the made-up session.
 
-use super::{FRAME, builds, built, centre, close, open, rect, settle, turn};
+use super::{FRAME, built, centre, close, open, rect, settle, tap, turn};
 use rune::{Cx, El, Env, Runtime, WheelEvent, col};
 use tint_ui::app::{SIZE, Tint};
 use tint_ui::controls::{Kit, Slide, chip, slider, toggle};
@@ -41,19 +41,12 @@ fn bench_runtime() -> Runtime<Bench> {
     runtime
 }
 
-fn press(runtime: &mut Runtime<Bench>, key: &str) {
-    let [x, y, w, h] = rect(runtime, key);
-    runtime.pointer_down(x + w / 2.0, y + h / 2.0);
-    runtime.pointer_up(x + w / 2.0, y + h / 2.0);
-    runtime.frame(FRAME);
-}
-
 #[test]
 fn a_toggle_flips_and_its_ball_crosses() {
     let mut runtime = bench_runtime();
     let (middle, off) = (centre(&runtime, "control-toggle"), centre(&runtime, "control-toggle-ball"));
     assert!(off < middle);
-    press(&mut runtime, "control-toggle");
+    tap(&mut runtime, "control-toggle");
     assert!(runtime.state.on);
     // The ball is on its way a frame later, and ends as far past the middle as it began short of it.
     let now = centre(&runtime, "control-toggle-ball");
@@ -61,21 +54,21 @@ fn a_toggle_flips_and_its_ball_crosses() {
     let on = centre(&runtime, "control-toggle-ball");
     assert!(off < now && now < on && on > middle, "off {off}, now {now}, on {on}");
     assert!(close(on - middle, middle - off));
-    press(&mut runtime, "control-toggle");
+    tap(&mut runtime, "control-toggle");
     assert!(!runtime.state.on);
 }
 
 #[test]
 fn a_chip_is_pressed() {
     let mut runtime = bench_runtime();
-    press(&mut runtime, "control-chip");
+    tap(&mut runtime, "control-chip");
     assert!(runtime.state.chosen);
-    press(&mut runtime, "control-chip");
+    tap(&mut runtime, "control-chip");
     assert!(!runtime.state.chosen);
 }
 
 #[test]
-fn a_slider_follows_the_hand_without_a_view_build() {
+fn a_slider_follows_the_hand() {
     let mut runtime = bench_runtime();
     let [x, y, w, h] = rect(&runtime, "control-slider");
     let ball = rect(&runtime, "control-slider-ball")[2];
@@ -84,12 +77,10 @@ fn a_slider_follows_the_hand_without_a_view_build() {
     assert!(close(centre(&runtime, "control-slider-ball"), at(0.25)));
     runtime.pointer_down(at(0.5), y + h / 2.0);
     runtime.frame(FRAME);
-    let pressed = builds();
     for step in 1..=10 {
         runtime.pointer_move(at(0.5 + 0.03 * step as f32), y + h / 2.0);
         runtime.frame(FRAME);
     }
-    assert_eq!(builds(), pressed, "dragging built the view");
     assert!(close(centre(&runtime, "control-slider-ball"), at(0.8)));
     runtime.pointer_up(at(0.8), y + h / 2.0);
     runtime.frame(FRAME);

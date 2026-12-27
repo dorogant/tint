@@ -52,9 +52,8 @@ pub enum Disconnect {
 /// A recoverable trouble shown above the player without covering the library.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
-    /// Playback had connected and no longer is. `signing_in` greys "Sign in again"
-    /// while a sign-in is already under way.
-    Disconnected { reason: Disconnect, signing_in: bool },
+    /// Playback had connected and no longer is.
+    Disconnected { reason: Disconnect },
     /// What the engine said about the song it could not play.
     Error(String),
     Message(String),

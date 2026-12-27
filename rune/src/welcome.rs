@@ -619,18 +619,11 @@ fn waits(app: &Tint, words: Option<El>) -> El {
 fn entry(app: &Tint, key: &'static str, prompt: &str, edit: fn(&mut Tint) -> &mut TextEdit, text: &TextEdit, submit: fn(&mut Tint, &mut Tx), take: Take) -> El {
     let s = app.scale();
     let height = s.px(42.0);
-    let mut input = form::typed(app, text, 14.0)
+    let mut input = form::typed(app, text, 14.0, height)
         .key(key)
         .label(t(prompt))
-        .single_line()
         .max_len(512)
         .placeholder(t(prompt), WHITE.alpha(0.45))
-        .color(WHITE)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h(height)
-        .align_y(Align::Center)
         .on_edit(edit)
         .on_submit(submit)
         .on_input_paste(move |app: &mut Tint, content, tx: &mut Tx| take(app, content.text(), tx));
@@ -995,15 +988,9 @@ pub(crate) fn offer(app: &Tint) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Backend;
+    use crate::app::tests::Nobody;
     use crate::model::{DeveloperApp, Engine};
     use crate::player::notice::{NO_DEVICE, notice};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     /// Everything a sign-in is refused with.
     const REFUSALS: [&str; 10] = [

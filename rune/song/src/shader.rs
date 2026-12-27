@@ -1,15 +1,6 @@
 //! The shaders, as WGSL written after `ReactiveShader` in the Mac app, whose own of these
 //! kinds haven't changed since. Each kind is its own module: the prelude every kind shares,
 //! then its own source.
-//!
-//! Metal's `half` (16 bits, 11 of them mantissa) is `f32` throughout. On the
-//! Mac's own GPU that leaves 2.0% to 4.8% of a 973x616 picture's bytes one code
-//! value from Metal's, and in the fully clear picture 0.004% two away, as measured with
-//! the crate these came from. What `half` rounded and `f32` doesn't:
-//! - `noise`: its four corners and the blend between them, to 1/2048 at the coarsest;
-//! - the ink, its fill, the strands and every product of them, to about a
-//!   sixteenth of a code value at the brightness Fluid has;
-//! - the last sum of colour and dither, which decides the byte.
 
 /// What every kind's shader begins with.
 pub const PRELUDE: &str = include_str!("shaders/prelude.wgsl");

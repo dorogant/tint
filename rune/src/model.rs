@@ -61,14 +61,7 @@ pub struct Track {
 
 impl Track {
     pub fn artist_line(&self) -> String {
-        let mut line = String::new();
-        for (index, artist) in self.artists.iter().enumerate() {
-            if index > 0 {
-                line.push_str(", ");
-            }
-            line.push_str(&artist.name);
-        }
-        line
+        self.artists.iter().map(|artist| artist.name.as_str()).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -1040,11 +1033,6 @@ impl Artwork {
 
     pub fn set_palette(&mut self, id: ArtId, palette: Palette) {
         self.palettes.insert(id, palette);
-    }
-
-    pub fn remove(&mut self, id: &ArtId) {
-        self.palettes.remove(id);
-        self.covers.remove(id);
     }
 
     /// The covers views missed since the last call, each with the largest side in

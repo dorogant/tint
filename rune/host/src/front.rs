@@ -7,7 +7,7 @@
 //! along. So the system is asked too, whenever the window is polled. It answers from what it
 //! has told the process already, in well under a microsecond.
 
-/// False off the main thread, where the Mac can't be asked, and on other systems.
+/// False off the main thread, where the Mac can't be asked.
 pub fn leads() -> bool {
     system::leads()
 }
@@ -47,17 +47,6 @@ mod system {
     }
 
     /// A trackpad there can be told to. Its driver turns the wheel round then, which nobody is told of.
-    pub fn scrolls_along() -> bool {
-        false
-    }
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-mod system {
-    pub fn leads() -> bool {
-        false
-    }
-
     pub fn scrolls_along() -> bool {
         false
     }

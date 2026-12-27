@@ -133,12 +133,6 @@ pub(super) fn play(behind: Behind) -> Box<dyn Play> {
     }
 }
 
-/// From 0 at `from` to 1 at `to`, and slow at both ends.
-fn eased(from: f32, to: f32, at: f32) -> f32 {
-    let part = ((at - from) / (to - from)).clamp(0.0, 1.0);
-    part * part * (3.0 - 2.0 * part)
-}
-
 /// These as a texture of 16-bit floats has them, at the end of `cells`. What is too small for one is nothing.
 fn halves(values: &[f32], cells: &mut Vec<u8>) {
     cells.reserve(values.len() * 2);
@@ -240,8 +234,7 @@ mod tests {
             let [across, down] = play.field();
             let Told { rows, cells, own } = told(&mut *play);
             let bytes = match look(behind).field {
-                g::TextureFormat::R16Float => 2,
-                g::TextureFormat::Rg16Float | g::TextureFormat::Rgba8Unorm => 4,
+                g::TextureFormat::Rgba8Unorm => 4,
                 g::TextureFormat::Rgba16Float => 8,
                 other => panic!("{other:?}"),
             };

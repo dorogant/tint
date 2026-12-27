@@ -141,6 +141,14 @@ pub(super) fn open_gate() -> Gate {
     gate
 }
 
+/// An engine that has just been started, at a Spotify that answers as `api` does.
+fn started(api: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> (Arc<Deck>, Host) {
+    let deck = Arc::new(Deck::default());
+    let mut host = Host::open(api, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    (deck, host)
+}
+
 pub(super) fn song(name: &str) -> tint_ui::model::Track {
     catalog::track(&serde_json::from_str::<tint_web::Track>(&track(name, "DaftPunk", "Discovery")).unwrap())
 }
@@ -221,10 +229,7 @@ fn a_song_taken_over_comes_with_its_artist_and_its_place() {
     };
     // The engine names it before Spotify answers, or not at all until it plays.
     for names in [true, false] {
-        let deck = Arc::new(Deck::default());
-        let paused = move |request: &Request| if request.is("GET", "/v1/me/player") { voyager() } else { None };
-        let mut host = Host::open(paused, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-        host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+        let (deck, mut host) = started(move |request| if request.is("GET", "/v1/me/player") { voyager() } else { None });
         deck.says(CONNECTED);
         if names {
             sparse("Voyager").into_iter().for_each(|event| deck.says(event));
@@ -249,7 +254,7 @@ fn a_song_taken_over_comes_with_its_artist_and_its_place() {
     }
 
     // Another song was picked while Spotify thought about it.
-    let (deck, gate) = (Arc::new(Deck::default()), Gate::default());
+    let gate = Gate::default();
     let held = gate.clone();
     let slow = move |request: &Request| {
         if !request.is("GET", "/v1/me/player") {
@@ -258,17 +263,13 @@ fn a_song_taken_over_comes_with_its_artist_and_its_place() {
         held.wait();
         voyager()
     };
-    let mut host = Host::open(slow, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, mut host) = started(slow);
     deck.says(CONNECTED);
     host.until("the bar is the engine's", |host| !host.state.connect.remote);
     host.send(Intent::Play(Play::Track(song("Aerodynamic"))));
     gate.open();
     // The panel's question is asked after it on the same thread, and answered after it.
-    host.state.connect.available = true;
-    host.state.toolbar.open = Some(tint_ui::model::ConnectSection::Devices);
-    host.send(Intent::RefreshConnect(tint_ui::model::ConnectSection::Devices));
-    host.until("a later answer", |host| !host.to("GET", "/v1/me/player/devices").is_empty() && !host.state.connect.loading);
+    behind(&mut host);
     assert_eq!((shown(&host), bar(&host).1), (Some("Aerodynamic"), 0.0));
 }
 
@@ -312,9 +313,7 @@ fn report(deck: &Deck, status: CoreEvent, volume: u16, elsewhere: bool) {
 /// this computer was.
 #[test]
 fn another_devices_volume_is_shown_and_not_kept() {
-    let deck = Arc::new(Deck::default());
-    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, mut host) = started(|_| None);
     let levels = |host: &Host| (host.state.player.volume, host.state.settings.volume);
     let playing = CoreEvent::Playing { position_ms: 0.0 };
     deck.says(CONNECTED);
@@ -353,9 +352,7 @@ fn another_devices_volume_is_shown_and_not_kept() {
 
 #[test]
 fn an_album_and_a_list_start_here_as_the_page_asked() {
-    let deck = Arc::new(Deck::default());
-    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, mut host) = started(|_| None);
     deck.says(CONNECTED);
     host.until("the bar is the engine's", |host| !host.state.connect.remote);
     deck.told();
@@ -372,7 +369,7 @@ fn an_album_and_a_list_start_here_as_the_page_asked() {
 /// song before it goes on until then. The bar is about the one that was picked all the same.
 #[test]
 fn a_song_of_an_artists_starts_here_with_more_of_theirs_and_is_one_song() {
-    let (deck, gate) = (Arc::new(Deck::default()), Gate::default());
+    let gate = Gate::default();
     let held = gate.clone();
     let api = move |request: &Request| {
         if request.path.starts_with("/v1/albums/") {
@@ -380,8 +377,7 @@ fn a_song_of_an_artists_starts_here_with_more_of_theirs_and_is_one_song() {
         }
         pages::discography(request, 20)
     };
-    let mut host = Host::open(api, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, mut host) = started(api);
     deck.says(CONNECTED);
     host.until("the bar is the engine's", |host| !host.state.connect.remote);
     deck.plays("Voyager");
@@ -457,9 +453,7 @@ fn without_soloist_or_a_key_a_song_goes_to_the_other_device() {
 
 #[test]
 fn a_computer_waiting_to_be_paired_leaves_the_bar_with_the_other_device() {
-    let deck = Arc::new(Deck::default());
-    let mut host = Host::open(kitchen, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, mut host) = started(kitchen);
     deck.says(CoreEvent::AwaitingPairing { device_name: "Tint".into() });
     host.until("it says what to pick", |host| host.state.engine.stage == Stage::Pairing("Tint".into()));
     assert_eq!(host.state.player.notice, None);
@@ -494,9 +488,7 @@ fn a_song_that_waits_for_a_device_to_be_chosen_plays_on_this_computer_when_that_
 
 #[test]
 fn a_refused_key_says_so_and_trying_again_leaves_the_bar_alone() {
-    let deck = Arc::new(Deck::default());
-    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, mut host) = started(|_| None);
     deck.told();
     deck.says(CoreEvent::LoginFailed { message: "Not this key.".into(), refused: true });
     host.until("the refusal", |host| host.state.engine.stage == Stage::Failed("Not this key.".into()));
@@ -530,14 +522,8 @@ fn after_a_player_that_is_past_its_days_the_newer_one_is_started() {
 
 #[test]
 fn stopping_here_ends_the_engine_and_steers_the_other_device_again() {
-    let deck = Arc::new(Deck::default());
-    let mut host = Host::open(
-        |request| if request.is("GET", "/v1/me/player") { playing(&track("Teardrop", "MassiveAttack", "Mezzanine"), true, 5_000) } else { None },
-        chosen(),
-        finds(&deck, Some("a-key"), Vault::default(), open_gate()),
-        Vault::default(),
-    );
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let elsewhere = |request: &Request| if request.is("GET", "/v1/me/player") { playing(&track("Teardrop", "MassiveAttack", "Mezzanine"), true, 5_000) } else { None };
+    let (deck, mut host) = started(elsewhere);
     deck.says(CONNECTED);
     deck.plays("Voyager");
     host.until("it plays here", |host| shown(host) == Some("Voyager"));
@@ -652,9 +638,7 @@ fn logging_out_forgets_the_key_and_whose_player_it_was_and_disconnecting_the_lib
 /// Soloist says about once a second where the song is. A poll that reports a change has the whole view built.
 #[test]
 fn a_position_that_agrees_with_the_bar_is_no_change() {
-    let deck = Arc::new(Deck::default());
-    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, mut host) = started(|_| None);
     deck.says(CONNECTED);
     deck.plays("Voyager");
     // Whether it is liked is asked after everything else that a song brings with it.
@@ -678,9 +662,7 @@ fn a_position_that_agrees_with_the_bar_is_no_change() {
 /// Back in view, the one that plays by then is asked about, and none that came and went.
 #[test]
 fn songs_that_come_and_go_behind_a_hidden_window_are_not_asked_about() {
-    let deck = Arc::new(Deck::default());
-    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, mut host) = started(|_| None);
     deck.says(CONNECTED);
     // The devices are asked for on the same thread, behind whatever the song had asked: once they are back, so is that.
     let plays = |host: &mut Host, name: &str| {
@@ -718,7 +700,6 @@ fn behind(host: &mut Host) {
 
 /// An engine that plays at a window in front, and LRCLIB, which knows words for every song. It answers once `hold` is open.
 fn sung(hold: Gate) -> (Arc<Deck>, Host) {
-    let deck = Arc::new(Deck::default());
     let words = move |request: &Request| {
         if request.path != "/api/get" {
             return None;
@@ -726,8 +707,7 @@ fn sung(hold: Gate) -> (Arc<Deck>, Host) {
         hold.wait();
         Reply::json(format!(r#"{{"syncedLyrics":"[00:02]{}"}}"#, request.param("track_name").unwrap()))
     };
-    let mut host = Host::open(words, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, host) = started(words);
     deck.says(CONNECTED);
     (deck, host)
 }
@@ -739,7 +719,7 @@ fn sing(deck: &Deck, host: &mut Host, name: &str) {
     host.until("its words, if they were asked for", |host| host.state.player.lyrics != Lyrics::Loading);
 }
 
-fn words(host: &Host) -> Option<&str> {
+pub(super) fn words(host: &Host) -> Option<&str> {
     match &host.state.player.lyrics {
         Lyrics::Synced(lines) => lines.first().map(|line| line.text.as_str()),
         _ => None,
@@ -814,9 +794,7 @@ fn words_that_come_while_the_window_is_hidden_are_there_on_return() {
 
 #[test]
 fn the_engine_goes_with_the_session() {
-    let deck = Arc::new(Deck::default());
-    let mut host = Host::open(|_| None, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
-    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    let (deck, host) = started(|_| None);
     drop(host);
     engine::see_out();
     assert!(deck.ended.load(Ordering::SeqCst));

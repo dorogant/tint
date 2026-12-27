@@ -301,33 +301,25 @@ fn a_song_picked_among_the_last_of_liked_songs_that_are_here_waits_for_the_next(
     });
     host.show(Route::Songs);
     host.until("the first rows", |host| host.collection(Library::SONGS).is_some());
-    let pick = |host: &mut Host, index: usize| {
-        let track = host.collection(Library::SONGS).unwrap().entries[index].track.clone();
-        host.send(Intent::Play(Play::InContext { context: Library::SONGS.into(), track, index: Some(index) }));
-    };
-    let started = |host: &Host| -> Vec<(usize, Value)> {
-        let bodies = host.to("PUT", "/v1/me/player/play").into_iter().map(|request| request.json());
-        bodies.map(|body| (body["uris"].as_array().unwrap().len(), body["offset"]["position"].clone())).collect()
-    };
-    pick(&mut host, 45);
+    pick(&mut host, Library::SONGS, 45);
     // It is on the bar at once. The music would run out after five songs, so the next come first.
     assert_eq!((shown(&host), host.state.player.transport.playback), (Some("Liked45"), Playback::Loading));
     host.until("the next are asked for", |host| host.to("GET", "/v1/me/tracks").len() == 2);
-    assert!(started(&host).is_empty());
+    assert!(starts(&host).is_empty());
     gate.open();
-    host.until("the start", |host| started(host).len() == 1);
-    assert_eq!(started(&host), [(100, 45.into())]);
+    host.until("the start", |host| starts(host).len() == 1);
+    assert_eq!((starts(&host)[0].0.len(), starts(&host)[0].1), (100, 45));
     host.until("its answer", |host| host.session.rests() && host.settled());
 
     // Should they not come, it plays with what is here.
     fails.store(true, Ordering::SeqCst);
-    pick(&mut host, 95);
-    host.until("the second start", |host| started(host).len() == 2);
-    assert_eq!(started(&host)[1], (100, 95.into()));
+    pick(&mut host, Library::SONGS, 95);
+    host.until("the second start", |host| starts(host).len() == 2);
+    assert_eq!((starts(&host)[1].0.len(), starts(&host)[1].1), (100, 95));
     // With nothing more to come nothing is waited for.
     host.until("its answer", |host| host.session.rests() && host.settled());
-    pick(&mut host, 99);
-    host.until("the third start", |host| started(host).len() == 3);
+    pick(&mut host, Library::SONGS, 99);
+    host.until("the third start", |host| starts(host).len() == 3);
     assert_eq!(host.to("GET", "/v1/me/tracks").len(), 3);
 }
 
@@ -937,6 +929,33 @@ fn liked_songs_opened_again_have_what_was_liked_and_unliked_on_a_phone() {
         host.session.rests()
     });
     assert_eq!(rows(&host, Library::SONGS), liked.lock().unwrap()[..100]);
+}
+
+#[test]
+fn an_unliked_song_leaves_and_the_next_page_goes_on_where_the_list_ends() {
+    let liked = Arc::new(Mutex::new((0..120).map(|place| format!("Liked{place}")).collect::<Vec<String>>()));
+    let kept = liked.clone();
+    let mut host = Host::start(move |request| {
+        let mut kept = kept.lock().unwrap();
+        match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/v1/me/tracks") => slice(request, kept.len(), 50, |place| format!(r#"{{"added_at":"2026-01-01T00:00:00Z","track":{}}}"#, track(&kept[place], "DaftPunk", "Discovery"))),
+            ("DELETE", "/v1/me/library") => {
+                kept.retain(|name| name != "Liked3");
+                None
+            }
+            _ => None,
+        }
+    });
+    host.show(Route::Songs);
+    host.rest();
+    host.send(Intent::SetLiked { uri: song_uri("Liked3"), liked: false });
+    host.rest();
+    assert_eq!(rows(&host, Library::SONGS), liked.lock().unwrap()[..49]);
+
+    more(&mut host, Library::SONGS, false);
+    host.rest();
+    assert_eq!(rows(&host, Library::SONGS), liked.lock().unwrap()[..99]);
+    assert_eq!(offsets(&host, "/v1/me/tracks"), [0, 0, 49]);
 }
 
 // MARK: Before it is open

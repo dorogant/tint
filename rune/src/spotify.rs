@@ -96,9 +96,7 @@ fn notice(state: &PlayerState) -> Option<Notice> {
             Session::SoloistExpired => Disconnect::Expired,
             Session::LoggedOut | Session::Connecting | Session::Connected { .. } => Disconnect::Lost,
         };
-        // The Mac greys "Sign in again" only during librespot's browser sign-in,
-        // which this player doesn't have; while connecting the button stays live.
-        return Some(Notice::Disconnected { reason, signing_in: false });
+        return Some(Notice::Disconnected { reason });
     }
     // The Mac app's sentences for the same two failures.
     state.last_error.map(|error| {

@@ -1,7 +1,7 @@
 //! The keys and the menu bar's orders, pressed over the made-up session.
 
 use super::library::many_playlists;
-use super::{FRAME, log, open, rect, settle, site, tap, turn};
+use super::{FRAME, log, open, press, rect, settle, site, tap, turn};
 use rune::{Key, KeyEvent, KeyPlatform, Mods, NativeView, PhysicalInput, PhysicalKeyCode, Runtime};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use tint_ui::app::{Intent, SIZE, Tint};
@@ -9,11 +9,6 @@ use tint_ui::model::{Account, ConnectSection};
 use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::transport::Command;
 use tint_ui::youtube::{Action, Stage, YouTube};
-
-fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
-    runtime.key(KeyEvent { key, mods });
-    runtime.frame(FRAME);
-}
 
 /// The same key as the system repeats it while it is held.
 fn hold(runtime: &mut Runtime<Tint>, key: Key, code: PhysicalKeyCode, mods: Mods) {

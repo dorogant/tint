@@ -111,7 +111,7 @@ fn the_panels_cover_is_the_one_the_window_downloads_or_has_kept() {
             told.append(&mut paper.told());
         }
         poll(&mut live, &mut state, "its colours", |state| state.art.palette(&ArtId::from(COVER)).is_some());
-        downloads.push([pictures.asked(), paper.asked()].concat().iter().filter(|address| *address == COVER).count());
+        downloads.push(pictures.asked().iter().filter(|address| *address == COVER).count());
     }
     let _ = std::fs::remove_dir_all(&folder);
     assert_eq!(downloads, [1, 0], "downloads of a new cover, and of one on the disk");

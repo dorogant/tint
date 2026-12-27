@@ -311,15 +311,10 @@ impl Job {
     }
 }
 
-/// Another client on the same sign-in, with a wait of its own. One that Spotify has told to wait
-/// sends nothing more until then, whatever it is asked. After a day of many starts that was ten
-/// hours for the library and the queue, while the player went on taking commands: with one client
-/// for everything no song could be picked in that time, and no device woken.
-pub fn apart(client: &Client) -> Client {
-    client.apart()
-}
-
-/// Who asks for what, see `apart`.
+/// Who asks for what: each a client on the same sign-in with a wait of its own. One that Spotify
+/// has told to wait sends nothing more until then, whatever it is asked. After a day of many starts
+/// that was ten hours for the library and the queue, while the player went on taking commands: with
+/// one client for everything no song could be picked in that time, and no device woken.
 #[derive(Clone)]
 struct Clients {
     player: Client,
@@ -336,7 +331,7 @@ pub struct Worker {
 impl Worker {
     pub fn new(client: Client, remote: Remote, wake: Waker) -> Self {
         let (results, replies) = mpsc::channel();
-        let clients = Clients { player: apart(&client), queue: apart(&client), liked: apart(&client) };
+        let clients = Clients { player: client.apart(), queue: client.apart(), liked: client.apart() };
         let lane = || {
             let (sender, jobs) = mpsc::channel::<Job>();
             let (clients, mut remote, results, wake) = (clients.clone(), remote.clone(), results.clone(), wake.clone());

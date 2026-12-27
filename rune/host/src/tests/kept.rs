@@ -501,7 +501,6 @@ fn the_saved_albums_are_read_again_after_a_day_and_when_the_listener_asks_for_it
     host.rest();
     assert_eq!((pages_asked(&host), library(&host).1.contains(&"Swapped")), (EVERY_PAGE.to_vec(), true));
 
-    // What was served from here is no younger for it.
     swap("Again");
     let mut host = runs.next(host);
     host.rest();

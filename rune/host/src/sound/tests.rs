@@ -3,10 +3,10 @@
 //! or plays anything.
 
 use super::*;
+use crate::tests::tune as song;
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::mpsc;
-use tint_ui::model::Track;
 use tint_ui::relief::Relief;
 use tint_ui::settings::{Effect, Tone};
 
@@ -891,16 +891,6 @@ fn the_analysis_starts_afresh_when_somebody_looks_again() {
 /// is worked out from it is the same at every poll until then.
 #[test]
 fn the_sounds_thread_knows_where_in_the_song_the_player_is() {
-    let song = |uri: &str| Track {
-        uri: uri.into(),
-        name: "Song".into(),
-        artists: Vec::new(),
-        album: None,
-        duration_ms: 200_000.0,
-        explicit: false,
-        art: None,
-        playable: true,
-    };
     let mut course = Course::default();
     let mut player = Player { generation: 1, volume: 0.503, ..Player::default() };
     course.follow(&player, 0.0);

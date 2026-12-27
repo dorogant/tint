@@ -555,11 +555,7 @@ mod mac {
         }
         bench.press(Command::Shuffle);
         assert_eq!(bench.script("at(45468).ariaPressed"), "true");
-        for repeat in [Repeat::Context, Repeat::Track, Repeat::Off, Repeat::Context, Repeat::Off] {
-            if repeat == Repeat::Off && bench.state.player.transport.repeat == Repeat::Context {
-                bench.press(Command::CycleRepeat);
-                bench.until("one song again", |bench| bench.state.player.transport.repeat == Repeat::Track);
-            }
+        for repeat in [Repeat::Context, Repeat::Track, Repeat::Off, Repeat::Context, Repeat::Track, Repeat::Off] {
             bench.press(Command::CycleRepeat);
             bench.until("the newer bar's repeat", |bench| bench.state.player.transport.repeat == repeat);
         }
@@ -609,7 +605,6 @@ mod mac {
         assert_eq!(bench.evaluate(PLAYER, &page), "undefined", "the site finds nothing to press there");
         // As `windows.rs` writes them. The last seek is for a song that isn't on.
         let words: Vec<String> = [("play", 0.0, 0u64), ("seek", 30.5, 1), ("volume", 0.25, 1), ("next", 0.0, 1), ("seek", 77.0, 9), ("pause", 0.0, 0)].iter().map(|press| serde_json::to_string(press).unwrap()).collect();
-        assert_eq!(words[1], r#"["seek",30.5,1]"#);
         bench.evaluate("video.play(); ''", &page);
         bench.evaluate(&format!("for (const data of [{}]) chrome.webview.dispatchEvent(new MessageEvent('message', {{data}})); ''", words.join(", ")), &page);
         assert_eq!(bench.evaluate("[video.currentTime, video.volume, document.title, video.paused].join()", &page), "30.5,0.25,next,true");

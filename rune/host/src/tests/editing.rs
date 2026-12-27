@@ -6,7 +6,6 @@ use super::pages::{Stored, account, rows};
 use super::*;
 use crate::account::Live;
 use tint_ui::app::Backend;
-use tint_ui::model::Place;
 
 /// The first row with this song.
 fn row(host: &Host, uri: &str, name: &str) -> u64 {
@@ -27,10 +26,8 @@ fn changes(host: &Host, list: &Stored) -> Vec<(String, Value)> {
 }
 
 /// `list` open on its page, with all that was asked for answered.
-fn opened(list: &Stored, others: &[&Stored]) -> Host {
-    let mut lists = vec![list];
-    lists.extend(others);
-    let mut host = Host::start(account(&lists, |_| None));
+fn opened(list: &Stored) -> Host {
+    let mut host = Host::start(account(&[list], |_| None));
     host.rest();
     host.show(Route::Playlist(list.uri().rsplit(':').next().unwrap().into()));
     host.rest();
@@ -43,7 +40,7 @@ fn opened(list: &Stored, others: &[&Stored]) -> Host {
 fn a_song_is_moved_by_the_places_spotify_counts_and_the_next_move_counts_on_it() {
     // Spotify's list has an entry the page doesn't.
     let list = Stored::of("Mine", &["One", "", "Two", "Three", "Four"]);
-    let mut host = opened(&list, &[]);
+    let mut host = opened(&list);
     let uri = list.uri();
     assert_eq!(rows(&host, &uri), ["One", "Two", "Three", "Four"]);
     let id = row(&host, &uri, "Four");
@@ -74,7 +71,7 @@ fn a_song_is_moved_by_the_places_spotify_counts_and_the_next_move_counts_on_it()
 #[test]
 fn a_move_spotify_refuses_is_put_back_with_the_ones_made_on_top_of_it() {
     let list = Stored::of("Mine", &["One", "Two", "Three", "Four"]);
-    let mut host = opened(&list, &[]);
+    let mut host = opened(&list);
     let uri = list.uri();
     list.refuse(Some(500));
     let id = row(&host, &uri, "One");
@@ -103,7 +100,7 @@ fn a_move_spotify_refuses_is_put_back_with_the_ones_made_on_top_of_it() {
 #[test]
 fn nothing_is_moved_in_a_playlist_somebody_has_changed_and_what_they_did_is_shown() {
     let list = Stored::of("Mine", &["One", "Two", "Three"]);
-    let mut host = opened(&list, &[]);
+    let mut host = opened(&list);
     let uri = list.uri();
     list.change(|songs| songs.insert(0, Some("New".into())));
     let id = row(&host, &uri, "Three");
@@ -126,7 +123,7 @@ fn nothing_is_moved_in_a_playlist_somebody_has_changed_and_what_they_did_is_show
 #[test]
 fn a_song_taken_out_is_gone_at_once_in_all_its_copies_and_back_if_spotify_refuses() {
     let list = Stored::of("Mine", &["One", "Two", "One", "Three"]);
-    let mut host = opened(&list, &[]);
+    let mut host = opened(&list);
     let uri = list.uri();
     assert_eq!(tick(&mut host, "One"), Some(Kept::Playlist));
     list.refuse(Some(403));
@@ -156,7 +153,7 @@ fn a_song_taken_out_is_gone_at_once_in_all_its_copies_and_back_if_spotify_refuse
 #[test]
 fn a_song_taken_out_of_a_list_that_isnt_all_here_doesnt_make_the_next_page_skip_one() {
     let list = Stored::long("Mine", 130);
-    let mut host = opened(&list, &[]);
+    let mut host = opened(&list);
     let uri = list.uri();
     for name in ["Song3", "Song70"] {
         host.act(Action::Remove { playlist: uri.clone(), song: song_uri(name) });
@@ -173,7 +170,7 @@ fn a_song_taken_out_of_a_list_that_isnt_all_here_doesnt_make_the_next_page_skip_
 #[test]
 fn a_song_added_to_an_open_playlist_is_at_its_end_and_isnt_added_twice() {
     let list = Stored::of("Mine", &["One", "Two"]);
-    let mut host = opened(&list, &[]);
+    let mut host = opened(&list);
     let uri = list.uri();
     // Voyager is known from what was played lately, and Stranger only by its address.
     host.act(Action::Add { playlist: uri.clone(), song: song_uri("Voyager") });
@@ -380,8 +377,7 @@ fn a_playlist_is_made_with_the_song_in_it_and_stands_under_liked_songs() {
     assert_eq!(host.to("POST", "/v1/me/playlists")[1].json(), serde_json::json!({ "name": "Fresh" }));
     assert_eq!(host.to("POST", &format!("/v1/playlists/{}/items", id("Fresh")))[0].json(), serde_json::json!({ "uris": [song] }));
     assert_eq!(places(&host), [("Liked Songs", Some(false)), ("Fresh", Some(true)), ("Mine", Some(false))]);
-    let fresh = Place { count: Some(1), ..host.state.library.places.list[1].clone() };
-    assert_eq!(host.state.library.places.list[1], fresh);
+    assert_eq!(host.state.library.places.list[1].count, Some(1));
     assert_eq!(titles(host.state.library.playlists.ready().unwrap())[0], "Fresh");
     assert_eq!((host.state.saying(), host.state.saved.get(&song)), (Some("Added to Fresh"), Some(Kept::Playlist)));
 
@@ -826,14 +822,14 @@ fn a_change_on_its_way_when_the_program_ends_is_waited_for() {
     assert_eq!(end.recv_timeout(Duration::from_secs(10)), Err(mpsc::RecvTimeoutError::Disconnected));
     assert_eq!(list.songs(), ["Voyager"]);
 
-    let mut host = opened(&list, &[]);
+    let mut host = opened(&list);
     assert!(host.session.unfinished().is_none());
 }
 
 #[test]
 fn signing_out_forgets_what_was_known_of_the_songs_and_what_was_typed() {
     let list = Stored::of("Mine", &["One", "Two"]);
-    let mut host = opened(&list, &[]);
+    let mut host = opened(&list);
     assert_eq!(tick(&mut host, "One"), Some(Kept::Playlist));
     let Host { spotify: _spotify, session, mut state, .. } = host;
     let mut live = Live::over(session, Vault::default(), waker().0);

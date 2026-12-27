@@ -11,10 +11,6 @@ fn onto(p: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(p.x * 2.0 / pane.x, -p.y * 2.0, 0.0, 1.0);
 }
 
-fn corner(i: u32) -> vec2<f32> {
-    return vec2<f32>(select(-1.0, 1.0, i == 1u || i >= 4u), select(-1.0, 1.0, i == 2u || i == 3u || i == 5u));
-}
-
 fn field(far: f32) -> f32 {
     let k = max(1.0 - far * far, 0.0);
     return k * k;

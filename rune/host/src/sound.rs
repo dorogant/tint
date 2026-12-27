@@ -292,8 +292,6 @@ pub fn this_computer() -> Option<Box<dyn Desk>> {
     return Some(Box::new(mac::Mac));
     #[cfg(windows)]
     return Some(Box::new(windows::Windows::default()));
-    #[cfg(not(any(target_os = "macos", windows)))]
-    None
 }
 
 // MARK: What runs, and whether it should

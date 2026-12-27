@@ -772,17 +772,16 @@ mod tests {
         let Some(mut rig) = Rig::new() else { return };
         let (one, other) = (band(rig.cover("one", |_, _| [60; 3])), band(rig.cover("other", |_, _| [60; 3])));
         let scrolled = Band { rect: [BAND[0], BAND[1] - 70.0, BAND[2], BAND[3]], ..one };
-        let stir = |rig: &mut Rig, bands: &[Band], lamp, still| rig.stir(bands, lamp, still);
         let near = || lamp([120.0, 120.0], false);
-        assert!(!stir(&mut rig, &[one], lamp([120.0, 120.0], true), false));
-        assert!(!stir(&mut rig, &[one], near(), false), "it stands still");
-        assert!(!stir(&mut rig, &[scrolled], near(), false), "the page went by under it");
-        assert!(!stir(&mut rig, &[one], lamp([300.0, 60.0], true), false), "it was put elsewhere");
+        assert!(!rig.stir(&[one], lamp([120.0, 120.0], true), false));
+        assert!(!rig.stir(&[one], near(), false), "it stands still");
+        assert!(!rig.stir(&[scrolled], near(), false), "the page went by under it");
+        assert!(!rig.stir(&[one], lamp([300.0, 60.0], true), false), "it was put elsewhere");
         for (calms, still, why) in [(&[other][..], false, "another page came"), (&[], false, "the page went"), (&[one], true, "motion is off")] {
-            stir(&mut rig, &[one], lamp([300.0, 60.0], true), false);
-            assert!(stir(&mut rig, &[one], near(), false) && rig.lights.stirred());
-            assert!(!stir(&mut rig, calms, near(), still) && !rig.lights.stirred(), "{why}, and it goes on");
-            assert!(!stir(&mut rig, &[one], near(), false), "{why}, and it was there again afterwards");
+            rig.stir(&[one], lamp([300.0, 60.0], true), false);
+            assert!(rig.stir(&[one], near(), false) && rig.lights.stirred());
+            assert!(!rig.stir(calms, near(), still) && !rig.lights.stirred(), "{why}, and it goes on");
+            assert!(!rig.stir(&[one], near(), false), "{why}, and it was there again afterwards");
         }
     }
 

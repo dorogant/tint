@@ -37,10 +37,6 @@ fn shown(p: vec3<f32>) -> vec4<f32> {
     return vec4<f32>((p.xy - shot.view.xy) * shot.view.zw, min(max(0.5 + 0.49 * p.z / shot.deep.x, 0.01), 0.99), 1.0);
 }
 
-fn corner(i: u32) -> vec2<f32> {
-    return vec2<f32>(select(-1.0, 1.0, i == 1u || i >= 4u), select(-1.0, 1.0, i == 2u || i == 3u || i == 5u));
-}
-
 @vertex
 fn limb_vertex(@builtin(vertex_index) i: u32, s: Stroke) -> Bit {
     let q = corner(i);

@@ -2,6 +2,7 @@
 //! app is open and has the song, and of everything when Tint has just been opened. Space
 //! goes on with the music all the same.
 
+use super::ahead::look;
 use super::*;
 
 /// A computer called desk on which Voyager was paused, as Spotify remembers it: it is active
@@ -76,13 +77,6 @@ fn bar(host: &Host) -> (Option<&str>, Playback, f64) {
 /// The commands Spotify got, in the order they were given.
 fn told(host: &Host) -> Vec<String> {
     host.lines().into_iter().filter(|line| line.starts_with("PUT /v1/me/player") || line.starts_with("POST /v1/me/player")).collect()
-}
-
-/// Looks again once the next look is due.
-fn look(host: &mut Host) {
-    let looks = host.to("GET", "/v1/me/player").len();
-    host.state.now = host.session.wake_at().expect("a next look");
-    host.until("the next look", |host| host.to("GET", "/v1/me/player").len() > looks && host.settled());
 }
 
 /// The device was forgotten between two looks, and the song is still on the bar.

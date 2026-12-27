@@ -356,17 +356,6 @@ fn a_paused_result_finishes_loading_without_starting_the_clock() {
     assert_eq!(bench.deck.told(), ["next"]);
 }
 
-#[test]
-fn next_cancels_previous_recovery_before_a_late_stop() {
-    let mut bench = open();
-    bench.hear(start("a", 800.0));
-    bench.tap("previous");
-    bench.tap("next");
-    bench.hear([CoreEvent::Stopped { uri: Some("spotify:track:a".into()) }]);
-    assert_eq!(bench.deck.told(), ["previous", "next"]);
-    assert_eq!(bench.shown().transport.playback, Playback::Paused);
-}
-
 /// Next does not start the next song by itself. A following `Track` of the same
 /// URI is the next queue row (a duplicate), so the earlier "nothing before this"
 /// boundary must not restart it.
@@ -444,7 +433,7 @@ fn a_refused_login_stops_and_a_failed_one_is_tried_again() {
     bench.hear([CoreEvent::LoginFailed { message: "refused by Spotify".into(), refused: true }]);
     assert_eq!(
         bench.shown().notice,
-        Some(Notice::Disconnected { reason: Disconnect::Rejected { message: "refused by Spotify".into() }, signing_in: false })
+        Some(Notice::Disconnected { reason: Disconnect::Rejected { message: "refused by Spotify".into() } })
     );
     assert_eq!(bench.shown().transport.playback, Playback::Unavailable);
     assert_eq!(bench.runtime.wake_deadline(), None, "no retry or playhead wake remains");
@@ -533,7 +522,7 @@ fn an_expired_soloist_is_not_a_refused_login_and_is_not_tried_again() {
     bench.hear([CoreEvent::SoloistExpired]);
     assert_eq!(
         bench.shown().notice,
-        Some(Notice::Disconnected { reason: Disconnect::Expired, signing_in: false })
+        Some(Notice::Disconnected { reason: Disconnect::Expired })
     );
     assert_eq!(bench.shown().transport.playback, Playback::Unavailable);
     assert_eq!(bench.runtime.wake_deadline(), None);

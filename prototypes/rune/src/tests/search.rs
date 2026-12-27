@@ -81,7 +81,7 @@ fn a_search_that_finds_nothing_says_so_and_leaving_it_goes_back_to_the_page_it_w
     assert!(runtime.state.search.field.text.is_empty() && runtime.state.search.field.focused && there(&runtime, "search-recent"));
     write(&mut runtime, "in");
     run(&mut runtime, 1.0);
-    press(&mut runtime, Key::Escape);
+    key(&mut runtime, Key::Escape);
     run(&mut runtime, 0.4);
     assert_eq!(runtime.state.nav.current(), &Route::Playlist("3".into()));
     assert!(runtime.state.search.field.text.is_empty() && !runtime.state.search.field.focused);
@@ -120,11 +120,6 @@ fn remembering() -> Runtime<Tint> {
     runtime
 }
 
-fn press(runtime: &mut Runtime<Tint>, key: Key) {
-    runtime.key(KeyEvent { key, mods: Mods::default() });
-    runtime.frame(FRAME);
-}
-
 #[test]
 fn what_was_searched_for_is_there_when_nothing_is_typed_and_a_press_goes_back_to_it() {
     let mut runtime = searching();
@@ -132,7 +127,7 @@ fn what_was_searched_for_is_there_when_nothing_is_typed_and_a_press_goes_back_to
     write(&mut runtime, "in orb");
     run(&mut runtime, 1.0);
     for _ in 0..6 {
-        press(&mut runtime, Key::Backspace);
+        key(&mut runtime, Key::Backspace);
         run(&mut runtime, 0.6);
     }
     assert_eq!(before(&runtime), ["\"in orb\""]);

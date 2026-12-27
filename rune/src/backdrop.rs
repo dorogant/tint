@@ -68,7 +68,6 @@ pub enum Backdrop {
     /// The slow mesh of the cover's colours the port began with. Not a live
     /// background: it hears nothing, and costs the least.
     Gradient,
-    /// New with this build; the rest are the Mac's.
     #[default]
     Mercury,
     Fluid,
@@ -80,7 +79,6 @@ pub enum Backdrop {
     #[serde(alias = "highway")]
     Train,
     Chladni,
-    /// New with this build as well.
     Prism,
 }
 
@@ -144,33 +142,15 @@ impl Backdrop {
     }
 
     pub(crate) fn of(number: f32) -> Backdrop {
-        match number as u32 {
-            1 => Backdrop::Mercury,
-            2 => Backdrop::Fluid,
-            3 => Backdrop::Beams,
-            4 => Backdrop::Car,
-            5 => Backdrop::Train,
-            6 => Backdrop::Chladni,
-            7 => Backdrop::Prism,
-            _ => Backdrop::Gradient,
-        }
+        Backdrop::ALL.into_iter().find(|kind| kind.number() == number).unwrap_or(Backdrop::Gradient)
     }
 
     pub(crate) fn number(self) -> f32 {
-        match self {
-            Backdrop::Gradient => 0.0,
-            Backdrop::Mercury => 1.0,
-            Backdrop::Fluid => 2.0,
-            Backdrop::Beams => 3.0,
-            Backdrop::Car => 4.0,
-            Backdrop::Train => 5.0,
-            Backdrop::Chladni => 6.0,
-            Backdrop::Prism => 7.0,
-        }
+        self.live().map_or(0.0, |at| at as f32 + 1.0)
     }
 }
 
-/// The pictures the stage keeps, by `Backdrop::live`: Mercury, then the Mac's, then Prism.
+/// The pictures the stage keeps, by `Backdrop::live`: Mercury, then the others in the order of `PORTED`.
 const LIVE: usize = 7;
 const MERCURY: usize = 0;
 const PORTED: [BackgroundKind; LIVE - 1] = [
@@ -1028,18 +1008,12 @@ impl Stage {
 mod tests {
     use super::gpu::Gone;
     use super::*;
-    use crate::app::{self, Backend};
+    use crate::app::{self, tests::Nobody};
     use crate::settings::Preset;
     use rune::render::{Gpu as Card, OFFSCREEN_FORMAT, Offscreen, Renderer};
     use rune::{App, AppSpec, Env, Runtime, col};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut crate::app::State, _: crate::app::Intent) {}
-    }
 
     /// A stage on this machine's GPU, in a window that is never shown.
     struct Rig {

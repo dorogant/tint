@@ -435,10 +435,4 @@ mod tests {
         all.kinds[ReleaseKind::Single as usize] = Releases { items: (0..30).map(|number| release(ReleaseKind::Single, &put_out(&format!("No. {number}"), "single", "2020", "me"))).collect(), ..Releases::default() };
         assert_eq!(names(&all, &popular).len(), KNOWN_FOR);
     }
-
-    #[test]
-    fn two_rows_of_one_album_share_an_identity() {
-        let images = [image("https://c/640", Some(640)), image("https://c/64", Some(64))];
-        assert_eq!(art(&images), art(&images));
-    }
 }

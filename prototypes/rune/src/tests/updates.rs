@@ -1,11 +1,11 @@
 //! A newer Tint, pressed through over the made-up session: its line in the sidebar, what
 //! Settings says of it, and the moment Tint ends to come back as it.
 
-use super::{FRAME, builds, counting, log, open, rect, settle, tap};
+use super::{FRAME, arrives, builds, counting, log, open, rect, settle, tap};
 use crate::SCENES;
-use crate::fixture::{self, Fixture};
+use crate::fixture;
 use rune::{ForegroundRequest, Runtime, Shell};
-use tint_ui::app::{Intent, MIN_SIZE, SIZE, State, Tint};
+use tint_ui::app::{Intent, MIN_SIZE, SIZE, Tint};
 use tint_ui::preferences::Section;
 use tint_ui::settings::{Language, Size};
 use tint_ui::updates::{Action, Activity, Updates};
@@ -41,12 +41,6 @@ fn about(size: (f32, f32), change: fn(&mut Updates)) -> Runtime<Tint> {
     }
     log(&mut runtime);
     runtime
-}
-
-/// What the host found out, on the next frame.
-fn arrives(runtime: &mut Runtime<Tint>, news: impl FnOnce(&mut State) + 'static) {
-    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(news));
-    runtime.frame(FRAME);
 }
 
 fn says(runtime: &mut Runtime<Tint>, words: &str) -> bool {

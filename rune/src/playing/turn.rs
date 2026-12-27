@@ -5,9 +5,10 @@
 //! moves it on and draws it (`backdrop::flip`) in the place of the disc, which is out of sight for as long.
 
 use crate::model::ArtId;
+use crate::motion::sprung;
 use rune::Live;
 use std::cell::{Cell, RefCell};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 /// The spring that turns it: how many seconds it takes to answer, and how much of it is left to swing past.
 const ANSWERS: f32 = 0.6;
@@ -129,18 +130,13 @@ impl Turn {
             return Some(side(self.at.get()));
         }
         self.since.set(self.since.get() + dt);
-        let frame = dt;
-        const STEPS: usize = 4;
-        let (pull, dt) = (TAU / ANSWERS, dt / STEPS as f32);
-        for _ in 0..STEPS {
-            let push = pull * pull * (self.rests.get() - self.at.get()) - 2.0 * DAMPED * pull * self.pace.get();
-            self.pace.set(self.pace.get() + push * dt);
-            self.at.set(self.at.get() + self.pace.get() * dt);
-        }
+        let [at, pace] = sprung([self.at.get(), self.pace.get()], self.rests.get(), ANSWERS, DAMPED, dt);
+        self.at.set(at);
+        self.pace.set(pace);
         if (self.rests.get() - self.at.get()).abs() < 0.008 && self.pace.get().abs() < 0.08 {
             // Whole over the disc for one picture more, which is seen again from the next one on.
             if self.disc.get() == 1.0 {
-                self.left.set(self.left.get() - frame / GIVES_WAY);
+                self.left.set(self.left.get() - dt / GIVES_WAY);
             }
             self.disc.set(1.0);
         }

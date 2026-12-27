@@ -1,8 +1,9 @@
 //! Record: it is still in its sleeve. It slides out behind the glass as a hand comes, and the hand can spin it.
 
 use super::spring::Spring;
-use super::{Glass, Hand, Play, Told, eased, halves};
+use super::{Glass, Hand, Play, Told, halves};
 use std::f32::consts::TAU;
+use tint_song::beat::BeatDetector;
 
 /// How far it comes out and how large it is, as shares of half the cover's side.
 const OUT: f32 = 1.2;
@@ -67,7 +68,7 @@ impl Play for Record {
         // The further away the hand is, the less of it looks out.
         let wide = (glass.size[0] - x - 3.0 * half).max(1.0);
         let wanted = match () {
-            () if there => far * (1.0 - 0.28 * eased(0.0, 1.0, (hand.at[0] - x - 3.0 * half) / wide)),
+            () if there => far * (1.0 - 0.28 * BeatDetector::smoothstep(0.0, 1.0, (hand.at[0] - x - 3.0 * half) / wide)),
             () if self.landed > 0.0 => far * 0.8,
             () => 0.0,
         };

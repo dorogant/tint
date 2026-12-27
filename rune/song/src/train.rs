@@ -162,7 +162,7 @@ impl Default for Ride {
     }
 }
 
-/// How wide the picture is that a window so wide against its height gets, and how long the lens is.
+/// How long the lens is for a window so wide against its height.
 fn lens(aspect: f32) -> f32 {
     LONG * (aspect / WIDEST).max(1.0)
 }

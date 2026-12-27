@@ -458,7 +458,7 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
         slider = slider
             .hover_group_pointer()
             .focusable(true)
-            .on_drag(scrub_handler)
+            .on_drag(self::scrub)
             .on_pointer_move_local(|app: &mut Tint, at: PointerEvent, tx: &mut Tx| {
                 app.bar.progress.come_near(true);
                 let fraction = app.bar.progress.aimed(at.x);
@@ -509,10 +509,6 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
         .child(time(&progress.elapsed, lead, first, elapsed_ink))
         .child(slider)
         .child(time(&progress.remaining, trail, Align::End, SECONDARY))
-}
-
-fn scrub_handler(app: &mut Tint, drag: &mut Drag, tx: &mut Tx) {
-    scrub(app, drag, tx);
 }
 
 fn readout_width(app: &Tint) -> f32 {

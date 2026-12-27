@@ -133,14 +133,8 @@ fn chosen(app: &mut Tint, answer: Result<Option<PathBuf>, FileDialogError>, tx: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{self, Backend, State};
+    use crate::app::{self, tests::Nobody};
     use rune::{Env, FileDialogs};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     /// `Choose…` did nothing at all in every version up to 0.5.6: Rune has this window only where it is
     /// asked for, and its error went nowhere. This doesn't build without it.

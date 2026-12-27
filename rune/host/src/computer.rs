@@ -18,7 +18,6 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::Duration;
-use tint_artwork::{Fetch, HttpFetcher};
 use tint_ui::model::{Engine, Link};
 
 /// Every one of these may take as long as a program does, or the network. Never
@@ -41,11 +40,6 @@ pub trait Computer: Send + Sync {
     /// Shows a page in the listener's browser. False when it couldn't.
     fn browse(&self, _address: &str) -> bool {
         false
-    }
-
-    /// The file at an address.
-    fn fetch(&self, _address: &str) -> Option<Vec<u8>> {
-        None
     }
 
     /// The computer's sound, to hear what plays and to shape it.
@@ -122,10 +116,6 @@ impl Computer for This {
             return Command::new("/usr/bin/open").arg(address).status().is_ok_and(|done| done.success());
         }
         webbrowser::open(address).is_ok()
-    }
-
-    fn fetch(&self, address: &str) -> Option<Vec<u8>> {
-        HttpFetcher::new().fetch(address).ok()
     }
 
     fn desk(&self) -> Option<Box<dyn Desk>> {

@@ -326,15 +326,9 @@ fn ranked_by_spotify(app: &Tint, ranking: &Ranking, width: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Backend, State};
+    use crate::app::tests::Nobody;
     use crate::model::{Card, Shelf, ShelfKind, Track};
     use tint_history::{Calendar, FixedZone, Play as Played};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     const NOW: f64 = 1_797_789_600.0;
 

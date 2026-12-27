@@ -22,10 +22,6 @@ struct Seen {
     @location(5) @interpolate(flat) made: vec4<f32>,
 }
 
-fn corner(i: u32) -> vec2<f32> {
-    return vec2<f32>(select(-1.0, 1.0, i == 1u || i >= 4u), select(-1.0, 1.0, i == 2u || i == 3u || i == 5u));
-}
-
 // One of the three faces of a box that look at us: a place on it, from -1 to 1, and where it looks.
 struct Face {
     l: vec3<f32>,
@@ -67,8 +63,6 @@ fn thing_vertex(@builtin(vertex_index) i: u32, t: Thing) -> Seen {
 
 // A place on a thing, and how one looks at it.
 struct Look {
-    p: vec3<f32>,
-    n: vec3<f32>,
     // Which way we look there, and how far it is.
     d: vec3<f32>,
     far: f32,
@@ -91,7 +85,7 @@ fn looked(in: Seen) -> Look {
     let foot = fwidth(on);
     let from_corner = in.p - in.at.xyz + in.size.xyz;
     return Look(
-        in.p, in.n, ray / far, far, foot, max(foot * 0.6, vec2<f32>(0.012)),
+        ray / far, far, foot, max(foot * 0.6, vec2<f32>(0.012)),
         select(from_corner.x, from_corner.z, front), from_corner.y,
         2.0 * select(in.size.x, in.size.z, front), 2.0 * in.size.y, front,
     );

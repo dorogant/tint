@@ -435,10 +435,10 @@ impl Street {
         }
         self.street_lamps(&sees, sight);
         for car in &self.towards.0 {
-            drives(sight, &sees, [-ONCOMING, -car.at - self.gone], [0.0, -1.0], car, true);
+            drives(sight, &sees, [-ONCOMING, -car.at - self.gone], [0.0, -1.0], car);
         }
         for car in &self.after.0 {
-            drives(sight, &sees, [0.2, car.at - self.gone], [0.0, 1.0], car, true);
+            drives(sight, &sees, [0.2, car.at - self.gone], [0.0, 1.0], car);
         }
         sight.sort();
     }
@@ -515,7 +515,7 @@ impl Street {
             for car in &lane.0 {
                 let [[x, z], heading] = way(car.at);
                 if x < 1.0 {
-                    drives(sight, sees, [x, z + middle], heading, car, true);
+                    drives(sight, sees, [x, z + middle], heading, car);
                 }
             }
         }
@@ -568,7 +568,7 @@ fn on_foot(way: &[[f64; 2]], along: f64) -> ([f64; 2], [f64; 2]) {
 }
 
 /// A car on its way, with its lamps, and the light of those on the road. They are the brighter the more one looks into them.
-fn drives(sight: &mut Sight, sees: &impl Fn(f32, f32, f32) -> bool, [x, z]: [f64; 2], [dx, dz]: [f64; 2], car: &Car, lit: bool) {
+fn drives(sight: &mut Sight, sees: &impl Fn(f32, f32, f32) -> bool, [x, z]: [f64; 2], [dx, dz]: [f64; 2], car: &Car) {
     if !sees(x as f32, z as f32, 9.0) {
         return;
     }
@@ -576,11 +576,8 @@ fn drives(sight: &mut Sight, sees: &impl Fn(f32, f32, f32) -> bool, [x, z]: [f64
     if sees(x as f32, z as f32, 2.6) {
         let mut thing = town::car([x, z], [dx, dz], PAINTS[(own(0) * PAINTS.len() as f64) as usize % PAINTS.len()]);
         // Their glasses only gleam: up close they would be flat patches of light, and the lamps in them are what shines.
-        thing.made[2] = if lit { 0.88 } else { 1.0 };
+        thing.made[2] = 0.88;
         sight.cut.push(thing);
-    }
-    if !lit {
-        return;
     }
     let lamps = if own(1) > 0.45 { [0.80, 0.90, 1.0] } else { [1.0, 0.90, 0.72] };
     let at = |front: f64, side: f64, y: f64| [x + dx * front + dz * side, y, z + dz * front - dx * side];

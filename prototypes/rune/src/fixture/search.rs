@@ -1,7 +1,7 @@
 //! Search over what the study has made up. An answer takes a moment, as Spotify's
 //! does: the page has something to show meanwhile, and that has to be looked at too.
 
-use super::{Fixture, catalog::{ARTISTS, PLAYLISTS, SONGS}, art, by, entries, playlist_card, sleeve, track};
+use super::{Fixture, catalog::{ARTISTS, PLAYLISTS, SONGS}, album_card, artist_card, entries, playlist_card, track};
 use tint_ui::app::State;
 use tint_ui::model::{Card, Loadable, Shelf, ShelfKind};
 use tint_ui::search::{Action, Past, Results};
@@ -18,13 +18,8 @@ pub fn find(text: &str, songs: usize) -> Results {
     let of = |song: usize| holds(SONGS[song].title) || holds(SONGS[song].artist) || holds(SONGS[song].album);
     let found: Vec<usize> = (0..SONGS.len()).filter(|&song| of(song)).collect();
     let artists = ARTISTS.iter().enumerate().filter(|(_, (name, _))| holds(name) || found.iter().any(|&song| SONGS[song].artist == *name));
-    let artists = artists.map(|(index, &(name, photo))| Card { uri: format!("spotify:artist:{index}"), title: name.into(), subtitle: None, art: Some(art(photo)) });
-    let albums = found.iter().map(|&song| Card {
-        uri: format!("spotify:album:{song}"),
-        title: SONGS[song].album.into(),
-        subtitle: Some(by(SONGS[song].artist).name),
-        art: Some(sleeve(song)),
-    });
+    let artists = artists.map(|(index, _)| artist_card(index));
+    let albums = found.iter().map(|&song| album_card(song));
     let playlists = (0..PLAYLISTS.len()).filter(|&index| holds(PLAYLISTS[index].0)).map(|index| Card { subtitle: Some(super::editing::owner(index).into()), ..playlist_card(index) });
     let shelf = |title: &str, kind, cards: Vec<Card>| Shelf { title: title.into(), kind, cards, more: None };
     let shelves = [
@@ -42,11 +37,8 @@ pub fn find(text: &str, songs: usize) -> Results {
 
 /// What was searched for before: some of everything, with a name too long for its place.
 pub fn past() -> Vec<Past> {
-    let artist = |index: usize| Past::Card(Card { uri: format!("spotify:artist:{index}"), title: ARTISTS[index].0.into(), subtitle: None, art: Some(art(ARTISTS[index].1)) });
-    let album = |song: usize| {
-        let (title, subtitle) = (SONGS[song].album.into(), Some(SONGS[song].artist.into()));
-        Past::Card(Card { uri: format!("spotify:album:{song}"), title, subtitle, art: Some(sleeve(song)) })
-    };
+    let artist = |index: usize| Past::Card(artist_card(index));
+    let album = |song: usize| Past::Card(album_card(song));
     let playlist = |index: usize| Past::Card(Card { subtitle: Some(super::editing::owner(index).into()), ..playlist_card(index) });
     let words = |text: &str| Past::Words(text.into());
     vec![

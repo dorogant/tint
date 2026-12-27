@@ -184,11 +184,6 @@ fn room(scale: f32) -> Option<Room> {
     large.then(|| Room { screen: pixels(whole), free: pixels(first.visibleFrame()) })
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
-fn room(_: f32) -> Option<Room> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

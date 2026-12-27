@@ -164,7 +164,7 @@ fn a_song_played_here_is_kept_and_counted_and_a_night_asleep_is_not() {
     live.send(&mut state, Intent::Sleep(false));
     live.quit(&mut state);
     let kept = std::fs::read(folder.join("plays.jsonl")).unwrap();
-    let kept = tint_ui::stats::read(&kept[..], f64::INFINITY).unwrap().plays;
+    let kept = tint_ui::stats::read(&kept[..], f64::INFINITY).unwrap();
     assert_eq!(kept.iter().map(|play| (play.uri.as_str(), play.cover.as_deref())).collect::<Vec<_>>(), [(song_uri("Voyager").as_str(), None)]);
     assert!((35..60).contains(&kept[0].listened_seconds), "{}", kept[0].listened_seconds);
 

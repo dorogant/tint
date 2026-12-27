@@ -9,7 +9,7 @@ use tint_ui::settings::{Language, Size};
 fn nothing_the_interface_says_is_cut_or_runs_out_of_its_place() {
     let mut cut = Vec::new();
     for (scene, set) in crate::SCENES {
-        let mut runtime = open((940.0, 600.0), 1.0);
+        let mut runtime = open(MIN_SIZE, 1.0);
         runtime.state.settings.language = Language::Ukrainian;
         runtime.state.settings.size = Size::Large;
         set(&mut runtime.state);

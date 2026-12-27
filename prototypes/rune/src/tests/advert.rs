@@ -44,11 +44,6 @@ fn said(runtime: &mut Runtime<Tint>) -> Option<String> {
     said
 }
 
-fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
-    runtime.key(KeyEvent { key, mods });
-    runtime.frame(FRAME);
-}
-
 /// The page's own playhead.
 fn playhead(page: Surface) -> &'static str {
     if page == Surface::NowPlaying { "progress-stage" } else { "progress" }

@@ -58,13 +58,6 @@ fn noise(at: vec2<f32>, seed: u32) -> f32 {
     return mix(above, below, ease.y) * 1.41421;
 }
 
-// Pixels from the edge of a box round its middle, less than nothing inside it.
-fn past(from: vec2<f32>, half: vec2<f32>, round: f32) -> f32 {
-    let radius = min(round, min(half.x, half.y));
-    let corner = abs(from) - (half - radius);
-    return length(max(corner, vec2<f32>(0.0))) + min(max(corner.x, corner.y), 0.0) - radius;
-}
-
 @fragment
 fn quad_fragment(in: Corner) -> @location(0) vec4<f32> {
     let from = in.at - mesh.rect.xy;

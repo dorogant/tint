@@ -11,7 +11,7 @@ use crate::account::{self, Live};
 use crate::computer::{Bare, Computer};
 use crate::updates::feed::{self, Address, Feed, Files, LARGEST_ARCHIVE, LONGEST_ANSWER, LONGEST_SIGNATURE, Release, Reply, Transport, Version};
 use crate::updates::{DAY, Install, Problem, RETRY, STEP, Source, Updates};
-use crate::vault::Vault;
+use crate::vault::{Vault, tests::Folder};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use rune::{Env, Runtime, Shell};
 use std::cell::RefCell;
@@ -41,23 +41,6 @@ fn v(text: &str) -> Version {
 
 fn https(address: &str) -> Address {
     Address::parse(address).unwrap_or_else(|| panic!("{address:?} is an https address"))
-}
-
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(name: &str) -> Folder {
-        let folder = std::env::temp_dir().join(format!("tint-rune-updates-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        fs::create_dir_all(&folder).expect("a folder for the test");
-        Folder(folder)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 /// Where the release that is out is looked for: where every copy made for others looks, or, for one
@@ -384,7 +367,6 @@ fn offer(version: &str, installs: bool) -> Offer {
     Offer { version: version.into(), installs }
 }
 
-/// As every build is today: the owner hasn't said where this Tint is released.
 #[test]
 fn a_build_that_wasnt_told_where_its_releases_are_says_nothing_of_them() {
     assert!(Source::built_in().is_none(), "a build is told by the script that makes a release, and never here");

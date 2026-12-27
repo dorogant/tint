@@ -10,10 +10,9 @@ const FRONTS: f32 = 11.63;
 const PAVED: f32 = 2.5;
 const ROUNDED: f32 = 3.2;
 
-// The nearest side street: how far inside its mouth a place is, below 0 outside, how far from its middle, and how far
-// before its first house's end.
-fn mouth(z: f32) -> vec3<f32> {
-    var nearest = vec3<f32>(-60.0, 60.0, 60.0);
+// The nearest side street: how far inside its mouth a place is, below 0 outside, and how far from its middle.
+fn mouth(z: f32) -> vec2<f32> {
+    var nearest = vec2<f32>(-60.0, 60.0);
     for (var i = 0; i < 4; i++) {
         let one = place.roads[i];
         if one.w < 0.5 {
@@ -22,7 +21,7 @@ fn mouth(z: f32) -> vec3<f32> {
         let from_middle = z - 0.5 * (one.x + one.y);
         let inside = 0.5 * (one.y - one.x) - abs(from_middle);
         if inside > nearest.x {
-            nearest = vec3<f32>(inside, from_middle, one.x - z);
+            nearest = vec2<f32>(inside, from_middle);
         }
     }
     return nearest;

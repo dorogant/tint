@@ -22,19 +22,13 @@ use tint_ui::transport::Command;
 /// One at a time: several devices drawing at once only measure each other.
 pub(super) static TURN: Mutex<()> = Mutex::new(());
 
-const LIVE: [Backdrop; 7] = [
-    Backdrop::Mercury,
-    Backdrop::Prism,
-    Backdrop::Fluid,
-    Backdrop::Beams,
-    Backdrop::Car,
-    Backdrop::Train,
-    Backdrop::Chladni,
-];
+fn live() -> impl Iterator<Item = Backdrop> {
+    Backdrop::ALL.into_iter().filter(|kind| kind.is_live())
+}
 
 /// Every live kind as it is out of the box, and Chladni's other plate, which moves in a way of its own.
 fn looks() -> Vec<(String, Background)> {
-    let mut looks: Vec<_> = LIVE.into_iter().map(|kind| (kind.name().to_owned(), behind(kind))).collect();
+    let mut looks: Vec<_> = live().map(|kind| (kind.name().to_owned(), behind(kind))).collect();
     looks.push(("Chladni's aluminium plate".to_owned(), Background { physical: true, ..behind(Backdrop::Chladni) }));
     looks
 }
@@ -319,7 +313,7 @@ fn a_phrase_that_comes_back_shows_in_the_picture_and_no_part_of_a_song_flashes_o
         }
         println!("{name}: a new phrase moves it by {new:.4}, one that is known by {known:.4}");
         println!("  {count} flashes, the steepest rise {steepest:.3}; {light:.3} bright, a tenth over {broad:.3}");
-        // Fluid and Beams take a pose from it (0.05 here), the other three its colours alone (0.0004 to 0.0015).
+        // It moves Prism, Fluid and Beams a lot (0.02 to 0.07 here), the other three only a little (0.0003 to 0.0023).
         // The Mac's own check asks for this much.
         assert!(new > 0.0001 && known > 0.0001, "{name} is the same picture with a phrase as without: {new}, {known}");
         assert!(count <= means.len() / 20, "{name} flashes {count} times in {} s", means.len() / 60);
@@ -973,7 +967,7 @@ fn only_the_background_that_is_on_is_drawn_and_the_picker_draws_none() {
     assert_eq!(screen.gfx.backdrops_kept(), [Backdrop::Mercury], "the picker draws a background of its own");
     // Each comes in over the one before as its shaders are through, which on Direct3D takes seconds.
     // Then the one before lets go of everything: no street is left, no sand, no smoke.
-    for kind in LIVE.into_iter().skip(1) {
+    for kind in live().skip(1) {
         tap(&mut screen.runtime, &pick(kind));
         let pressed = Instant::now();
         while screen.gfx.backdrops_kept() != [kind] && pressed.elapsed() < Duration::from_secs(60) {
@@ -1375,7 +1369,7 @@ fn a_picture_costs_the_chip() {
     println!("milliseconds a picture, {} by {} points at {scale}", points.0, points.1);
     for page in ["alone", "home", "playlist", "playing", "lyrics"] {
         let mut row = format!("{page:>8}:");
-        for kind in [Backdrop::Gradient].into_iter().chain(LIVE) {
+        for kind in [Backdrop::Gradient].into_iter().chain(live()) {
             if !format!("{page} {}", kind.name()).to_lowercase().contains(&only) {
                 continue;
             }
@@ -1462,7 +1456,7 @@ fn choosing_a_background_costs() {
     for _ in 0..60 {
         frame(&mut screen);
     }
-    for kind in LIVE.into_iter().skip(1) {
+    for kind in live().skip(1) {
         tap(&mut screen.runtime, &pick(kind));
         let (pressed, mut times) = (Instant::now(), Vec::new());
         while screen.gfx.backdrops_kept() != [kind] && pressed.elapsed() < Duration::from_secs(60) {

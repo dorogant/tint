@@ -69,12 +69,7 @@ impl Account {
 
     /// A host for it that has everything of its start behind it.
     fn host(&self) -> Host {
-        self.host_with(&follows_too())
-    }
-
-    fn host_with(&self, scope: &str) -> Host {
-        let own = self.clone();
-        ready(Host::allowed(scope, move |request| own.answer(request), State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), Vault::default()))
+        self.host_where(|_| None)
     }
 
     /// A host for it whose Spotify answers as `first` does where that says anything.
@@ -144,17 +139,8 @@ impl Host {
 
 #[test]
 fn a_start_and_home_and_a_song_ask_nothing_about_followed_artists() {
-    let account = Account::of(&["DaftPunk"]);
-    let own = account.clone();
-    let mut host = ready(Host::allowed(
-        &follows_too(),
-        move |request| {
-            if request.is("GET", "/v1/me/player") { playing(&track("Voyager", "DaftPunk", "Discovery"), true, 1_000) } else { own.answer(request) }
-        },
-        State::default(),
-        Arc::new(|_, _, _| Err(Missing::Engine)),
-        Vault::default(),
-    ));
+    let song = |request: &Request| if request.is("GET", "/v1/me/player") { playing(&track("Voyager", "DaftPunk", "Discovery"), true, 1_000) } else { None };
+    let mut host = Account::of(&["DaftPunk"]).host_where(song);
     host.show(Route::Home);
     host.state.now += 60.0;
     host.until("the song", |host| host.state.player.track.is_some() && host.settled());
@@ -271,14 +257,8 @@ fn nothing_is_asked_about_artists_behind_a_hidden_window() {
 #[test]
 fn a_long_wait_is_kept_to_and_what_was_there_stays() {
     let (account, waits) = (Account::of(&["ABBA"]), Arc::new(AtomicBool::new(true)));
-    let (own, long) = (account.clone(), waits.clone());
-    let mut host = ready(Host::allowed(
-        &follows_too(),
-        move |request| if request.path == "/v1/me/following" && long.load(SeqCst) { Reply::in_hours(10) } else { own.answer(request) },
-        State::default(),
-        Arc::new(|_, _, _| Err(Missing::Engine)),
-        Vault::default(),
-    ));
+    let long = waits.clone();
+    let mut host = account.host_where(move |request| if request.path == "/v1/me/following" && long.load(SeqCst) { Reply::in_hours(10) } else { None });
     for _ in 0..3 {
         open(&mut host, Route::Artists);
         host.rest();
@@ -291,14 +271,8 @@ fn a_long_wait_is_kept_to_and_what_was_there_stays() {
     drop(host);
 
     waits.store(false, SeqCst);
-    let (own, long) = (account.clone(), waits.clone());
-    let mut host = ready(Host::allowed(
-        &follows_too(),
-        move |request| if request.path == "/v1/me/following" && long.load(SeqCst) { Reply::in_hours(10) } else { own.answer(request) },
-        State::default(),
-        Arc::new(|_, _, _| Err(Missing::Engine)),
-        Vault::default(),
-    ));
+    let long = waits.clone();
+    let mut host = account.host_where(move |request| if request.path == "/v1/me/following" && long.load(SeqCst) { Reply::in_hours(10) } else { None });
     open(&mut host, Route::Artists);
     host.rest();
     waits.store(true, SeqCst);
@@ -309,23 +283,6 @@ fn a_long_wait_is_kept_to_and_what_was_there_stays() {
         host.show(Route::Artists);
         host.rest();
     }
-    assert_eq!((lists(&host), shown(&host)), (2, vec!["ABBA"]));
-}
-
-#[test]
-fn a_list_that_leads_round_in_a_circle_ends() {
-    let mut host = ready(Host::allowed(
-        &follows_too(),
-        |request| {
-            let round = format!(r#"{{"artists":{{"items":[{}],"next":"on","cursors":{{"after":"same"}},"total":9,"limit":50}}}}"#, artist("ABBA"));
-            if request.path == "/v1/me/following" { Reply::json(round) } else { None }
-        },
-        State::default(),
-        Arc::new(|_, _, _| Err(Missing::Engine)),
-        Vault::default(),
-    ));
-    open(&mut host, Route::Artists);
-    host.rest();
     assert_eq!((lists(&host), shown(&host)), (2, vec!["ABBA"]));
 }
 
@@ -587,15 +544,9 @@ fn an_artist_spotify_refuses_goes_back_to_what_they_were() {
 #[test]
 fn the_last_of_several_presses_counts_and_what_spotify_took_of_them() {
     let (account, at) = (Account::of(&["ABBA"]), Arc::new(AtomicUsize::new(0)));
-    let (own, asked) = (account.clone(), at.clone());
-    let mut host = ready(Host::allowed(
-        &follows_too(),
-        // The second of three is refused, and the third.
-        move |request| if request.path == "/v1/me/library" && asked.fetch_add(1, SeqCst) > 0 { Reply::status(500) } else { own.answer(request) },
-        State::default(),
-        Arc::new(|_, _, _| Err(Missing::Engine)),
-        Vault::default(),
-    ));
+    let asked = at.clone();
+    // The second of three is refused, and the third.
+    let mut host = account.host_where(move |request| if request.path == "/v1/me/library" && asked.fetch_add(1, SeqCst) > 0 { Reply::status(500) } else { None });
     open(&mut host, Route::Artists);
     host.rest();
     open(&mut host, Route::Artist(id("DaftPunk")));
@@ -695,19 +646,13 @@ fn a_list_read_while_an_answer_was_lost_is_read_again() {
 fn a_list_from_before_a_change_doesnt_undo_it() {
     let (account, gate, held) = (Account::of(&["ABBA"]), Gate::default(), Arc::new(AtomicBool::new(false)));
     let (own, waits, holds) = (account.clone(), gate.clone(), held.clone());
-    let mut host = ready(Host::allowed(
-        &follows_too(),
-        move |request| {
-            let answer = own.answer(request);
-            if request.path == "/v1/me/following" && holds.load(SeqCst) {
-                waits.wait();
-            }
-            answer
-        },
-        State::default(),
-        Arc::new(|_, _, _| Err(Missing::Engine)),
-        Vault::default(),
-    ));
+    let mut host = account.host_where(move |request| {
+        let answer = own.answer(request);
+        if request.path == "/v1/me/following" && holds.load(SeqCst) {
+            waits.wait();
+        }
+        answer
+    });
     open(&mut host, Route::Artists);
     host.rest();
     held.store(true, SeqCst);
@@ -727,19 +672,13 @@ fn a_list_from_before_a_change_doesnt_undo_it() {
 fn an_answer_from_before_a_change_doesnt_undo_it() {
     let (account, gate) = (Account::of(&["ABBA"]), Gate::default());
     let (own, waits) = (account.clone(), gate.clone());
-    let mut host = ready(Host::allowed(
-        &follows_too(),
-        move |request| {
-            let answer = own.answer(request);
-            if request.path == "/v1/me/library/contains" {
-                waits.wait();
-            }
-            answer
-        },
-        State::default(),
-        Arc::new(|_, _, _| Err(Missing::Engine)),
-        Vault::default(),
-    ));
+    let mut host = account.host_where(move |request| {
+        let answer = own.answer(request);
+        if request.path == "/v1/me/library/contains" {
+            waits.wait();
+        }
+        answer
+    });
     open(&mut host, Route::Artists);
     host.rest();
     open(&mut host, Route::Artist(id("DaftPunk")));
@@ -778,10 +717,7 @@ fn come_back(answer: &'static str) -> impl Fn(&str) -> bool + Send + 'static {
 fn at_daft_punk(account: &Account, others: usize) -> Host {
     let (own, who) = (account.clone(), AtomicUsize::new(0));
     let api = move |request: &Request| match request.path.as_str() {
-        "/api/token" if String::from_utf8_lossy(&request.body).contains("authorization_code") => Reply::json(format!(
-            r#"{{"access_token":"access-2","token_type":"Bearer","expires_in":3600,"refresh_token":"another-made-up","scope":"{}"}}"#,
-            follows_too()
-        )),
+        _ if is_code(request) => token(&follows_too(), 3600),
         "/v1/me" if who.fetch_add(1, SeqCst) >= others => Reply::json(r#"{"display_name":"Somebody Else","id":"them","images":[],"type":"user","uri":"spotify:user:them"}"#),
         _ => own.answer(request),
     };

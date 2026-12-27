@@ -71,7 +71,7 @@ pub struct Report {
     pub advert: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default)]
 struct Fields {
     document: String,
@@ -85,55 +85,21 @@ struct Fields {
     key: String,
     signed: Option<bool>,
     back: Option<bool>,
-    place: i64,
+    place: Option<i64>,
     state: Option<Sounding>,
     id: String,
     title: String,
     artist: String,
     album: String,
     art: String,
-    seconds: f64,
-    length: f64,
+    seconds: Option<f64>,
+    length: Option<f64>,
     seeked: bool,
     repeat: String,
     like: String,
     page: bool,
     volume: Option<f64>,
     advert: bool,
-}
-
-impl Default for Fields {
-    fn default() -> Fields {
-        Fields {
-            document: String::new(),
-            turn: 0,
-            ready: false,
-            begun: false,
-            look: None,
-            site_bar: false,
-            hushed: None,
-            turned: false,
-            key: String::new(),
-            signed: None,
-            back: None,
-            place: -1,
-            state: None,
-            id: String::new(),
-            title: String::new(),
-            artist: String::new(),
-            album: String::new(),
-            art: String::new(),
-            // A report without a time or a length isn't one.
-            seconds: -1.0,
-            length: -1.0,
-            seeked: false,
-            repeat: String::new(),
-            like: String::new(),
-            page: false,
-            volume: None,
-            advert: false,
-        }
-    }
 }
 
 /// The page's words at a length that fits a line, without the space around them.
@@ -162,7 +128,7 @@ pub fn read(text: &str) -> Option<Said> {
         return Some(Said::Begun);
     }
     if let Some(on) = fields.look {
-        let place = usize::try_from(fields.place).ok().and_then(|at| Place::ALL.get(at).copied());
+        let place = fields.place.and_then(|at| usize::try_from(at).ok()).and_then(|at| Place::ALL.get(at).copied());
         return Some(Said::Look { document, on: on.then_some(place), site_bar: fields.site_bar });
     }
     if let Some(question) = fields.hushed {
@@ -182,8 +148,10 @@ pub fn read(text: &str) -> Option<Said> {
         };
         return Some(Said::Pressed { document, command });
     }
+    // A report without a time or a length isn't one.
+    let (seconds, length) = (fields.seconds?, fields.length?);
     let in_a_song = 0.0..=LONGEST_SONG;
-    if !in_a_song.contains(&fields.seconds) || !in_a_song.contains(&fields.length) {
+    if !in_a_song.contains(&seconds) || !in_a_song.contains(&length) {
         return None;
     }
     let (title, artist) = (words(&fields.title), words(&fields.artist));
@@ -198,7 +166,7 @@ pub fn read(text: &str) -> Option<Said> {
         name: title.unwrap_or_else(|| "YouTube Music".to_owned()),
         artists: artist.map(|name| ArtistRef { name, uri: None }).into_iter().collect(),
         album: words(&fields.album).map(|name| AlbumRef { name, uri: None }),
-        duration_ms: fields.length * 1000.0,
+        duration_ms: length * 1000.0,
         explicit: false,
         art: address::cover(&fields.art).map(|cover| ArtId::from(cover.as_str())),
         playable: true,
@@ -208,7 +176,7 @@ pub fn read(text: &str) -> Option<Said> {
         turn: fields.turn,
         state: fields.state?,
         track,
-        position_ms: fields.seconds * 1000.0,
+        position_ms: seconds * 1000.0,
         seeked: fields.seeked,
         repeat: match fields.repeat.as_str() {
             "ALL" => Repeat::Context,

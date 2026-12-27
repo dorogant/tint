@@ -2,7 +2,7 @@
 //! Its playlists live in `Library::collections`: one that hasn't been opened is
 //! put there before it is changed.
 
-use super::{Fixture, art, playlist_card, track};
+use super::{Fixture, playlist_card, track};
 use crate::catalog::{PLAYLISTS, SONGS};
 use tint_ui::app::State;
 use tint_ui::library::Action;
@@ -249,11 +249,6 @@ pub(super) fn page(index: usize, entries: Vec<Entry>) -> Collection {
         editable: own,
         ..Collection::new(format!("spotify:playlist:{index}"), CollectionKind::Playlist, PLAYLISTS[index].0)
     }
-}
-
-/// The picture of the song at `index`, for a card of its album.
-pub(super) fn sleeve(index: usize) -> tint_ui::model::ArtId {
-    art(SONGS[index].art)
 }
 
 /// Whose a playlist of the study's library is.

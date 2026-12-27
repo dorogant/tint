@@ -2,31 +2,19 @@
 //! pressed through over the made-up session.
 
 use super::*;
-use rune::{Key, KeyEvent, Mods, PopupItem};
-use tint_ui::app::State;
+use rune::PopupItem;
 use tint_ui::library::Action;
 use tint_ui::model::{Collection, CollectionKind, Entry, Kept, Library};
 
-/// The study's own "Rainlight" and others: "On Repeat", which the listener made.
+/// "On Repeat", a playlist the listener made.
 const OWN: &str = "spotify:playlist:3";
-
-fn key(runtime: &mut Runtime<Tint>, key: Key) {
-    runtime.key(KeyEvent { key, mods: Mods::default() });
-    runtime.frame(FRAME);
-}
 
 fn write(runtime: &mut Runtime<Tint>, words: &str) {
     key(runtime, Key::Text(words.into()));
 }
 
-fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
-    for _ in 0..(seconds / FRAME).round() as usize {
-        runtime.frame(FRAME);
-    }
-}
-
 /// What the backend was asked of the library since the last look, nothing else.
-fn edits(runtime: &mut Runtime<Tint>) -> Vec<Action> {
+pub(super) fn edits(runtime: &mut Runtime<Tint>) -> Vec<Action> {
     log(runtime).into_iter().filter_map(|intent| if let Intent::Library(action) = intent { Some(action) } else { None }).collect()
 }
 
@@ -36,12 +24,6 @@ fn item<'a>(runtime: &'a Runtime<Tint>, id: &str) -> &'a PopupItem {
 
 fn songs(runtime: &Runtime<Tint>, list: &str) -> Vec<String> {
     runtime.state.entries(list).expect("the list").iter().map(|entry| entry.track.uri.clone()).collect()
-}
-
-/// What the next poll brings, as another thread's answer would.
-fn arrives(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State) + 'static) {
-    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(change));
-    runtime.frame(FRAME);
 }
 
 /// Carries the element keyed `key` to `(x, y)` and lets go there.
@@ -276,12 +258,10 @@ fn the_sheet_gathers_its_ticks_and_sends_them_together() {
     assert!(runtime.find("save-none").is_some() && runtime.find(&format!("save-{out}")).is_none());
     tap(&mut runtime, "save-find-clear");
     tap(&mut runtime, &format!("save-{out}"));
+    tap(&mut runtime, "save-find");
     key(&mut runtime, Key::Enter);
-    let sent = edits(&mut runtime);
-    assert!(matches!(&sent[..], [] | [Action::Keep { .. }]), "sent {sent:?}");
-    if runtime.find("save-sheet").is_some() {
-        tap(&mut runtime, "save-done");
-    }
+    assert_eq!(edits(&mut runtime), [Action::Keep { song: song.into(), places: vec![(out.into(), false)] }]);
+    assert!(runtime.find("save-sheet").is_none());
     assert!(!songs(&runtime, out).contains(&song.to_owned()));
 
     // One made here is named after the song and has it, and is seen at once whatever was looked for. It stays made, so

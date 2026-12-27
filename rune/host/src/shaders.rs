@@ -142,18 +142,10 @@ fn sweep(folder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::tests::Folder;
     use std::cell::Cell;
 
-    /// A folder of its own under the system's for such things, gone with it.
-    struct Folder(PathBuf);
-
     impl Folder {
-        fn new(name: &str) -> Self {
-            let folder = Self(std::env::temp_dir().join(format!("tint-shaders-{name}-{}", std::process::id())));
-            fs::remove_dir_all(&folder.0).ok();
-            folder
-        }
-
         fn files(&self) -> Vec<PathBuf> {
             fs::read_dir(&self.0).into_iter().flatten().map(|file| file.unwrap().path()).collect()
         }
@@ -161,12 +153,6 @@ mod tests {
         fn dated(&self, path: &Path, days: u64) {
             let then = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
             File::options().append(true).open(path).unwrap().set_modified(then).unwrap();
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).ok();
         }
     }
 
@@ -214,6 +200,7 @@ mod tests {
         assert_eq!(shelf.get("text", || Err("line 3".to_owned())), Err("line 3".to_owned()));
         assert!(folder.files().is_empty());
         // A file where the folder would be.
+        fs::remove_dir(&folder.0).unwrap();
         fs::write(&folder.0, "").unwrap();
         assert_eq!(shelf.get("text", || Ok(vec![1])), Ok(vec![1]));
         fs::remove_file(&folder.0).unwrap();

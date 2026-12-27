@@ -10,10 +10,9 @@ use tint_ui::stats::{self, Calendar, FixedZone, Own, Period};
 
 const NOW: f64 = 1_797_789_600.0;
 
-/// The numbers a history comes to, and how many of its lines were none.
-fn load(source: impl Read) -> io::Result<(Own, usize)> {
-    let history = stats::read(source, NOW)?;
-    Ok((Own::new(&history.plays, NOW, Calendar::new(FixedZone(0), 0)), history.skipped))
+/// The numbers a history comes to.
+fn load(source: impl Read) -> io::Result<Own> {
+    Ok(Own::new(&stats::read(source, NOW)?, NOW, Calendar::new(FixedZone(0), 0)))
 }
 
 #[test]
@@ -25,8 +24,7 @@ fn updates_do_not_double_count_and_partial_lines_do_not_hide_good_data() {
         {"uri":"ytmusic:track:2","name":"Ще раз","artists":["Guest"],"playedAt":1797789300.1,"listenedSeconds":90}
         {"uri":"broken","name":"Malformed","artists":[],"playedAt":1e100,"listenedSeconds":-1}
         {"uri":"spotify:track:3"#;
-    let (own, skipped) = load(data.as_bytes()).unwrap();
-    assert_eq!(skipped, 2);
+    let own = load(data.as_bytes()).unwrap();
     let week = own.numbers(Period::Week);
     assert_eq!((week.plays, week.songs, week.artists, week.seconds), (3, 2, 2, 266));
     assert_eq!(week.top_songs[0].name, "New");
@@ -39,9 +37,8 @@ fn updates_do_not_double_count_and_partial_lines_do_not_hide_good_data() {
 fn unreadable_data_is_not_an_empty_history() {
     assert!(load(&b"{}\nnot a play"[..]).is_err());
     assert!(load(io::repeat(b' ').take(32 * 1024 * 1024 + 1)).is_err());
-    let (empty, skipped) = load(io::empty()).unwrap();
+    let empty = load(io::empty()).unwrap();
     assert_eq!(empty.numbers(Period::Week).plays, 0);
-    assert_eq!(skipped, 0);
 }
 
 #[test]
@@ -54,7 +51,7 @@ fn last_twenty_thousand_unique_plays_are_kept_even_with_late_updates() {
             NOW - 20_000.0 + f64::from(index),
         ));
     }
-    let (own, _) = load(data.as_bytes()).unwrap();
+    let own = load(data.as_bytes()).unwrap();
     assert_eq!(own.numbers(Period::Week).plays, 20_000);
     assert_eq!(own.numbers(Period::Week).seconds, 600_000);
 }
@@ -71,7 +68,7 @@ fn no_history_and_no_recent_plays_render_different_states() {
     for (data, message) in [(&b""[..], "empty-history"), (&older[..], "empty-period")] {
         let mut app = Tint::new(Nobody);
         app.settings.size = Size::Compact;
-        app.stats.own = Some(load(data).unwrap().0);
+        app.stats.own = Some(load(data).unwrap());
         app.nav.select(Route::Stats);
         let mut runtime = Runtime::new(app, app::view, (940.0, 850.0), Env { system_dark: true, scale: 1.0 });
         runtime.frame(0.0);

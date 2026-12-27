@@ -341,7 +341,7 @@ impl Playheads {
             moving |= self.follow(f, line, song, ease(8.0, opens), opens);
         }
         if let Some(line) = lines.iter().find(|line| matches!(line.of, Of::Sample(Playhead::Sand | Playhead::Ridge, _))) {
-            moving |= self.pose(f, line, song);
+            self.pose(f, line, song);
         }
         let sounds = [self.ear.now, self.ear.posed()];
         let rows = sounds.map(|sound| sound.rows());
@@ -464,7 +464,7 @@ impl Playheads {
 
     /// Goes on with the samples that show how loud a song is. While nothing plays theirs stands still, with some of
     /// its sand in the air.
-    fn pose(&mut self, f: &Work<'_>, line: &Line, song: &Song<'_>) -> bool {
+    fn pose(&mut self, f: &Work<'_>, line: &Line, song: &Song<'_>) {
         let (Playheads { sampled, steps: texture, ear, .. }, queue) = (self, f.queue);
         let sampled = sampled.get_or_insert_with(|| {
             let steps = known::made_up();
@@ -472,7 +472,7 @@ impl Playheads {
             Sampled { steps, heap: Heap::new(f.device), settled: false }
         });
         if !matches!(line.of, Of::Sample(Playhead::Sand, _)) {
-            return false;
+            return;
         }
         let course = course(line, song);
         let sound = ear.posed();
@@ -488,7 +488,6 @@ impl Playheads {
             sampled.heap.fly(&sound, course, song.step);
         }
         sampled.heap.strewn(queue);
-        false
     }
 
     /// All that the shader of a look is told that draws a line, and of which there is this much.

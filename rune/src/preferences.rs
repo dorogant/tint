@@ -301,15 +301,9 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Backend, Intent, State};
+    use crate::app::tests::Nobody;
     use crate::model::{Account, DeveloperApp, Engine, HiddenArtist, Loadable, Stage};
     use crate::settings::{CoverShape, Playhead, Style};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     /// Every section in every state it can be in, asked for in Ukrainian.
     #[test]

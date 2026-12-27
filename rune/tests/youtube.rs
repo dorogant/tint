@@ -2,39 +2,17 @@
 //! asked: where the web view goes, which bar is under it, and what is sent.
 //! There is no web view here. The slot one would sit in is laid out all the same.
 
+mod common;
+
+use common::{FRAME, Recorder, arrive, rect, tap};
 use rune::{App, AppSpec, Env, Key, KeyEvent, Mods, NativeView, Runtime};
-use tint_ui::app::{self, Backend, Intent, State, Tint};
+use tint_ui::app::{self, Intent, State, Tint};
 use tint_ui::model::{AlbumRef, Track};
 use tint_ui::navigation::{Service, Surface};
 use tint_ui::player::Notice;
 use tint_ui::settings::{Language, Size};
 use tint_ui::transport::Playback;
 use tint_ui::youtube::{Action, Stage};
-
-const FRAME: f64 = 1.0 / 60.0;
-
-#[derive(Default)]
-struct Recorder {
-    log: Vec<Intent>,
-    changed: bool,
-}
-
-impl Backend for Recorder {
-    fn send(&mut self, _: &mut State, intent: Intent) {
-        self.log.push(intent);
-    }
-
-    fn poll(&mut self, _: &mut State) -> bool {
-        std::mem::take(&mut self.changed)
-    }
-}
-
-/// Changes the state the way a backend does: between frames, saying so at the next poll.
-fn arrive(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State)) {
-    change(&mut runtime.state);
-    runtime.state.backend::<Recorder>().expect("the recorder").changed = true;
-    runtime.frame(FRAME);
-}
 
 /// The window with YouTube Music chosen, before the site was ever opened.
 fn chosen() -> Tint {
@@ -73,17 +51,6 @@ fn runtime(init: fn() -> Tint) -> Runtime<Tint> {
 
 fn shows(runtime: &Runtime<Tint>, key: &str) -> bool {
     runtime.presented(key).is_some()
-}
-
-fn rect(runtime: &Runtime<Tint>, key: &str) -> [f32; 4] {
-    runtime.presented(key).unwrap_or_else(|| panic!("missing {key}")).0
-}
-
-fn tap(runtime: &mut Runtime<Tint>, key: &str) {
-    let [x, y, w, h] = rect(runtime, key);
-    runtime.pointer_down(x + w / 2.0, y + h / 2.0);
-    runtime.pointer_up(x + w / 2.0, y + h / 2.0);
-    runtime.frame(FRAME);
 }
 
 fn press(runtime: &mut Runtime<Tint>, key: Key) {

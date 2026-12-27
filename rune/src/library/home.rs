@@ -7,7 +7,7 @@ use crate::backdrop::tiles::Cast;
 use crate::components::cover;
 use crate::icons::{ALBUMS, ALERT, ARTISTS, BACK, FORWARD, PAUSE, PLAY};
 use crate::library::song::{answering, titles};
-use crate::library::{Action, answers, asking, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, pressed, remark, settle, standin, waiting};
+use crate::library::{Action, answers, asking, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, remark, settle, standin, waiting};
 use crate::model::{ArtId, Card, Home, Loadable, Play, Recent, Shelf, ShelfKind, Track};
 use crate::navigation::Arrival;
 use crate::theme::{BLACK, Scale, WHITE, accent, accent_hex, accent_hover, bouncy};
@@ -158,7 +158,7 @@ pub(crate) fn play(app: &Tint, key: String, card: &Card, side: f32) -> El {
             };
             app.send(tx, next);
         });
-    pressed(app, face, 0.94)
+    face.press_scale(0.94)
 }
 
 /// A press on the song the player has pauses it, or goes on with it. False for any other song.
@@ -227,7 +227,7 @@ fn tiles(app: &Tint, cards: &[Card], columns: usize, cell: f32) -> El {
             // Room for the Play button, so the title never runs under it.
             .child(s.line(name(&card.uri, &card.title), 13.0, 600.0, 1.0, cell - height - apart - clear).shrink().mr(clear));
         let play = start(app, format!("tile-play-{index}"), card, s.px(32.0), false).absolute(cell - s.px(44.0), s.px(12.0)).mount_whole();
-        (kept, el().size(cell, height).hover_group().child(pressed(app, leads(tile, &card.uri), 0.98)).child(play))
+        (kept, el().size(cell, height).hover_group().child(leads(tile, &card.uri).press_scale(0.98)).child(play))
     });
     grid(app, columns, (cell, height), (s.px(12.0), s.px(12.0)), 0.0, tiles.collect())
 }
@@ -250,12 +250,11 @@ pub(crate) fn song(app: &Tint, track: &Track, width: f32, lit: bool, sounds: boo
         let own = track.art.as_ref().and_then(|art| app.art.palette(art)).map_or(accent(), |palette| Color::srgb(palette.accent));
         picture = picture.shadow(0.0, 24.0, own.alpha(0.55));
     }
-    let mut frame = el().key(key).size(art, art).child(picture);
+    // The cover lifts a touch toward the pointer, as the cards do.
+    let mut frame = el().key(key).size(art, art).group_scale(1.03).child(picture);
     if cell {
         frame = frame.child(hint(app, art, radius, sounds));
     }
-    // The cover lifts a touch toward the pointer, as the cards do.
-    let frame = if app.still.get() { frame } else { frame.group_scale(1.03) };
     let names = titles(app, track, width - art - s.px(12.0), lit, !cell);
     row().size(width, art).gap(s.px(12.0)).center_y().child(frame).child(names)
 }
@@ -308,7 +307,7 @@ fn recent(app: &Tint, home: &Home, columns: usize, cell: f32) -> El {
             })
             .children(gleam::ribs(app, recent.track.art.as_ref(), &recent.track.uri, Cast::row(s, reach, art), s.px(6.0) + reach))
             .child(song(app, &recent.track, cell, lit, lit && playing, key, true));
-        (kept, pressed(app, answering(plate, &recent.track, format!("recent-{index}")), 0.98))
+        (kept, answering(plate, &recent.track, format!("recent-{index}")).press_scale(0.98))
     });
     grid(app, columns, (cell, art), (s.px(12.0), s.px(16.0)), reach, cells.collect())
 }
@@ -342,8 +341,7 @@ pub(crate) fn saying(app: &Tint, card: &Card, words: Option<String>, kind: Shelf
     let from = format!("{:?} {source}", app.nav.current());
     let art = flying(app, art, flight(&from, &card.uri));
     // Only the picture grows: words that did would be redrawn at every size on the way.
-    let art = el().size(side, side).child(art);
-    let art = if app.still.get() { art } else { art.group_scale(1.02) };
+    let art = el().size(side, side).group_scale(1.02).child(art);
     let title = s.line(name(&card.uri, &card.title), 13.0, 600.0, 0.92, side).h(s.px(18.0));
     let mut body = col()
         .key(source)
@@ -374,7 +372,7 @@ pub(crate) fn saying(app: &Tint, card: &Card, words: Option<String>, kind: Shelf
     el().size(side, height)
         .hover_group()
         .child(plate)
-        .child(pressed(app, leads(body, &card.uri), 0.97))
+        .child(leads(body, &card.uri).press_scale(0.97))
         .child(start(app, play, card, button, true).absolute(corner, corner))
 }
 
@@ -394,7 +392,7 @@ pub(crate) fn all(app: &Tint, key: String, press: impl Fn(&mut Tint, &mut Tx) + 
         .hover_fill(WHITE.alpha(0.12))
         .on_press(press)
         .child(s.label(t("Show all"), 12.0, 600.0, 0.74));
-    pressed(app, all, 0.95)
+    all.press_scale(0.95)
 }
 
 /// How far a strip of `count` cards goes past the `width` it is seen through.
@@ -430,7 +428,7 @@ pub(crate) fn arrows(app: &Tint, key: &str, strip: &str, count: usize, pitch: f3
         // A screenful on, less the card at its edge, which then leads the next one.
         let step = step * ((width / pitch).floor() - 1.0).max(1.0);
         let arrow = arrow.focusable(true).help(t(words)).fill(WHITE.alpha(0.07)).hover_fill(WHITE.alpha(0.14));
-        pressed(app, arrow, 0.92).on_press(move |_: &mut Tint, tx: &mut Tx| {
+        arrow.press_scale(0.92).on_press(move |_: &mut Tint, tx: &mut Tx| {
             let strip = cards.clone();
             tx.read_scroll_offset(cards.clone(), move |app: &mut Tint, at, tx: &mut Tx| {
                 let Some(at) = at else { return };

@@ -322,10 +322,9 @@ pub fn playlist(name: &str, owner: &str, count: u32) -> String {
     )
 }
 
-/// A paging object. `next` is only ever looked at for being there or not,
-/// except where a test says otherwise.
+/// A paging object, with the address of the page after it or without.
 pub fn page(items: &[String], total: usize, offset: usize, next: bool) -> String {
-    let next = if next { r#""https://api.spotify.com/v1/next""# } else { "null" };
+    let next = if next { format!(r#""https://api.spotify.com/v1/x?offset={}&limit=50""#, offset + items.len()) } else { "null".into() };
     format!(r#"{{"href":"https://api.spotify.com/v1/x","items":[{}],"limit":50,"next":{next},"offset":{offset},"previous":null,"total":{total}}}"#, items.join(","))
 }
 

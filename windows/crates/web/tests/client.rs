@@ -453,6 +453,24 @@ fn a_list_that_does_not_say_its_size_is_followed_link_by_link() {
     assert_eq!(server.lines(), ["GET /v1/me/playlists?limit=50", "GET /v1/me/playlists?offset=50&limit=50", "GET /v1/me/playlists?offset=100&limit=50"]);
 }
 
+/// A page of three that names itself as the next, and one that names a place after the last.
+#[test]
+fn a_list_that_always_names_another_page_ends() {
+    for offset in [0, 3] {
+        let asked = AtomicUsize::new(0);
+        let (server, _) = spotify(move |request| {
+            if asked.fetch_add(1, Ordering::SeqCst) == 10 {
+                return Reply::status(500, "enough");
+            }
+            let host = request.header("host").unwrap();
+            let songs: Vec<String> = ["One", "Two", "Three"].iter().map(|name| format!(r#"{{"item":{}}}"#, track(name, "Artist", "Album"))).collect();
+            Reply::json(format!(r#"{{"items":[{}],"total":3,"next":"http://{host}{}?offset={offset}&limit=100"}}"#, songs.join(","), request.path))
+        });
+        let (client, _, _) = common::client(&server);
+        assert_eq!((client.playlist_uris("PLAYLIST").map(|songs| songs.len()), server.lines().len()), (Ok(3), 1), "{offset}");
+    }
+}
+
 #[test]
 fn a_next_link_is_only_followed_back_to_the_api() {
     let elsewhere = Server::start(|_| Reply::json(page(&[], 0, 0, false)));
@@ -715,13 +733,22 @@ fn refused_likes_leave_the_song_and_the_count_as_spotify_has_them() {
     assert_eq!(library.liked_total(), Some(12));
     library.finish_like(first, refused());
     library.finish_like(second, Ok(()));
-    assert_eq!((library.liked_total(), library.is_liked(SONG), library.is_liked(OTHER)), (Some(11), Some(false), Some(true)));
+    assert_eq!((library.liked_total(), library.is_liked(SONG), library.is_liked(OTHER)), (Some(11), None, Some(true)));
 
     // Nothing is taken back from a total Spotify has told since.
     let third = library.set_like(SONG, true).unwrap();
     library.set_liked_total(Some(11));
     library.finish_like(third, refused());
     assert_eq!(library.liked_total(), Some(11));
+}
+
+/// Said to be not liked, it would vanish from Liked Songs.
+#[test]
+fn a_refused_like_of_a_song_nobody_asked_about_leaves_its_heart_unknown() {
+    let mut library = Library::new(LibraryPrefs::default());
+    let change = library.toggle_like("spotify:track:a");
+    library.finish_like(change, Err(ApiError::Http { status: 403, message: "Forbidden".into() }));
+    assert_eq!(library.is_liked("spotify:track:a"), None);
 }
 
 #[test]
@@ -833,6 +860,32 @@ fn an_album_with_more_than_fifty_songs_is_read_to_its_end() {
     assert_eq!((attached.name.as_str(), attached.year(), attached.total_tracks), ("Box Set", Some("2013"), Some(120)));
     assert_eq!(page.total_ms(), 120 * 180_000);
     assert!(page.entries[0].track.explicit);
+}
+
+/// An entry that can't be read has a place in the list, though it isn't on the page.
+#[test]
+fn an_album_with_an_entry_left_out_has_no_song_twice() {
+    let song = |index: usize| if index == 7 { "null".to_owned() } else { album_track(&format!("s{index}"), "Artist", index as u32 + 1) };
+    let (server, _) = spotify(move |request| match request.path.as_str() {
+        "/v1/albums/ALBUM" => Reply::json(album("Box Set", "Artist", &(0..50).map(song).collect::<Vec<_>>(), 60, true)),
+        _ => slice(request, 60, 50, song),
+    });
+    let (client, _, _) = common::client(&server);
+    let names: Vec<String> = client.album_page("ALBUM").unwrap().entries.into_iter().map(|entry| entry.track.name).collect();
+    assert_eq!(names, (0..60).filter(|index| *index != 7).map(|index| format!("s{index}")).collect::<Vec<_>>());
+}
+
+#[test]
+fn an_album_that_always_names_another_page_ends() {
+    let songs = || ["One", "Two", "Three"].iter().map(|name| album_track(name, "Artist", 1)).collect::<Vec<_>>();
+    let asked = AtomicUsize::new(0);
+    let (server, _) = spotify(move |request| match request.path.as_str() {
+        _ if asked.fetch_add(1, Ordering::SeqCst) == 10 => Reply::status(500, "enough"),
+        "/v1/albums/ALBUM" => Reply::json(album("Album", "Artist", &songs(), 3, true)),
+        _ => Reply::json(page(&songs(), 3, 0, true)),
+    });
+    let (client, _, _) = common::client(&server);
+    assert_eq!((client.album_page("ALBUM").map(|page| page.entries.len()), server.lines().len()), (Ok(3), 1));
 }
 
 // MARK: What is kept
@@ -1000,6 +1053,15 @@ fn with_playback(server: &Server) -> Client {
 fn device(id: &str, name: &str, active: bool, restricted: bool) -> String {
     let id = if id.is_empty() { "null".to_owned() } else { format!(r#""{id}""#) };
     format!(r#"{{"id":{id},"is_active":{active},"is_private_session":false,"is_restricted":{restricted},"name":"{name}","type":"Computer","volume_percent":70,"supports_volume":true}}"#)
+}
+
+#[test]
+fn a_device_that_lacks_something_hides_none_of_the_others() {
+    let nameless = r#"{"id":"tv","name":null,"type":"TV","is_active":false,"is_restricted":false}"#;
+    let (server, _) = spotify(move |_| Reply::json(format!(r#"{{"devices":[{nameless},{}]}}"#, device("phone", "Phone", true, false))));
+    let (client, _, _) = common::client(&server);
+    let devices = client.playback_devices().map(|devices| devices.into_iter().map(|device| device.name).collect::<Vec<_>>());
+    assert_eq!(devices, Ok(vec!["Phone".to_owned()]));
 }
 
 #[test]

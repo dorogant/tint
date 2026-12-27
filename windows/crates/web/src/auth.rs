@@ -235,6 +235,10 @@ fn request_token(agent: &ureq::Agent, endpoints: &Endpoints, form: &[(&str, &str
     let network = |error: ureq::Error| TokenError::Network(crate::http::describe(&error));
     let mut reply = agent.post(endpoints.token.as_str()).send_form(form.iter().copied()).map_err(network)?;
     let status = reply.status().as_u16();
+    if status == 429 {
+        let seconds = crate::http::retry_after(reply.headers()).unwrap_or(2.0);
+        return Err(TokenError::RateLimited { retry_after: Duration::from_secs_f64(seconds.min(86_400.0)) });
+    }
     let bytes = reply.body_mut().with_config().limit(64 * 1024).read_to_vec().map_err(network)?;
     if status != 200 {
         // Error bodies are small JSON like {"error":"invalid_grant"}; no secrets in them.

@@ -3,6 +3,7 @@
 //! its own language, and `Display` is English for a log.
 
 use std::fmt;
+use std::time::Duration;
 
 /// Why a sign-in didn't finish.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +57,8 @@ pub enum TokenError {
     /// The token endpoint said no. `body` is its first 300 bytes, small JSON
     /// like `{"error":"invalid_grant"}` with no secret in it.
     Rejected { status: u16, body: String },
+    /// Too many requests: the token endpoint isn't asked again for this long.
+    RateLimited { retry_after: Duration },
     /// Spotify couldn't be reached.
     Network(String),
     /// The token endpoint answered with something that isn't a token.
@@ -68,6 +71,7 @@ impl fmt::Display for TokenError {
             TokenError::NotAuthorized => formatter.write_str("Your Spotify library isn't connected."),
             TokenError::Superseded => formatter.write_str("The sign-in changed meanwhile."),
             TokenError::Rejected { status, .. } => write!(formatter, "Spotify authorization failed (HTTP {status}). Try signing in again."),
+            TokenError::RateLimited { retry_after } => write!(formatter, "Spotify is rate-limiting requests; try again in {} s.", retry_after.as_secs_f64().ceil()),
             TokenError::Network(reason) => write!(formatter, "Couldn't reach Spotify ({reason})."),
             TokenError::Malformed => formatter.write_str("Unexpected login reply from Spotify."),
         }
@@ -131,6 +135,7 @@ impl From<TokenError> for ApiError {
             TokenError::NotAuthorized => ApiError::NotAuthorized,
             TokenError::Superseded => ApiError::Cancelled,
             TokenError::Rejected { status, body } => ApiError::Token { status, body },
+            TokenError::RateLimited { retry_after } => ApiError::RateLimited { retry_after: retry_after.as_secs_f64() },
             TokenError::Network(reason) => ApiError::Network(reason),
             TokenError::Malformed => ApiError::Decode("not a token".into()),
         }

@@ -514,6 +514,18 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Paging<T> {
     }
 }
 
+impl<T> Paging<T> {
+    /// Where the next page begins. That is Spotify's to say: an entry left out of `items` has its place in the list too.
+    /// None at the end of the list, and where the page named next doesn't lead on or lies past the last place. Followed,
+    /// a list that always names another page would never end.
+    pub(crate) fn next_offset(&self) -> Option<usize> {
+        let next = Url::parse(self.next.as_deref()?).ok()?;
+        let offset: usize = next.query_pairs().find(|(name, _)| name == "offset")?.1.parse().ok()?;
+        let leads_on = offset > self.offset.unwrap_or(0) as usize && self.total.is_none_or(|total| offset < total as usize);
+        leads_on.then_some(offset)
+    }
+}
+
 impl<T> Default for Paging<T> {
     fn default() -> Paging<T> {
         Paging { items: Vec::new(), next: None, total: None, offset: None }

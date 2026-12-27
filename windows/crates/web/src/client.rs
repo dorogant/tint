@@ -293,7 +293,7 @@ impl Client {
                     return Err(ApiError::NotAuthorized);
                 }
                 429 if waits < 2 => {
-                    let retry_after = reply.retry_after.filter(|seconds| seconds.is_finite() && *seconds >= 0.0).unwrap_or(2.0);
+                    let retry_after = reply.retry_after.unwrap_or(2.0);
                     if retry_after > LONGEST_WAIT {
                         *lock(&self.inner.paused_until) = Instant::now().checked_add(Duration::from_secs_f64(retry_after.min(86_400.0)));
                         return Err(ApiError::RateLimited { retry_after });
@@ -383,15 +383,15 @@ impl Client {
     }
 
     /// Follows `next` links one by one, for lists that don't say their size.
-    fn following<T: DeserializeOwned>(&self, first: Paging<T>, most: usize) -> Result<Vec<T>, ApiError> {
-        let mut items = first.items;
-        let mut next = first.next;
-        while let Some(address) = next.filter(|_| items.len() < most) {
-            let page: Paging<T> = self.get_url(&self.next_url(&address)?)?;
-            items.extend(page.items);
-            next = page.next;
+    fn following<T: DeserializeOwned>(&self, mut page: Paging<T>, most: usize) -> Result<Vec<T>, ApiError> {
+        let mut items = Vec::new();
+        loop {
+            let next = page.next.as_deref().map(|next| self.next_url(next)).transpose()?;
+            let ends = page.next_offset().is_none();
+            items.append(&mut page.items);
+            let Some(next) = next.filter(|_| !ends && items.len() < most) else { return Ok(items) };
+            page = self.get_url(&next)?;
         }
-        Ok(items)
     }
 
     // MARK: Endpoints
@@ -691,6 +691,7 @@ impl Client {
     pub fn playback_devices(&self) -> Result<Vec<ConnectDevice>, ApiError> {
         #[derive(Deserialize)]
         struct Devices {
+            #[serde(deserialize_with = "crate::models::lossy_list")]
             devices: Vec<ConnectDevice>,
         }
         Ok(self.get::<Devices>(&["me", "player", "devices"], &[])?.devices)
@@ -715,11 +716,10 @@ impl Client {
     pub fn album_page(&self, id: &str) -> Result<AlbumPage, ApiError> {
         let mut album = self.album(id)?;
         let mut tracks = std::mem::take(&mut album.tracks.items);
-        let mut next = album.tracks.next.is_some();
-        while next {
-            let page = self.album_tracks(id, tracks.len())?;
-            // A page with nothing in it can't move the offset on.
-            next = page.next.is_some() && !page.items.is_empty();
+        let mut next = album.tracks.next_offset();
+        while let Some(offset) = next {
+            let page = self.album_tracks(id, offset)?;
+            next = page.next_offset();
             tracks.extend(page.items);
         }
         let about = album.as_ref();

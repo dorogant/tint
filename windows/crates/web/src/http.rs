@@ -72,10 +72,16 @@ impl Http {
             (Method::Put, Some(body)) => self.agent.put(url).header("Authorization", &authorization).content_type("application/json").send(body),
             (Method::Put, None) => self.agent.put(url).header("Authorization", &authorization).send_empty(),
         }?;
-        let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok()?.trim().parse().ok());
+        let retry_after = retry_after(response.headers());
         let body = response.body_mut().with_config().limit(LARGEST_ANSWER).read_to_vec()?;
         Ok(Reply { status: response.status().as_u16(), retry_after, body })
     }
+}
+
+/// The wait Spotify asks for, in seconds.
+pub(crate) fn retry_after(headers: &ureq::http::HeaderMap) -> Option<f64> {
+    let seconds: f64 = headers.get("Retry-After")?.to_str().ok()?.trim().parse().ok()?;
+    (seconds.is_finite() && seconds >= 0.0).then_some(seconds)
 }
 
 /// Why a request didn't get an answer, in words that hold no address: a search

@@ -182,6 +182,20 @@ fn another_refusal_keeps_the_grant() {
     }
 }
 
+/// Tint asks every ten seconds what is playing: 360 questions an hour to a service that said to wait one.
+#[test]
+fn the_token_service_is_left_alone_for_as_long_as_it_says() {
+    let server = Server::start(|_| Reply::status(429, r#"{"error":"rate limited"}"#).header("Retry-After", "3600"));
+    let (tokens, store) = restored(&server);
+    for _ in 0..5 {
+        match tokens.access_token() {
+            Err(TokenError::RateLimited { retry_after }) => assert!(retry_after > Duration::from_secs(3590), "{retry_after:?}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!((server.requests().len(), store.current()), (1, Some(grant())));
+}
+
 #[test]
 fn those_waiting_for_a_refresh_that_failed_fail_with_it() {
     let server = Server::start(|_| {

@@ -226,8 +226,9 @@ pub struct LikeChange {
 #[derive(Debug)]
 struct Liking {
     pending: usize,
-    /// What Spotify has, as far as it has said.
+    /// What Spotify has, as far as it has said. Where it never has, the opposite of what was asked for first.
     agreed: bool,
+    told: bool,
 }
 
 impl LikeChange {
@@ -669,8 +670,9 @@ impl Library {
 
     /// Shows a like or an unlike, and remembers what Spotify had before it.
     fn change_like(&mut self, uri: &str, liked: bool) -> LikeChange {
-        let agreed = self.is_liked(uri).unwrap_or(!liked);
-        self.liking.entry(uri.to_owned()).or_insert(Liking { pending: 0, agreed }).pending += 1;
+        let known = self.is_liked(uri);
+        let before = Liking { pending: 0, agreed: known.unwrap_or(!liked), told: known.is_some() };
+        self.liking.entry(uri.to_owned()).or_insert(before).pending += 1;
         self.set_liked(uri, liked);
         LikeChange { uri: uri.to_owned(), liked, epoch: self.epoch, counted: None }
     }
@@ -811,13 +813,18 @@ impl Library {
         if let Some(liking) = self.liking.get_mut(&change.uri) {
             liking.pending -= 1;
             if result.is_ok() {
-                liking.agreed = change.liked;
+                (liking.agreed, liking.told) = (change.liked, true);
             }
             if liking.pending == 0 {
-                let agreed = liking.agreed;
+                let Liking { agreed, told, .. } = *liking;
                 self.liking.remove(&change.uri);
                 if self.set_liked(&change.uri, agreed) && change.counted == Some(self.liked_reading) {
                     self.count_like(agreed);
+                }
+                if !told {
+                    // Whoever shows the song asks.
+                    self.liked.remove(&change.uri);
+                    self.liked_order.retain(|known| *known != change.uri);
                 }
             }
         }

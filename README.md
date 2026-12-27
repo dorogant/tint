@@ -47,8 +47,9 @@ scripts/build-rune-app.sh   # makes build/rune/Tint Rune.app
 
 The app is in [`rune/`](rune), and [plans/rune-migration.md](plans/rune-migration.md) says how it is built.
 
-**The first Tint**, in SwiftUI and for the Mac alone, is in [`Sources/`](Sources). Its last version is
-[0.4.13](https://github.com/dorogant/tint/releases/tag/v0.4.13), and [docs/REFERENCE.md](docs/REFERENCE.md) describes it.
+**The first Tint**, in SwiftUI and for the Mac alone, ended with
+[0.4.13](https://github.com/dorogant/tint/releases/tag/v0.4.13). Its source is [under that tag](https://github.com/dorogant/tint/tree/v0.4.13). The few of its files
+that are still in `Sources/` are what the Rust port is tested against.
 
 ## Good to know
 
@@ -56,5 +57,5 @@ Tint is unofficial: it is not affiliated with or endorsed by Spotify, Google or 
 downloads. Lyrics come from [LRCLIB](https://lrclib.net) and belong to their rights holders. The equalizer comes from
 [Rustify](https://github.com/Davidonchik/rustify).
 
-MIT licensed, see [LICENSE](LICENSE). The libraries Tint builds on keep their own licences:
-[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+MIT licensed, see [LICENSE](LICENSE). The libraries Tint builds on keep their own licences, which come with each
+download in `THIRD_PARTY_LICENSES.md`.

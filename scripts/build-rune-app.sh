@@ -14,7 +14,7 @@
 #            another one after every build, and macOS asks again for what it had allowed
 #
 # Settings, all optional. The first two are an environment variable or a git-ignored
-# one-line file at the repo root, as for scripts/build-app.sh:
+# one-line file at the repo root:
 #   FLOE_SPOTIFY_CLIENT_ID   .spotify-client-id   Web API client ID built into the app;
 #                                                 without one, Tint asks on first launch
 #   FLOE_SIGN_IDENTITY       .signing-identity    certificate for --sign (name or SHA-1)
@@ -107,8 +107,8 @@ fi
 export TINT_VERSION="$VERSION"
 if [[ -n "$CLIENT_ID" ]]; then export FLOE_SPOTIFY_CLIENT_ID="$CLIENT_ID"; else unset FLOE_SPOTIFY_CLIENT_ID; fi
 if [[ -n "$FEED" ]]; then export TINT_UPDATE_FEED="$FEED"; else unset TINT_UPDATE_FEED; fi
-# The Rust release and the git all of Tint is built with (core/rust-toolchain.toml,
-# core/.cargo/config.toml). A cargo that isn't rustup's passes over the first.
+# The Rust release Tint is built with (core/rust-toolchain.toml), which a cargo that isn't rustup's
+# passes over, and git's own program for what comes from GitHub, so that this Mac's git settings hold.
 RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/core/rust-toolchain.toml")"
 export RUSTUP_TOOLCHAIN CARGO_NET_GIT_FETCH_WITH_CLI=true
 if [[ $PUBLIC == 1 ]]; then

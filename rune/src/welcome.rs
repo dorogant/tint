@@ -679,7 +679,7 @@ fn choice(app: &Tint, key: &'static str, name: &'static str, about: &str, mark: 
     let s = app.scale();
     let pad = s.px(if low { 16.0 } else { 22.0 });
     // Beside the other one open its words still have the room they are set in, and don't break anew.
-    let stands = app.still.get() || !app.settings.pointer.services;
+    let stands = app.still.get();
     let least = if stands { width } else { (width * 2.0 * OPENS[1]).floor() };
     let wide = evenly(t(about), TextStyle::new(s.type_size(13.0), 400.0), least - pad * 2.0);
     let words = col()

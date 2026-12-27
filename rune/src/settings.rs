@@ -756,13 +756,11 @@ pub struct Pointer {
     /// The ring round the disc, and the light on its rim.
     pub ring: bool,
     pub stats: bool,
-    /// The two services on the welcome page.
-    pub services: bool,
 }
 
 impl Default for Pointer {
     fn default() -> Pointer {
-        Pointer { tiles: true, songs: true, sidebar: true, covers: true, ring: true, stats: true, services: true }
+        Pointer { tiles: true, songs: true, sidebar: true, covers: true, ring: true, stats: true }
     }
 }
 
@@ -863,10 +861,6 @@ impl Settings {
         self.visualizer.sensitivity = held(self.visualizer.sensitivity, Visualizer::SENSITIVITY, 1.2);
         self.background.now = self.background.now.held();
         self.background.custom = self.background.custom.map(Playing::held);
-        if self.background.preset == Preset::Custom && !self.background.automatic {
-            // A build before this one kept the look tuned by hand only once it was left.
-            self.background.custom = Some(self.background.now);
-        }
         self.background.blur = held(self.background.blur, Background::BLUR, 1.0);
         self.background.figures = held(self.background.figures, Background::FIGURES, 1.0);
         self.heading = self.heading.held();
@@ -984,6 +978,20 @@ mod tests {
         background.choose(Preset::Club);
         background.choose(Preset::Custom);
         assert_eq!(background.now, Playing { kind: Backdrop::Car, ..Playing::default() });
+    }
+
+    #[test]
+    fn the_look_tuned_by_hand_is_still_there_after_a_start_with_a_songs_own_on_show() {
+        let mut settings = Settings::default();
+        settings.background.tune(|look| look.kind = Backdrop::Car);
+        // What a song has of its own, and then the automatic preset is turned off while it plays.
+        settings.background.wear(Preset::Custom, Some(Playing { kind: Backdrop::Beams, ..Playing::default() }));
+        settings.background.automatic = false;
+        let mut opened = settings.clone().held().background;
+        assert_eq!(opened, settings.background);
+        opened.choose(Preset::Club);
+        opened.choose(Preset::Custom);
+        assert_eq!(opened.now.kind, Backdrop::Car);
     }
 
     #[test]

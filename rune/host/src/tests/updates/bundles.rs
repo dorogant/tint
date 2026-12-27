@@ -88,7 +88,7 @@ impl Bench {
         change(&app);
         let archive = self.folder.0.join("Tint.zip");
         let _ = fs::remove_file(&archive);
-        // As `scripts/package-app.sh` does it.
+        // As `scripts/release-rune.sh` does it.
         assert!(ran("/usr/bin/ditto", &["-c", "-k", "--keepParent", text(&app), text(&archive)]));
         self.sign(archive)
     }

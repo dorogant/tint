@@ -178,14 +178,14 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
 }
 
 /// What answers the pointer, each with a switch of its own.
-fn pointer(app: &Tint) -> [El; 7] {
+fn pointer(app: &Tint) -> [El; 6] {
     let on = app.settings.pointer;
-    let (lamp, moves) = (gleam::has_lamp(app), !app.still.get());
+    let lamp = gleam::has_lamp(app);
     let one = |key, name, about, on, enabled, set: fn(&mut Pointer, bool)| {
         switch(app, key, name, about, on, enabled, move |app, on| set(&mut app.settings.pointer, on))
     };
     // The card has no ring.
-    let ring = moves && app.settings.cover == CoverShape::Disc;
+    let ring = !app.still.get() && app.settings.cover == CoverShape::Disc;
     [
         one("pointer-tiles", "Tiles on Home", "The cover's light shines through ribbed glass.", on.tiles, lamp, |pointer, on| pointer.tiles = on),
         one("pointer-songs", "Songs in lists", "The same light in the song's row.", on.songs, lamp, |pointer, on| pointer.songs = on),
@@ -197,9 +197,6 @@ fn pointer(app: &Tint) -> [El; 7] {
             app.meter.hand(None);
         }),
         one("pointer-stats", "Stats", "The numbers light up, and the dots near the pointer grow.", on.stats, lamp, |pointer, on| pointer.stats = on),
-        one("pointer-services", "Choice of service", "On the welcome page, the one you point at opens wider.", on.services, moves, |pointer, on| {
-            pointer.services = on
-        }),
     ]
 }
 

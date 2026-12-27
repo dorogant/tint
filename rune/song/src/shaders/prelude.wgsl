@@ -1,4 +1,4 @@
-// Port of `ReactiveShader.prelude` (Sources/Floe/Visualization/ReactiveShader.swift):
+// Port of `ReactiveShader.prelude` (Sources/Floe/Visualization/ReactiveShader.swift at tag v0.4.13):
 // the full-screen triangle, value noise, anti-aliased lines, dithering and the
 // legibility limiter. Metal's `half` is f32 here; the notes say where that shows.
 

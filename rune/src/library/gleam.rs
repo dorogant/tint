@@ -159,7 +159,8 @@ pub(crate) fn has_lamp(app: &Tint) -> bool {
     !app.still.get() && !eyes().strong
 }
 
-/// Whether the pointer lights what `cast` is for: the listener can turn each off by itself.
+/// Whether the pointer lights what `cast` is for: the listener can turn each off by itself, but for the
+/// two services at the first start.
 pub(crate) fn lights(app: &Tint, cast: Cast) -> bool {
     let on = &app.settings.pointer;
     has_lamp(app)
@@ -169,7 +170,7 @@ pub(crate) fn lights(app: &Tint, cast: Cast) -> bool {
             Cast::Side { .. } => on.sidebar,
             Cast::Spill { .. } => on.covers,
             Cast::Card => on.stats,
-            Cast::Door => on.services,
+            Cast::Door => true,
         }
 }
 

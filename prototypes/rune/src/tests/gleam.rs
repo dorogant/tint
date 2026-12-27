@@ -430,20 +430,21 @@ fn what_the_pointer_is_on_lights_up_builds_no_view_and_goes_dark_again() {
     }
 }
 
-/// Each has a switch in Settings. One that is off leaves the others lit, and has the plain plate that it has with motion
+/// Each has a switch in Settings, but for the two services at the first start. One that is off leaves the others lit, and has the plain plate that it has with motion
 /// off: the same picture, to the last pixel.
 #[test]
 fn each_of_them_can_be_turned_off_by_itself() {
     let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
     // A song on Home has the switch of a song in a list, and an artist that of an album.
-    const SWITCH: [usize; 8] = [1, 2, 1, 3, 3, 5, 6, 4];
+    const NONE: usize = 9;
+    const SWITCH: [usize; 8] = [1, 2, 1, 3, 3, 5, NONE, 4];
     let only = |on: usize| {
         let is = |at| at == on;
-        Pointer { tiles: is(0), songs: is(1), sidebar: is(2), covers: is(3), ring: is(4), stats: is(5), services: is(6) }
+        Pointer { tiles: is(0), songs: is(1), sidebar: is(2), covers: is(3), ring: is(4), stats: is(5) }
     };
     let others = |off: usize| {
         let is = |at| at != off;
-        Pointer { tiles: is(0), songs: is(1), sidebar: is(2), covers: is(3), ring: is(4), stats: is(5), services: is(6) }
+        Pointer { tiles: is(0), songs: is(1), sidebar: is(2), covers: is(3), ring: is(4), stats: is(5) }
     };
     let tile: (&str, fn(&mut Tint), &str, [f32; 2]) = ("a tile", |_| {}, "tile-0", [0.6, 0.5]);
     for ((what, shows, key, at), own) in LIT.into_iter().zip(SWITCH).chain([(tile, 0)]) {
@@ -464,9 +465,12 @@ fn each_of_them_can_be_turned_off_by_itself() {
         };
         let Some(all) = seen(Pointer::default()) else { return };
         assert!(seen(only(own)) == seen(Pointer::default()), "{what} wants another switch than its own");
+        if own == NONE {
+            continue;
+        }
         let off = seen(others(own)).unwrap();
         assert!(off != all, "{what} is lit with its switch off");
-        assert!(Some(off) == seen(only(9)), "{what} takes notice of another's switch");
+        assert!(Some(off) == seen(only(NONE)), "{what} takes notice of another's switch");
     }
 }
 

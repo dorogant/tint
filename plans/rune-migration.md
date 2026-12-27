@@ -3,10 +3,14 @@
 **Working branch:** `liquid-look`, started at `87b3304` (main), never pushed; there is no pull request. It carries on from
 `codex/rune-migration`, which stopped at `8d6cc68`. What follows was checked against `a20d8d3` (2026-12-22).
 
-Tint is a Spotify player. The Mac app people use is SwiftUI (`Sources/Floe`), the Windows one is drawn in Slint on the
-`windows` branch. This port puts one interface in the place of both, in Rust on the UI framework Rune. Keep the Swift app
-and Windows app buildable and available for comparison. This is a staged replacement, not a reskin or a flag day. Do not
-remove a working feature to get a green build.
+Tint is a Spotify player. It began as a SwiftUI app for the Mac and one drawn in Slint for Windows, on the `windows`
+branch. This port put one interface in the place of both, in Rust on the UI framework Rune.
+
+**The Swift app was taken out on 2026-12-26.** All of it, with its tests, its reference and its librespot core, is at tag
+`v0.4.13`: whatever is named here or in a comment under `Sources/`, `Tests/`, `core/` or `docs/REFERENCE.md` and isn't there
+any more, look up with `git show v0.4.13:<path>`. What stayed is read by something: the models and the analysis that
+`rune/tests/swift.rs` and `rune/song/tests/swift.rs` compile and compare with, the updater of the 0.4 copies
+(`scripts/try-swift-update.sh`), `Tests/StemScore.swift` (`scripts/score-layers.sh`), `Support/` and the pinned Rust.
 
 - **Where it is.** Every page of the Mac app has moved, and a program of its own signs in, plays and saves. About 880 tests
   pass on made-up data, on a Mac and on Windows. On the owner's Mac and on their Windows PC it is signed in, plays, and was
@@ -30,11 +34,11 @@ One Rust/Rune window tree, one set of navigation and interaction rules, one shar
 | Platform | Window lifecycle, audio output/tap, media keys, secure storage, browser integration, power/motion settings, update/install | A second set of pages or business rules |
 | Study/example + tests | Invented content, fixed clock/time zone, deterministic interactions and screenshots | Default launch, real logins, network, real players or writes to user state |
 
-Use the Swift app at this branch's base as the behavior oracle. Start from `docs/REFERENCE.md` and `Sources/Floe/App/FloeApp.swift`, not just the screenshots. Read the corresponding Rust implementation at `git show windows:windows/...` or `git show a05b777:windows/...`. That branch has a **Slint** shell, not Rune. Reuse its headless crates, not its global UI bindings. Never depend on a sibling checkout, symlink or absolute path. Initially pin proven crates to exact revisions; consolidate into a common local workspace when both consumers can follow it. Do not import unrelated Windows branch history, its patched graphics stack or a second copy of the Swift tree.
+Use the Swift app at tag `v0.4.13` as the behavior oracle. Start from its `docs/REFERENCE.md` and `Sources/Floe/App/FloeApp.swift`, not just the screenshots. Read the corresponding Rust implementation at `git show windows:windows/...` or `git show a05b777:windows/...`. That branch has a **Slint** shell, not Rune. Reuse its headless crates, not its global UI bindings. Never depend on a sibling checkout, symlink or absolute path. Initially pin proven crates to exact revisions; consolidate into a common local workspace when both consumers can follow it. Do not import unrelated Windows branch history, its patched graphics stack or a second copy of the Swift tree.
 
 ### Non-negotiable safety rules
 
-1. Never launch, install, replace or self-test the owner's live app. No Soloist, real browser sign-in, audio device, taps, stream changes or reading the user's library to make screenshots. Use offline harnesses. Do not push, release, sign or change version without explicit approval. Keep the existing default build intact.
+1. Never launch, install, replace or self-test the owner's live app. No Soloist, real browser sign-in, audio device, taps, stream changes or reading the user's library to make screenshots. Use offline harnesses. Do not push, release, sign or change version without explicit approval.
 2. Display name **Tint**. Preserve `Floe`, `com.antonchurchyn.floe`, `floe_core`, `-Floe…`, `FLOE_…`, existing URLs, preference keys, `Application Support/Floe` and credentials. Do not store API keys, client IDs, personal data, update keys, dumps, real logs or history fixtures in Git. Never redistribute a Soloist binary.
 3. Keep a single writer per store. A reader must not compact or upgrade the live file. Test round trips with throwaway directories and a prior-version reader; never silently start a second account store. Make migrations reversible before enabling writes. Don't expose credentials, token-bearing events or arbitrary URLs in view state, the Rune tree or logs.
 4. No real-time work in the UI reducer. No image decode, network, blocking waits, graph edits, filesystem operations or scans of a 20,000-play history in a view. Effects report typed results, not closures retaining windows. Reject stale replies by account/session generation **and** query/request/track identity (A → B → A matters). On sign-out invalidate, cancel and clear before repainting. Keep user commands ordered; coalesce only replaceable measurements such as position or the latest analysis frame.
@@ -221,7 +225,7 @@ translated when it is drawn (`relay`). Tests in `words.rs` name what is missing 
 ## Changing or adding a view
 
 1. **Read the Swift view and its model, whole.** Write down every number, every state it draws (empty, loading, failed,
-   disabled, current, hovered, pressed) and every action. `docs/REFERENCE.md` often says why a number is what it is.
+   disabled, current, hovered, pressed) and every action. Its `docs/REFERENCE.md` often says why a number is what it is.
 2. **Decide whose state it is.** What is shown goes in `State`, `Loadable` if it loads. What the listener asks for is an
    `Intent`. Changing `state.player` or `state.library` in a handler is the backend's work: stop.
 3. **Teach the fixture** to fill the state and answer the intent, at once and simply. Then answer it in the host, with a
@@ -557,9 +561,9 @@ their plain plate then.
   the other steps back (`welcome.rs`, `Doors`).
 
 Each has a switch of its own in Settings, Appearance, Under the pointer, all of them on (`settings::Pointer`, asked for on
-2026-12-26): Home's tiles, songs, the sidebar, covers, the ring, Stats and the two services. `gleam::lights` is the one place
-that asks. What is off has the plain plate that it has with motion off, and a new `Cast` needs a switch as well. The group is
-under Language: over it, that was pushed out of sight.
+2026-12-26): Home's tiles, songs, the sidebar, covers, the ring and Stats. `gleam::lights` is the one place that asks. The two
+services had one for a day: the owner wanted it gone, and they always open. What is off has the plain plate that it has with
+motion off, and a new `Cast` needs a switch as well. The group is under Language: over it, that was pushed out of sight.
 
 The song's bar was to have one and stays as it is, by the owner's word.
 
@@ -969,7 +973,7 @@ and only those in sight are made. With the wheel turning at 1440 points a second
 `what_the_long_page_costs`): a playlist of a thousand songs 0.37 ms of the processor a picture and 1.06 ms of the chip, 64
 releases with their songs 0.46 and 1.09, 900 releases 0.32 and 1.01, 900 as covers 0.33 and 1.58.
 
-The Swift app's own offline checks say what "as on the Mac" means. From the root, `scripts/test-….sh`: `stats`, `history`,
+The Swift app's own offline checks say what "as on the Mac" means. In a checkout of tag `v0.4.13`, `scripts/test-….sh`: `stats`, `history`,
 `library`; `transport`, `credentials`, `phase5`, `equalizer`, `youtube`, `updates`; `layout`, `artwork`, `palette`;
 `phase3`, `lyrics-follow`, `layers`, `background`, `autopreset`, `presence`, `tvmode`.
 
@@ -978,6 +982,10 @@ The Swift app's own offline checks say what "as on the Mac" means. From the root
 - **It has met one account.** The answers in its tests come from documentation and `tint-web`'s types, and one Premium account
   has had them for real, for a day, on each system.
 - **Rune is not released**, and is pinned to one revision. Moving the pin is a piece of work of its own.
+- **What Spotify answers an app in Development Mode** (2026). A playlist the listener doesn't own has its heading and can be
+  played, but no list of songs; Spotify's own playlists are 404, and Play still works. An artist's top tracks are 403, so what
+  search ranks first for `artist:"<name>"` stands in for them. Search and an artist's albums give at most 10 a request, and a
+  search's `next` and `total` can say there is no more when there is. `market=from_token` needs a scope Tint doesn't ask for.
 - **Spotify's limits.** While another device plays, looking every 5 s is 720 requests an hour on top of the pages, and
   Spotify names no number. What comes next is one question more for every twenty songs or so. `tint-web` waits out a short
   429 and reports a long one. The numbers to change are `PLAYING_EVERY` and `RESTING_EVERY` in `session.rs`. The limit is the developer app's, so both Tints and both computers

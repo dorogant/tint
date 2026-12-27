@@ -12,6 +12,7 @@ use tint_ui::transport::Playback;
 
 // One file per part of the interface, so each can grow without the others.
 mod advert;
+mod alike;
 mod backdrop;
 mod bar;
 mod controls;

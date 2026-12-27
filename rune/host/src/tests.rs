@@ -32,6 +32,7 @@ use tint_ui::transport::{Command, Playback};
 use tint_web::{Client, Endpoints, Grant, MemoryGrantStore, Tokens};
 
 mod ahead;
+mod alike;
 mod asleep;
 mod editing;
 mod following;
@@ -347,6 +348,9 @@ fn anything(request: &Request) -> Option<Reply> {
     if matches!(request.path.as_str(), "/api/get" | "/api/search") {
         return Reply::status(404);
     }
+    if [alike::WIKIDATA, alike::MUSICBRAINZ].contains(&request.path.as_str()) {
+        return Reply::status(404);
+    }
     if request.path == "/api/token" {
         return Reply::json(r#"{"access_token":"access-1","token_type":"Bearer","expires_in":3600}"#);
     }
@@ -472,7 +476,7 @@ impl Host {
     fn covered(source: impl Fetch, spotify: Spotify, scope: &str, mut state: State, finder: Finder, vault: Vault) -> Host {
         let (wake, woken) = waker();
         let history = Keeper::new(vault.clone());
-        let setup = Setup::among(client(&spotify, scope), Remote::local(spotify.port), Source::local(spotify.port), finder, vault, history);
+        let setup = Setup::among(client(&spotify, scope), Remote::local(spotify.port), Source::local(spotify.port), crate::alike::Source::local(spotify.port), finder, vault, history);
         let covers = Covers::new(|| source, wake.clone());
         let session = Session::open(setup, covers, &mut state, wake);
         Host { spotify, session, state, woken }
@@ -519,9 +523,10 @@ impl Host {
         self.spotify.requests.lock().unwrap().iter().filter(|request| request.is(method, path)).cloned().collect()
     }
 
-    /// The API requests so far, as lines, in the order they arrived.
+    /// The API requests so far, as lines, in the order they arrived. Who is like an artist isn't asked of Spotify.
     fn lines(&self) -> Vec<String> {
-        self.spotify.requests.lock().unwrap().iter().filter(|request| request.path != "/api/token").map(Request::line).collect()
+        let apart = ["/api/token", alike::WIKIDATA, alike::MUSICBRAINZ, alike::LISTENBRAINZ];
+        self.spotify.requests.lock().unwrap().iter().filter(|request| !apart.contains(&request.path.as_str())).map(Request::line).collect()
     }
 
     fn collection(&self, uri: &str) -> Option<&Collection> {

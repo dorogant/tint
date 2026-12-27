@@ -159,6 +159,12 @@ pub fn artist(index: usize) -> Collection {
     }
 }
 
+/// Everybody else, those after the artist first.
+pub fn alike(index: usize) -> Shelf {
+    let cards = (1..ARTISTS.len()).map(|other| artist_card((index + other) % ARTISTS.len())).collect();
+    Shelf { title: "Fans also like".into(), kind: ShelfKind::Artists, cards, more: Some(Route::Alike(index.to_string())) }
+}
+
 /// The album a song is on: that song, then the others by the same artist.
 fn album(index: usize) -> Collection {
     let song = &SONGS[index];
@@ -415,7 +421,10 @@ impl Fixture {
         let loaded = match route {
             Route::Playlist(id) => number(id, PLAYLISTS.len()).map(playlist),
             Route::Album(id) => number(id, SONGS.len()).map(album).or_else(|| releases::album(id)),
-            Route::Artist(id) | Route::Releases(id) => number(id, ARTISTS.len()).map(artist),
+            Route::Artist(id) | Route::Releases(id) | Route::Alike(id) => number(id, ARTISTS.len()).map(|index| {
+                state.library.alike.insert(uri.clone(), Loadable::Ready(alike(index)));
+                artist(index)
+            }),
             Route::Songs => Some(liked_songs()),
             _ => return,
         };

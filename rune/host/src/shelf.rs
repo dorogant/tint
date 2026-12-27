@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, SystemTime};
-use tint_ui::model::{ArtId, Palette};
+use tint_ui::model::{ArtId, Card, Palette};
 use tint_ui::spotify::Left;
 use tint_ui::transport::Repeat;
 use tint_web::Shelf;
@@ -314,6 +314,20 @@ impl Answers {
         serde_json::from_slice(&self.find(FOLLOWED)?.0).ok()
     }
 
+    /// Notes who is like the artist at `uri`, which may be nobody.
+    pub fn set_alike(&self, uri: &str, cards: &[Card]) {
+        if let Ok(cards) = serde_json::to_vec(cards) {
+            self.put(&alike(uri), &cards);
+        }
+    }
+
+    /// Who that was when it was noted, if that isn't long ago. Whoever had nobody may have been played since.
+    pub fn alike(&self, uri: &str) -> Option<Vec<Card>> {
+        let (cards, age) = self.find(&alike(uri))?;
+        let cards: Vec<Card> = serde_json::from_slice(&cards).ok()?;
+        (age < if cards.is_empty() { 2 * DAY } else { 14 * DAY }).then_some(cards)
+    }
+
     /// Nothing is put here any more, whatever is still on its way.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
@@ -378,7 +392,11 @@ const FOLLOWED: &str = "artists the listener follows";
 /// Nor this: which first page the later pages of the saved albums belong to.
 const FIRST_ALBUMS: &str = "first page of the saved albums";
 
-/// Nor is what this gives.
+/// Nor are what these give.
+fn alike(artist: &str) -> String {
+    format!("artists like {artist}")
+}
+
 fn version_of(playlist: &str) -> String {
     format!("version of {playlist}")
 }

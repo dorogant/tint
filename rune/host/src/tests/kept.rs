@@ -57,7 +57,7 @@ impl Runs {
     }
 
     /// So many days pass for what is kept.
-    fn pass(&self, days: u64) {
+    pub(super) fn pass(&self, days: u64) {
         self.pass_hours(days * 24);
     }
 

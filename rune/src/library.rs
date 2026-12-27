@@ -6,6 +6,7 @@
 //! picked by its address (`picture`). The glass is the two panels; what lies on
 //! them is plain fills, with no edge of its own.
 
+mod alike;
 pub mod collection;
 pub(crate) mod gleam;
 pub mod home;
@@ -426,6 +427,7 @@ pub(crate) fn known<'a>(app: &'a State, uri: &str) -> Option<&'a Card> {
     let before = app.search.history.past().iter().filter_map(|past| if let Past::Card(card) = past { Some(card) } else { None });
     let artists = library.collections.values().filter_map(Loadable::ready).filter(|page| page.kind == CollectionKind::Artist);
     let releases = artists.flat_map(|artist| artist.releases.all()).map(|release| &release.card);
+    let shelves = shelves.chain(library.alike.values().filter_map(Loadable::ready));
     listed.chain(tiles).chain(shelves.flat_map(|shelf| &shelf.cards)).chain(before).chain(releases).find(|card| card.uri == uri)
 }
 
@@ -445,7 +447,7 @@ pub(crate) fn standing(app: &State) -> u32 {
     let library = &app.library;
     let page = app.nav.current().source(app.nav.service());
     let lit = page.as_deref().is_some_and(|uri| collection::art(app, uri).flatten().is_some_and(|art| app.art.light(art).is_some()));
-    let page = page.map_or(0, |uri| stage(library.collection(&uri)));
+    let page = page.map_or(0, |uri| stage(library.collection(&uri)) + 4 * library.alike.get(&uri).map_or(0, stage));
     let home = library.home.ready();
     let heads = [
         home.and_then(|home| home.recent.first()).map(|recent| recent.track.uri.as_str()),
@@ -526,6 +528,7 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
             Route::Albums => home::albums(app, content),
             Route::Artists => home::artists(app, content),
             Route::Releases(_) => releases::page(app, &route.source(service).expect("releases have an artist"), content),
+            Route::Alike(_) => alike::page(app, &route.source(service).expect("they are like an artist"), content),
         }
     };
     let key = if welcome { crate::welcome::PAGE.to_owned() } else { place(app) };
@@ -711,6 +714,13 @@ mod tests {
                 app.library.following.insert("spotify:artist:1".into(), followed);
                 app.library.consent = Some(crate::model::Consent { artist: "spotify:artist:1".into(), followed: !followed, asking });
                 draw(&mut app, &Route::Artist("1".into()));
+            }
+            // And others like them: on their way, not to be had, nobody, and some.
+            let alike = |cards| Loadable::Ready(Shelf { kind: ShelfKind::Artists, cards, ..shelf("Fans also like") });
+            for others in [Loadable::Loading, Loadable::Failed("Similar artists couldn't be loaded. Try again later.".into()), alike(Vec::new()), alike(cards())] {
+                app.library.alike.insert("spotify:artist:1".into(), others);
+                draw(&mut app, &Route::Artist("1".into()));
+                draw(&mut app, &Route::Alike("1".into()));
             }
             // A playlist looked through in every order, all of it here and with more on the way.
             let (playlist, list) = (Route::Playlist("1".into()), "spotify:playlist:1");

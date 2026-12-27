@@ -253,6 +253,17 @@ const SCENES: &[app::Scene] = &[
     ("artist-unfollowed", |app| app.nav.select(Route::Artist(fixture::STRANGER.to_string()))),
     ("artist-consent", |app| consent(app, false)),
     ("artist-consent-browser", |app| consent(app, true)),
+    // Others like an artist, while they are looked for, and when they couldn't be had.
+    ("alike", |app| app.nav.select(Route::Alike("0".into()))),
+    ("alike-loading", |app| {
+        app.library.collections.insert("spotify:artist:0".into(), Loadable::Ready(fixture::artist(0)));
+        app.nav.select(Route::Alike("0".into()));
+    }),
+    ("alike-failed", |app| {
+        app.library.collections.insert("spotify:artist:0".into(), Loadable::Ready(fixture::artist(0)));
+        app.library.alike.insert("spotify:artist:0".into(), Loadable::Failed("Similar artists couldn't be loaded. Try again later.".into()));
+        app.nav.select(Route::Alike("0".into()));
+    }),
     // Everything an artist put out: with its songs, as covers alone, while the first of it loads, and when the next
     // of it couldn't be had.
     ("releases", |app| app.nav.select(Route::Releases("0".into()))),

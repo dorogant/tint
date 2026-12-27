@@ -169,7 +169,7 @@ impl Session {
             Route::Songs => self.open_songs(state),
             Route::Playlist(id) => self.open_playlist(state, id),
             Route::Album(id) => self.open_album(state, id),
-            Route::Artist(id) | Route::Releases(id) => self.open_artist(state, id),
+            Route::Artist(id) | Route::Releases(id) | Route::Alike(id) => self.open_artist(state, id),
             _ => {}
         }
         self.showing = None;
@@ -188,7 +188,7 @@ impl Session {
 
     pub(super) fn show(&mut self, state: &mut State, route: &Route) {
         self.showing = None;
-        let artist = if let Route::Artist(id) | Route::Releases(id) = route { Some(uri::uri(Kind::Artist, id)) } else { None };
+        let artist = if let Route::Artist(id) | Route::Releases(id) | Route::Alike(id) = route { Some(uri::uri(Kind::Artist, id)) } else { None };
         self.look_away(artist.as_deref());
         self.forget_consent(state);
         match route {
@@ -216,8 +216,13 @@ impl Session {
             Route::Artist(id) => {
                 self.open_artist(state, id);
                 self.look_at_artist(state, id);
+                self.look_alike(state);
             }
             Route::Releases(id) => self.open_artist(state, id),
+            Route::Alike(id) => {
+                self.open_artist(state, id);
+                self.look_alike(state);
+            }
             Route::Artists => self.open_artists(state, false),
             Route::Stats => self.rank(state),
             Route::Albums if matches!(state.library.albums, Loadable::Failed(_)) => self.reload(state),

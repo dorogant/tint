@@ -134,6 +134,17 @@ describe('the library', () => {
     await expect(screen.getByRole('button', 'Mira Vale').first()).toBeVisible();
   });
 
+  test('an artist leads to others like them, and Back again', async ({ screen }) => {
+    await screen.getByRole('switch', 'Artists').tap();
+    await screen.getByRole('button', 'Mira Vale').first().tap();
+    await screen.getByTestId('shelf-0-all').tap();
+    await expect(screen.getByRole('heading', 'Fans also like')).toBeVisible();
+    await screen.getByTestId('alike-1').tap();
+    await expect(screen.getByRole('heading', 'Low Season').first()).toBeVisible();
+    await screen.getByRole('button', 'Back').tap();
+    await expect(screen.getByTestId('alike-1')).toBeVisible();
+  });
+
   test('a search leads to an artist, and Back to what was found', async ({ screen }) => {
     await screen.getByRole('textbox', 'Search').fill('Vale');
     await screen.getByRole('button', 'Mira Vale').tap();

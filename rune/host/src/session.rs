@@ -11,11 +11,13 @@
 
 mod ahead;
 mod albums;
+mod alike;
 mod editing;
 mod following;
 mod pages;
 mod releases;
 
+use crate::alike as alike_source;
 use crate::artwork::Covers;
 use crate::catalog;
 use crate::connect::{self, Job, Panel, Reply, Worker};
@@ -44,7 +46,7 @@ use std::time::{Duration, Instant};
 use tint_artwork::Fetch;
 use tint_player::PlayRequest;
 use tint_ui::app::{Backend, Intent, State};
-use tint_ui::model::{Account, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, ReleaseKind, Secret, Stage, Track};
+use tint_ui::model::{Account, Card, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, ReleaseKind, Secret, Stage, Track};
 use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::player::{Clock, Notice};
 use tint_ui::search::{History, Past};
@@ -98,6 +100,8 @@ pub struct Setup {
     pub client: Client,
     pub remote: Remote,
     pub lyrics: Source,
+    /// Who is asked which artists are alike.
+    pub alike: alike_source::Source,
     pub finder: Finder,
     /// With what Tint remembers of it by itself, the hidden artists, the pins and when each
     /// playlist was last used, and with what Spotify said of it the last time.
@@ -128,11 +132,11 @@ impl Setup {
     /// Reads files, so not on the interface's thread.
     pub fn new(client: Client, vault: Vault, history: Keeper) -> Setup {
         let finder = engine::soloist(vault.clone());
-        Setup::among(client, Remote::spotify(), Source::lrclib(), finder, vault, history)
+        Setup::among(client, Remote::spotify(), Source::lrclib(), alike_source::Source::brainz(), finder, vault, history)
     }
 
     /// The same with others to ask.
-    pub fn among(client: Client, remote: Remote, lyrics: Source, finder: Finder, vault: Vault, history: Keeper) -> Setup {
+    pub fn among(client: Client, remote: Remote, lyrics: Source, alike: alike_source::Source, finder: Finder, vault: Vault, history: Keeper) -> Setup {
         let answers = Answers::of(&vault);
         let client = answers.clone().map_or_else(|| client.clone(), |answers| client.keeping(answers));
         let mut library = tint_web::Library::new(vault.load(PREFS).unwrap_or_default());
@@ -140,7 +144,7 @@ impl Setup {
         let known = client.recalling().map_or(LibraryChanges::NONE, |kept| library.recall(&kept));
         let song = answers.as_ref().and_then(|answers| answers.song());
         let artists = answers.as_ref().and_then(|answers| answers.followed());
-        Setup { client, remote, lyrics, finder, library, known, answers, artists, song, searches: searches(&vault), vault, history }
+        Setup { client, remote, lyrics, alike, finder, library, known, answers, artists, song, searches: searches(&vault), vault, history }
     }
 }
 
@@ -227,6 +231,8 @@ enum Loaded {
     Made(Box<Made>, Option<String>, Arc<AtomicBool>),
     Album(String, Result<AlbumPage, ApiError>),
     Artist(String, Result<Box<Front>, ApiError>),
+    /// Those like an artist.
+    Alike(String, Result<Vec<Card>, alike::Trouble>),
     /// Ten more of one kind of an artist's releases, from a place on.
     Releases(String, ReleaseKind, usize, Result<Paging<AlbumRef>, ApiError>),
     /// An artist, and one of their releases with its songs, both by address.
@@ -386,6 +392,9 @@ pub struct Session {
     lists: HashMap<String, Listed>,
     /// The artists whose pages are kept, to find more of their songs and releases by.
     artists: HashMap<String, Known>,
+    /// Who is asked for others like them, and whether that is going on.
+    alike: alike_source::Source,
+    asks_alike: bool,
     /// The releases whose songs are wanted.
     sight: Sight,
     serial: u64,
@@ -493,7 +502,7 @@ impl Drop for Session {
 
 impl Session {
     pub fn open(setup: Setup, covers: Covers, state: &mut State, wake: Waker) -> Session {
-        let Setup { client, remote, lyrics, finder, library, known, answers, artists, song, searches, vault, history } = setup;
+        let Setup { client, remote, lyrics, alike, finder, library, known, answers, artists, song, searches, vault, history } = setup;
         state.search.history = History::of(searches);
         let was = song.filter(|_| state.player.service == Service::Spotify && state.player.track.is_none());
         if let Some(Song { left, palette, shuffle, repeat, volume, .. }) = &was {
@@ -548,6 +557,8 @@ impl Session {
             rankings: Default::default(),
             lists: HashMap::new(),
             artists: HashMap::new(),
+            alike,
+            asks_alike: false,
             sight: Sight::default(),
             serial: 0,
             kept: Vec::new(),
@@ -1618,6 +1629,7 @@ impl Session {
             Loaded::Made(made, said, together) => self.made(state, *made, said, &together),
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
             Loaded::Artist(key, page) => return self.artist(state, key, page),
+            Loaded::Alike(key, cards) => return self.found_alike(state, key, cards),
             Loaded::Kept(kept) => return self.recalled(state, *kept),
             Loaded::Releases(artist, kind, from, answer) => return self.released(state, &artist, kind, from, answer),
             Loaded::Release(artist, release, page) => return self.sung(state, &artist, release, page),

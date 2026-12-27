@@ -777,7 +777,7 @@ fn pressed_at_daft_punk(account: &Account, first: impl Fn(&Request) -> Option<Re
     let (wake, woken) = waker();
     let (vault, mut state) = (Vault::default(), State::default());
     let client = Client::new(&Tokens::new(Endpoints::local(spotify.port), store.clone()));
-    let setup = Setup::among(client, Remote::local(spotify.port), Source::local(spotify.port), Arc::new(|_, _, _| Err(Missing::Engine)), vault.clone(), Keeper::new(vault));
+    let setup = Setup::among(client, Remote::local(spotify.port), Source::local(spotify.port), crate::alike::Source::local(spotify.port), Arc::new(|_, _, _| Err(Missing::Engine)), vault.clone(), Keeper::new(vault));
     let session = Session::open(setup, Covers::new(Pictures::default, wake.clone()), &mut state, wake);
     let mut host = ready(Host { spotify, session, state, woken });
     open(&mut host, Route::Artist(id("DaftPunk")));

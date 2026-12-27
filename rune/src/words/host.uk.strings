@@ -12,6 +12,7 @@
 "No Spotify device is active. Open Spotify on a phone, speaker or computer, then try again." = "Немає активного пристрою Spotify. Відкрийте Spotify на телефоні, колонці чи комп'ютері й спробуйте ще раз.";
 "Spotify refused that. Controlling playback needs Premium, and some devices don't allow it." = "Spotify відмовив. Для керування відтворенням потрібен Premium, а деякі пристрої його не дозволяють.";
 "The rest couldn't be loaded." = "Решту не вдалося завантажити.";
+"Similar artists couldn't be loaded. Try again later." = "Схожих виконавців не вдалося завантажити. Спробуйте пізніше.";
 "Liked Songs wasn't changed." = "Улюблені пісні не змінено.";
 "Your library is still loading. Try again in a moment." = "Ваша медіатека ще завантажується. Спробуйте за хвилину.";
 "Tint signs in through a Spotify developer app of yours. Paste its Client ID first." = "Tint входить через ваш застосунок Spotify для розробників. Спершу вставте його Client ID.";

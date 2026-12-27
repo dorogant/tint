@@ -9,7 +9,7 @@
 use super::gleam;
 use super::order::{Look, Sort};
 use super::song::{At, Carried, credits, dots, keep, slip, way};
-use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, leads, picture, releases, remark, remark_on, song, title, waiting};
+use super::{Action, Landing, alike, asking, face, failed, flight, flying, ghost, home, known, leads, picture, releases, remark, remark_on, song, title, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::backdrop::band::RIB;
 use crate::backdrop::tiles::Cast;
@@ -172,7 +172,7 @@ fn songs(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
     if !collection.releases.is_empty() {
         page = page.child(releases::shelf(app, collection, uri, width).key("collection-releases").mt(s.section_gap));
     }
-    page
+    page.children(alike::shelf(app, uri, width).map(|shelf| shelf.key("collection-alike").mt(s.section_gap)))
 }
 
 /// The songs of a playlist, an album or Liked Songs, with what they are looked

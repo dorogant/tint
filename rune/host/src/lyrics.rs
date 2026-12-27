@@ -7,7 +7,7 @@ mod service;
 
 use rune::Waker;
 use service::Failure;
-pub use service::Source;
+pub use service::{NAME, Source};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

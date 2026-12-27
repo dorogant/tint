@@ -54,7 +54,9 @@ that are still in `Sources/` are what the Rust port is tested against.
 ## Good to know
 
 Tint is unofficial: it is not affiliated with or endorsed by Spotify, Google or YouTube. It streams only, with no
-downloads. Lyrics come from [LRCLIB](https://lrclib.net) and belong to their rights holders. The equalizer comes from
+downloads. Lyrics come from [LRCLIB](https://lrclib.net) and belong to their rights holders. Similar artists
+come from [ListenBrainz](https://listenbrainz.org), [MusicBrainz](https://musicbrainz.org) and
+[Wikidata](https://www.wikidata.org). The equalizer comes from
 [Rustify](https://github.com/Davidonchik/rustify).
 
 MIT licensed, see [LICENSE](LICENSE). The libraries Tint builds on keep their own licences, which come with each

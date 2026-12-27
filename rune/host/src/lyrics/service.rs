@@ -12,6 +12,9 @@ use tint_ui::model::Lyrics;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::Url;
 
+/// What Tint tells a service that asks its callers who they are.
+pub const NAME: &str = concat!("Tint/", env!("CARGO_PKG_VERSION"), " (https://github.com/dorogant/tint)");
+
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const EXACT_TOLERANCE: f64 = 6.0;
 const SEARCH_TOLERANCE: f64 = 10.0;
@@ -105,7 +108,7 @@ impl Source {
             return Err(Failure::Cancelled);
         }
         let mut response = self.agent.get(url.as_str())
-            .header("User-Agent", concat!("Tint/", env!("CARGO_PKG_VERSION"), " (https://github.com/dorogant/tint)"))
+            .header("User-Agent", NAME)
             .header("Accept", "application/json")
             .config().timeout_global(Some(Duration::from_secs(seconds))).build()
             .call().map_err(|_| Failure::Unavailable)?;

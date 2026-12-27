@@ -541,6 +541,8 @@ pub struct Library {
     pub playlists: Loadable<Vec<Card>>,
     pub home: Loadable<Home>,
     pub collections: HashMap<String, Loadable<Collection>>,
+    /// Those like an artist, by the artist's address: the shelf on their page, which nobody may be on.
+    pub alike: HashMap<String, Loadable<Shelf>>,
     /// Artists left out of the top artists on Home.
     pub hidden: Vec<HiddenArtist>,
     /// The addresses of the playlists pinned to the sidebar, in its order.

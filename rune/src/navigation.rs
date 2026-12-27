@@ -19,6 +19,8 @@ pub enum Route {
     Artist(String),
     /// Everything this artist put out.
     Releases(String),
+    /// Others that this artist's listeners play.
+    Alike(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,11 +60,11 @@ impl Route {
         Some(format!("{}:{kind}:{id}", service.scheme()))
     }
 
-    /// The address of the list this page is made from: an artist's releases come with the artist.
+    /// The address of the list this page is made from: an artist's releases and those like them come with the artist.
     pub fn source(&self, service: Service) -> Option<String> {
         match self {
             Route::Songs => Some(Library::SONGS.to_owned()),
-            Route::Releases(id) => Some(format!("{}:artist:{id}", service.scheme())),
+            Route::Releases(id) | Route::Alike(id) => Some(format!("{}:artist:{id}", service.scheme())),
             _ => self.uri(service),
         }
     }

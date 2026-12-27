@@ -13,6 +13,7 @@
 "Wide" = "Широкий";
 "Select \"%@\" in Spotify's Devices menu to pair playback." = "Щоб підключити відтворення, виберіть «%@» у меню «Пристрої» в Spotify.";
 "Couldn't load this page" = "Не вдалося завантажити сторінку";
+"Fans also like" = "Схожі виконавці";
 "No songs here yet." = "Тут ще немає пісень.";
 "Play %@" = "Грати: %@";
 "Pause %@" = "Пауза: %@";

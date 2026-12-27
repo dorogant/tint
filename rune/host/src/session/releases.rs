@@ -345,6 +345,7 @@ impl Session {
         for old in sung.iter().map(String::as_str).chain([page]) {
             if !self.kept.iter().any(|kept| kept == old) && !self.artists.values().any(|known| known.reading.sung.contains(old)) {
                 state.library.collections.remove(old);
+                state.library.alike.remove(old);
             }
         }
     }

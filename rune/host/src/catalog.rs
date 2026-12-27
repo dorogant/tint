@@ -257,6 +257,12 @@ pub fn portrait(artist: &Artist) -> Card {
     Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) }
 }
 
+/// Those like the artist at `uri`, on that artist's page.
+pub fn others_like(uri: &str, cards: Vec<Card>) -> Shelf {
+    let more = uri::id(uri, Kind::Artist).map(|id| Route::Alike(id.into()));
+    Shelf { title: "Fans also like".into(), kind: ShelfKind::Artists, cards, more }
+}
+
 /// An artist's page: the songs search ranks first for the name, which is what
 /// Development Mode leaves of "Popular", over what the artist put out.
 pub fn artist(artist: &Artist, popular: &PopularSongs, releases: Discography) -> Collection {

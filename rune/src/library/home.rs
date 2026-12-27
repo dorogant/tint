@@ -9,7 +9,7 @@ use crate::icons::{ALBUMS, ALERT, ARTISTS, BACK, FORWARD, PAUSE, PLAY};
 use crate::library::song::{answering, titles};
 use crate::library::{Action, answers, asking, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, remark, settle, standin, waiting};
 use crate::model::{ArtId, Card, Home, Loadable, Play, Recent, Shelf, ShelfKind, Track};
-use crate::navigation::Arrival;
+use crate::navigation::{Arrival, Route};
 use crate::theme::{BLACK, Scale, WHITE, accent, accent_hex, accent_hover, bouncy};
 use crate::transport::{Command, Playback};
 use crate::visualizer::sounding;
@@ -323,7 +323,7 @@ pub(crate) fn card_size(s: Scale, kind: ShelfKind) -> (f32, f32) {
 /// A cover over its name. Under the pointer its light falls out from behind it, down over
 /// the name, or with motion off a plate comes up there. Both reach past the cover, so the
 /// covers stay on the page's lines, and Play comes up in the cover's corner. `source` and `play` are the keys of the two buttons.
-fn card(app: &Tint, card: &Card, kind: ShelfKind, source: String, play: String) -> El {
+pub(crate) fn card(app: &Tint, card: &Card, kind: ShelfKind, source: String, play: String) -> El {
     saying(app, card, card.subtitle.clone(), kind, source, play)
 }
 
@@ -505,8 +505,11 @@ pub(crate) fn shelf(app: &Tint, shelf: &Shelf, index: usize, width: f32) -> El {
         .child(spacer());
     if let Some(route) = &shelf.more {
         let route = route.clone();
-        // To a place the sidebar has, and so as a press there goes.
-        header = header.child(all(app, format!("shelf-{index}-all"), move |app: &mut Tint, _: &mut Tx| app.nav.select(route.clone())));
+        header = header.child(all(app, format!("shelf-{index}-all"), move |app: &mut Tint, _: &mut Tx| match &route {
+            Route::Alike(_) => app.nav.push(route.clone()),
+            // To a place the sidebar has, and so as a press there goes.
+            _ => app.nav.select(route.clone()),
+        }));
     }
     let (side, height) = card_size(s, shelf.kind);
     let key = format!("shelf-{index}");

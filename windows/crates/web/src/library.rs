@@ -641,8 +641,12 @@ impl Library {
         LibraryChanges::PLAYLISTS
     }
 
-    /// A playlist made in Tint joins the library at the top.
-    pub fn add_playlist(&mut self, playlist: PlaylistRef, at: i64) -> LibraryChanges {
+    /// A playlist made in Tint joins the library at the top. Spotify's answer to the making names its
+    /// owner by ID alone.
+    pub fn add_playlist(&mut self, mut playlist: PlaylistRef, at: i64) -> LibraryChanges {
+        if playlist.owner.display_name.is_none() {
+            playlist.owner.display_name = self.profile.as_ref().and_then(|me| me.display_name.clone());
+        }
         self.recents.note(&playlist.id, at);
         self.playlists.retain(|known| known.id != playlist.id);
         self.playlists.insert(0, playlist);

@@ -358,7 +358,8 @@ impl From<RawPlaylist> for PlaylistRef {
             id: raw.id,
             uri: raw.uri,
             name: raw.name,
-            description: raw.description,
+            // The word is what a playlist has that was made by an app that sent no description, as Tint did until 0.5.32.
+            description: raw.description.filter(|text| text != "null"),
             images: raw.images,
             owner: raw.owner,
             collaborative: raw.collaborative,

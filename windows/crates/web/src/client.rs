@@ -672,9 +672,10 @@ impl Client {
         self.edit(Method::Put, id, &body)
     }
 
-    /// Makes a playlist in the account. `POST me/playlists` with `{ name }`
+    /// Makes a playlist in the account. `POST me/playlists` with `{ name, description }`. Told of no
+    /// description, Spotify writes "null" under the playlist's name.
     pub fn create_playlist(&self, name: &str) -> Result<PlaylistRef, ApiError> {
-        let body = serde_json::json!({ "name": name }).to_string();
+        let body = serde_json::json!({ "name": name, "description": "" }).to_string();
         let bytes = self.send(Method::Post, &self.url(&["me", "playlists"], &[]), Some(body.as_bytes()))?;
         serde_json::from_slice(&bytes).map_err(|error| ApiError::Decode(error.to_string()))
     }

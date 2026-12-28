@@ -329,6 +329,9 @@ fn a_playlist_counts_its_songs_under_either_name() {
 
     let anonymous: PlaylistRef = decode(r#"{"id":"p","uri":"spotify:playlist:p","name":"","description":null,"owner":{"id":"someone","display_name":null},"collaborative":null}"#);
     assert_eq!((anonymous.description, anonymous.owner.display_name, anonymous.collaborative), (None, None, None));
+    // Made by an app that sent no description, it has the word for one.
+    let undescribed: PlaylistRef = decode(r#"{"id":"p","uri":"spotify:playlist:p","name":"Fresh","description":"null","owner":{"id":"someone"}}"#);
+    assert_eq!(undescribed.description, None);
     assert!(serde_json::from_str::<PlaylistRef>(r#"{"id":"p","uri":"spotify:playlist:p","name":"No owner","owner":null}"#).is_err());
 }
 

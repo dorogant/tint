@@ -282,6 +282,17 @@ fn what_the_phone_plays_stays_there_when_the_session_comes_back() {
     assert!(scene.loads().is_empty(), "Reconnecting took the music from the phone");
 }
 
+/// The state shows how loud the phone is while that plays, and Soloist was started again as loud as that.
+#[test]
+fn an_engine_started_again_is_as_loud_as_this_computer_was() {
+    let mut scene = Scene::connected();
+    scene.player.keep_volume(0.5);
+    scene.deliver(CoreEvent::Volume { volume: 65535 });
+    scene.deliver(CoreEvent::DeviceInactive);
+    scene.player.reconnect_playback(scene.now);
+    assert_eq!((scene.player.state().volume, scene.starts()[1].1), (1.0, 32768));
+}
+
 #[test]
 fn logging_out_forgets_the_key_and_empties_the_state() {
     let first = track("first");

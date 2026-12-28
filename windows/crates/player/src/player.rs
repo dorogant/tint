@@ -96,6 +96,8 @@ pub struct Player<E: Engine> {
     /// False once another device took over, so Play transfers playback back.
     is_active_device: bool,
     sent_volumes: SentVolumes,
+    /// How loud this computer is, where the app says so (`keep_volume`).
+    own_volume: Option<f64>,
 }
 
 impl<E: Engine> Player<E> {
@@ -113,6 +115,7 @@ impl<E: Engine> Player<E> {
             reconnect_attempt: 0,
             is_active_device: false,
             sent_volumes: SentVolumes::new(),
+            own_volume: None,
         }
     }
 
@@ -152,7 +155,7 @@ impl<E: Engine> Player<E> {
                 return;
             }
             if let Some(key) = &player.api_key {
-                player.engine.start(key, spotify_volume(player.state.volume));
+                player.engine.start(key, player.own_volume());
             }
         })
     }
@@ -168,7 +171,7 @@ impl<E: Engine> Player<E> {
                 if let Some(key) = stored_api_key.map(str::trim).filter(|key| !key.is_empty()) {
                     player.api_key = Some(key.to_owned());
                     player.set_session(Session::Connecting);
-                    player.engine.start(key, spotify_volume(player.state.volume));
+                    player.engine.start(key, player.own_volume());
                 }
             }
             if !player.state.has_checked_stored_session {
@@ -218,7 +221,7 @@ impl<E: Engine> Player<E> {
             player.set_anchor(player.state.position_ms(now), false, now);
             player.set_loading(false);
             player.set_session(Session::Connecting);
-            player.engine.start(&key, spotify_volume(player.state.volume));
+            player.engine.start(&key, player.own_volume());
         })
     }
 
@@ -334,6 +337,16 @@ impl<E: Engine> Player<E> {
             let echo = player.engine.set_volume(spotify_volume(player.state.volume));
             player.sent_volumes.push(echo);
         })
+    }
+
+    /// This computer is as loud as `value`, 0…1, and is to be when the engine starts again. The state
+    /// shows how loud another device is while that plays: an engine lost then began as loud as a phone.
+    pub fn keep_volume(&mut self, value: f64) {
+        self.own_volume = Some(slider(value));
+    }
+
+    fn own_volume(&self) -> u16 {
+        spotify_volume(self.own_volume.unwrap_or(self.state.volume))
     }
 
     pub fn add_to_queue(&mut self, uri: &str) -> Changes {
@@ -530,7 +543,7 @@ impl<E: Engine> Player<E> {
         self.remember_playback(now);
         self.api_key = Some(trimmed.to_owned());
         self.set_session(Session::Connecting);
-        self.engine.start(trimmed, spotify_volume(self.state.volume));
+        self.engine.start(trimmed, self.own_volume());
     }
 
     fn sign_in(&mut self, now: Instant) {

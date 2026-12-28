@@ -5,6 +5,7 @@
 use super::*;
 use crate::account::Live;
 use crate::lyrics::Words;
+use crate::vault::tests::Folder;
 use crate::youtube::{Event, Line, Page, Place, YouTube};
 use serde_json::json;
 use std::cell::RefCell;
@@ -308,6 +309,8 @@ struct Two {
     together: (f64, f64),
     /// Outlives the walk, or its requests would have nowhere to go.
     _spotify: Spotify,
+    /// What the site's side keeps, gone when the walk is.
+    _folder: Folder,
 }
 
 impl Two {
@@ -330,12 +333,13 @@ impl Two {
             web.coming = Some((web.soon(0.2, 2.0), host_of(&place.address), false));
             Some(Box::new(Sheet(page.clone())) as Box<dyn Page>)
         };
-        let folder = std::env::temp_dir().join(format!("tint-rune-both-{seed}-{}", std::process::id()));
-        let youtube = YouTube::with(Vault::at(folder), Box::new(make), Box::new(|_| {}));
+        let folder = Folder::new(&format!("both-{seed}"));
+        let youtube = YouTube::with(folder.vault(), Box::new(make), Box::new(|_| {}));
         let port = spotify.port;
         let company = move |wake: &Waker| (Covers::new(Pictures::default, wake.clone()), Words::new(Source::local(port), wake.clone()));
         let live = Live::over(session, Vault::default(), waker().0).beside(youtube, Box::new(company));
-        let mut two = Two { live, state, world, web, dice, wanted: Wanted::Whatever, called: 0.0, on_the_page: false, together: (0.0, 0.0), _spotify: spotify };
+        let (wanted, together) = (Wanted::Whatever, (0.0, 0.0));
+        let mut two = Two { live, state, world, web, dice, wanted, called: 0.0, on_the_page: false, together, _spotify: spotify, _folder: folder };
         two.live.start(&mut two.state, Arc::new(|| {}));
         two
     }

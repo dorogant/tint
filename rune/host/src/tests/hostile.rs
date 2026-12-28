@@ -717,9 +717,9 @@ fn a_hidden_window_asks_for_nothing() {
         host.state.visible = false;
         // The rows that came into sight last are asked about together, a moment after.
         passes(&mut host, 1.0);
-        let before = host.lines().len();
+        let before = but_words(&host).len();
         passes(&mut host, 7_200.0);
-        assert_eq!(host.lines()[before..], Vec::<String>::new(), "{}", way.name);
+        assert_eq!(but_words(&host).split_off(before), Vec::<String>::new(), "{}", way.name);
     });
     assert!(failed.is_empty(), "{} failed:\n{}", failed.len(), failed.join("\n"));
 }

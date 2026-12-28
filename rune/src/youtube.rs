@@ -291,7 +291,9 @@ fn site(app: &Tint, slot: &NativeView, width: f32, height: f32) -> El {
             .child(waits(app))
             .child(s.label(what, 14.0, 600.0, 0.92))
     });
-    col().size(width, height).center().child(el().key(SITE).absolute(0.0, 0.0).size(width, height).native_view(slot)).children(coming)
+    // Keyed: it stands under the strip or by itself, and whoever types there goes on typing.
+    let place = col().key("youtube-room").size(width, height).center();
+    place.child(el().key(SITE).absolute(0.0, 0.0).size(width, height).native_view(slot)).children(coming)
 }
 
 /// What can be done about the page, for the row of the service in the sidebar.

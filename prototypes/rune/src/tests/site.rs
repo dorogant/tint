@@ -176,6 +176,49 @@ fn the_site_is_on_its_way_until_there_is_something_to_see_of_it() {
     assert!(!there(&runtime, "youtube-coming"));
 }
 
+/// One page whoever's it shows and whatever it wears. A page that waits for its turn is out of the picture until then,
+/// and the web view in it out of the window: Windows had given the keyboard to Tint's own by the time it was back, and
+/// what was typed at Google's page went nowhere.
+#[test]
+fn the_site_stays_in_sight_and_keeps_the_keyboard_as_its_page_changes() {
+    let mut runtime = at_the_site(SIZE, false);
+    runtime.update(|app, _| (app.player.service, app.player.track) = (Service::YouTubeMusic, Some(crate::fixture::track(0))));
+    settle(&mut runtime);
+    type Change = fn(&mut State);
+    // The song goes with its page, and is seen to go: without one the other page lands at once.
+    let to_google: Change = |state| {
+        state.youtube.host = Some("accounts.google.com".into());
+        state.player.clear();
+    };
+    let and_back: Change = |state| {
+        state.youtube.host = Some("music.youtube.com".into());
+        state.player.track = Some(crate::fixture::track(1));
+    };
+    let (its_own, in_tints): (Change, Change) = (|state| tint_ui::youtube::redraw(state, false), |state| tint_ui::youtube::redraw(state, true));
+    let changes = [("Google's page", false, to_google), ("the site again", false, and_back), ("its own look", true, its_own), ("Tint's look", true, in_tints)];
+    let mut without = Vec::new();
+    for (what, pressed, change) in changes {
+        runtime.update(|_, tx| tx.focus(SITE, false));
+        if pressed {
+            runtime.update(|app, tx| {
+                change(app);
+                tx.animated();
+            });
+        } else {
+            runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(change));
+        }
+        for picture in 1..=30 {
+            runtime.frame(FRAME);
+            let mut at = None;
+            runtime.update(|_, tx| at = tx.focused().map(str::to_owned));
+            if runtime.core().native_views().len() != 1 || at.as_deref() != Some(SITE) {
+                without.push((what, picture));
+            }
+        }
+    }
+    assert!(without.is_empty(), "the site was out of the window, or the keyboard out of the site: {without:?}");
+}
+
 #[test]
 fn back_walks_the_sites_pages_while_it_has_any() {
     let mut runtime = at_the_site(SIZE, false);

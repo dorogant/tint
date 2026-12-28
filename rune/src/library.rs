@@ -535,13 +535,15 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
     let panel_width = width - sidebar_width - s.margin;
     let content = panel_width - s.gutter * 2.0;
     let service = app.nav.service();
-    // The site brings a sidebar of its own.
+    // The site brings a sidebar of its own. It is one page in either look: another one would wait for its turn, with the web
+    // view out of the window for as long, and the keyboard gone that Google's page had been given.
     if service == Service::YouTubeMusic && app.youtube.opened() {
-        if crate::youtube::dressed(app) {
-            let side = sidebar::sidebar(app, height, under).mount_whole();
-            return row().key("library").size(width, height).gap(s.margin).child(side).child(crate::youtube::plain(app, panel_width, height, under));
+        let one = row().key("library").size(width, height).gap(s.margin);
+        if !crate::youtube::dressed(app) {
+            return one.child(crate::youtube::page(app, width, height, under));
         }
-        return crate::youtube::page(app, width, height, under);
+        let side = sidebar::sidebar(app, height, under).mount_whole();
+        return one.child(side).child(crate::youtube::plain(app, panel_width, height, under));
     }
     let route = app.nav.current();
     // Tint's own count is this computer's, whoever is signed in.

@@ -107,8 +107,15 @@ html[tint-look] ytmusic-responsive-list-item-renderer .flex-columns yt-formatted
 
 /* Capsules. */
 html[tint-look] ytmusic-chip-cloud-chip-renderer a { border-radius: 16px !important; font-size: 12px !important; }
+/* The site has two colours for its bars, and a browser that is told those asks nothing else about them: on Windows its own
+   stood beside the page, and under a row of covers while the pointer was on it, with their arrows. A Mac's lies over the
+   page and goes by itself. */
+html[tint-look="solid"], html[tint-look="solid"] * { scrollbar-color: auto !important; }
 html[tint-look] ::-webkit-scrollbar { width: 8px; height: 0; background: transparent; }
 html[tint-look] ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .22); border-radius: 4px; }
+/* Rows of covers have buttons to go on with. The moods over them and the kinds a search is narrowed to have none: where
+   they are longer than the page, the bar is all there is for a mouse. */
+html[tint-look="solid"] ytmusic-chip-cloud-renderer #chips::-webkit-scrollbar { height: 8px; }
 /* The card of the best answer to a search. The site has a picture behind it that it darkens to black: here it is one calm plate. */
 html[tint-look] #background.ytmusic-card-shelf-renderer { display: none !important; }
 html[tint-look] ytmusic-card-shelf-renderer { --ytmusic-card-shelf-renderer-undercards-background: transparent !important; }

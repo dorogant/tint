@@ -424,6 +424,27 @@ fn the_site_in_windows_own_web_view_is_heard_and_pressed() {
     println!("ok: turned down for the equalizer, the page plays at a thousandth and the site finds the volume it set");
 }
 
+/// The site has two colours for its bars, and a browser that is told those asks nothing else about them: Windows' own stood
+/// beside the page, twice as wide as Tint's and with its arrows, and under a row of covers while the pointer was on it. The
+/// covers have buttons to go on with; the moods over them have none, and keep a bar for whoever has a mouse.
+#[test]
+fn the_sites_scroll_bars_are_thin_in_tints_look_and_its_rows_of_covers_have_none() {
+    let mut bench = Bench::open("scroll");
+    let sites = "html, #covers { scrollbar-color: rgb(170, 170, 170) transparent; } body { height: 3000px; } #covers, #chips { overflow-x: scroll; }";
+    bench.script(&format!("const sites = new CSSStyleSheet(); sites.replaceSync('{sites}'); document.adoptedStyleSheets = [sites];
+        const [covers, chips] = ['covers', 'chips'].map(id => Object.assign(document.createElement('div'), {{id}}));
+        const moods = document.createElement('ytmusic-chip-cloud-renderer'); moods.append(chips); document.body.append(covers, moods)"));
+    let look = "String(document.documentElement.getAttribute('tint-look'))";
+    let bars = "[innerWidth - document.documentElement.clientWidth, ...[covers, chips].map(row => row.offsetHeight - row.clientHeight)].join()";
+    let its_own = bench.script(bars);
+    assert!(its_own.split(',').all(|bar| bar.parse::<f64>().is_ok_and(|wide| wide > 8.0)), "as the site draws them: {its_own}");
+    for (original, says, wide) in [(false, "solid", "8,0,8"), (true, "null", its_own.as_str())] {
+        bench.state.settings.youtube_original = original;
+        bench.answers(look, says);
+        assert_eq!(bench.script(bars), wide, "with the look {says}");
+    }
+}
+
 #[test]
 fn a_link_out_of_the_web_view_goes_to_the_browser_and_only_when_it_is_pressed() {
     let mut bench = Bench::open("links");

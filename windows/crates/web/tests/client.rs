@@ -284,6 +284,11 @@ fn a_start_that_is_no_longer_wanted_leaves_its_wait() {
     let wanted = || sleeps.lock().unwrap().len() < 3;
     assert_eq!(client.start_playback_while(&wanted, &start, "desk"), Err(ApiError::Cancelled));
     assert_eq!((server.lines().len(), sleeps.lock().unwrap().len()), (1, 3));
+    // Nor is the device it is meant for.
+    let (server, client, sleeps) = limited(&[Some("12")]);
+    let wanted = || sleeps.lock().unwrap().len() < 3;
+    assert_eq!(client.playback_devices_while(&wanted), Err(ApiError::Cancelled));
+    assert_eq!((server.lines().len(), sleeps.lock().unwrap().len()), (1, 3));
 
     // One that is wanted all the time sits it out.
     let (server, client, sleeps) = limited(&[Some("0.5")]);

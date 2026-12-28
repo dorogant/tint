@@ -254,6 +254,10 @@ impl Client {
     }
 
     fn get_url<T: DeserializeOwned>(&self, url: &Url) -> Result<T, ApiError> {
+        self.get_while(None, url)
+    }
+
+    fn get_while<T: DeserializeOwned>(&self, wanted: Option<&dyn Fn() -> bool>, url: &Url) -> Result<T, ApiError> {
         let Inner { shelf, recalls, .. } = &*self.inner;
         if let Some(shelf) = shelf {
             let kept = if *recalls { shelf.last(url.as_str()) } else { shelf.good(url.as_str()) };
@@ -265,7 +269,7 @@ impl Client {
         if *recalls {
             return Err(ApiError::Network("nothing kept".into()));
         }
-        let bytes = self.send(Method::Get, url, None)?;
+        let bytes = self.send_while(wanted, Method::Get, url, None)?;
         let answer = serde_json::from_slice(&bytes).map_err(|error| ApiError::Decode(error.to_string()))?;
         if let Some(shelf) = shelf {
             shelf.keep(url.as_str(), bytes);
@@ -702,12 +706,17 @@ impl Client {
 
     /// The account's Connect devices. `GET me/player/devices`
     pub fn playback_devices(&self) -> Result<Vec<ConnectDevice>, ApiError> {
+        self.playback_devices_while(&|| true)
+    }
+
+    /// The same for a start that a newer one may take the place of while Spotify has it wait.
+    pub fn playback_devices_while(&self, wanted: &dyn Fn() -> bool) -> Result<Vec<ConnectDevice>, ApiError> {
         #[derive(Deserialize)]
         struct Devices {
             #[serde(deserialize_with = "crate::models::lossy_list")]
             devices: Vec<ConnectDevice>,
         }
-        Ok(self.get::<Devices>(&["me", "player", "devices"], &[])?.devices)
+        Ok(self.get_while::<Devices>(Some(wanted), &self.url(&["me", "player", "devices"], &[]))?.devices)
     }
 
     /// Moves playback to a device without starting it. `PUT me/player`

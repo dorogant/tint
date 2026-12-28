@@ -279,6 +279,29 @@ fn a_late_volume_echo_does_not_pull_the_slider_back() {
     assert_eq!(scene.player.state().volume, 0.0);
 }
 
+// A report of everything can leave Soloist before the new volume has reached it, and says the one before. The slider
+// went back to that, and stayed: the echo that came next was only taken for heard.
+#[test]
+fn a_report_from_before_the_last_volume_leaves_the_slider_at_the_last() {
+    let mut scene = Scene::connected();
+    scene.player.engine().whole_percents.set(true);
+    for (step, before, echo) in [(0.541, 45875, 35389), (0.872, 35389, 57015)] {
+        scene.player.set_volume(step);
+        scene.deliver(CoreEvent::Volume { volume: before });
+        assert_eq!(scene.deliver(CoreEvent::Volume { volume: echo }), Changes::VOLUME);
+        assert_eq!(scene.player.state().volume, f64::from(echo) / 65535.0);
+    }
+
+    // Moved on in the meantime: then the slider is where it belongs already.
+    scene.player.set_volume(0.2);
+    scene.deliver(CoreEvent::Volume { volume: 57015 });
+    scene.player.set_volume(0.301);
+    for echo in [13107, 19661] {
+        assert_eq!(scene.deliver(CoreEvent::Volume { volume: echo }), Changes::NONE);
+    }
+    assert_eq!(scene.player.state().volume, 0.301);
+}
+
 // Soloist keeps whole percents: 70.5% goes out as 70 and comes back as 45875,
 // not as the 46202 that was sent. Known by the number sent, as on the Mac, that
 // echo would move the slider half a percent under the listener's finger.

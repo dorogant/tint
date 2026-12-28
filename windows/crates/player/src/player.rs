@@ -43,16 +43,19 @@ struct SentVolumes {
     count: usize,
     /// What the engine said last.
     heard: Option<u16>,
+    /// Something else was reported since the last one was sent: the slider isn't at that one any more.
+    astray: bool,
 }
 
 impl SentVolumes {
     const KEPT: usize = 8;
 
     const fn new() -> SentVolumes {
-        SentVolumes { values: [0; SentVolumes::KEPT], count: 0, heard: None }
+        SentVolumes { values: [0; SentVolumes::KEPT], count: 0, heard: None, astray: false }
     }
 
     fn push(&mut self, volume: u16) {
+        self.astray = false;
         if self.values[..self.count].last().copied().or(self.heard) == Some(volume) {
             return;
         }
@@ -64,14 +67,19 @@ impl SentVolumes {
         self.count += 1;
     }
 
-    /// True if `volume` answers one that was sent. That one and those sent before
-    /// it are done with: their echoes were skipped or have already been heard.
-    fn take_echo(&mut self, volume: u16) -> bool {
+    /// Whether the slider goes to `volume`, which the engine reports. Not to one that
+    /// was sent: that one and those sent before it are done with, their echoes skipped
+    /// or already heard. Unless a report from before the last was taken in has moved
+    /// the slider since: the last one's echo then puts it back.
+    fn moves_to(&mut self, volume: u16) -> bool {
         self.heard = Some(volume);
-        let Some(echo) = self.values[..self.count].iter().position(|&sent| sent == volume) else { return false };
+        let Some(echo) = self.values[..self.count].iter().position(|&sent| sent == volume) else {
+            self.astray = true;
+            return true;
+        };
         self.values.copy_within(echo + 1..self.count, 0);
         self.count -= echo + 1;
-        true
+        self.count == 0 && self.astray
     }
 }
 
@@ -509,7 +517,7 @@ impl<E: Engine> Player<E> {
             CoreEvent::Shuffle { shuffle } => self.set_state_shuffle(shuffle),
             CoreEvent::RepeatMode { mode } => self.set_state_repeat(mode),
             CoreEvent::Volume { volume } => {
-                if !self.sent_volumes.take_echo(volume) {
+                if self.sent_volumes.moves_to(volume) {
                     self.set_state_volume(f64::from(volume) / 65535.0);
                 }
             }
@@ -772,10 +780,9 @@ mod tests {
         for volume in [10, 20, 30] {
             sent.push(volume);
         }
-        assert!(sent.take_echo(20), "the engine skipped 10's echo, or it was the same volume");
-        assert!(!sent.take_echo(10) && !sent.take_echo(20));
-        assert!(sent.take_echo(30));
-        assert!(!sent.take_echo(30) && sent.count == 0);
+        assert!(!sent.moves_to(20), "the engine skipped 10's echo, or it was the same volume");
+        assert!(sent.count == 1 && !sent.moves_to(30));
+        assert!(sent.moves_to(10) && sent.count == 0);
     }
 
     #[test]
@@ -784,9 +791,12 @@ mod tests {
         for volume in 1..=9 {
             sent.push(volume);
         }
-        assert!(!sent.take_echo(1), "the oldest gave way");
-        assert!(sent.take_echo(2) && sent.count == 7);
-        assert!(sent.take_echo(9) && sent.count == 0);
+        assert!(!sent.moves_to(2) && sent.count == 7, "the oldest gave way");
+        assert!(!sent.moves_to(9) && sent.count == 0);
+        for volume in 1..=9 {
+            sent.push(volume);
+        }
+        assert!(sent.moves_to(1));
     }
 
     #[test]

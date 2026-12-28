@@ -9,7 +9,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -21,6 +21,7 @@ use crate::models::{Album, AlbumRef, Artist, FollowedArtists, Paging, PlayHistor
 use crate::playback::{ConnectDevice, PlaybackQueue, PlaybackStart};
 use crate::tokens::Tokens;
 use crate::tracks::TrackEntry;
+use crate::wait::Wait;
 
 /// The stretches Spotify ranks an account's top artists and songs over: about
 /// the last four weeks, about the last six months, and about a year.
@@ -156,7 +157,7 @@ struct Inner {
     tokens: Tokens,
     base: Url,
     /// Spotify asked for a wait too long to sit through; nothing is sent until then.
-    paused_until: Mutex<Option<Instant>>,
+    paused: Mutex<Option<Wait>>,
     sleep: Arc<dyn Fn(Duration) + Send + Sync>,
     shelf: Option<Arc<dyn Shelf>>,
     /// It answers from the shelf alone.
@@ -182,7 +183,7 @@ impl Client {
             inner: Arc::new(Inner {
                 tokens: tokens.clone(),
                 base: tokens.endpoints().api.clone(),
-                paused_until: Mutex::new(None),
+                paused: Mutex::new(None),
                 sleep: Arc::new(sleep),
                 shelf: None,
                 recalls: false,
@@ -192,7 +193,7 @@ impl Client {
 
     fn beside(&self, shelf: Option<Arc<dyn Shelf>>, recalls: bool) -> Client {
         let Inner { tokens, base, sleep, .. } = &*self.inner;
-        Client { inner: Arc::new(Inner { tokens: tokens.clone(), base: base.clone(), paused_until: Mutex::new(None), sleep: sleep.clone(), shelf, recalls }) }
+        Client { inner: Arc::new(Inner { tokens: tokens.clone(), base: base.clone(), paused: Mutex::new(None), sleep: sleep.clone(), shelf, recalls }) }
     }
 
     /// The same with what Spotify answers put on `shelf`, and taken from there where that will do.
@@ -295,7 +296,7 @@ impl Client {
                 429 if waits < 2 => {
                     let retry_after = reply.retry_after.unwrap_or(2.0);
                     if retry_after > LONGEST_WAIT {
-                        *lock(&self.inner.paused_until) = Instant::now().checked_add(Duration::from_secs_f64(retry_after.min(86_400.0)));
+                        *lock(&self.inner.paused) = Some(Wait::new(Duration::from_secs_f64(retry_after.min(86_400.0))));
                         return Err(ApiError::RateLimited { retry_after });
                     }
                     // The path only: a search's words are in the query.
@@ -312,13 +313,9 @@ impl Client {
     /// While Spotify has asked for a long wait, a call fails without being
     /// sent: every request sent in that time would only be refused again.
     fn wait_out_pause(&self) -> Result<(), ApiError> {
-        let mut paused = lock(&self.inner.paused_until);
-        match paused.and_then(|until| until.checked_duration_since(Instant::now())) {
-            Some(left) if !left.is_zero() => Err(ApiError::RateLimited { retry_after: left.as_secs_f64() }),
-            _ => {
-                *paused = None;
-                Ok(())
-            }
+        match lock(&self.inner.paused).and_then(|wait| wait.left()) {
+            Some(left) => Err(ApiError::RateLimited { retry_after: left.as_secs_f64() }),
+            None => Ok(()),
         }
     }
 

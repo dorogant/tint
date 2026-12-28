@@ -98,6 +98,7 @@ pub mod search;
 pub mod tokens;
 pub mod tracks;
 pub mod uri;
+mod wait;
 
 pub use auth::{Access, ClientId, Endpoints, authorize_url, code_challenge};
 pub use client::{AlbumPage, ArtistPage, Client, PopularSongs, Shelf, TopRange};
@@ -116,3 +117,4 @@ pub use redirect::Cancel;
 pub use search::{Search, SearchRequest};
 pub use tokens::{Grant, GrantStore, MemoryGrantStore, SIGN_IN_TIMEOUT, SignIn, Tokens};
 pub use tracks::{PageRequest, RowsPlayback, ShownTracks, TrackEntry, TrackList, TrackListCheckpoint, TrackSort, natural_order, play_rows};
+pub use wait::Wait;

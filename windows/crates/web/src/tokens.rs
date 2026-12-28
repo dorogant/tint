@@ -17,6 +17,7 @@ use crate::auth::{self, Access, ClientId, Endpoints, TokenResponse};
 use crate::error::{SignInError, TokenError};
 use crate::http::{Http, lock};
 use crate::redirect::{Cancel, RedirectListener};
+use crate::wait::Wait;
 
 /// The part of a sign-in that lasts: enough to get access tokens for as long
 /// as Spotify honours it. The refresh token is a secret; the app seals it
@@ -139,7 +140,7 @@ struct State {
     /// How the last refresh failed, for those that waited for it.
     last_failure: Option<TokenError>,
     /// The token endpoint asked for a wait: it isn't asked again until then.
-    paused_until: Option<Instant>,
+    paused: Option<Wait>,
     /// Goes up with every sign-in and sign-out. What was started under an
     /// earlier one is dropped when it comes back.
     generation: u64,
@@ -273,8 +274,7 @@ impl Tokens {
                     return Ok(access.token.clone());
                 }
             }
-            let left = state.paused_until.map(|until| until.saturating_duration_since(Instant::now()));
-            if let Some(retry_after) = left.filter(|left| !left.is_zero()) {
+            if let Some(retry_after) = state.paused.and_then(|wait| wait.left()) {
                 return Err(TokenError::RateLimited { retry_after });
             }
             let epoch = state.generation;
@@ -306,7 +306,7 @@ impl Tokens {
             state.refreshing = false;
             state.refreshes += 1;
             if let Err(TokenError::RateLimited { retry_after }) = &result {
-                state.paused_until = Instant::now().checked_add(*retry_after);
+                state.paused = Some(Wait::new(*retry_after));
             }
             state.last_failure = result.as_ref().err().map(|error| match error {
                 TokenError::Rejected { status: 400, body } if revoked(body) => TokenError::NotAuthorized,

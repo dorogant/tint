@@ -35,6 +35,10 @@ pub const EXPIRED_EXIT_CODE: i32 = 10;
 /// active device, as the Mac's `becomeActive`.
 pub const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a start waits for the one Spotify was asked for before it. That is
+/// answered in a third of a second, or hangs and is no longer waited for.
+const OLDER_START_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Loopback either answers at once or not at all. Without a limit, a port that
 /// accepts and then says nothing would hold the connection up for good.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -160,6 +164,8 @@ struct Shared {
     config: SoloistConfig,
     runtime: Handle,
     inner: Mutex<Inner>,
+    /// Held while Spotify is being asked for a start, whoever has stopped waiting for the answer.
+    asking: Arc<tokio::sync::Mutex<()>>,
 }
 
 struct Inner {
@@ -215,7 +221,7 @@ impl SoloistBackend {
             paused_while_starting: false,
             activation_waiters: Vec::new(),
         };
-        (SoloistBackend { shared: Arc::new(Shared { config, runtime, inner: Mutex::new(inner) }) }, receiver)
+        (SoloistBackend { shared: Arc::new(Shared { config, runtime, inner: Mutex::new(inner), asking: Arc::default() }) }, receiver)
     }
 
     pub fn config(&self) -> &SoloistConfig {
@@ -322,10 +328,12 @@ impl SoloistBackend {
         if !inner.is_ready() {
             return false;
         }
-        let Some(remote) = inner.remote.clone().filter(|remote| remote.takes(request)) else {
+        let remote = inner.remote.clone().filter(|remote| remote.takes(request));
+        if remote.is_some() {
+            inner.prepare(request);
+        } else if shared.asking.try_lock().is_ok() {
             return inner.load(request);
-        };
-        inner.prepare(request);
+        }
         let task = remote_start(shared.clone(), inner.load_generation, request.clone(), remote);
         inner.remote_start = Some(shared.runtime.spawn(task));
         true
@@ -599,17 +607,33 @@ impl Shared {
 /// pause was laid over it (the owner's log, 2026-12-04), so Tint is made the
 /// active device first. Whatever the Web API answers after a newer load or a
 /// stop is dropped.
-async fn remote_start(shared: Arc<Shared>, load_generation: u64, request: PlayRequest, remote: Arc<dyn RemoteStart>) {
+///
+/// What it has been asked for before can't be called back, and would play over
+/// this when it comes: it is waited for, also by a load that is Soloist's own.
+async fn remote_start(shared: Arc<Shared>, load_generation: u64, request: PlayRequest, remote: Option<Arc<dyn RemoteStart>>) {
+    let turn = timeout(OLDER_START_TIMEOUT, shared.asking.clone().lock_owned()).await.ok();
+    let current = |inner: &Inner| inner.load_generation == load_generation;
+    let Some(remote) = remote else {
+        let mut inner = shared.lock();
+        if current(&inner) {
+            inner.remote_start = None;
+            let start_playing = request.start_playing && !inner.paused_while_starting;
+            inner.load(&PlayRequest { start_playing, ..request });
+        }
+        return;
+    };
     let active = shared.become_active(ACTIVATION_TIMEOUT).await;
     log::info!("Web API start: Tint active {active}");
-    let current = |inner: &Inner| inner.load_generation == load_generation;
-    if !current(&*shared.lock()) {
+    if !current(&shared.lock()) {
         return;
     }
     let asked = request.clone();
-    let answer = tokio::task::spawn_blocking(move || remote.start(&asked, process::DEVICE_NAME).map_err(|error| error.to_string())).await;
+    let answer = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        remote.start(&asked, process::DEVICE_NAME).map_err(|error| error.to_string())
+    }).await;
     let mut inner = shared.lock();
-    if !current(&*inner) {
+    if !current(&inner) {
         return;
     }
     match answer.unwrap_or_else(|error| Err(error.to_string())) {

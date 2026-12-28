@@ -965,6 +965,50 @@ async fn a_newer_load_drops_the_start_still_waiting_for_tint_to_be_active() {
     assert!(remote.started().is_empty(), "the playlist was replaced before it could start");
 }
 
+/// What Spotify has been asked to start can't be called back. It came after what was picked next, and played over it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_picked_while_a_start_is_on_its_way_comes_after_it() {
+    let mut rig = Rig::new("ws={ws}\n").await;
+    let mut peer = rig.logged_in().await;
+    let (remote, mut arrivals) = FakeRemote::new(Answer::Accept);
+    rig.backend.set_remote_start(Some(remote.clone()));
+    let another = PlayRequest { start_uri: Some("spotify:track:another".into()), ..song_in_playlist() };
+    let album = PlayRequest { context_uri: Some("spotify:album:made-up-album".into()), ..PlayRequest::default() };
+
+    // One that is asked of Spotify too.
+    let go = remote.hold();
+    assert!(rig.backend.load(&song_in_playlist()));
+    arrival(&mut arrivals).await;
+    assert!(rig.backend.load(&another));
+    assert_eq!(peer.commands(6).await, [settings(), settings()].concat());
+    sleep(QUIET).await;
+    assert_eq!(remote.started().len(), 1, "both are on their way, and nobody knows which is heard last");
+    go.send(()).unwrap();
+    arrival(&mut arrivals).await;
+    assert_eq!(remote.started()[1].0, another);
+
+    // One that Soloist starts by itself.
+    let go = remote.hold();
+    assert!(rig.backend.load(&song_in_playlist()));
+    assert_eq!(peer.commands(3).await, settings());
+    arrival(&mut arrivals).await;
+    assert!(rig.backend.load(&album));
+    assert!(timeout(QUIET, peer.command()).await.is_err(), "it is told before the older start is over");
+    go.send(()).unwrap();
+    assert_eq!(peer.commands(4).await.last(), Some(&with("play", json!({"uri": "spotify:album:made-up-album"}))));
+
+    // Paused before it is its turn.
+    let go = remote.hold();
+    assert!(rig.backend.load(&song_in_playlist()));
+    assert_eq!(peer.commands(3).await, settings());
+    arrival(&mut arrivals).await;
+    assert!(rig.backend.load(&album));
+    rig.backend.pause();
+    assert_eq!(peer.command().await, command("pause"));
+    go.send(()).unwrap();
+    assert_eq!(peer.commands(5).await.last(), Some(&command("pause")));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn becoming_active_waits_for_soloist_to_say_so() {
     let mut rig = Rig::new("ws={ws}\n").await;

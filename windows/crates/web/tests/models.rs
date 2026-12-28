@@ -223,7 +223,7 @@ fn an_album_without_images_is_still_an_album() {
     assert_eq!(album.images.iter().map(|image| (image.url.as_str(), image.width)).collect::<Vec<_>>(), [("https://i.scdn.co/image/fake-upload", None), ("https://i.scdn.co/image/fake-second", None)]);
 
     // Search has returned albums with `artists: null`.
-    let album: AlbumRef = decode(&format!(r#"{{"id":"a","uri":"spotify:album:a","name":"A","artists":null,"release_date":null,"total_tracks":null,"album_type":null}}"#));
+    let album: AlbumRef = decode(r#"{"id":"a","uri":"spotify:album:a","name":"A","artists":null,"release_date":null,"total_tracks":null,"album_type":null}"#);
     assert_eq!((album.artist_line().as_str(), album.year(), album.total_tracks), ("", None, None));
 
     // Without an ID there is nothing to open, and that is an error on its own…

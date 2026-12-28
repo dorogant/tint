@@ -815,13 +815,15 @@ impl tint_soloist::RemoteStart for FakeRemote {
         self.started.lock().unwrap().push((request.clone(), device_name.to_owned()));
         let _ = self.arrived.send(());
         let began = std::time::Instant::now();
-        while self.busy.load(Ordering::Relaxed) && began.elapsed() < PATIENCE {
-            if !wanted() {
-                return Err("it is no longer wanted".into());
-            }
+        while wanted() && self.busy.load(Ordering::Relaxed) && began.elapsed() < PATIENCE {
             std::thread::sleep(Duration::from_millis(5));
         }
-        if let Some(gate) = self.gate.lock().unwrap().take() {
+        if !wanted() {
+            return Err("it is no longer wanted".into());
+        }
+        // Taken out first: a start that hangs would keep the next one at the lock.
+        let gate = self.gate.lock().unwrap().take();
+        if let Some(gate) = gate {
             gate.recv().unwrap();
         }
         match self.answer {
@@ -1035,6 +1037,28 @@ async fn a_start_that_spotify_has_wait_makes_way_for_the_next() {
     assert_eq!(remote.started()[1].0, another);
 }
 
+/// How long an older start is waited for goes by when Spotify was asked last. Counted from the press, one that Spotify
+/// had wait longer than that was still on its way when the next went out beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_goes_out_after_a_long_wait_is_waited_for_too() {
+    let mut rig = Rig::with("ws={ws}\n", |config| config.older_start_timeout = Duration::from_secs(1)).await;
+    let _peer = rig.logged_in().await;
+    let (remote, mut arrivals) = FakeRemote::new(Answer::Accept);
+    rig.backend.set_remote_start(Some(remote.clone()));
+    remote.busy.store(true, Ordering::Relaxed);
+    assert!(rig.backend.load(&song_in_playlist()));
+    arrival(&mut arrivals).await;
+    sleep(Duration::from_millis(1200)).await;
+    let go = remote.hold();
+    remote.busy.store(false, Ordering::Relaxed);
+    sleep(Duration::from_millis(50)).await;
+    assert!(rig.backend.load(&song_in_playlist()));
+    sleep(QUIET).await;
+    assert_eq!(remote.started().len(), 1, "both are on their way, and nobody knows which is heard last");
+    go.send(()).unwrap();
+    arrival(&mut arrivals).await;
+}
+
 /// A request that hangs is left behind after a while. That was counted from the last press: each one more made the
 /// silence longer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1053,6 +1077,10 @@ async fn a_start_that_hangs_is_waited_for_once_however_often_something_is_picked
     arrival(&mut arrivals).await;
     let waited = began.elapsed();
     assert!((Duration::from_millis(1700)..Duration::from_millis(3000)).contains(&waited), "after {waited:?}");
+    // What was asked for past it is over, and what hangs has had its time.
+    sleep(Duration::from_millis(50)).await;
+    assert!(rig.backend.load(&song_in_playlist()));
+    timeout(Duration::from_millis(500), arrivals.recv()).await.expect("no second wait for it").unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

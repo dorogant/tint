@@ -151,8 +151,9 @@ pub trait RemoteStart: Send + Sync {
 
     /// Starts `request` on the Connect device called `device_name`. Blocks;
     /// it runs on a blocking thread. An error makes Soloist play the song alone.
-    /// The next start waits for this one: once it isn't `wanted` any more, it is
-    /// best left, unless Spotify has been asked already.
+    /// The next start waits for this one, for a while from when `wanted` was asked
+    /// last: that is to be before each question to Spotify, and again and again
+    /// while Spotify has it wait. Once it says no, the start is best left.
     fn start(&self, request: &PlayRequest, device_name: &str, wanted: &dyn Fn() -> bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
 }
 
@@ -167,8 +168,6 @@ struct Shared {
     config: SoloistConfig,
     runtime: Handle,
     inner: Mutex<Inner>,
-    /// Held while Spotify is being asked for a start, whoever has stopped waiting for the answer.
-    asking: Arc<tokio::sync::Mutex<()>>,
 }
 
 struct Inner {
@@ -194,7 +193,9 @@ struct Inner {
     /// Goes up with every load and every stop, so what a start through the Web
     /// API comes back with after a newer load is dropped.
     load_generation: u64,
-    /// When the Web API was last asked for a start.
+    /// Held while Spotify is being asked for a start, whoever has stopped waiting for the answer.
+    asking: Arc<tokio::sync::Mutex<()>>,
+    /// When Spotify was asked for one last.
     asked: Option<Instant>,
     /// A pause arrived while the Web API was still starting the song.
     paused_while_starting: bool,
@@ -223,11 +224,12 @@ impl SoloistBackend {
             remote: None,
             remote_start: None,
             load_generation: 0,
+            asking: Arc::default(),
             asked: None,
             paused_while_starting: false,
             activation_waiters: Vec::new(),
         };
-        (SoloistBackend { shared: Arc::new(Shared { config, runtime, inner: Mutex::new(inner), asking: Arc::default() }) }, receiver)
+        (SoloistBackend { shared: Arc::new(Shared { config, runtime, inner: Mutex::new(inner) }) }, receiver)
     }
 
     pub fn config(&self) -> &SoloistConfig {
@@ -337,7 +339,7 @@ impl SoloistBackend {
         let remote = inner.remote.clone().filter(|remote| remote.takes(request));
         if remote.is_some() {
             inner.prepare(request);
-        } else if shared.asking.try_lock().is_ok() {
+        } else if inner.asking.try_lock().is_ok() {
             return inner.load(request);
         }
         let task = remote_start(shared.clone(), inner.load_generation, request.clone(), remote);
@@ -440,6 +442,12 @@ impl Inner {
 
     fn is_ready(&self) -> bool {
         self.socket.is_some() && self.protocol.is_logged_in
+    }
+
+    /// A question that hangs keeps the lock it has, and every later start would wait for it again: they go by a new one.
+    fn leave_behind(&mut self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.asking = Arc::default();
+        self.asking.clone().try_lock_owned().expect("nobody else has it yet")
     }
 
     fn stop(&mut self) {
@@ -618,9 +626,15 @@ impl Shared {
 /// this when it comes: it is waited for, also by a load that is Soloist's own.
 async fn remote_start(shared: Arc<Shared>, load_generation: u64, request: PlayRequest, remote: Option<Arc<dyn RemoteStart>>) {
     // Counted from when that was asked for, or each further press would wait as long again.
-    let since = shared.lock().asked.map_or(Duration::ZERO, |asked| asked.elapsed());
-    let turn = timeout(shared.config.older_start_timeout.saturating_sub(since), shared.asking.clone().lock_owned()).await.ok();
-    let current = |inner: &Inner| inner.load_generation == load_generation;
+    let (asking, since) = {
+        let inner = shared.lock();
+        (inner.asking.clone(), inner.asked.map_or(Duration::ZERO, |asked| asked.elapsed()))
+    };
+    let turn = match timeout(shared.config.older_start_timeout.saturating_sub(since), asking.lock_owned()).await {
+        Ok(turn) => turn,
+        Err(_) => shared.lock().leave_behind(),
+    };
+    let current = move |inner: &Inner| inner.load_generation == load_generation;
     let Some(remote) = remote else {
         let mut inner = shared.lock();
         if current(&inner) {
@@ -632,17 +646,21 @@ async fn remote_start(shared: Arc<Shared>, load_generation: u64, request: PlayRe
     };
     let active = shared.become_active(ACTIVATION_TIMEOUT).await;
     log::info!("Web API start: Tint active {active}");
-    {
-        let mut inner = shared.lock();
-        if !current(&inner) {
-            return;
-        }
-        inner.asked = Some(Instant::now());
+    if !current(&shared.lock()) {
+        return;
     }
-    let (asked, asking) = (request.clone(), shared.clone());
+    let (wanted, asking) = (request.clone(), shared.clone());
     let answer = tokio::task::spawn_blocking(move || {
         let _turn = turn;
-        remote.start(&asked, process::DEVICE_NAME, &|| asking.lock().load_generation == load_generation).map_err(|error| error.to_string())
+        let still = || {
+            let mut inner = asking.lock();
+            let still = current(&inner);
+            if still {
+                inner.asked = Some(Instant::now());
+            }
+            still
+        };
+        remote.start(&wanted, process::DEVICE_NAME, &still).map_err(|error| error.to_string())
     }).await;
     let mut inner = shared.lock();
     if !current(&inner) {

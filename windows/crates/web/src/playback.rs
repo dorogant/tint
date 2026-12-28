@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::client::Client;
 use crate::error::ApiError;
 use crate::http::lock;
-use crate::models::{Track, lossy, lossy_list};
+use crate::models::{Track, lossy, lossy_list, one_line};
 
 /// Something Spotify can play on: a phone, a speaker, this computer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -16,6 +16,7 @@ pub struct ConnectDevice {
     /// `None` for a device that can't be chosen.
     #[serde(default)]
     pub id: Option<String>,
+    #[serde(deserialize_with = "one_line")]
     pub name: String,
     /// `Computer`, `Smartphone`, `Speaker`, …
     #[serde(rename = "type")]

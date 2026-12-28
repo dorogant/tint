@@ -135,6 +135,17 @@ fn a_local_file_is_a_song_without_an_album() {
     assert!(!track.is_catalog_track(), "it can't be liked or played in a context");
 }
 
+/// A line break in a name set it on two lines of a row that has room for one, over the rows beside it.
+#[test]
+fn a_name_is_one_line_whatever_a_files_tags_say() {
+    let broken = LOCAL_FILE.replace("Demo Tape\"", "Demo\\r\\n  Tape\\u2028(live)\\n\"").replace("A Friend", "A\\nFriend");
+    let track: Track = decode(&broken);
+    assert_eq!((track.name.as_str(), track.artist_line().as_str()), ("Demo Tape (live)", "A Friend"));
+    // A space too many is the name's own.
+    let spaced: Track = decode(&LOCAL_FILE.replace("Demo Tape\"", "Demo  Tape \""));
+    assert_eq!(spaced.name, "Demo  Tape ");
+}
+
 #[test]
 fn a_playlists_entries_are_songs_local_files_or_nothing() {
     let page = format!(

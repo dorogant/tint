@@ -61,6 +61,17 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// A name, on one line. A local file's is whatever its tags say, and a row has room for no more.
+pub(crate) fn one_line<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    // These two break a line too, and are no control characters.
+    let breaks = |letter: char| letter.is_control() || matches!(letter, '\u{2028}' | '\u{2029}');
+    if !name.contains(breaks) {
+        return Ok(name);
+    }
+    Ok(name.split(|letter: char| breaks(letter) || letter.is_whitespace()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "))
+}
+
 /// One size of a cover. The address stays text until the cover is asked for.
 /// Sizes are `null` for covers a person uploaded and for playlist mosaics.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -192,6 +203,7 @@ pub struct ArtistRef {
     pub id: Option<String>,
     #[serde(default)]
     pub uri: Option<String>,
+    #[serde(deserialize_with = "one_line")]
     pub name: String,
 }
 
@@ -200,6 +212,7 @@ pub struct ArtistRef {
 pub struct AlbumRef {
     pub id: String,
     pub uri: String,
+    #[serde(deserialize_with = "one_line")]
     pub name: String,
     #[serde(default, deserialize_with = "lenient_list")]
     pub images: Vec<Image>,
@@ -235,6 +248,7 @@ pub struct Track {
     #[serde(default)]
     pub id: Option<String>,
     pub uri: String,
+    #[serde(deserialize_with = "one_line")]
     pub name: String,
     pub duration_ms: u32,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -314,6 +328,7 @@ pub struct PlaylistRef {
 struct RawPlaylist {
     id: String,
     uri: String,
+    #[serde(deserialize_with = "one_line")]
     name: String,
     #[serde(default)]
     description: Option<String>,
@@ -401,6 +416,7 @@ pub struct SavedAlbum {
 pub struct Artist {
     pub id: String,
     pub uri: String,
+    #[serde(deserialize_with = "one_line")]
     pub name: String,
     #[serde(default, deserialize_with = "lenient_list")]
     pub images: Vec<Image>,
@@ -420,6 +436,7 @@ pub struct HiddenArtist {
 pub struct Album {
     pub id: String,
     pub uri: String,
+    #[serde(deserialize_with = "one_line")]
     pub name: String,
     #[serde(default, deserialize_with = "lenient_list")]
     pub images: Vec<Image>,

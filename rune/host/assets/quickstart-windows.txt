@@ -28,13 +28,13 @@ Spotify:
    free. Tint opens Spotify's page for it, shows the address it needs, and
    takes its Client ID. Never paste a client secret. Then you sign in on
    Spotify's own page, and your library opens.
-2. Playing on this computer, whenever you like. Press "Set up" on Home. Tint
-   needs Soloist, Spotify's own small player, and a key for it, and opens the
-   page for each. Soloist comes as a ZIP: extract it in Downloads, or beside
-   Tint.exe, and Tint finds it by itself. If Windows asks whether soloist.exe
-   may use the network, allow it, or no Spotify can see this computer. Then
-   open Spotify on your phone or computer and pick Tint once under Devices.
-   The page says which name to look for.
+2. Playing on this computer, whenever you like. Press "Set up" on Home. Songs
+   play through Soloist, Spotify's own small player, which Tint downloads and
+   keeps up to date by itself. It needs a key of yours, and Tint opens the page
+   for it. If Windows asks whether soloist.exe may use the network, allow it,
+   or no Spotify can see this computer. Then open Spotify on your phone or
+   computer and pick Tint once under Devices. The page says which name to look
+   for.
 
 You had a Tint for Windows from before 0.5? Sign in once more with the same
 Client ID. Your Soloist key and your listening history come over by themselves.

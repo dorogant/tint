@@ -132,6 +132,13 @@ fn note_active(active: Option<bool>, state: &mut State, result: &mut Decoded, no
     }
 }
 
+/// Whether this computer is the active device, for the interface as well as for ourselves.
+fn tell_active(obj: &Object, state: &mut State, result: &mut Decoded, now_ms: f64) {
+    let active = boolean(obj, "is_active");
+    result.events.extend(active.map(|active| if active { CoreEvent::DeviceActive } else { CoreEvent::DeviceInactive }));
+    note_active(active, state, result, now_ms);
+}
+
 /// 0…65535 as the whole percentage Soloist's `--initial-volume` and `set_volume` take.
 pub fn percent(raw_spotify_volume: u16) -> u8 {
     (f64::from(raw_spotify_volume) / 65535.0 * 100.0).round().clamp(0.0, 100.0) as u8
@@ -193,10 +200,7 @@ pub fn decode(json: &[u8], state: &mut State, now_ms: f64) -> Decoded {
             if let Some(options) = object(&obj, "options") {
                 result.events.extend(parse_options(options));
             }
-            if boolean(&obj, "is_active") == Some(false) {
-                result.events.push(CoreEvent::DeviceInactive);
-            }
-            note_active(boolean(&obj, "is_active"), state, &mut result, now_ms);
+            tell_active(&obj, state, &mut result, now_ms);
         }
 
         "track_changed" => {
@@ -238,12 +242,7 @@ pub fn decode(json: &[u8], state: &mut State, now_ms: f64) -> Decoded {
             }
         }
 
-        "device_changed" => {
-            if boolean(&obj, "is_active") == Some(false) {
-                result.events.push(CoreEvent::DeviceInactive);
-            }
-            note_active(boolean(&obj, "is_active"), state, &mut result, now_ms);
-        }
+        "device_changed" => tell_active(&obj, state, &mut result, now_ms),
 
         "queue_changed" => {
             if let Some(uri) = state.current_uri.as_deref().filter(|uri| !uri.is_empty()) {
@@ -553,6 +552,7 @@ mod tests {
                 CoreEvent::Volume { volume: 32768 },
                 CoreEvent::Shuffle { shuffle: true },
                 CoreEvent::RepeatMode { mode: RepeatMode::Context },
+                CoreEvent::DeviceActive,
             ]
         );
         assert!(!snap.should_fetch_state && snap.error_message.is_none());
@@ -725,7 +725,7 @@ mod tests {
         assert_eq!(events(r#"{"type":"options_changed"}"#, &mut state), vec![]);
 
         assert_eq!(events(r#"{"type":"device_changed","is_active":false}"#, &mut state), vec![CoreEvent::DeviceInactive]);
-        assert_eq!(events(r#"{"type":"device_changed","is_active":true}"#, &mut state), vec![]);
+        assert_eq!(events(r#"{"type":"device_changed","is_active":true}"#, &mut state), vec![CoreEvent::DeviceActive]);
         assert_eq!(events(r#"{"type":"device_changed"}"#, &mut state), vec![]);
     }
 

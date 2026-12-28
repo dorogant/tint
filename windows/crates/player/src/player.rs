@@ -506,6 +506,8 @@ impl<E: Engine> Player<E> {
                 self.set_pending_track(None);
                 self.set_anchor(self.state.position_ms(now), false, now);
             }
+            // For whoever shows whose player this is. A Play finds it out by itself.
+            CoreEvent::DeviceActive => {}
             CoreEvent::DeviceInactive => {
                 self.previous_restart = None;
                 self.state.navigation = None;

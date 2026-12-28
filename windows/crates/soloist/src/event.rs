@@ -86,6 +86,8 @@ pub enum CoreEvent {
     Paused { position_ms: f64 },
     Position { position_ms: f64 },
     Stopped { uri: Option<String> },
+    /// This computer is the active Spotify Connect device: a phone may have handed its music over.
+    DeviceActive,
     /// Another Spotify Connect device took over; distinct from a queue boundary.
     DeviceInactive,
     /// Playback history from the engine, scoped to its current track.

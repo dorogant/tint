@@ -238,6 +238,7 @@ async fn starts_soloist_with_the_mac_apps_flags_and_follows_it_through_pairing()
     assert_eq!(rig.event().await, CoreEvent::Volume { volume: 32768 });
     assert_eq!(rig.event().await, CoreEvent::Shuffle { shuffle: true });
     assert_eq!(rig.event().await, CoreEvent::RepeatMode { mode: RepeatMode::Context });
+    assert_eq!(rig.event().await, CoreEvent::DeviceActive);
 
     // An error is for the log, and a binary frame is read like a text one.
     peer.say(r#"{"type":"error","message":"no such command"}"#).await;
@@ -1097,6 +1098,7 @@ async fn becoming_active_waits_for_soloist_to_say_so() {
         peer.say(r#"{"type":"device_changed","is_active":true}"#).await;
     });
     assert!(active);
+    assert_eq!(rig.event().await, CoreEvent::DeviceActive);
 
     peer.say(r#"{"type":"device_changed","is_active":false}"#).await;
     assert_eq!(rig.event().await, CoreEvent::DeviceInactive);

@@ -35,9 +35,6 @@ pub const EXPIRED_EXIT_CODE: i32 = 10;
 /// active device, as the Mac's `becomeActive`.
 pub const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long a start waits for the one Spotify was asked for before it. That is
-/// answered in a third of a second, or hangs and is no longer waited for.
-const OLDER_START_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Loopback either answers at once or not at all. Without a limit, a port that
 /// accepts and then says nothing would hold the connection up for good.
@@ -68,6 +65,9 @@ pub struct SoloistConfig {
     /// The pause before connecting again when the socket drops under a soloist
     /// that is still running.
     pub reconnect_delay: Duration,
+    /// How long after Spotify was asked for a start the next one waits for it to
+    /// be over. That is answered in a third of a second, or hangs.
+    pub older_start_timeout: Duration,
     /// How long an exit waits for the end of soloist's stderr before it is
     /// reported. Stderr normally ends with soloist; if it hasn't by now, something
     /// soloist started is holding it open, and what was read is all there will be.
@@ -84,6 +84,7 @@ impl Default for SoloistConfig {
             discovery_timeout: Duration::from_secs(8),
             discovery_poll: Duration::from_millis(50),
             reconnect_delay: Duration::from_millis(400),
+            older_start_timeout: Duration::from_secs(5),
             stderr_drain: Duration::from_millis(250),
         }
     }
@@ -150,7 +151,9 @@ pub trait RemoteStart: Send + Sync {
 
     /// Starts `request` on the Connect device called `device_name`. Blocks;
     /// it runs on a blocking thread. An error makes Soloist play the song alone.
-    fn start(&self, request: &PlayRequest, device_name: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    /// The next start waits for this one: once it isn't `wanted` any more, it is
+    /// best left, unless Spotify has been asked already.
+    fn start(&self, request: &PlayRequest, device_name: &str, wanted: &dyn Fn() -> bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
 }
 
 /// The running soloist and the socket to it. Every method returns at once; what
@@ -191,6 +194,8 @@ struct Inner {
     /// Goes up with every load and every stop, so what a start through the Web
     /// API comes back with after a newer load is dropped.
     load_generation: u64,
+    /// When the Web API was last asked for a start.
+    asked: Option<Instant>,
     /// A pause arrived while the Web API was still starting the song.
     paused_while_starting: bool,
     /// Waiting in `become_active` for Soloist to say it is the active device.
@@ -218,6 +223,7 @@ impl SoloistBackend {
             remote: None,
             remote_start: None,
             load_generation: 0,
+            asked: None,
             paused_while_starting: false,
             activation_waiters: Vec::new(),
         };
@@ -611,7 +617,9 @@ impl Shared {
 /// What it has been asked for before can't be called back, and would play over
 /// this when it comes: it is waited for, also by a load that is Soloist's own.
 async fn remote_start(shared: Arc<Shared>, load_generation: u64, request: PlayRequest, remote: Option<Arc<dyn RemoteStart>>) {
-    let turn = timeout(OLDER_START_TIMEOUT, shared.asking.clone().lock_owned()).await.ok();
+    // Counted from when that was asked for, or each further press would wait as long again.
+    let since = shared.lock().asked.map_or(Duration::ZERO, |asked| asked.elapsed());
+    let turn = timeout(shared.config.older_start_timeout.saturating_sub(since), shared.asking.clone().lock_owned()).await.ok();
     let current = |inner: &Inner| inner.load_generation == load_generation;
     let Some(remote) = remote else {
         let mut inner = shared.lock();
@@ -624,13 +632,17 @@ async fn remote_start(shared: Arc<Shared>, load_generation: u64, request: PlayRe
     };
     let active = shared.become_active(ACTIVATION_TIMEOUT).await;
     log::info!("Web API start: Tint active {active}");
-    if !current(&shared.lock()) {
-        return;
+    {
+        let mut inner = shared.lock();
+        if !current(&inner) {
+            return;
+        }
+        inner.asked = Some(Instant::now());
     }
-    let asked = request.clone();
+    let (asked, asking) = (request.clone(), shared.clone());
     let answer = tokio::task::spawn_blocking(move || {
         let _turn = turn;
-        remote.start(&asked, process::DEVICE_NAME).map_err(|error| error.to_string())
+        remote.start(&asked, process::DEVICE_NAME, &|| asking.lock().load_generation == load_generation).map_err(|error| error.to_string())
     }).await;
     let mut inner = shared.lock();
     if !current(&inner) {

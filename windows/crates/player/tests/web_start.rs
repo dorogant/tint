@@ -55,7 +55,7 @@ fn a_song_chosen_in_a_playlist_starts_the_playlist_at_it_on_tints_device() {
     let server = spotify_with_tint();
     let start = WebStart::new(with_playback(&server));
     assert!(start.takes(&request));
-    start.start(&request, DEVICE_NAME).unwrap();
+    start.start(&request, DEVICE_NAME, &|| true).unwrap();
     assert_eq!(server.lines(), ["GET /v1/me/player/devices", "PUT /v1/me/player/play?device_id=tint-device"]);
     assert_eq!(body(&server), r#"{"context_uri":"spotify:playlist:made-up-list","offset":{"uri":"spotify:track:two"}}"#);
 }
@@ -134,7 +134,7 @@ fn without_the_playback_scopes_nothing_is_asked_and_soloist_plays_the_song() {
     // Taken all the same, as on the Mac: the refusal is what sends it back to
     // Soloist, which then plays the chosen song by itself.
     assert!(start.takes(&request));
-    let refused = start.start(&request, DEVICE_NAME).unwrap_err();
+    let refused = start.start(&request, DEVICE_NAME, &|| true).unwrap_err();
     assert_eq!(refused.downcast_ref::<StartError>(), Some(&StartError::NotPermitted));
     assert!(server.requests().is_empty());
 }

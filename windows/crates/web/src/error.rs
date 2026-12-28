@@ -86,7 +86,7 @@ impl std::error::Error for TokenError {}
 pub enum ApiError {
     /// Nobody is signed in, or Spotify answered 401 to a fresh token.
     NotAuthorized,
-    /// The sign-in changed while the call was waiting for a token.
+    /// The sign-in changed while the call was waiting for a token, or what it asked for is no longer wanted.
     Cancelled,
     /// Spotify answered with this status. `message` is its own, when it sent one.
     Http { status: u16, message: String },

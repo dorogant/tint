@@ -34,7 +34,7 @@ impl RemoteStart for WebStart {
         playback_start(request).is_some()
     }
 
-    fn start(&self, request: &PlayRequest, device_name: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    fn start(&self, request: &PlayRequest, device_name: &str, _: &dyn Fn() -> bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let playback = playback_start(request).ok_or("the request names nothing for the Web API to start")?;
         Ok(self.starter.start(&self.client, &playback, device_name)?)
     }

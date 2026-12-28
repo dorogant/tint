@@ -276,6 +276,21 @@ fn a_third_429_in_a_row_is_reported() {
     assert_eq!(server.to("/v1/me").len(), 3);
 }
 
+/// Another song is picked while Spotify has the first one wait. That one isn't asked for any more.
+#[test]
+fn a_start_that_is_no_longer_wanted_leaves_its_wait() {
+    let (server, client, sleeps) = limited(&[Some("12")]);
+    let start = PlaybackStart { context_uri: Some("spotify:album:made-up".into()), uris: None, offset: None, position_ms: None };
+    let wanted = || sleeps.lock().unwrap().len() < 3;
+    assert_eq!(client.start_playback_while(&wanted, &start, "desk"), Err(ApiError::Cancelled));
+    assert_eq!((server.lines().len(), sleeps.lock().unwrap().len()), (1, 3));
+
+    // One that is wanted all the time sits it out.
+    let (server, client, sleeps) = limited(&[Some("0.5")]);
+    assert_eq!(client.start_playback_while(&|| true, &start, "desk"), Ok(()));
+    assert_eq!((server.lines().len(), sleeps.lock().unwrap().iter().sum::<Duration>()), (2, Duration::from_millis(500)));
+}
+
 #[test]
 fn a_long_retry_after_is_reported_at_once_and_nothing_is_sent_until_it_is_over() {
     let (server, client, sleeps) = limited(&[Some("120")]);

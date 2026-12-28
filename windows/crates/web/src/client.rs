@@ -140,6 +140,8 @@ const URIS_AT_ONCE: usize = 40;
 const ITEMS_AT_ONCE: usize = 100;
 /// A wait Spotify asks for is sat through when it is this short.
 const LONGEST_WAIT: f64 = 15.0;
+/// How often what may be dropped looks meanwhile whether it has been.
+const LOOKS_UP: Duration = Duration::from_millis(200);
 
 /// Spotify's answers as they came, for an app that shows a page before Spotify has said a word
 /// of it. What is kept, where and for how long is the app's own. An address is all of what was
@@ -277,9 +279,18 @@ impl Client {
     /// - a 429 is waited out twice when Spotify asks for 15 s or less (2 s when
     ///   it doesn't say), and reported at once when it asks for more.
     fn send(&self, method: Method, url: &Url, body: Option<&[u8]>) -> Result<Vec<u8>, ApiError> {
+        self.send_while(None, method, url, body)
+    }
+
+    /// `send` for what may be dropped meanwhile, as `wanted` says: Spotify isn't asked for it any more then.
+    fn send_while(&self, wanted: Option<&dyn Fn() -> bool>, method: Method, url: &Url, body: Option<&[u8]>) -> Result<Vec<u8>, ApiError> {
+        let dropped = || wanted.is_some_and(|wanted| !wanted());
         let tokens = &self.inner.tokens;
         let (mut refreshed, mut waits) = (false, 0);
         loop {
+            if dropped() {
+                return Err(ApiError::Cancelled);
+            }
             self.wait_out_pause()?;
             let token = tokens.access_token()?;
             let reply = tokens.http().call(method, url.as_str(), &token, body).map_err(|error| ApiError::Network(describe(&error)))?;
@@ -301,7 +312,12 @@ impl Client {
                     }
                     // The path only: a search's words are in the query.
                     log::info!("429 on {}; retrying in {retry_after} s", url.path());
-                    (self.inner.sleep)(Duration::from_secs_f64(retry_after));
+                    let mut left = Duration::from_secs_f64(retry_after);
+                    let step = if wanted.is_some() { LOOKS_UP } else { left };
+                    while !left.is_zero() && !dropped() {
+                        (self.inner.sleep)(step.min(left));
+                        left = left.saturating_sub(step);
+                    }
                     waits += 1;
                 }
                 429 => return Err(ApiError::RateLimited { retry_after: 0.0 }),
@@ -702,8 +718,13 @@ impl Client {
 
     /// Starts a context or a list of songs on a device. `PUT me/player/play?device_id=…`
     pub fn start_playback(&self, playback: &PlaybackStart, device_id: &str) -> Result<(), ApiError> {
+        self.start_playback_while(&|| true, playback, device_id)
+    }
+
+    /// The same for a start that a newer one may take the place of while Spotify has it wait.
+    pub fn start_playback_while(&self, wanted: &dyn Fn() -> bool, playback: &PlaybackStart, device_id: &str) -> Result<(), ApiError> {
         let body = serde_json::to_vec(playback).map_err(|error| ApiError::Decode(error.to_string()))?;
-        self.send(Method::Put, &self.url(&["me", "player", "play"], &[("device_id", device_id)]), Some(&body)).map(drop)
+        self.send_while(Some(wanted), Method::Put, &self.url(&["me", "player", "play"], &[("device_id", device_id)]), Some(&body)).map(drop)
     }
 
     // MARK: Whole pages

@@ -783,12 +783,14 @@ struct FakeRemote {
     arrived: tokio::sync::mpsc::UnboundedSender<()>,
     /// While set, a start waits for a word on it before answering.
     gate: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// Spotify has every start wait, which leaves once it isn't wanted.
+    busy: std::sync::atomic::AtomicBool,
 }
 
 impl FakeRemote {
     fn new(answer: Answer) -> (std::sync::Arc<FakeRemote>, tokio::sync::mpsc::UnboundedReceiver<()>) {
         let (arrived, arrivals) = tokio::sync::mpsc::unbounded_channel();
-        let remote = FakeRemote { answer, started: Default::default(), arrived, gate: Default::default() };
+        let remote = FakeRemote { answer, started: Default::default(), arrived, gate: Default::default(), busy: Default::default() };
         (std::sync::Arc::new(remote), arrivals)
     }
 
@@ -809,9 +811,16 @@ impl tint_soloist::RemoteStart for FakeRemote {
         request.context_uri.is_some() && request.start_uri.is_some()
     }
 
-    fn start(&self, request: &PlayRequest, device_name: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    fn start(&self, request: &PlayRequest, device_name: &str, wanted: &dyn Fn() -> bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.started.lock().unwrap().push((request.clone(), device_name.to_owned()));
         let _ = self.arrived.send(());
+        let began = std::time::Instant::now();
+        while self.busy.load(Ordering::Relaxed) && began.elapsed() < PATIENCE {
+            if !wanted() {
+                return Err("it is no longer wanted".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
         if let Some(gate) = self.gate.lock().unwrap().take() {
             gate.recv().unwrap();
         }
@@ -1007,6 +1016,43 @@ async fn what_is_picked_while_a_start_is_on_its_way_comes_after_it() {
     assert_eq!(peer.command().await, command("pause"));
     go.send(()).unwrap();
     assert_eq!(peer.commands(5).await.last(), Some(&command("pause")));
+}
+
+/// Spotify can have a start wait for up to 15 s before it is asked again. What was picked next was silent for five of
+/// them, and then the older one came after all and played over it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_spotify_has_wait_makes_way_for_the_next() {
+    let mut rig = Rig::new("ws={ws}\n").await;
+    let _peer = rig.logged_in().await;
+    let (remote, mut arrivals) = FakeRemote::new(Answer::Accept);
+    rig.backend.set_remote_start(Some(remote.clone()));
+    remote.busy.store(true, Ordering::Relaxed);
+    assert!(rig.backend.load(&song_in_playlist()));
+    arrival(&mut arrivals).await;
+    let another = PlayRequest { start_uri: Some("spotify:track:another".into()), ..song_in_playlist() };
+    assert!(rig.backend.load(&another));
+    timeout(Duration::from_secs(3), arrivals.recv()).await.expect("the next one's turn").unwrap();
+    assert_eq!(remote.started()[1].0, another);
+}
+
+/// A request that hangs is left behind after a while. That was counted from the last press: each one more made the
+/// silence longer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_hangs_is_waited_for_once_however_often_something_is_picked() {
+    let mut rig = Rig::with("ws={ws}\n", |config| config.older_start_timeout = Duration::from_secs(2)).await;
+    let _peer = rig.logged_in().await;
+    let (remote, mut arrivals) = FakeRemote::new(Answer::Accept);
+    rig.backend.set_remote_start(Some(remote.clone()));
+    let _go = remote.hold();
+    assert!(rig.backend.load(&song_in_playlist()));
+    arrival(&mut arrivals).await;
+    let began = std::time::Instant::now();
+    assert!(rig.backend.load(&song_in_playlist()));
+    sleep(Duration::from_millis(1600)).await;
+    assert!(rig.backend.load(&song_in_playlist()));
+    arrival(&mut arrivals).await;
+    let waited = began.elapsed();
+    assert!((Duration::from_millis(1700)..Duration::from_millis(3000)).contains(&waited), "after {waited:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

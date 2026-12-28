@@ -618,6 +618,10 @@ impl<E: Engine> Player<E> {
         }
         let Some(track) = self.state.display_track() else { return };
         let mut request = self.last_request.clone().unwrap_or_else(|| only(&track.uri));
+        if request.start_uri.as_ref() != Some(&track.uri) {
+            // The place was another song's.
+            request.start_index = None;
+        }
         request.start_uri = Some(track.uri.clone());
         request.position_ms = Some(self.state.position_ms(now) as u32);
         if !self.state.is_loading {

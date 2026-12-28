@@ -73,12 +73,17 @@ impl PlaybackStart {
     pub const LIST_BEFORE: usize = 50;
 
     /// `None` when one URI says it all (a whole context, a single song) or
-    /// when the song to start isn't among `tracks`.
+    /// when the song to start isn't among `tracks`. `start_index` counts in
+    /// `tracks` where they are given, and in the context where they aren't.
     pub fn new(context_uri: Option<&str>, tracks: Option<&[String]>, start_uri: Option<&str>, start_index: Option<usize>, position_ms: Option<u32>) -> Option<PlaybackStart> {
         let position_ms = position_ms.filter(|position| *position > 0);
         if let (Some(context), Some(start)) = (context_uri, start_uri) {
             if Self::takes_offset(context) {
-                let offset = Offset { uri: Some(start.to_owned()), position: None };
+                // Of a song that is there twice, the address starts the first.
+                let offset = match start_index.filter(|_| tracks.is_none()) {
+                    Some(place) => Offset { uri: None, position: Some(place) },
+                    None => Offset { uri: Some(start.to_owned()), position: None },
+                };
                 return Some(PlaybackStart { context_uri: Some(context.to_owned()), uris: None, offset: Some(offset), position_ms });
             }
         }
@@ -210,6 +215,15 @@ mod tests {
         assert_eq!(at(Some(1)), Some(0), "the index names another song, so the first copy");
         assert_eq!(at(Some(99)), Some(0));
         assert_eq!(at(None), Some(0));
+    }
+
+    #[test]
+    fn a_place_in_a_playlist_goes_along_unless_it_counts_in_the_rows() {
+        let tracks: Vec<String> = ["a", "b", "a"].iter().map(|name| format!("spotify:track:{name}")).collect();
+        let at = |tracks: Option<&[String]>, index| PlaybackStart::new(Some("spotify:playlist:p"), tracks, Some("spotify:track:a"), index, None).unwrap().offset.unwrap();
+        let song = Offset { uri: Some("spotify:track:a".into()), position: None };
+        assert_eq!(at(None, Some(120)), Offset { uri: None, position: Some(120) });
+        assert_eq!((at(None, None), at(Some(&tracks), Some(2))), (song.clone(), song));
     }
 
     #[test]

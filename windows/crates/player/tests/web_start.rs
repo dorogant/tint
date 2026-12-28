@@ -60,6 +60,18 @@ fn a_song_chosen_in_a_playlist_starts_the_playlist_at_it_on_tints_device() {
     assert_eq!(body(&server), r#"{"context_uri":"spotify:playlist:made-up-list","offset":{"uri":"spotify:track:two"}}"#);
 }
 
+/// A playlist can hold a song twice. The place is Spotify's own where no rows come with it.
+#[test]
+fn the_second_copy_of_a_song_in_a_playlist_starts_at_its_place() {
+    let request = PlayRequest {
+        context_uri: Some("spotify:playlist:made-up-list".into()),
+        start_uri: Some("spotify:track:two".into()),
+        start_index: Some(120),
+        ..PlayRequest::default()
+    };
+    assert_eq!(serde_json::to_string(&playback_start(&request).unwrap()).unwrap(), r#"{"context_uri":"spotify:playlist:made-up-list","offset":{"position":120}}"#);
+}
+
 #[test]
 fn an_album_starts_at_the_chosen_song_too() {
     let request = PlayRequest {

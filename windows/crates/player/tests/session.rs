@@ -198,6 +198,22 @@ fn a_drop_remembers_what_was_playing_and_starts_it_again() {
     assert_eq!(scene.loads().len(), 2);
 }
 
+/// The place that was asked for is the first song's. Another has come since, and is told by its address alone.
+#[test]
+fn after_a_drop_the_song_that_played_is_not_looked_for_at_the_place_of_the_one_before() {
+    for (plays, place) in [("first", Some(3)), ("second", None)] {
+        let mut scene = Scene::connected();
+        let request = PlayRequest { start_uri: Some(track("first").uri), start_index: Some(3), ..context("spotify:playlist:synthetic") };
+        scene.player.play(request, Some(track("first")), scene.now);
+        scene.deliver(CoreEvent::Track(track(plays)));
+        scene.deliver(playing(5000.0));
+        scene.deliver(CoreEvent::Disconnected);
+        scene.deliver(connected());
+        let resumed = &scene.loads()[1];
+        assert_eq!((resumed.start_uri.as_ref(), resumed.start_index), (Some(&track(plays).uri), place));
+    }
+}
+
 #[test]
 fn what_was_paused_comes_back_paused() {
     let first = track("first");

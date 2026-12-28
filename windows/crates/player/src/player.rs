@@ -471,6 +471,8 @@ impl<E: Engine> Player<E> {
                 self.set_pending_track(None);
                 self.set_anchor(position_ms, false, now);
             }
+            // It is about the song before the one that loads, which would stand on the bar at that one's place.
+            CoreEvent::Position { .. } if self.state.is_loading => {}
             CoreEvent::Position { position_ms } => {
                 // A late correction can belong to a seek before a second Previous.
                 // Explicit local seeks cancel intent when dispatched instead.

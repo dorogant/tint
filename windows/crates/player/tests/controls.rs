@@ -165,6 +165,19 @@ fn play_carries_shuffle_and_repeat_and_shows_the_chosen_row_until_the_engine_has
     assert_eq!(shown.artists, row.artists);
 }
 
+/// Soloist says about once a second where the song is, and one such word may still be about the song before.
+#[test]
+fn a_chosen_row_stands_at_its_beginning_until_it_plays() {
+    let mut scene = Scene::playing(&track("first"), 90_000.0);
+    scene.player.play(context("spotify:album:synthetic"), Some(track("second")), scene.now);
+    scene.deliver(position(91_000.0));
+    assert_eq!((scene.position(), scene.is_loading()), (0.0, true));
+    scene.deliver(CoreEvent::Track(track("second")));
+    scene.deliver(playing(300.0));
+    scene.deliver(position(1_200.0));
+    assert_eq!(scene.position(), 1_200.0);
+}
+
 #[test]
 fn a_chosen_row_gives_way_when_the_engine_starts_another_song() {
     let (first, other) = (track("first"), track("other"));

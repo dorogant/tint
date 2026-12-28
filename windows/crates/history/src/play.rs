@@ -46,9 +46,8 @@ pub struct Song {
 
 /// Decides when a song counts as listened to and for how long. A song counts
 /// after thirty seconds of it, or half of it if it's shorter than a minute, so
-/// skipping through a list leaves no trace. On repeat, each time through is a
-/// play of its own. Fed every change of song and of playing; time only runs
-/// while playing.
+/// skipping through a list leaves no trace. Fed every change of song and of
+/// playing; time only runs while playing.
 #[derive(Debug, Default)]
 pub struct Tracker {
     song: Option<Song>,
@@ -66,36 +65,35 @@ impl Tracker {
         if let Some(since) = self.playing_since {
             self.listened += (now - since).max(0.0);
         }
-        // Played through and still on: what is over is of the next time.
-        let over = self.left().filter(|left| *left <= 0.0).map(|left| -left);
-        self.listened -= over.unwrap_or(0.0);
-        let result = self.play();
         let same = song.map(|song| song.uri.as_str()) == self.song.as_ref().map(|song| song.uri.as_str());
-        if !same || over.is_some() {
+        if same {
+            // How long it is may only be known by now.
             self.song = song.cloned();
-            self.listened = over.filter(|_| same).unwrap_or(0.0);
-            self.started_at = now - self.listened;
+        }
+        let result = self.play();
+        if !same {
+            self.song = song.cloned();
+            self.listened = 0.0;
             self.reported = 0;
         } else if result.is_some() {
             self.reported = self.listened as i64;
+        }
+        // One that waited for somebody to press Play hasn't begun before.
+        if self.listened == 0.0 {
+            self.started_at = now;
         }
         self.playing_since = if playing && self.song.is_some() { Some(now) } else { None };
         result
     }
 
-    /// Seconds of playing until `update` has something new to say of the current
-    /// song: it counts, and then it has been played through. `None` with nothing
-    /// playing, and once a song of unknown length has counted.
+    /// Seconds of playing until the current song counts; `None` once it has, or
+    /// with nothing playing.
     pub fn until_counted(&self) -> Option<f64> {
         let song = self.song.as_ref()?;
-        self.playing_since?;
-        if self.reported == 0 { Some((Self::threshold(song) - self.listened).max(0.0)) } else { self.left().map(|left| left.max(0.0)) }
-    }
-
-    /// Seconds of the song that are still to be listened to.
-    fn left(&self) -> Option<f64> {
-        let length = self.song.as_ref()?.duration_ms / 1000.0;
-        (length > 0.0).then_some(length - self.listened)
+        if self.playing_since.is_none() || self.reported != 0 {
+            return None;
+        }
+        Some((Self::threshold(song) - self.listened).max(0.0))
     }
 
     fn play(&self) -> Option<Play> {
@@ -148,7 +146,7 @@ mod tests {
         assert!(tracker.update(Some(&song("b", 200.0)), true, at(12.0)).is_none(), "a song skipped after twelve seconds must leave no play");
         let counted = tracker.update(Some(&song("b", 200.0)), true, at(43.0)).expect("a play");
         assert_eq!((counted.uri.as_str(), counted.listened_seconds, counted.played_at), ("spotify:track:b", 31, at(12.0)));
-        assert_eq!(tracker.until_counted(), Some(169.0), "then its end is waited for");
+        assert_eq!(tracker.until_counted(), None, "a song that has counted isn't waited for again");
         assert!(tracker.update(Some(&song("b", 200.0)), true, at(43.5)).is_none(), "the same second isn't stored twice");
         let paused = tracker.update(Some(&song("b", 200.0)), false, at(60.0)).expect("the play so far");
         assert_eq!((paused.listened_seconds, paused.played_at), (48, at(12.0)), "a pause must store the play so far");
@@ -162,23 +160,20 @@ mod tests {
     }
 
     #[test]
-    fn a_song_on_repeat_is_a_play_each_time_through() {
-        let start = 1_800_000_000.0;
-        let song = song("a", 200.0);
+    fn a_song_that_waits_begins_when_it_is_played() {
         let mut tracker = Tracker::default();
-        let (mut now, mut plays) = (0.0, Vec::new());
-        // Told when it says something is due, as the apps do it, for eleven minutes.
-        while now < 660.0 {
-            plays.extend(tracker.update(Some(&song), true, start + now).map(|play| (play.played_at - start, play.listened_seconds)));
-            now += tracker.until_counted().unwrap_or(1000.0).max(1.0);
-        }
-        plays.extend(tracker.update(None, false, start + 660.0).map(|play| (play.played_at - start, play.listened_seconds)));
-        assert_eq!(plays, [(0.0, 30), (0.0, 200), (200.0, 30), (200.0, 200), (400.0, 30), (400.0, 200), (600.0, 30), (600.0, 60)]);
+        tracker.update(Some(&song("a", 200.0)), false, 1_800_000_000.0);
+        tracker.update(Some(&song("a", 200.0)), true, 1_800_003_600.0);
+        let play = tracker.update(None, false, 1_800_003_640.0).expect("a play");
+        assert_eq!((play.played_at, play.listened_seconds), (1_800_003_600.0, 40));
+    }
 
-        // The moment between two songs is no time through of the first.
+    #[test]
+    fn how_long_a_song_is_may_be_known_later() {
         let mut tracker = Tracker::default();
-        tracker.update(Some(&song), true, start);
-        assert_eq!(tracker.update(None, false, start + 201.5).map(|play| play.listened_seconds), Some(200));
-        assert!(tracker.update(Some(&song), true, start + 202.0).is_none());
+        tracker.update(Some(&song("a", 0.0)), true, 1_800_000_000.0);
+        tracker.update(Some(&song("a", 20.0)), true, 1_800_000_002.0);
+        assert_eq!(tracker.until_counted(), Some(8.0));
+        assert_eq!(tracker.update(None, false, 1_800_000_012.0).map(|play| play.duration_ms), Some(20_000));
     }
 }

@@ -7,10 +7,10 @@ use crate::faces::Face;
 use crate::form::{choice, dial, group, line, named, pick, push, switch, words};
 use crate::library::gleam;
 use crate::settings::{Accent, CoverShape, Language, Pointer, Settings, Shape, Size, Style, Visualizer};
-use crate::theme::WHITE;
+use crate::theme::{WHITE, snappy};
 use crate::visuals;
 use crate::words::t;
-use rune::{Color, El, Tx, el, row};
+use rune::{Color, Curve, Easing, El, Transition, Tx, el, row};
 
 pub(super) fn visualizer(app: &Tint, width: f32) -> Vec<El> {
     vec![
@@ -99,6 +99,7 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
                     app.send(tx, Intent::HideArtist { uri: uri.clone(), hidden: false })
                 }),
             )
+            .key(artist.uri.clone())
         })
         .collect();
     if hidden.is_empty() {
@@ -223,29 +224,41 @@ fn faces(app: &Tint, room: f32) -> El {
 fn accents(app: &Tint) -> El {
     let s = app.scale();
     let follows = app.settings.accent_from_cover;
-    let mut drops = row().gap(s.px(12.0)).role("radiogroup").label(t("Fixed accent"));
-    for accent in Accent::ALL {
-        let (accent, on) = (*accent, app.settings.accent == *accent);
-        let side = s.px(26.0);
-        let ring = el().absolute(-s.px(4.0), -s.px(4.0)).size(side + s.px(8.0), side + s.px(8.0)).radius(side / 2.0 + s.px(4.0));
-        drops = drops.child(
-            el().key(format!("accent-{}", accent.label().to_lowercase()))
-                .size(side, side)
-                .radius(side / 2.0)
-                .fill(Color::srgb(accent.color()))
-                .role("radio")
-                .label(t(accent.label()))
-                .checked(on)
-                .focusable(true)
-                .press_scale(PRESSED)
-                .on_press(move |app: &mut Tint| {
-                    app.settings.accent = accent;
-                    app.settings.accent_from_cover = false;
-                })
-                .child(ring.border(1.5, WHITE.alpha(if on && !follows { 0.85 } else { 0.0 }))),
-        );
+    let (side, gap, rim) = (s.px(26.0), s.px(12.0), s.px(4.0));
+    let mut drops = row().gap(gap).role("radiogroup").label(t("Fixed accent"));
+    let mut moving = None;
+    for (index, &accent) in Accent::ALL.iter().enumerate() {
+        let on = app.settings.accent == accent;
+        let mut drop = el().key(format!("accent-{}", accent.label().to_lowercase()))
+            .size(side, side)
+            .radius(side / 2.0)
+            .fill(Color::srgb(accent.color()))
+            .role("radio")
+            .label(t(accent.label()))
+            .checked(on)
+            .focusable(true)
+            .press_scale(PRESSED)
+            .on_press(move |app: &mut Tint, tx: &mut Tx| {
+                app.settings.accent = accent;
+                app.settings.accent_from_cover = false;
+                if tx.by_keys() {
+                    tx.instant();
+                }
+            });
+        if on && !follows {
+            let size = side + 2.0 * rim;
+            let fade = Curve::tween(0.1, Easing::EASE_OUT);
+            let ring = el().key("accent-ring").size(size, size).radius(size / 2.0).border(1.5, WHITE.alpha(0.85))
+                .transition(Transition::opacity()).transition_motion(fade, fade).inert();
+            if app.still.get() {
+                drop = drop.child(ring.absolute(-rim, -rim));
+            } else {
+                moving = Some(ring.absolute(index as f32 * (side + gap) - rim, -rim).motion(snappy()));
+            }
+        }
+        drops = drops.child(drop);
     }
-    if follows { drops.opacity(0.55) } else { drops }
+    if follows { drops.opacity(0.55) } else { drops.children(moving) }
 }
 
 /// How large everything is, and what the window has to say to that.

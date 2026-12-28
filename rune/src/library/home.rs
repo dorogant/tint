@@ -223,9 +223,9 @@ fn tiles(app: &Tint, cards: &[Card], columns: usize, cell: f32) -> El {
             .on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| answers(app, tx, &uri, press))
             // Under the pointer the cover's light comes out into the tile, behind ribbed glass.
             .children(gleam::ribs(app, card.art.as_ref(), &card.uri, Cast::Tile, radius))
-            .child(el().size(height, height).center().child(art))
+            .child(el().key("tile-art").size(height, height).center().child(art))
             // Room for the Play button, so the title never runs under it.
-            .child(s.line(name(&card.uri, &card.title), 13.0, 600.0, 1.0, cell - height - apart - clear).shrink().mr(clear));
+            .child(s.line(name(&card.uri, &card.title), 13.0, 600.0, 1.0, cell - height - apart - clear).key("tile-name").shrink().mr(clear));
         let play = start(app, format!("tile-play-{index}"), card, s.px(32.0), false).absolute(cell - s.px(44.0), s.px(12.0)).mount_whole();
         (kept, el().size(cell, height).hover_group().child(leads(tile, &card.uri).press_scale(0.98)).child(play))
     });
@@ -259,7 +259,7 @@ pub(crate) fn song(app: &Tint, track: &Track, width: f32, lit: bool, sounds: boo
     row().size(width, art).gap(s.px(12.0)).center_y().child(frame).child(names)
 }
 
-/// Resumes a song in the playlist or album it was played from, else by itself.
+/// Resumes a song where it was played from, else by itself.
 fn resume(app: &mut Tint, tx: &mut Tx, recent: &Recent) {
     let play = match &recent.context {
         Some(context) => Play::InContext { context: context.clone(), track: recent.track.clone(), index: None },
@@ -306,7 +306,7 @@ fn recent(app: &Tint, home: &Home, columns: usize, cell: f32) -> El {
                 resume(app, tx, &picked);
             })
             .children(gleam::ribs(app, recent.track.art.as_ref(), &recent.track.uri, Cast::row(s, reach, art), s.px(6.0) + reach))
-            .child(song(app, &recent.track, cell, lit, lit && playing, key, true));
+            .child(song(app, &recent.track, cell, lit, lit && playing, key, true).key("recent-song"));
         (kept, answering(plate, &recent.track, format!("recent-{index}")).press_scale(0.98))
     });
     grid(app, columns, (cell, art), (s.px(12.0), s.px(16.0)), reach, cells.collect())
@@ -437,7 +437,9 @@ pub(crate) fn arrows(app: &Tint, key: &str, strip: &str, count: usize, pitch: f3
             });
         })
     };
-    Some(row().gap(s.px(6.0)).child(arrow(-1.0, &BACK, "Previous", before)).child(arrow(1.0, &FORWARD, "Next", after)))
+    // Keyed: “Show all” comes in before them.
+    let both = row().key(format!("{key}-arrows")).gap(s.px(6.0));
+    Some(both.child(arrow(-1.0, &BACK, "Previous", before)).child(arrow(1.0, &FORWARD, "Next", after)))
 }
 
 /// How far the strip remembered by `strip` is moved sideways. On a page opened anew it starts at

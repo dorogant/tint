@@ -1,11 +1,37 @@
 //! Account and About.
 
 use crate::app::{Intent, Tint};
-use crate::form::{chief, field, group, line, push, words};
+use crate::form::{chief, field, group, line, push, push_body, words};
+use crate::icons::CHECK;
 use crate::model::{Account, Link};
-use crate::theme::SECONDARY;
+use crate::theme::{SECONDARY, accent};
 use crate::words::{fill, t};
-use rune::{El, TextEdit, Tx, col, row};
+use rune::{Curve, Easing, El, TextEdit, Transition, Tx, WakeKey, col, el, row};
+
+const COPIED: WakeKey = WakeKey::new(0x7469_6e74_0012);
+
+fn copy_address(app: &Tint) -> El {
+    let s = app.scale();
+    let copied = app.preferences.copied_until.is_some();
+    let fade = Curve::tween(0.1, Easing::EASE_OUT);
+    let name = if copied { "Copied" } else { "Copy" };
+    let label = s.label(t("Copy"), 12.0, 600.0, 0.95).key("redirect-label").opacity(if copied { 0.0 } else { 1.0 });
+    let button = push_body(app, "redirect-copy", name, true, |app, tx| {
+        tx.copy(app.developer.redirect.clone());
+        let until = tx.clock() + 1.5;
+        app.preferences.copied_until = Some(until);
+        tx.wake_at_key(COPIED, until);
+        if tx.by_keys() {
+            tx.instant();
+        }
+    }).child(label.opacity_motion(fade));
+    if !copied {
+        return button;
+    }
+    let turn = if app.still.get() { Transition::opacity() } else { Transition::scale(0.94) };
+    button.child(el().key("redirect-copied").absolute(0.0, 0.0).w_full().h_full().center().inert()
+        .transition(turn).transition_motion(fade, fade).child(s.symbol(&CHECK, 16.0, 1.0).color(accent())))
+}
 
 pub(super) fn account(app: &Tint) -> Vec<El> {
     let s = app.scale();
@@ -44,7 +70,6 @@ fn developer(app: &Tint) -> El {
     let own = app.settings.client_id.is_some();
     let id = app.developer.id.clone().unwrap_or_else(|| t("None").into());
     let redirect = app.developer.redirect.clone();
-    let copy = redirect.clone();
     let source = if own {
         "This is your own app."
     } else if app.developer.built_in {
@@ -62,7 +87,7 @@ fn developer(app: &Tint) -> El {
                 .center_y()
                 .gap(s.px(10.0))
                 .child(s.digits(redirect, 12.0, 500.0, SECONDARY))
-                .child(push(app, "redirect-copy", "Copy", true, move |_, tx| tx.copy(copy.clone()))),
+                .child(copy_address(app)),
         ),
         row()
             .w_full()

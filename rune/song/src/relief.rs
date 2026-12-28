@@ -458,7 +458,12 @@ impl Listener {
             let step = ((first + from as f64) / long).floor();
             let to = (((step + 1.0) * long - first).ceil() as usize).clamp(from + 1, count).min(from + self.ear.room());
             let samples = to - from;
-            self.ear.hear(self.split.power(&left[from..to], &right[from..to]), samples);
+            let mut power = self.split.power(&left[from..to], &right[from..to]);
+            // A sample that is no number stays in the filters for good, and nothing after it is heard.
+            if !power.iter().all(|power| power.is_finite()) {
+                (self.split, power) = (Split::new(), [0.0; 3]);
+            }
+            self.ear.hear(power, samples);
             from = to;
             self.steady = (self.steady + samples).min(TURNING);
             if self.let_by > 0 {
@@ -684,6 +689,17 @@ mod tests {
 
     fn tone(hertz: f64, at: f64) -> f32 {
         (at * hertz * 2.0 * PI).sin() as f32
+    }
+
+    #[test]
+    fn a_sample_that_is_no_number_leaves_it_hearing_the_rest() {
+        for odd in [f32::NAN, f32::INFINITY] {
+            let song = |at: f64| if (at * f64::from(SAMPLE_RATE)).round() == 88_200.0 { odd } else { 0.3 * tone(440.0, at) };
+            let mut desk = Desk::new(&song);
+            desk.play(0.0, 6.0);
+            let (before, after) = (desk.loud(15), desk.loud(50));
+            assert!((after - before).abs() < 0.5, "{before} dB before {odd} and {after} after it");
+        }
     }
 
     #[test]

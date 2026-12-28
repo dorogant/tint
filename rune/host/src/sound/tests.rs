@@ -453,9 +453,15 @@ fn a_player_kept_quiet_and_not_heard_gets_its_voice_back() {
     assert!(bench.pass(8.0).is_empty(), "a song may be quiet for a while");
     assert_eq!(bench.pass(4.0), ["quiet", "end", "listen 7"]);
     assert_eq!((bench.keeper.standing, bench.keeper.known), (Shaping::Waiting, false));
+    // It was heard in this very song, so the silence may be the song's own. One that is silent all through is told of.
+    assert!(bench.pass(60.0).is_empty() && !bench.keeper.deaf());
+    assert_eq!(bench.want(&Wants { song: 2, ..wants(true, false, true) }), ["end", "listen 7"]);
+    assert!(bench.pass(8.0).is_empty() && !bench.keeper.deaf());
+    assert!(bench.pass(4.0).is_empty() && bench.keeper.deaf());
     // The permission is back.
     bench.sounds = true;
     assert_eq!(bench.pass(2.0), ["end", "take 7", "play"]);
+    assert!(!bench.keeper.deaf());
 }
 
 /// A song that takes long to load, or a volume of nothing, is no sign of a permission taken away.

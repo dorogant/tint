@@ -243,12 +243,63 @@ fn whatever_stops_it_halfway_the_old_program_is_back_in_its_place() {
         let step = std::cell::Cell::new(0);
         let done = bench.copy.exchange(|from, to| {
             let now = step.replace(step.get() + 1);
-            if now == stops_at { Err(ErrorKind::PermissionDenied.into()) } else { fs::rename(from, to) }
+            if now == stops_at { Err(ErrorKind::Other.into()) } else { fs::rename(from, to) }
         });
         assert_eq!(done, Err(Problem::Refused));
         assert!(fs::read(&bench.copy.exe).unwrap() == old() && !bench.copy.beside("old").exists(), "stopped at {stops_at}");
     }
     assert_eq!(bench.copy.exchange(|from, to| fs::rename(from, to)), Ok(()));
+    assert!(fs::read(&bench.copy.exe).unwrap() == new());
+}
+
+/// A virus scanner read the new file for some seconds, and no file had Tint's name for as long. Whoever closed Tint then
+/// had none any more.
+#[test]
+fn while_the_new_program_is_held_the_old_one_has_its_name() {
+    let bench = Bench::new("held-program");
+    let [old, new] = ["old", "new"].map(|what| bench.copy.beside(what));
+    fs::write(&new, self::new()).unwrap();
+    let steps = RefCell::new(Vec::new());
+    let done = bench.copy.exchange(|from, to| {
+        let held = from == new && steps.borrow().iter().filter(|step| **step == new).count() < 2;
+        steps.borrow_mut().push(from.to_owned());
+        if held { Err(ErrorKind::PermissionDenied.into()) } else { fs::rename(from, to) }
+    });
+    assert_eq!(done, Ok(()));
+    let exe = &bench.copy.exe;
+    assert_eq!(steps.into_inner(), [exe, &new, &old, exe, &new, &old, exe, &new].map(|step| step.to_owned()));
+    assert!(fs::read(exe).unwrap() == self::new());
+}
+
+/// The same with a file that is truly held: Windows gives it no other name while somebody reads it who doesn't allow that.
+/// Whoever opens Tint meanwhile finds the old one.
+#[cfg(windows)]
+#[test]
+fn there_is_a_program_to_open_while_something_reads_the_new_one() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let bench = Bench::new("read-program");
+    let (file, signature) = bench.release(&zip(&[(NAME, &new())]));
+    let (exe, fresh) = (bench.copy.exe.clone(), bench.copy.beside("new"));
+    // An empty file under that name, so that the reader is never too late. The new program is written into it.
+    fs::write(&fresh, "").unwrap();
+    // FILE_SHARE_READ and FILE_SHARE_WRITE, and not FILE_SHARE_DELETE, which another name takes.
+    let reading = fs::OpenOptions::new().read(true).share_mode(3).open(&fresh).unwrap();
+    let reader = std::thread::spawn(move || {
+        let (began, mut gone, mut longest) = (Instant::now(), None, Duration::ZERO);
+        while began.elapsed() < Duration::from_millis(2500) {
+            if exe.exists() {
+                gone = None;
+            } else {
+                longest = longest.max(gone.get_or_insert_with(Instant::now).elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(reading);
+        longest
+    });
+    bench.copy.install(&file, &signature).expect("a good release")();
+    let longest = reader.join().unwrap();
+    assert!(longest < Duration::from_secs(1), "nothing to open for {longest:?}");
     assert!(fs::read(&bench.copy.exe).unwrap() == new());
 }
 
@@ -278,7 +329,7 @@ fn an_offer_that_is_taken_ends_with_the_new_program_in_place() {
     run.send(Action::Install);
     assert_eq!((run.settle().last(), run.problem()), (Some(&Activity::Reopening), ""));
     assert!(fs::read(&bench.copy.exe).unwrap() == new());
-    run.updates.quit();
+    assert!(run.updates.quit(&run.state).is_none());
 }
 
 /// What the test below hands to the copy of this program it starts.

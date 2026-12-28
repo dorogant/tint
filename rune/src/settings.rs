@@ -707,9 +707,14 @@ impl Equalizer {
         self.saved.iter().position(|saved| saved.name.to_lowercase() == name)
     }
 
-    /// Keeps what is set under a name, in the place of what had it before.
-    pub fn save(&mut self, name: &str) {
-        let saved = Saved { name: name.trim().to_owned(), tone: self.tone };
+    /// What is set for an output, or was as the sound left it for another.
+    pub fn tone_of(&self, output: Option<&str>) -> Tone {
+        self.outputs.iter().find(|left| Some(left.output.as_str()) == output).map_or(self.tone, |left| left.voice.tone)
+    }
+
+    /// Keeps `tone` under a name, in the place of what had it before.
+    pub fn save(&mut self, name: &str, tone: Tone) {
+        let saved = Saved { name: name.trim().to_owned(), tone };
         match self.named(name) {
             Some(at) => self.saved[at] = saved,
             None => self.saved.push(saved),
@@ -916,7 +921,7 @@ mod tests {
         settings.heading.turn(1, 0.7);
         settings.equalizer.effect = Effect::UnderwaterWave;
         settings.equalizer.tone = Curve::Rock.tone(true);
-        settings.equalizer.save("Rock, but mine");
+        settings.equalizer.save("Rock, but mine", settings.equalizer.tone);
         settings.equalizer.go_to("headphones");
         settings.equalizer.go_to("speakers");
         settings.equalizer.tone.set(3, -4.5);
@@ -1057,14 +1062,14 @@ mod tests {
     #[test]
     fn a_preset_of_ones_own_is_found_by_what_it_does_and_kept_by_name() {
         let mut equalizer = Equalizer { tone: Curve::Rock.tone(false), ..Equalizer::default() };
-        equalizer.save(" Car ");
+        equalizer.save(" Car ", equalizer.tone);
         assert_eq!((equalizer.saved[0].name.as_str(), equalizer.own(), equalizer.curve()), ("Car", Some(0), Some(Curve::Rock)));
         equalizer.tone.set(1, 1.5);
         assert_eq!(equalizer.own(), None);
-        equalizer.save("attic");
+        equalizer.save("attic", equalizer.tone);
         assert_eq!((equalizer.own(), equalizer.named("CAR")), (Some(0), Some(1)));
         // The same name again takes the place of what had it.
-        equalizer.save("CAR");
+        equalizer.save("CAR", equalizer.tone);
         assert_eq!((equalizer.saved.len(), equalizer.saved[1].tone), (2, equalizer.tone));
     }
 

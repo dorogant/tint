@@ -73,8 +73,6 @@ pub(crate) struct Sheet {
     grains: g::Texture,
     /// How much of what is in there is under large ones.
     large: Option<f32>,
-    /// The picture behind it.
-    behind: Option<g::BindGroup>,
 }
 
 impl Sheet {
@@ -82,42 +80,41 @@ impl Sheet {
         let grains = gpu::written_as(device, "grains", [SIDE; 2], g::TextureFormat::Rgba8Snorm);
         let beside = Some(grains.create_view(&Default::default()));
         let quads = Blit::beside(device, "rough glass", include_str!("rough.wgsl"), size_of::<[f32; 16]>() as u64, beside);
-        Sheet { quads, grains, large: None, behind: None }
+        Sheet { quads, grains, large: None }
     }
 
-    /// Makes its shader for what it is drawn into: the window and the layers in it.
-    pub fn ready(&mut self, device: &g::Device, formats: [g::TextureFormat; 2], cache: Option<&g::PipelineCache>) {
-        self.quads.all_whole_ready(device, formats, cache);
+    /// Makes its shader for the window, which is what it is drawn into.
+    pub fn ready(&mut self, device: &g::Device, format: g::TextureFormat, cache: Option<&g::PipelineCache>) {
+        self.quads.whole_ready(device, format, cache);
     }
 
-    pub fn put_over(&mut self, device: &g::Device, picture: &g::TextureView) {
-        self.behind = Some(self.quads.picture(device, picture));
+    /// A picture as it looks through it.
+    pub fn behind(&self, device: &g::Device, picture: &g::TextureView) -> g::BindGroup {
+        self.quads.picture(device, picture)
     }
 
-    pub fn is_over_a_picture(&self) -> bool {
-        self.behind.is_some()
-    }
-
-    /// Lets the picture go.
-    pub fn release(&mut self) {
-        self.behind = None;
-    }
-
-    /// Before it is drawn: how rough it is over that picture, which is `size` pixels large, in a `window`
-    /// that darkens it with `dusk`.
-    pub fn tell(&mut self, device: &g::Device, queue: &g::Queue, rough: Rough, size: [u32; 2], window: [f32; 2], dusk: [f32; 4]) {
+    /// Before it is drawn at the `slot`th place of the frame: how rough it is over a picture `size` pixels
+    /// large, in a `window` that darkens that with `dusk`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tell(&mut self, device: &g::Device, queue: &g::Queue, slot: usize, rough: Rough, size: [u32; 2], window: [f32; 2], dusk: [f32; 4]) {
         if self.large != Some(rough.large) {
             gpu::write(queue, &self.grains, [SIDE; 2], &grains(rough.large));
             self.large = Some(rough.large);
         }
         self.quads.set_window(window);
-        queue.write_buffer(self.quads.slot(device, 0), 0, bytemuck::cast_slice(&rough.floats(size, window, dusk)));
+        queue.write_buffer(self.quads.slot(device, slot), 0, bytemuck::cast_slice(&rough.floats(size, window, dusk)));
     }
 
-    pub fn draw(&self, pass: &mut g::RenderPass<'_>, format: g::TextureFormat, origin: [f32; 2]) {
-        if let Some(behind) = &self.behind {
-            self.quads.lay(pass, format, origin, 0, behind);
-        }
+    pub fn draw(
+        &self,
+        pass: &mut g::RenderPass<'_>,
+        format: g::TextureFormat,
+        origin: [f32; 2],
+        slot: usize,
+        behind: &g::BindGroup,
+        share: f32,
+    ) {
+        self.quads.lay(pass, format, origin, slot, behind, share);
     }
 }
 
@@ -127,13 +124,15 @@ pub(crate) fn seen_through(card: &rune::render::Gpu, pass: &gpu::Pass, group: &g
     use rune::render::{OFFSCREEN_FORMAT, Offscreen};
     let picture = gpu::Canvas::new(&card.device, "test", size, gpu::PICTURE);
     let mut sheet = Sheet::new(&card.device);
-    sheet.ready(&card.device, [OFFSCREEN_FORMAT; 2], None);
-    sheet.put_over(&card.device, &picture.view);
-    sheet.tell(&card.device, &card.queue, rough, size, size.map(|side| side as f32), [0.0; 4]);
+    sheet.ready(&card.device, OFFSCREEN_FORMAT, None);
+    let behind = sheet.behind(&card.device, &picture.view);
+    sheet.tell(&card.device, &card.queue, 0, rough, size, size.map(|side| side as f32), [0.0; 4]);
     let off = Offscreen::new(&card.device, size[0], size[1]);
     let mut encoder = card.device.create_command_encoder(&Default::default());
     pass.draw(&mut encoder, &picture.view, group);
-    sheet.draw(&mut gpu::begin(&mut encoder, &off.view, g::LoadOp::Clear(g::Color::BLACK)), OFFSCREEN_FORMAT, [0.0; 2]);
+    let mut shown = gpu::begin(&mut encoder, &off.view, g::LoadOp::Clear(g::Color::BLACK));
+    sheet.draw(&mut shown, OFFSCREEN_FORMAT, [0.0; 2], 0, &behind, 1.0);
+    drop(shown);
     off.copy(&mut encoder);
     card.queue.submit([encoder.finish()]);
     off.read(&card.device)

@@ -2,7 +2,7 @@
 //! out and moved, what is shown meanwhile, and what is put back when it refuses.
 
 use super::here::{CONNECTED, Deck, chosen, finds, open_gate, song};
-use super::pages::{Stored, account, rows};
+use super::pages::{Stored, account, rows, version};
 use super::*;
 use crate::account::Live;
 use tint_ui::app::Backend;
@@ -53,9 +53,9 @@ fn a_song_is_moved_by_the_places_spotify_counts_and_the_next_move_counts_on_it()
     host.rest();
     assert_eq!(list.songs(), rows(&host, &uri));
     let sent = changes(&host, &list);
-    assert_eq!(sent[0], ("PUT".into(), serde_json::json!({ "range_start": 4, "insert_before": 2, "range_length": 1, "snapshot_id": "v0" })));
+    assert_eq!(sent[0], ("PUT".into(), serde_json::json!({ "range_start": 4, "insert_before": 2, "range_length": 1, "snapshot_id": version(0) })));
     // Made on top of the first one, and so in the version that one made.
-    assert_eq!((sent.len(), &sent[1].1["snapshot_id"]), (2, &"v1".into()));
+    assert_eq!((sent.len(), &sent[1].1["snapshot_id"]), (2, &version(1).into()));
     // Asked when the page opened and before the first of them.
     assert_eq!(host.to("GET", &list.path()).len(), 2);
     assert_eq!(host.state.saying(), None);
@@ -116,6 +116,83 @@ fn nothing_is_moved_in_a_playlist_somebody_has_changed_and_what_they_did_is_show
     host.rest();
     assert_eq!((rows(&host, &uri), changes(&host, &list).len()), (list.songs(), 1));
     assert_eq!(list.songs()[0], "Three");
+}
+
+/// After a change Spotify goes on naming the version from before it. That was taken for somebody else's: the next move was
+/// refused with "This playlist has just been changed somewhere else", and its songs were read again.
+#[test]
+fn one_song_is_moved_after_the_other_while_spotify_still_names_the_version_from_before() {
+    let list = Stored::of("Mine", &["One", "Two", "Three", "Four"]);
+    let mut host = opened(&list);
+    let uri = list.uri();
+    list.trail();
+    for name in ["One", "Two", "Three"] {
+        let id = row(&host, &uri, name);
+        host.act(Action::Move { playlist: uri.clone(), id, gap: 4 });
+        host.rest();
+        assert_eq!((rows(&host, &uri), host.state.saying()), (list.songs(), None), "{name} is moved");
+    }
+    assert_eq!((changes(&host, &list).len(), list.songs()), (3, ["Four", "One", "Two", "Three"].map(str::to_owned).to_vec()));
+    // Nor is it anything new to a page that is opened once more.
+    host.show(Route::Home);
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    assert_eq!((host.to("GET", &list.items()).len(), rows(&host, &uri)), (1, list.songs()));
+}
+
+/// Somebody put a song in on a phone just now, and Spotify doesn't name that version yet. A move counts its places in the
+/// songs there are: another song is moved, and nobody was told.
+#[test]
+fn a_change_made_elsewhere_that_spotify_has_not_named_yet_is_shown_once_it_is_known() {
+    let list = Stored::of("Mine", &["One", "Two", "Three"]);
+    let mut host = opened(&list);
+    let uri = list.uri();
+    list.trail();
+    list.change(|songs| songs.insert(0, Some("New".into())));
+    let last = row(&host, &uri, "Three");
+    host.act(Action::Move { playlist: uri.clone(), id: last, gap: 0 });
+    host.rest();
+    assert_eq!((rows(&host, &uri), host.state.saying()), (list.songs(), Some("This playlist has just been changed somewhere else. Try again.")));
+
+    // The version is known by the change's own answer now, and one more can be made to it.
+    let last = row(&host, &uri, "Three");
+    host.act(Action::Move { playlist: uri.clone(), id: last, gap: 0 });
+    host.rest();
+    assert_eq!((rows(&host, &uri), list.songs()[0].as_str(), changes(&host, &list).len()), (list.songs(), "Three", 2));
+
+    // A song that is added isn't in the wrong place. The one from the phone was missing on the page for good.
+    list.change(|songs| songs.insert(0, Some("Newer".into())));
+    host.act(Action::Add { playlist: uri.clone(), song: song_uri("Voyager") });
+    host.rest();
+    assert_eq!((rows(&host, &uri), host.state.saying()), (list.songs(), Some("Added to Mine")));
+}
+
+/// It was changed on a phone, and a row is dragged while it is read again. The rows that come have other numbers.
+#[test]
+fn a_row_moved_while_its_playlist_is_read_again_isnt_lost_without_a_word() {
+    let list = Stored::of("Mine", &["One", "Two", "Three"]);
+    let (gate, items, reads) = (Gate::default(), list.items(), AtomicUsize::new(0));
+    let held = gate.clone();
+    let mut host = Host::start(account(&[&list], move |request| {
+        if request.is("GET", &items) && reads.fetch_add(1, Ordering::SeqCst) > 0 {
+            held.wait();
+        }
+        None
+    }));
+    let uri = list.uri();
+    host.rest();
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    list.change(|songs| songs.insert(0, Some("New".into())));
+    host.show(Route::Home);
+    host.show(Route::Playlist(id("Mine")));
+    host.until("it is read again", |host| host.to("GET", &list.items()).len() == 2);
+    let last = row(&host, &uri, "Three");
+    host.act(Action::Move { playlist: uri.clone(), id: last, gap: 0 });
+    gate.open();
+    host.rest();
+    assert_eq!((rows(&host, &uri), changes(&host, &list).len()), (list.songs(), 0));
+    assert_eq!(host.state.saying(), Some("This playlist has just been changed somewhere else. Try again."));
 }
 
 // MARK: Taking out
@@ -406,7 +483,7 @@ fn a_playlist_is_made_with_the_song_in_it_and_stands_under_liked_songs() {
     *refuses.lock().unwrap() = None;
     host.act(Action::Create { name: "Fresh".into(), song: Some(song.clone()) });
     host.rest();
-    assert_eq!(host.to("POST", "/v1/me/playlists")[1].json(), serde_json::json!({ "name": "Fresh" }));
+    assert_eq!(host.to("POST", "/v1/me/playlists")[1].json(), serde_json::json!({ "name": "Fresh", "description": "" }));
     assert_eq!(host.to("POST", &format!("/v1/playlists/{}/items", id("Fresh")))[0].json(), serde_json::json!({ "uris": [song] }));
     assert_eq!(places(&host), [("Liked Songs", Some(false)), ("Fresh", Some(true)), ("Mine", Some(false))]);
     assert_eq!(host.state.library.places.list[1].count, Some(1));
@@ -417,26 +494,65 @@ fn a_playlist_is_made_with_the_song_in_it_and_stands_under_liked_songs() {
     *refuses.lock().unwrap() = Some(format!("/v1/playlists/{}/items", id("Playlist")));
     host.act(Action::Create { name: "  ".into(), song: Some(song) });
     host.rest();
-    assert_eq!(host.to("POST", "/v1/me/playlists")[2].json(), serde_json::json!({ "name": "My Playlist #1" }));
+    assert_eq!(host.to("POST", "/v1/me/playlists")[2].json(), serde_json::json!({ "name": "My Playlist #1", "description": "" }));
     assert_eq!(places(&host)[1], ("Playlist", Some(false)));
     assert_eq!(host.state.saying(), Some("The playlist wasn't changed. Spotify returned HTTP 500. Try again."));
 }
 
-/// From the sidebar there is no song to put in it, and no sheet that waits for it.
+/// From the sidebar there is no song to put in it, and no sheet that waits for it. Spotify's answer to the making
+/// has the owner's ID and no name: the sidebar showed none, and the page the ID, until the library was read again.
 #[test]
 fn a_playlist_is_made_without_a_song_and_heads_the_library() {
     let list = Stored::of("Mine", &["One"]);
     let mut host = Host::start(account(&[&list], |request| {
-        (request.method == "POST" && request.path == "/v1/me/playlists").then(|| Reply::json(playlist("Fresh", "me"))).flatten()
+        let mut made: Value = serde_json::from_str(&playlist("Fresh", "me")).unwrap();
+        made["owner"].as_object_mut().unwrap().remove("display_name");
+        (request.method == "POST" && request.path == "/v1/me/playlists").then(|| Reply::json(made.to_string())).flatten()
     }));
     host.rest();
     host.act(Action::Create { name: "Fresh".into(), song: None });
     host.rest();
-    assert_eq!(host.to("POST", "/v1/me/playlists")[0].json(), serde_json::json!({ "name": "Fresh" }));
+    assert_eq!(host.to("POST", "/v1/me/playlists")[0].json(), serde_json::json!({ "name": "Fresh", "description": "" }));
+    assert_eq!(host.state.library.playlists.ready().unwrap()[0].subtitle.as_deref(), Some("Fake Listener"));
+    host.show(Route::Playlist(id("Fresh")));
+    host.until("its page", |host| host.collection(&format!("spotify:playlist:{}", id("Fresh"))).is_some());
+    assert_eq!(host.collection(&format!("spotify:playlist:{}", id("Fresh"))).unwrap().byline, "Fake Listener");
     assert!(host.to("POST", &format!("/v1/playlists/{}/items", id("Fresh"))).is_empty(), "something was put in it");
-    assert_eq!((host.state.saying(), host.state.library.places.making), (Some("“Fresh” is in your library"), false));
+    assert_eq!((host.state.saying(), host.state.library.places.making), (Some("Created “Fresh”"), false));
     assert_eq!(titles(host.state.library.playlists.ready().unwrap())[0], "Fresh");
     assert_eq!(host.state.library.used.last(), Some(format!("spotify:playlist:{}", id("Fresh")).as_str()));
+}
+
+/// The library was being read as it was made. That answer is from before it, and took it out of the sidebar again.
+#[test]
+fn a_playlist_made_while_the_library_is_read_stays_in_it() {
+    let (list, gate, late) = (Stored::of("Mine", &["One"]), Gate::default(), Arc::new(AtomicBool::new(false)));
+    let (held, waits) = (gate.clone(), late.clone());
+    let mut host = Host::start(account(&[&list], move |request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me/playlists") if waits.load(Ordering::SeqCst) => {
+            held.wait();
+            None
+        }
+        ("POST", "/v1/me/playlists") => Reply::json(playlist("Fresh", "me")),
+        _ => None,
+    }));
+    let lists = |host: &Host| -> Vec<String> { titles(host.state.library.playlists.ready().unwrap()).into_iter().map(str::to_owned).collect() };
+    let fresh = |host: &Host| lists(host).iter().any(|name| name == "Fresh");
+    host.rest();
+    late.store(true, Ordering::SeqCst);
+    host.send(Intent::LoadLibrary);
+    host.until("the library is asked for", |host| host.to("GET", "/v1/me/playlists").len() == 2);
+    host.act(Action::Create { name: "Fresh".into(), song: None });
+    host.until("it is made", fresh);
+    gate.open();
+    host.until("the answer from before", |host| {
+        assert!(fresh(host), "it is gone again: {:?}", lists(host));
+        host.session.rests()
+    });
+    // An answer from after it has the last word: it was deleted somewhere else.
+    host.send(Intent::LoadLibrary);
+    host.rest();
+    assert!(!fresh(&host), "{:?}", lists(&host));
 }
 
 #[test]
@@ -502,6 +618,47 @@ fn the_songs_in_sight_are_asked_about_together_and_left_alone_a_while_after_a_re
     assert_eq!(asked(&host).len(), 2);
 }
 
+/// Spotify was asked about them again with every frame.
+#[test]
+fn songs_an_answer_says_nothing_of_are_left_alone_a_while_too() {
+    let mut host = Host::start(|request| if request.path == "/v1/me/library/contains" { Reply::json("[]") } else { no_history(request) });
+    host.until("the library", |host| host.session.rests() && host.settled());
+    let asked = |host: &Host| host.to("GET", "/v1/me/library/contains").len();
+    for _ in 0..20 {
+        host.state.now += 0.4;
+        let known = tick(&mut host, "One");
+        assert_eq!(known, None);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(asked(&host), 1);
+}
+
+/// The app's own clock stands still while the computer sleeps. After hours of refusal in the evening the rows had neither
+/// a plus nor a tick for as many hours of the next day.
+#[test]
+fn songs_whose_ticks_were_refused_are_asked_about_again_once_the_computer_has_slept() {
+    let refuses = Arc::new(AtomicBool::new(true));
+    let busy = refuses.clone();
+    let mut host = Host::start(move |request| match request.path.as_str() {
+        "/v1/me/library/contains" if busy.load(Ordering::SeqCst) => Reply::status(500),
+        "/v1/me/library/contains" => Reply::json("[true]"),
+        _ => no_history(request),
+    });
+    host.until("the library", |host| host.session.rests() && host.settled());
+    let draws = |host: &mut Host| {
+        tick(host, "One");
+        host.state.now += 0.4;
+        tick(host, "One")
+    };
+    draws(&mut host);
+    host.until("it is refused", |host| host.to("GET", "/v1/me/library/contains").len() == 1 && host.session.rests());
+    refuses.store(false, Ordering::SeqCst);
+    host.send(Intent::Sleep(true));
+    host.send(Intent::Sleep(false));
+    draws(&mut host);
+    host.until("the tick", |host| host.state.saved.get(&song_uri("One")) == Some(Kept::Liked));
+}
+
 #[test]
 fn a_refused_like_of_a_song_nobody_had_asked_about_leaves_no_tick_behind() {
     let mut host = Host::start(|request| if request.is("PUT", "/v1/me/library") { Reply::status(500) } else { None });
@@ -510,7 +667,10 @@ fn a_refused_like_of_a_song_nobody_had_asked_about_leaves_no_tick_behind() {
     assert_eq!(host.state.saved.get(&song_uri("One")), Some(Kept::Liked));
     host.rest();
     assert!(host.state.saying().is_some_and(|words| words.starts_with("Liked Songs wasn't changed.")));
-    assert_eq!(tick(&mut host, "One"), Some(Kept::Nowhere));
+    // Whether it was liked before is for Spotify to say.
+    assert_eq!(tick(&mut host, "One"), None);
+    host.state.now += 0.5;
+    host.until("the answer", |host| host.state.saved.get(&song_uri("One")) == Some(Kept::Nowhere));
 }
 
 #[test]
@@ -534,7 +694,7 @@ fn a_refused_like_leaves_the_count_with_the_like_made_after_it() {
     }
     host.rest();
     assert_eq!(count(&mut host), Some(11));
-    assert_eq!([host.state.saved.get(&song_uri("One")), host.state.saved.get(&song_uri("Two"))], [Some(Kept::Nowhere), Some(Kept::Liked)]);
+    assert_eq!([host.state.saved.get(&song_uri("One")), host.state.saved.get(&song_uri("Two"))], [None, Some(Kept::Liked)]);
 }
 
 // MARK: Saved albums
@@ -548,6 +708,10 @@ fn shop(refused: Arc<AtomicBool>, listed: Arc<Mutex<Vec<&'static str>>>) -> impl
     move |request| {
         if request.path == "/v1/me/library" {
             return if refused.load(Ordering::SeqCst) { Reply::status(500) } else { None };
+        }
+        if request.is("GET", "/v1/me/library/contains") {
+            let asked = request.param("uris")?.trim_start_matches("spotify:album:").trim_start_matches('0');
+            return Reply::json(format!("[{}]", listed.lock().unwrap().contains(&asked)));
         }
         if request.is("GET", "/v1/me/albums") {
             let saved = |name: &&str| format!(r#"{{"added_at":"2026-11-01T10:00:00Z","album":{}}}"#, album_ref(name, "DaftPunk"));
@@ -906,4 +1070,199 @@ fn signing_out_forgets_what_was_known_of_the_songs_and_what_was_typed() {
     live.send(&mut state, Intent::DisconnectAccount);
     assert_eq!(state.saved.get(&song_uri("One")), None);
     assert!(state.library.collections.is_empty() && state.library.places.list.is_empty());
+}
+
+/// The connection broke once Spotify had added the song. It was said that it hadn't, and whoever pressed again had it twice.
+#[test]
+fn a_change_whose_answer_was_lost_is_looked_up() {
+    let list = Stored::of("Mine", &["One", "Two"]);
+    let (spotifys, breaks) = (list.clone(), AtomicBool::new(true));
+    let mut host = Host::start(account(&[&list], move |request| {
+        if request.method != "POST" || request.path != spotifys.items() || !breaks.swap(false, Ordering::SeqCst) {
+            return None;
+        }
+        spotifys.answer(request);
+        Reply::lost()
+    }));
+    host.rest();
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    host.act(Action::Add { playlist: list.uri(), song: song_uri("Three") });
+    host.rest();
+    assert_eq!(list.songs(), ["One", "Two", "Three"]);
+    assert_eq!(rows(&host, &list.uri()), list.songs());
+}
+
+/// The connection went with the answer, so nobody could be asked how it came out. The heart stayed as it was before for good,
+/// and Liked Songs had it the other way.
+#[test]
+fn a_like_whose_answer_was_lost_with_the_connection_is_looked_up_once_there_is_one() {
+    for liked in [false, true] {
+        let (kept, gone) = (Arc::new(AtomicBool::new(!liked)), Arc::new(AtomicBool::new(false)));
+        let (has, is_gone) = (kept.clone(), gone.clone());
+        let mut host = Host::start(move |request| match request.path.as_str() {
+            "/v1/me/library" => {
+                has.store(request.method == "PUT", Ordering::SeqCst);
+                is_gone.store(true, Ordering::SeqCst);
+                Reply::lost()
+            }
+            _ if is_gone.load(Ordering::SeqCst) => Reply::lost(),
+            "/v1/me/library/contains" => Reply::json(format!("[{}]", has.load(Ordering::SeqCst))),
+            _ => None,
+        });
+        host.rest();
+        let [before, after] = if liked { [Kept::Nowhere, Kept::Liked] } else { [Kept::Liked, Kept::Nowhere] };
+        assert_eq!(tick(&mut host, "One"), None);
+        host.state.now += 1.0;
+        host.until("the heart is known", |host| host.state.saved.get(&song_uri("One")) == Some(before));
+        host.send(Intent::SetLiked { uri: song_uri("One"), liked });
+        host.rest();
+        assert_eq!(host.state.saved.get(&song_uri("One")), Some(before), "nobody knows better, and it was said that it wasn't changed");
+        assert!(host.state.saying().unwrap().starts_with("Liked Songs wasn't changed."));
+        gone.store(false, Ordering::SeqCst);
+        host.show(Route::Album(id("Homework")));
+        host.rest();
+        assert_eq!((host.state.saved.get(&song_uri("One")), kept.load(Ordering::SeqCst)), (Some(after), liked));
+        // That is asked once.
+        let asked = |host: &Host| host.lines().iter().filter(|line| line.contains("library/contains")).count();
+        let count = asked(&host);
+        host.show(Route::Home);
+        host.rest();
+        assert_eq!(asked(&host), count);
+    }
+}
+
+/// Somebody has put a song in on a phone, and Spotify doesn't say which version it has as one is taken out here, or added.
+/// The version after that was taken for the one of the rows on the page, and the song from the phone was missing there for good.
+#[test]
+fn a_playlist_is_read_again_after_a_change_that_was_made_to_nobody_knows_what() {
+    for adds in [false, true] {
+        let list = Stored::of("Mine", &["One", "Two", "Three"]);
+        let (path, quiet) = (list.path(), Arc::new(AtomicBool::new(false)));
+        let refuses = quiet.clone();
+        let mut host = Host::start(account(&[&list], move |request| {
+            (request.is("GET", &path) && refuses.swap(false, Ordering::SeqCst)).then(|| Reply::status(500)).flatten()
+        }));
+        let uri = list.uri();
+        host.rest();
+        host.show(Route::Playlist(id("Mine")));
+        host.rest();
+        list.change(|songs| songs.insert(0, Some("New".into())));
+        quiet.store(true, Ordering::SeqCst);
+        let (playlist, song) = (uri.clone(), song_uri(if adds { "Voyager" } else { "Two" }));
+        host.act(if adds { Action::Add { playlist, song } } else { Action::Remove { playlist, song } });
+        host.rest();
+        assert!(!quiet.load(Ordering::SeqCst), "the version was asked for");
+        assert_eq!((rows(&host, &uri), list.songs().len()), (list.songs(), if adds { 5 } else { 3 }));
+    }
+}
+
+/// A song is added and a row dragged before that is answered, in a playlist that was changed on a phone since it was read.
+#[test]
+fn a_row_moved_right_after_a_change_to_a_playlist_changed_elsewhere_isnt_lost_without_a_word() {
+    for told in [false, true] {
+        let list = Stored::of("Mine", &["One", "Two", "Three"]);
+        let (path, quiet) = (list.path(), Arc::new(AtomicBool::new(false)));
+        let refuses = quiet.clone();
+        let mut host = Host::start(account(&[&list], move |request| {
+            (request.is("GET", &path) && refuses.swap(false, Ordering::SeqCst)).then(|| Reply::status(500)).flatten()
+        }));
+        let uri = list.uri();
+        host.rest();
+        host.show(Route::Playlist(id("Mine")));
+        host.rest();
+        list.change(|songs| songs.insert(0, Some("New".into())));
+        // Spotify may not say which version it has.
+        quiet.store(!told, Ordering::SeqCst);
+        let last = row(&host, &uri, "Three");
+        host.act(Action::Add { playlist: uri.clone(), song: song_uri("Voyager") });
+        host.act(Action::Move { playlist: uri.clone(), id: last, gap: 0 });
+        host.rest();
+        assert_eq!((rows(&host, &uri), changes(&host, &list).len()), (list.songs(), 1), "told: {told}");
+        assert_eq!(list.songs(), ["New", "One", "Two", "Three", "Voyager"], "told: {told}");
+        assert_eq!(host.state.saying(), Some("This playlist has just been changed somewhere else. Try again."), "told: {told}");
+    }
+}
+
+/// It wasn't in the library either, and whoever pressed again had two of the name.
+#[test]
+fn a_playlist_whose_answer_was_lost_is_looked_for() {
+    let made = Arc::new(AtomicBool::new(false));
+    let there = made.clone();
+    let mut host = Host::start(move |request| match (request.method.as_str(), request.path.as_str()) {
+        ("POST", "/v1/me/playlists") => {
+            there.store(true, Ordering::SeqCst);
+            Reply::lost()
+        }
+        ("GET", "/v1/me/playlists") if there.load(Ordering::SeqCst) => Reply::json(page(&[playlist("Fresh", "me"), playlist("Mine", "me")], 2, 0, false)),
+        _ => None,
+    });
+    host.rest();
+    host.act(Action::Create { name: "Fresh".into(), song: None });
+    host.rest();
+    assert!(titles(host.state.library.playlists.ready().unwrap()).contains(&"Fresh"));
+}
+
+/// A song was dropped on a playlist and the playlist opened at once. Its page was read before the song was in it, and taken
+/// for the one after that: the song was missing there for good. After one was taken out, moving a row moved another.
+#[test]
+fn a_playlist_opened_while_it_is_being_changed_is_read_after_that() {
+    let list = Stored::of("Mine", &["One", "Two", "Three"]);
+    let (gate, items) = (Gate::default(), list.items());
+    let held = gate.clone();
+    let mut host = Host::start(account(&[&list], move |request| {
+        if request.is("POST", &items) {
+            held.wait();
+        }
+        None
+    }));
+    host.rest();
+    host.act(Action::Add { playlist: list.uri(), song: song_uri("Four") });
+    host.until("the change is asked for", |host| host.to("POST", &list.items()).len() == 1);
+    host.show(Route::Playlist(id("Mine")));
+    // What would be asked for that page is answered by the time this one is there.
+    host.show(Route::Songs);
+    host.until("another page", |host| host.collection(Library::SONGS).is_some());
+    host.show(Route::Playlist(id("Mine")));
+    gate.open();
+    host.rest();
+    assert_eq!(list.songs(), ["One", "Two", "Three", "Four"]);
+    assert_eq!(rows(&host, &list.uri()), list.songs());
+}
+
+/// Liked Songs was opened and a song unliked before the page was there, with that song on it: the heart came back for good.
+#[test]
+fn a_page_of_liked_songs_from_before_an_unlike_brings_no_heart_back() {
+    let (gate, gone) = (Gate::default(), AtomicBool::new(false));
+    let held = gate.clone();
+    let mut host = Host::start(move |request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me/tracks") => {
+            let first = usize::from(gone.load(Ordering::SeqCst));
+            if first == 0 {
+                held.wait();
+            }
+            let song = |name: &&str| format!(r#"{{"added_at":null,"track":{}}}"#, track(name, "DaftPunk", "Discovery"));
+            let songs: Vec<String> = ["Voyager", "Teardrop"][first..].iter().map(song).collect();
+            Reply::json(page(&songs, songs.len(), 0, false))
+        }
+        ("GET", "/v1/me/library/contains") => Reply::json("[true]"),
+        ("DELETE", "/v1/me/library") => {
+            gone.store(true, Ordering::SeqCst);
+            Reply::empty()
+        }
+        _ => None,
+    });
+    host.rest();
+    assert_eq!(tick(&mut host, "Voyager"), None);
+    host.until("the heart", |host| host.state.saved.get(&song_uri("Voyager")) == Some(Kept::Liked));
+    host.show(Route::Songs);
+    host.until("the page is asked for", |host| host.to("GET", "/v1/me/tracks").len() == 1);
+    host.send(Intent::SetLiked { uri: song_uri("Voyager"), liked: false });
+    // The change after it is made once it has been answered.
+    host.act(Action::Save { album: format!("spotify:album:{}", id("Discovery")), saved: false });
+    host.until("the next change", |host| host.to("DELETE", "/v1/me/library").len() == 2);
+    host.session.poll(&mut host.state);
+    gate.open();
+    host.rest();
+    assert_eq!((rows(&host, Library::SONGS), tick(&mut host, "Voyager")), (vec!["Teardrop".to_owned()], Some(Kept::Nowhere)));
 }

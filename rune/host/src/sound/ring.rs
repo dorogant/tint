@@ -44,6 +44,11 @@ impl Ring {
         self.turns.load(Ordering::Relaxed)
     }
 
+    /// The writer's side, before a delivery that it writes in parts: the cushion covers all of it.
+    pub fn expect(&self, frames: usize) {
+        self.largest.fetch_max(frames, Ordering::Relaxed);
+    }
+
     /// The writer's side.
     pub fn write(&self, sound: &[f32]) {
         let frames = sound.len() / 2;
@@ -56,7 +61,7 @@ impl Ring {
             slot[0].store(frame[0].to_bits(), Ordering::Relaxed);
             slot[1].store(frame[1].to_bits(), Ordering::Relaxed);
         }
-        self.largest.fetch_max(frames, Ordering::Relaxed);
+        self.expect(frames);
         self.written.store(start + frames, Ordering::Release);
     }
 

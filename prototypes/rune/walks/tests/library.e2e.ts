@@ -63,7 +63,7 @@ describe('the library', () => {
     await expect(screen.getByTestId('collection-play')).toHaveAccessibleName('Pause');
     // Said as well as drawn.
     await expect(screen.getByRole('row', 'After the Rain').getByRole('image', 'Playing')).toBeVisible();
-    await expect(screen.getByRole('row', 'After the Rain')).toContainText('Explicit');
+    await expect(screen.getByRole('row', 'After the Rain').getByRole('image', 'Explicit')).toBeVisible();
   });
 
   test('a playlist is paused where it was started, on Home and in the sidebar', async ({ screen }) => {
@@ -102,14 +102,19 @@ describe('the library', () => {
     await expect(screen.getByTestId('queue-0')).toContainText('Dissolve');
   });
 
-  test('a song is put into another playlist from its menu', async ({ screen }) => {
+  test('a song is put into another playlist from its menu, and taken out there', async ({ screen }) => {
     await screen.getByRole('switch', /^On Repeat,/).tap();
     await screen.getByRole('row', 'Dissolve').getByRole('button', 'More').tap();
     await screen.getByRole('menuitem', 'Add to playlist…').tap();
     await screen.getByRole('checkbox', 'Acoustic').tap();
     await screen.getByRole('button', 'Done').tap();
     await screen.getByRole('switch', /^Acoustic,/).tap();
-    await expect(screen.getByRole('row', 'Dissolve')).toBeVisible();
+    await expect(screen.getByText(/ · 6 songs · /)).toBeVisible();
+    await screen.getByRole('row', 'Dissolve').getByRole('button', 'More').tap();
+    await screen.getByRole('menuitem', 'Remove from this playlist').tap();
+    // Not that the row is gone: nothing of the page is there while the menu is open, and the walk is faster than the menu.
+    await expect(screen.getByText(/ · 5 songs · /)).toBeVisible();
+    await expect(screen.getByRole('row', 'Dissolve')).toHaveCount(0);
   });
 
   test('an album is taken out of the library on its page and saved again', async ({ screen }) => {
@@ -152,6 +157,52 @@ describe('the library', () => {
     await screen.getByRole('button', 'Back').tap();
     await expect(screen.getByRole('button', 'Mira Vale')).toBeVisible();
     await expect(screen.getByRole('textbox', 'Search')).toHaveValue('Vale');
+  });
+
+  test('a song that was found leads to its album, from its menu', async ({ screen }) => {
+    await screen.getByRole('textbox', 'Search').fill('in orbit');
+    await screen.getByRole('row', 'In Orbit').getByRole('button', 'More').tap();
+    await screen.getByRole('menuitem', 'Go to Album').tap();
+    await expect(screen.getByRole('heading', 'Satellite').first()).toBeVisible();
+  });
+
+  // Only a Mac has a menu bar, and with it keys that a menu in the window doesn't take.
+  test('a song’s menu goes with the page it was opened on', { platforms: ['macos'] }, async ({ desktop, screen }) => {
+    await screen.getByRole('switch', /^On Repeat,/).tap();
+    await screen.getByRole('row', 'Dissolve').getByRole('button', 'More').tap();
+    await expect(screen.getByRole('menuitem', 'Add to Queue')).toBeVisible();
+    await desktop.keyboard.press('Meta+[');
+    await expect(screen.getByRole('heading', 'Good evening, Alex')).toBeVisible();
+    await expect(screen.getByRole('menuitem', 'Add to Queue')).toBeHidden();
+  });
+
+  test('an artist’s releases are narrowed down and searched, and Back finds them so', async ({ screen }) => {
+    await screen.getByRole('switch', 'Artists').tap();
+    await screen.getByRole('button', 'Mira Vale').first().tap();
+    await screen.getByTestId('releases-all').tap();
+    await expect(screen.getByText(/^64 releases$/)).toBeVisible();
+    await screen.getByRole('switch', 'Compilations').tap();
+    await expect(screen.getByText(/^4 releases$/)).toBeVisible();
+    await screen.getByRole('textbox', 'Find a release').fill('volume 2');
+    await expect(screen.getByRole('button', 'The Best of Mira Vale, Volume 3')).toBeHidden();
+    await screen.getByRole('button', 'The Best of Mira Vale, Volume 2').tap();
+    await expect(screen.getByRole('textbox', 'Find a release')).toBeHidden();
+    await screen.getByRole('button', 'Back').tap();
+    await expect(screen.getByRole('textbox', 'Find a release')).toHaveValue('volume 2');
+    await expect(screen.getByRole('switch', 'Compilations')).toBeChecked();
+  });
+
+  test('what was opened from a search is found again without it, until it is taken out', async ({ screen }) => {
+    await screen.getByRole('textbox', 'Search').fill('Vale');
+    await screen.getByRole('button', 'Mira Vale').tap();
+    await screen.getByRole('heading', 'Popular').waitFor();
+    await screen.getByRole('button', 'Back').tap();
+    await screen.getByRole('button', 'Clear search').tap();
+    await screen.getByRole('button', 'Mira Vale, Artist').tap();
+    await screen.getByRole('heading', 'Popular').waitFor();
+    await screen.getByRole('button', 'Back').tap();
+    await screen.getByRole('button', 'Remove Mira Vale from recent searches').tap();
+    await expect(screen.getByRole('button', 'Mira Vale, Artist')).toBeHidden();
   });
 
   test('what is typed in Search goes there, the space too', async ({ desktop, screen }) => {

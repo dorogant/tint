@@ -18,7 +18,7 @@
 "Metal" = "Метал";
 "Chrome" = "Хром";
 "Gunmetal" = "Воронений";
-"What is on takes a colour from the playing cover." = "Увімкнене забарвлюється в колір обкладинки пісні, що грає.";
+"What is on takes a colour from the playing cover." = "Усе ввімкнене забарвлюється в колір обкладинки пісні, що грає.";
 "Nothing flies, springs or flows." = "Ніщо не літає й не тече.";
 
 // An advertisement on YouTube Music, in place of the artists' names
@@ -83,7 +83,7 @@
 "New Soloist API Key" = "Новий API-ключ Soloist";
 "Save & Connect" = "Зберегти й підключити";
 "Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist builds expire after 90 days; update with Homebrew or download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Кожна збірка Soloist працює 90 днів: коли Tint попросить, оновіть її через Homebrew або завантажте свіжу зі Spotify.";
-"Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist comes as a ZIP: extract it in Downloads and press Check Again. Builds expire after 90 days; download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Soloist завантажується як ZIP: розпакуйте його в папці «Завантаження» й натисніть «Перевірити знову». Кожна збірка працює 90 днів: коли Tint попросить, завантажте свіжу зі Spotify.";
+"Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist comes as a ZIP: extract it in Downloads and press Check Again. Builds expire after 90 days; download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Soloist завантажується як ZIP: розпакуйте його в папці «Завантаження» й натисніть «Перевірити ще раз». Кожна збірка працює 90 днів: коли Tint попросить, завантажте свіжу зі Spotify.";
 
 // The live backgrounds
 "Waiting for player audio." = "Очікування звуку програвача.";

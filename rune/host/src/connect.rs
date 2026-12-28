@@ -50,6 +50,7 @@ fn limit<Zone: TimeZone>(wait: f64, now: DateTime<Zone>) -> String {
 /// active and its 403 that the account or the device doesn't take commands.
 pub fn player_message(error: &ApiError) -> String {
     match error {
+        ApiError::Http { message, .. } if message == SILENT => "Couldn't switch to that device. Check that it is on and try again.".into(),
         ApiError::Http { status: 404, .. } => NO_DEVICE.into(),
         ApiError::Http { status: 403, .. } => "Spotify refused that. Controlling playback needs Premium, and some devices don't allow it.".into(),
         other => message(other),
@@ -75,8 +76,8 @@ pub enum Job {
     Read(u64),
     /// Where the account was when this computer took over.
     Left,
-    /// What comes after the song at this address, which is on.
-    Ahead(String),
+    /// What comes after the song that is on: the question of this number.
+    Ahead(u64),
     LikedCheck(LikedCheck),
 }
 
@@ -93,7 +94,7 @@ pub enum Reply {
     Volume(Result<(), ApiError>),
     Read(u64, Result<Option<Box<Snapshot>>, ApiError>),
     Left(Result<Option<Box<Snapshot>>, ApiError>),
-    Ahead(String, Result<Queued, ApiError>),
+    Ahead(u64, Result<Queued, ApiError>),
     LikedCheck(LikedCheck, Result<Vec<(String, bool)>, ApiError>),
 }
 
@@ -151,6 +152,10 @@ fn target(client: &Client, last: Option<&str>) -> Result<(String, bool), ApiErro
     chosen.cloned().ok_or_else(|| ApiError::Http { status: 404, message: if usable.is_empty() { String::new() } else { SEVERAL.into() } })
 }
 
+/// And in the answer to a move to a device that was picked and couldn't be reached. Spotify says 404 of one that has gone
+/// since the list was made. Of a computer that was on it said 500 once, and yes half an hour later.
+const SILENT: &str = "a device that doesn't answer";
+
 fn is_choice(error: &ApiError) -> bool {
     matches!(error, ApiError::Http { message, .. } if message == SEVERAL)
 }
@@ -196,6 +201,8 @@ fn is_gone(error: &ApiError) -> bool {
 fn wake(client: &Client, remote: &mut Remote, device: Option<String>) -> Result<(String, Option<Snapshot>), ApiError> {
     let known = device.map(|id| client.transfer(&id).map(|()| id));
     let id = match known {
+        // It is listed and can't be reached (`SILENT`). Where the music goes instead isn't for Tint to say.
+        Some(Err(ApiError::Http { status: 500.., .. })) => return Err(ApiError::Http { status: 404, message: SEVERAL.into() }),
         Some(Err(error)) if !is_gone(&error) => return Err(error),
         Some(Ok(id)) => id,
         _ => {
@@ -239,7 +246,10 @@ impl Job {
                 Reply::Panel(ticket, request.run(asks))
             }
             Self::Transfer(ticket, id) => {
-                let answer = client.transfer(&id);
+                let answer = client.transfer(&id).map_err(|error| match error {
+                    ApiError::Http { status: status @ (404 | 500..), .. } => ApiError::Http { status, message: SILENT.into() },
+                    error => error,
+                });
                 Reply::Transferred(ticket, id, answer)
             }
             Self::Queue { ticket, selected, last } => Reply::Queued(
@@ -294,14 +304,14 @@ impl Job {
             Self::Volume(id, percent) => Reply::Volume(remote.control(client, Some(&id), Control::Volume(percent))),
             Self::Read(ticket) => Reply::Read(ticket, remote.read(client).map(|result| result.map(Box::new))),
             Self::Left => Reply::Left(remote.read(client).map(|result| result.map(Box::new))),
-            Self::Ahead(song) => {
+            Self::Ahead(question) => {
                 let queue = if clients.queue.has_playback_permission() { clients.queue.playback_queue() } else { Ok(PlaybackQueue::default()) };
                 let answer = queue.map(|queue| {
                     let (current, mut upcoming) = songs(queue);
                     upcoming.retain(|song| song.playable);
                     (current, upcoming)
                 });
-                Reply::Ahead(song, answer)
+                Reply::Ahead(question, answer)
             }
             Self::LikedCheck(check) => {
                 let answer = check.run(&clients.liked);
@@ -355,6 +365,13 @@ impl Worker {
     }
 }
 
+/// How many seconds after a move the list of devices is asked for, and how long apart from then on, until it names the
+/// one that was picked. Spotify took 0.9 and 1.2 seconds to on 2026-12-28, and had answered the move itself in 0.2.
+const MOVED: f64 = 0.9;
+const AGAIN: f64 = 0.6;
+/// One that still names another after so many looks isn't going to.
+const MOVE_LOOKS: usize = 5;
+
 /// The open Queue or Devices panel: what was asked for it, so an answer for a
 /// panel that has since closed, changed section or moved to another song is
 /// dropped and not shown.
@@ -365,6 +382,10 @@ pub struct Panel {
     generation: u64,
     /// The song the queue that is known came after.
     queue_of: Option<u64>,
+    /// While the music is on its way to another device: when the list is asked for next, on the app clock, and how many
+    /// more times it may be.
+    next: Option<f64>,
+    looks: usize,
 }
 
 impl Panel {
@@ -385,23 +406,30 @@ impl Panel {
         let panel = &mut state.connect;
         panel.revision += 1;
         panel.error = None;
-        panel.transferring = None;
         panel.loading = true;
+        self.next = None;
         worker.send(Job::Panel(panel.revision, request));
+    }
+
+    pub fn wake_at(&self) -> Option<f64> {
+        self.next
     }
 
     /// Follows the panel as it opens, closes and outlives a song. True when it asked again.
     pub fn sync(&mut self, state: &mut State, worker: &Worker) -> bool {
         let open = state.toolbar.open.filter(|_| state.can_connect());
+        if self.section != open {
+            (self.next, state.connect.transferring) = (None, None);
+        }
         if open.is_none() {
             if self.section.take().is_some() {
                 state.connect.revision += 1;
                 state.connect.loading = false;
-                state.connect.transferring = None;
             }
             return false;
         }
-        if self.section != open || (open == Some(ConnectSection::Queue) && self.generation != state.player.generation) {
+        let due = self.next.is_some_and(|due| state.now >= due);
+        if self.section != open || due || (open == Some(ConnectSection::Queue) && self.generation != state.player.generation) {
             self.refresh(state, worker);
             return true;
         }
@@ -422,7 +450,7 @@ impl Panel {
         }
         let panel = &mut state.connect;
         panel.loading = false;
-        panel.transferring = None;
+        let to = panel.transferring.take();
         if !matches!(reply, Ok(ConnectLoaded::Queue(_) | ConnectLoaded::Devices(_))) {
             panel.current = None;
             panel.queue.clear();
@@ -443,6 +471,16 @@ impl Panel {
                     Some(Device { id, name: item.name, kind: item.kind, active: item.is_active, restricted: item.is_restricted })
                 });
                 panel.devices = listed.collect();
+                // While nothing plays it names none, and that is all there is to wait for.
+                if to.is_some() && panel.devices.iter().any(|device| device.active && Some(&device.id) != to.as_ref()) {
+                    if self.looks > 0 {
+                        self.looks -= 1;
+                        self.next = Some(state.now + AGAIN);
+                        panel.transferring = to;
+                    } else {
+                        panel.error = Some(player_message(&ApiError::Http { status: 404, message: SILENT.into() }));
+                    }
+                }
             }
             Err(error) => panel.error = Some(message(&error)),
         }
@@ -456,6 +494,7 @@ impl Panel {
         if !self.current(state, panel.revision) || self.section != Some(ConnectSection::Devices) || !known {
             return false;
         }
+        state.connect.error = None;
         state.connect.transferring = Some(id.clone());
         worker.send(Job::Transfer(state.connect.revision, id));
         true
@@ -467,6 +506,7 @@ impl Panel {
             return false;
         }
         let Some(selected) = Selection::new(state, position) else { return false };
+        state.connect.error = None;
         state.connect.loading = true;
         worker.send(Job::Queue { ticket: state.connect.revision, selected, last });
         true
@@ -477,26 +517,19 @@ impl Panel {
         self.current(state, state.connect.revision).then(|| Selection::new(state, position))?.map(Selection::start)
     }
 
-    /// How a move or a start asked from the panel ended. A refusal is the
-    /// panel's to show; after a success the panel is asked for again.
-    pub fn finish(&mut self, state: &mut State, worker: &Worker, ticket: u64, result: Result<(), ApiError>) -> bool {
-        if !self.current(state, ticket) {
-            return false;
-        }
+    /// How a move or a start asked from the panel ended, which is still open. A refusal is
+    /// the panel's to show, over its list; after a success the panel is asked for again.
+    pub fn finish(&mut self, state: &mut State, worker: &Worker, result: Result<(), ApiError>) {
         match result {
-            Ok(()) => {
-                let to = state.connect.transferring.take();
-                self.refresh(state, worker);
-                // It is being switched to until the list that is on its way says it is.
-                state.connect.transferring = to;
-            }
+            // It is being switched to until the list says it is.
+            Ok(()) if state.connect.transferring.is_some() => (self.next, self.looks) = (Some(state.now + MOVED), MOVE_LOOKS - 1),
+            Ok(()) => self.refresh(state, worker),
             Err(error) => {
                 state.connect.loading = false;
                 state.connect.transferring = None;
                 state.connect.error = Some(player_message(&error));
             }
         }
-        true
     }
 }
 

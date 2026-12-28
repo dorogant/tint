@@ -15,11 +15,13 @@ pub(super) struct Aside {
     since: f64,
     connected: bool,
     called: bool,
+    /// The engine plays, and until then nobody knows whether it is this computer that is heard.
+    pub(super) unsure: Option<f64>,
 }
 
 impl Aside {
     pub(super) fn since(now: f64) -> Aside {
-        Aside { since: now, connected: false, called: false }
+        Aside { since: now, connected: false, called: false, unsure: None }
     }
 }
 
@@ -91,7 +93,8 @@ impl Session {
     pub(super) fn overhear(&mut self, state: &mut State) -> bool {
         let (Some(aside), Some(here)) = (&mut self.aside, &mut self.here) else { return false };
         let told = here.player().state();
-        let (connected, playing, loading) = (told.is_connected(), told.is_playing, told.is_loading);
+        // What a phone plays by itself is no start here.
+        let (connected, playing, loading) = (told.is_connected(), told.is_playing && !here.is_elsewhere(), told.is_loading);
         if connected || told.has_connected {
             self.playing_here = true;
             self.device = None;
@@ -105,7 +108,8 @@ impl Session {
             }
         }
         aside.connected = connected;
-        if playing {
+        aside.unsure = here.unsure_until(state.now).filter(|_| playing);
+        if playing && aside.unsure.is_none() {
             if state.now - aside.since < LATE { here.pause(state.now) } else { aside.called = true }
         }
         // Turned from a phone, this computer's volume is the other service's too.

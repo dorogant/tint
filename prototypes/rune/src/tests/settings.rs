@@ -1,7 +1,7 @@
 //! The Settings sheet and this computer in Devices, clicked through over the
 //! made-up session.
 
-use super::{FRAME, close, log, open, press, rect, settle, tap};
+use super::{FRAME, centre, close, log, open, press, rect, run, settle, tap, turn};
 use rune::{Key, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, TOOLBAR, Tint};
 use tint_ui::backdrop::Backdrop;
@@ -21,6 +21,96 @@ fn type_in(runtime: &mut Runtime<Tint>, field: &str, text: &str) {
 
 fn section(runtime: &Runtime<Tint>) -> Option<Section> {
     runtime.state.preferences.open
+}
+
+#[test]
+fn feedback_copy_keeps_its_width_and_only_the_latest_deadline() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "tool-settings");
+    turn(&mut runtime, "settings-account");
+    let before = rect(&runtime, "redirect-copy");
+    let clipboard = rune::clipboard::memory();
+    runtime.use_clipboard(&clipboard);
+    tap(&mut runtime, "redirect-copy");
+    assert_eq!(clipboard.text().as_deref(), Some(&runtime.state.developer.redirect));
+    runtime.frame(0.04);
+    let strength = runtime.presented("redirect-copied").unwrap().1;
+    assert!(strength > 0.0 && strength < 1.0);
+    run(&mut runtime, 1.0);
+    assert!(runtime.find("redirect-copied").is_some());
+    assert_eq!(rect(&runtime, "redirect-copy"), before);
+    tap(&mut runtime, "redirect-copy");
+    run(&mut runtime, 0.8);
+    assert!(runtime.find("redirect-copied").is_some());
+    run(&mut runtime, 0.9);
+    assert!(runtime.find("redirect-copied").is_none());
+    tap(&mut runtime, "redirect-copy");
+    turn(&mut runtime, "settings-about");
+    turn(&mut runtime, "settings-account");
+    assert!(runtime.find("redirect-copied").is_none());
+}
+
+#[test]
+fn feedback_accent_moves_only_the_ring_between_fixed_colours() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| app.settings.accent_from_cover = true);
+    turn(&mut runtime, "tool-settings");
+    turn(&mut runtime, "settings-appearance");
+    let ring = "accent-ring";
+    let first = centre(&runtime, "accent-green");
+    let last = centre(&runtime, "accent-amber");
+    assert!(runtime.find(ring).is_none());
+    tap(&mut runtime, "accent-green");
+    assert!(close(centre(&runtime, ring), first));
+    settle(&mut runtime);
+    tap(&mut runtime, "accent-amber");
+    runtime.frame(0.05);
+    let middle = centre(&runtime, ring);
+    assert!(first < middle && middle < last);
+    assert!(close(centre(&runtime, "accent-amber"), last));
+    settle(&mut runtime);
+    assert!(close(centre(&runtime, ring), last));
+    runtime.update(|_, tx| tx.focus("accent-green", true));
+    runtime.frame(FRAME);
+    press(&mut runtime, Key::Enter, Mods::NONE);
+    assert!(close(centre(&runtime, ring), first));
+    runtime.update(|app, _| app.settings.reduce_motion = true);
+    settle(&mut runtime);
+    tap(&mut runtime, "accent-amber");
+    assert!(close(centre(&runtime, ring), last));
+}
+
+#[test]
+fn settings_move_one_highlight_but_never_the_tabs() {
+    for equalizer in [false, true] {
+        let mut runtime = open(MIN_SIZE, 1.0);
+        runtime.update(move |app, _| {
+            app.engine.equalizer = equalizer;
+            app.settings.size = Size::Large;
+        });
+        settle(&mut runtime);
+        tap(&mut runtime, "tool-settings");
+        settle(&mut runtime);
+        let marker = "settings-selection";
+        let start = rect(&runtime, "settings-visualizer");
+        let end = rect(&runtime, "settings-appearance");
+        assert_eq!(rect(&runtime, marker), start);
+        tap(&mut runtime, "settings-appearance");
+        runtime.frame(0.05);
+        let top = rect(&runtime, marker)[1];
+        assert!(start[1] < top && top < end[1]);
+        assert_eq!(rect(&runtime, "settings-appearance"), end);
+        settle(&mut runtime);
+        assert_eq!(rect(&runtime, marker), end);
+        runtime.update(|_, tx| tx.focus("settings-visualizer", true));
+        runtime.frame(FRAME);
+        press(&mut runtime, Key::Enter, Mods::NONE);
+        assert_eq!(rect(&runtime, marker), start);
+        runtime.update(|app, _| app.settings.reduce_motion = true);
+        settle(&mut runtime);
+        tap(&mut runtime, "settings-appearance");
+        assert_eq!(rect(&runtime, marker), end);
+    }
 }
 
 #[test]

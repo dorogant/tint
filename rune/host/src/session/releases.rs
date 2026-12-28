@@ -130,15 +130,16 @@ fn take(releases: &mut Releases, kind: ReleaseKind, from: usize, answer: Ten) ->
             return false;
         }
     };
-    let total = page.total.map(|total| total as usize);
-    // Ten may come as fewer, or as none: one that nobody can read is left out of them.
-    releases.more = page.next.is_some() && total.map_or(!page.items.is_empty(), |total| from + TEN < total);
+    let (total, before) = (page.total.map(|total| total as usize), releases.items.len());
     for album in &page.items {
         // One that came out since moves the others down, and the last of ten is the first of the next.
         if !releases.items.iter().any(|known| known.card.uri == album.uri) {
             releases.items.push(catalog::release(kind, album));
         }
     }
+    // Ten may come as fewer, or as none: one that nobody can read is left out of them. Where nothing
+    // says how many there are, ten without another are the last.
+    releases.more = page.next.is_some() && total.map_or(releases.items.len() > before, |total| from + TEN < total);
     releases.total = total.unwrap_or(0).max(releases.items.len());
     releases.note = None;
     true
@@ -313,8 +314,9 @@ impl Session {
             known.reading.sung.insert(release.clone());
             state.library.collections.insert(release.clone(), Loadable::Loading);
             self.sight.busy.push(release.clone());
-            self.run(move |client| {
-                let page = client.album_page(&id);
+            let discography = self.discography.clone();
+            self.run(move |_| {
+                let page = discography.album_page(&id);
                 Loaded::Release(artist, release, page)
             });
         }

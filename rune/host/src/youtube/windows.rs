@@ -22,36 +22,22 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler, ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler,
     CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
     HistoryChangedEventHandler, MoveFocusRequestedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
-    WebMessageReceivedEventHandler, take_pwstr,
+    ScriptDialogOpeningEventHandler, WebMessageReceivedEventHandler, take_pwstr,
 };
-use windows::Win32::Foundation::{E_POINTER, ERROR_FILE_NOT_FOUND, ERROR_PRODUCT_UNINSTALLED, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, E_POINTER, ERROR_FILE_NOT_FOUND, ERROR_PRODUCT_UNINSTALLED, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{DC_BRUSH, FillRect, GetStockObject, HBRUSH, HDC, SetDCBrushColor};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_1, VK_2, VK_3, VK_4, VK_BROWSER_BACK, VK_CONTROL, VK_F, VK_F11, VK_LEFT, VK_MENU, VK_OEM_4, VK_SHIFT, VK_U,
+    GetKeyState, VIRTUAL_KEY, VK_1, VK_2, VK_3, VK_4, VK_BROWSER_BACK, VK_CONTROL, VK_F, VK_F11, VK_LEFT, VK_MENU, VK_OEM_4, VK_OEM_COMMA, VK_R, VK_S,
+    VK_SHIFT, VK_U,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClientRect, WM_MOVE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE};
+use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClientRect, WM_ERASEBKGND, WM_MOVE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE};
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
 /// The site's page, asked for from the address it is to begin with as soon as the place for it is in the window.
 pub fn make(place: Place) -> Option<Box<dyn Page>> {
-    let Place { slot, folder, line, address } = place;
-    window(&slot)?;
-    // SAFETY: asks nothing of the caller. WebView2 asks it of the thread it is made
-    // on, and a thread that has done it for something else may do it again.
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    Some(Box::new(Web(Rc::new(Inner {
-        slot,
-        folder,
-        line,
-        address: RefCell::new(address),
-        life: RefCell::new(Life::Waiting),
-        heard: Cell::new(None),
-        drawn: Cell::new(true),
-        zoom: Cell::new(1.0),
-        ended: Cell::new(false),
-        leaving: Cell::new(false),
-    }))))
+    Some(Box::new(Web::new(place)?))
 }
 
 /// The page as the window has it. What WebView2 calls back into finds the same
@@ -224,6 +210,8 @@ impl Inner {
             settings.SetIsZoomControlEnabled(false)?;
             settings.SetAreDevToolsEnabled(false)?;
             settings.SetAreHostObjectsAllowed(false)?;
+            // They come to `questioned` instead.
+            settings.SetAreDefaultScriptDialogsEnabled(false)?;
             if let Ok(settings) = settings.cast::<ICoreWebView2Settings3>() {
                 // A browser's: Ctrl+F for a search in the page, Ctrl+P, F5. Those for text stay.
                 settings.SetAreBrowserAcceleratorKeysEnabled(false)?;
@@ -232,6 +220,7 @@ impl Inner {
             on!(view, add_NewWindowRequested, NewWindowRequestedEventHandler, self, opened);
             on!(view, add_ContentLoading, ContentLoadingEventHandler, self, arrived);
             on!(view, add_WebMessageReceived, WebMessageReceivedEventHandler, self, said);
+            on!(view, add_ScriptDialogOpening, ScriptDialogOpeningEventHandler, self, questioned);
             on!(view, add_ProcessFailed, ProcessFailedEventHandler, self, failed);
             on!(controller, add_AcceleratorKeyPressed, AcceleratorKeyPressedEventHandler, self, pressed);
             on!(controller, add_MoveFocusRequested, MoveFocusRequestedEventHandler, self, tabbed_out);
@@ -418,6 +407,18 @@ impl Inner {
         Ok(())
     }
 
+    /// A dialog of the page's, which is none of Tint's and isn't shown, as on the Mac. The site asks whether it may be
+    /// left for as long as a song plays: Tint would wait for a page that is never sent for, and for good once
+    /// the answer is no. It may be left.
+    fn questioned(&self, _: &ICoreWebView2, dialog: &ICoreWebView2ScriptDialogOpeningEventArgs) -> Result<()> {
+        unsafe {
+            if ask(|to| dialog.Kind(to))? == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD {
+                dialog.Accept()?;
+            }
+        }
+        Ok(())
+    }
+
     /// One of the browser's processes has ended or hangs. It starts most of them again by itself.
     fn failed(&self, _: &ICoreWebView2, what: &ICoreWebView2ProcessFailedEventArgs) -> Result<()> {
         let kind = unsafe { ask(|to| what.ProcessFailedKind(to)) }?;
@@ -437,30 +438,12 @@ impl Inner {
         unsafe {
             let held = |key: VIRTUAL_KEY| GetKeyState(i32::from(key.0)) < 0;
             let (kind, pressed) = (ask(|to| key.KeyEventKind(to))?, VIRTUAL_KEY(ask(|to| key.VirtualKey(to))? as u16));
-            // Ctrl with Alt is AltGr, which types. Alt by itself makes a key the system's.
-            let alone = |modifier: VIRTUAL_KEY| [VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().all(|key| held(key) == (key == modifier));
-            let ours = match pressed {
-                VK_BROWSER_BACK if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN => '[',
-                VK_LEFT if kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN && alone(VK_MENU) => '[',
-                // None of the three is held. Windows repeats a key that is, and the window would come and go.
-                VK_F11 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && alone(VK_F11) => {
-                    if ask(|to| key.PhysicalKeyStatus(to))?.WasKeyDown.as_bool() {
-                        return key.SetHandled(true);
-                    }
-                    FULL_SCREEN
-                }
-                _ if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || !alone(VK_CONTROL) => return Ok(()),
-                VK_1 => '1',
-                VK_2 => '2',
-                VK_3 => '3',
-                VK_4 => '4',
-                VK_F => 'f',
-                VK_U => 'u',
-                VK_OEM_4 => '[',
-                _ => return Ok(()),
-            };
+            let Some(ours) = ours(pressed, kind, held) else { return Ok(()) };
             key.SetHandled(true)?;
-            self.line.say(Event::Key(ours));
+            // Windows repeats a key that is held, and what these four do would come and go with it.
+            if !matches!(ours, FULL_SCREEN | ',' | 's' | 'r') || !ask(|to| key.PhysicalKeyStatus(to))?.WasKeyDown.as_bool() {
+                self.line.say(Event::Key(ours));
+            }
         }
         Ok(())
     }
@@ -489,6 +472,30 @@ impl Inner {
     }
 }
 
+/// What a key pressed in the page is to the window around it, as `Event::Key` has it. None is the page's own.
+fn ours(pressed: VIRTUAL_KEY, kind: COREWEBVIEW2_KEY_EVENT_KIND, held: impl Fn(VIRTUAL_KEY) -> bool) -> Option<char> {
+    // Ctrl with Alt is AltGr, which types. Alt by itself makes a key the system's.
+    let alone = |modifier: VIRTUAL_KEY| [VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().all(|key| held(key) == (key == modifier));
+    Some(match pressed {
+        VK_BROWSER_BACK if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN => '[',
+        VK_LEFT if kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN && alone(VK_MENU) => '[',
+        // None of the three is held.
+        VK_F11 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && alone(VK_F11) => FULL_SCREEN,
+        _ if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || !alone(VK_CONTROL) => return None,
+        VK_1 => '1',
+        VK_2 => '2',
+        VK_3 => '3',
+        VK_4 => '4',
+        VK_F => 'f',
+        VK_U => 'u',
+        VK_S => 's',
+        VK_R => 'r',
+        VK_OEM_COMMA => ',',
+        VK_OEM_4 => '[',
+        _ => return None,
+    })
+}
+
 const LISTENER: usize = 1;
 
 /// Hears what the window tells the two windows and WebView2 needs to know. Windows
@@ -514,6 +521,50 @@ unsafe extern "system" fn listen(window: HWND, message: u32, first: WPARAM, seco
             let _ = RemoveWindowSubclass(window, Some(listen), LISTENER);
         }
         DefSubclassProc(window, message, first, second)
+    }
+}
+
+const PLATE: usize = 2;
+
+/// Rune's window for a view paints nothing: what shows in it until a page is drawn there is white, or an old picture of the
+/// window around it. This is what the site stands on. Windows calls it, so nothing in it may panic.
+unsafe extern "system" fn plate(window: HWND, message: u32, first: WPARAM, second: LPARAM, _: usize, _: usize) -> LRESULT {
+    // SAFETY: Windows gives what it is to be painted on, and the brush is Windows' own.
+    unsafe {
+        if message == WM_ERASEBKGND {
+            let (onto, dark, mut room) = (HDC(first.0 as *mut _), ground(""), RECT::default());
+            let _ = GetClientRect(window, &mut room);
+            SetDCBrushColor(onto, COLORREF(u32::from_le_bytes([dark.R, dark.G, dark.B, 0])));
+            FillRect(onto, &room, HBRUSH(GetStockObject(DC_BRUSH).0));
+            return LRESULT(1);
+        }
+        if message == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(window, Some(plate), PLATE);
+        }
+        DefSubclassProc(window, message, first, second)
+    }
+}
+
+impl Web {
+    fn new(place: Place) -> Option<Web> {
+        let Place { slot, folder, line, address } = place;
+        // SAFETY: the window is this thread's, and what `plate` needs is its own.
+        let _ = unsafe { SetWindowSubclass(window(&slot)?, Some(plate), PLATE, 0) };
+        // SAFETY: asks nothing of the caller. WebView2 asks it of the thread it is made
+        // on, and a thread that has done it for something else may do it again.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        Some(Web(Rc::new(Inner {
+            slot,
+            folder,
+            line,
+            address: RefCell::new(address),
+            life: RefCell::new(Life::Waiting),
+            heard: Cell::new(None),
+            drawn: Cell::new(true),
+            zoom: Cell::new(1.0),
+            ended: Cell::new(false),
+            leaving: Cell::new(false),
+        })))
     }
 }
 
@@ -607,8 +658,12 @@ impl Drop for Web {
 }
 
 #[cfg(test)]
+#[path = "windows/view.rs"]
+mod view;
+#[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
 
     #[test]
     fn only_the_site_itself_stands_on_black() {
@@ -616,6 +671,29 @@ mod tests {
         assert_eq!([light(""), light(address::PLAYER)], [3, 3]);
         for form in ["consent.youtube.com", "consent.google.com", "accounts.google.com", "www.youtube.com"] {
             assert_eq!(light(form), 255, "{form}");
+        }
+    }
+
+    /// `tint_ui::menus` has them all. The arrows with Ctrl aren't here: in a field of the site's they go from word to word.
+    #[test]
+    fn the_windows_own_keys_are_its_own_in_the_page_too() {
+        let (down, system) = (COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN);
+        let with = |held: &'static [VIRTUAL_KEY]| move |key| held.contains(&key);
+        let keys = [
+            (VK_OEM_COMMA, ','), (VK_OEM_4, '['), (VK_F, 'f'), (VK_1, '1'), (VK_2, '2'), (VK_3, '3'), (VK_4, '4'), (VK_U, 'u'), (VK_S, 's'), (VK_R, 'r'),
+        ];
+        for (key, letter) in keys {
+            assert_eq!(ours(key, down, with(&[VK_CONTROL])), Some(letter), "Ctrl and {letter}");
+            // Typed, by AltGr as well, and with Shift, which makes it another.
+            for held in [&[][..], &[VK_CONTROL, VK_MENU], &[VK_CONTROL, VK_SHIFT], &[VK_SHIFT]] {
+                assert_eq!(ours(key, down, with(held)), None, "{letter} with {held:?}");
+            }
+        }
+        assert_eq!(ours(VK_LEFT, system, with(&[VK_MENU])), Some('['));
+        assert_eq!(ours(VK_BROWSER_BACK, down, with(&[])), Some('['));
+        assert_eq!(ours(VK_F11, down, with(&[])), Some(FULL_SCREEN));
+        for held in [&[][..], &[VK_CONTROL]] {
+            assert_eq!([VK_LEFT, VK_RIGHT].map(|key| ours(key, down, with(held))), [None; 2], "{held:?}");
         }
     }
 }

@@ -188,21 +188,21 @@ struct Painter {
 
 impl Painter {
     /// `None` as well on a card that can't draw it.
-    fn new(card: &Card, behind: Behind, gone: Gone<'_>) -> Option<Painter> {
+    fn new(card: &Card, behind: Behind, gone: Gone<'_>) -> Option<Box<Painter>> {
         let (behind::Look { label, source, field }, clear) = (behind::look(behind), behind.uncovers());
         gpu::sound(&card.device, label, || {
             let mut quads = (!gone()).then(|| Blit::among(&card.device, label, &source, size_of::<Numbers>() as u64, 1 + u32::from(clear)))?;
             for format in card.fit.formats {
                 quads.ready(&card.device, format, card.cache.as_ref());
             }
-            Some(Painter { quads, field, clear })
+            Some(Box::new(Painter { quads, field, clear }))
         })
     }
 }
 
 enum Made {
     NotYet,
-    Ready(Painter),
+    Ready(Box<Painter>),
     /// Its shader can't be made on this card. The version that was there before stays.
     Never,
 }
@@ -249,7 +249,7 @@ pub(crate) struct Bands {
     card: Card,
     /// By `Behind::ALL`. One is made with all that the window opens with, and the others as they are chosen.
     looks: [Made; Behind::ALL.len()],
-    making: Option<Making<Painter>>,
+    making: Option<Making<Box<Painter>>>,
     /// A shader was made since the compositor asked.
     fresh: bool,
     /// The one that is drawn: the chosen one as soon as its shader is there.

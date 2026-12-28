@@ -10,7 +10,7 @@ use crate::icons::{ADD, MORE, SAVED};
 use crate::model::{ArtistRef, Kept, Track};
 use crate::motion::{BOUNCE, answers, replaces};
 use crate::navigation::{Route, Service, Surface};
-use crate::theme::{BLACK, INK, Scale, TERTIARY, TROUBLE, WHITE, accent};
+use crate::theme::{BLACK, INK, Scale, TERTIARY, TROUBLE, WHITE, accent, accent_ink};
 use crate::words::{fill, t};
 use rune::{Align, Color, El, Link, LinkPaint, PointerPress, PopupEntry, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, icon, row};
 
@@ -102,10 +102,11 @@ pub(crate) fn titles(app: &Tint, track: &Track, width: f32, lit: bool, linked: b
     let (gap, pad) = (s.px(5.0), s.px(3.0));
     let room = if track.explicit { width - gap - pad * 2.0 - s.wide("E", 9.0, 700.0) } else { width };
     let title = s.line(&track.name, 13.0, 600.0, 0.98, room.max(0.0)).shrink();
-    let mut title = row().w_full().center_y().gap(gap).child(if lit { title.color(accent()) } else { title });
+    let mut title = row().w_full().center_y().gap(gap).child(if lit { title.color(accent_ink()) } else { title });
     if track.explicit {
-        let letter = s.label("E", 9.0, 700.0, 1.0).color(BLACK).label(t("Explicit"));
-        title = title.child(el().h(s.px(12.0)).px(pad).radius(2.0).center().fill(WHITE.alpha(TERTIARY)).child(letter));
+        // Windows has a text read out as it is written, whatever name it was given.
+        let letter = s.label("E", 9.0, 700.0, 1.0).color(BLACK).a11y_hidden();
+        title = title.child(el().role("img").label(t("Explicit")).h(s.px(12.0)).px(pad).radius(2.0).center().fill(WHITE.alpha(TERTIARY)).child(letter));
     }
     let (weight, opacity) = (400.0, 0.63);
     let names = if linked {
@@ -276,7 +277,7 @@ impl Menu {
             }
             "add" => sheet::open(app, tx, track, &near),
             "album" => match track.album.as_ref().and_then(|album| album.uri.as_deref()) {
-                Some(album) => leave(app, album),
+                Some(album) => leave(app, tx, album),
                 None => app.send(tx, Intent::OpenAlbumOf(song)),
             },
             "copy" => {
@@ -294,17 +295,19 @@ impl Menu {
             artist => {
                 let artist = artist.strip_prefix("artist-").and_then(|at| track.artists.get(at.parse::<usize>().ok()?));
                 if let Some(uri) = artist.and_then(|artist| artist.uri.as_deref()) {
-                    leave(app, uri);
+                    leave(app, tx, uri);
                 }
             }
         }
     }
 }
 
-/// Goes to the page at `uri`, out of the panel the menu was opened in.
-fn leave(app: &mut Tint, uri: &str) {
+/// Goes to the page at `uri`, out of the panel the menu was opened in. The menu would hand the keyboard back to
+/// what had it before, and Search's field opens Search with it.
+fn leave(app: &mut Tint, tx: &mut Tx, uri: &str) {
     if app.nav.open(uri) {
         app.toolbar.open = None;
+        super::to_top(tx);
     }
 }
 

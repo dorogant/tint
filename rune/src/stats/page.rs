@@ -4,7 +4,7 @@
 use super::board::{board, meter};
 use super::{Own, Ranking, Stats, dates};
 use crate::app::{Intent, Tint};
-use crate::components::{WHITE, accent, cover};
+use crate::components::{WHITE, cover};
 use crate::controls::{Kit, Segment, segmented};
 use crate::form;
 use crate::backdrop::band::Of;
@@ -15,7 +15,7 @@ use crate::library::{collection, gleam, home, leads};
 use crate::library::song::{answering, keep};
 use crate::model::{Account, Entry, Loadable, Play};
 use crate::settings::Range;
-use crate::theme::{Scale, hover};
+use crate::theme::{Scale, accent_ink, hover};
 use crate::words::{fill, length, number, relay, t};
 use rune::{Color, El, Tx, col, el, row, spacer};
 use tint_history::{ListeningStats, Period, StatArtist};
@@ -58,7 +58,8 @@ fn source(s: Scale, width: f32, wide: bool, badge: &str, note: String, picker: E
     let content = if wide {
         line.child(note.shrink().min_w(0.0)).child(spacer()).child(picker)
     } else {
-        col().w_full().gap(s.px(12.0)).child(line.child(spacer()).child(picker)).child(note)
+        // In Ukrainian the largest sizes leave the picker no room beside the badge.
+        col().w_full().gap(s.px(12.0)).child(line.flex_wrap().child(spacer()).child(picker)).child(note)
     };
     // Room above and below the picker for its glass to swell into.
     plate(s, width).py(s.px(11.0)).child(content)
@@ -129,7 +130,7 @@ fn card(app: &Tint, s: Scale, width: f32, face: usize) -> El {
         .radius(corner)
         .child(fx::under(fx::mesh_of(colors, seed), corner))
         .children(lit)
-        .child(el().absolute(0.0, 0.0).w_full().h_full().radius(corner).fill(Color::srgb(0x080a10).alpha(0.34)))
+        .child(el().key("card-veil").absolute(0.0, 0.0).w_full().h_full().radius(corner).fill(Color::srgb(0x080a10).alpha(0.34)))
 }
 
 fn tiles(app: &Tint, s: Scale, numbers: &ListeningStats, width: f32, wide: bool) -> El {
@@ -152,8 +153,8 @@ fn tiles(app: &Tint, s: Scale, numbers: &ListeningStats, width: f32, wide: bool)
                 card(app, s, cell, line_index * columns + index)
                     .py(s.px(14.0))
                     .gap(s.px(6.0))
-                    .child(s.label(*title, 12.0, 500.0, 0.78))
-                    .child(figure.h(s.px(32.0)).w_full().truncate()),
+                    .child(s.label(*title, 12.0, 500.0, 0.78).key("card-title"))
+                    .child(figure.key("card-figure").h(s.px(32.0)).w_full().truncate()),
             );
         }
         grid = grid.child(line);
@@ -187,7 +188,7 @@ fn ranked(s: Scale, width: f32, index: usize, key: String, name: &str, lights: O
         .hover_group_pointer()
         .hover_fill(hover())
         .children(lights)
-        .child(row().w(s.px(NUMBER)).child(spacer()).child(s.digits((index + 1).to_string(), 12.0, 500.0, 0.52)))
+        .child(row().key("ranked-place").w(s.px(NUMBER)).child(spacer()).child(s.digits((index + 1).to_string(), 12.0, 500.0, 0.52)))
 }
 
 /// How wide a row's place in the ranking is, and what is between the parts of it.
@@ -242,7 +243,7 @@ fn songs(app: &Tint, own: &Own, period: Period, width: f32) -> El {
             .shrink()
             .min_w(0.0)
             .gap(s.px(2.0))
-            .child(if playing == Some(track.uri.as_str()) { name.color(accent()) } else { name })
+            .child(if playing == Some(track.uri.as_str()) { name.color(accent_ink()) } else { name })
             .child(s.line(&track.artist_line(), 12.0, 400.0, 0.66, room).w_full());
         let from = s.plate + s.px(NUMBER) + s.px(APART);
         let light = gleam::ribs(app, track.art.as_ref(), &track.uri, Cast::row(s, from, side), s.px(8.0)).filter(|_| track.playable);
@@ -266,7 +267,8 @@ fn songs(app: &Tint, own: &Own, period: Period, width: f32) -> El {
         let times = s.digits(times, 12.0, 500.0, 0.68).help(length(counted.seconds));
         let kept = format!("top-song-{index}-keep");
         let row = answering(row, track, kept.clone());
-        list = list.child(row.child(art).child(names).child(spacer()).child(keep(app, kept, track, star, false)).child(times));
+        let row = row.child(art.key("ranked-art")).child(names.key("ranked-names")).child(spacer());
+        list = list.child(row.child(keep(app, kept, track, star, false)).child(times.key("ranked-times")));
     }
     list
 }
@@ -310,7 +312,8 @@ fn ranked_by_spotify(app: &Tint, ranking: &Ranking, width: f32) -> El {
     }
     let mut lists = col().gap(s.section_gap).mt(s.px(8.0));
     if !ranking.artists.cards.is_empty() {
-        lists = lists.child(home::shelf(app, &ranking.artists, 0, width));
+        // Each stretch has a strip of its own, which begins at its first.
+        lists = lists.child(home::shelf(app, &ranking.artists, app.settings.stats_range as usize, width));
     }
     if count > 0 {
         let shown = if app.stats.all_songs { count } else { count.min(FIRST_SONGS) };

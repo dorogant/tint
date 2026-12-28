@@ -396,7 +396,7 @@ impl Renderer {
         }
         let glazed = || {
             let mut sheet = Sheet::new(device);
-            sheet.ready(device, card.fit.formats, cache);
+            sheet.ready(device, card.fit.formats[0], cache);
             Some(sheet)
         };
         // At once, for what `gpu::at_once` says.

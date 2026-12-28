@@ -11,10 +11,10 @@ use crate::icons::{BACK, BACKDROP, CAPTION, PALETTE, SCREEN, SETTINGS};
 use crate::model::ConnectSection;
 use crate::motion::{BOUNCE, answers, turns};
 use crate::navigation::{Service, Surface};
-use crate::theme::{WHITE, accent};
+use crate::theme::{Scale, WHITE, accent};
 use crate::words::{fill, t};
 use crate::youtube::Action;
-use rune::{ChromeInsets, El, Icon, Tx, el, row, spacer};
+use rune::{Align, ChromeInsets, Curve, Easing, El, Icon, Side, Transition, Tx, Vec2, el, row, spacer};
 
 /// What the toolbar keeps between view builds. Which popover is open is the
 /// interface's: closing one asks the backend for nothing. One at a time: the
@@ -37,7 +37,7 @@ impl ToolbarState {
     }
 
     /// Puts away whichever popover is open.
-    pub(crate) fn close(&mut self) {
+    pub fn close(&mut self) {
         (self.open, self.visuals, self.appearance, self.cover) = (None, false, false, false);
     }
 }
@@ -75,8 +75,7 @@ pub fn toolbar(app: &Tint, width: f32, chrome: ChromeInsets) -> El {
     let strip = s.px(TOOLBAR);
     // With as much of the strip over it as under it in whole points: with half a point its hair of light
     // lay between two rows of a screen that has one to the point.
-    let height = s.px(GLASS);
-    let height = height + (strip - height) % 2.0;
+    let height = tool_size(s);
     let gap = s.px(12.0);
     // The Mac's round buttons want more air beside them than Windows' square ones,
     // which bring their own.
@@ -242,7 +241,34 @@ fn toggle(app: &mut Tint, tx: &mut Tx, key: &str, which: fn(&mut ToolbarState) -
     let open = !*which(toolbar);
     toolbar.close();
     *which(toolbar) = open;
-    if open {
+    if tx.by_keys() {
+        tx.instant();
+    } else if open {
         app.answer(tx, key);
     }
+}
+
+fn tool_size(s: Scale) -> f32 {
+    let height = s.px(GLASS);
+    height + (s.px(TOOLBAR) - height) % 2.0
+}
+
+pub(crate) fn tool_panel(app: &Tint, tool: &'static str, width: f32) -> El {
+    let s = app.scale();
+    let panel = s.popover()
+        .w(width)
+        .anchored_fit(tool, Side::Bottom, Align::End, s.px(8.0))
+        .modal_tx(true, |app: &mut Tint, tx: &mut Tx| {
+            app.toolbar.close();
+            if tx.by_keys() {
+                tx.instant();
+            }
+        });
+    let (turn, arrive, leave) = if app.still.get() {
+        (Transition::opacity(), 0.1, 0.1)
+    } else {
+        let anchor = Vec2::new(1.0 - tool_size(s) / (2.0 * width), 0.0);
+        (Transition::scale_anchor(0.97, anchor), 0.18, 0.12)
+    };
+    panel.transition(turn).transition_motion(Curve::tween(arrive, Easing::EASE_OUT), Curve::tween(leave, Easing::EASE_IN))
 }

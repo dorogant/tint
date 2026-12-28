@@ -94,6 +94,7 @@ pub struct Connect {
     /// False until the listener has granted the playback scopes.
     pub permitted: bool,
     pub loading: bool,
+    /// Why there is no list, or why nothing came of the last press in the one there is.
     pub error: Option<String>,
     /// The song the queue reports as on, which can differ from the player bar
     /// until the two have agreed.
@@ -112,7 +113,7 @@ pub struct Connect {
 
 impl Connect {
     pub fn can_transfer(&self, device: &Device) -> bool {
-        self.permitted && !self.loading && self.error.is_none() && self.transferring.is_none()
+        self.permitted && !self.loading && self.transferring.is_none()
             && !device.id.is_empty() && !device.restricted && !device.active
     }
 }
@@ -450,8 +451,8 @@ pub struct Collection {
     pub about: String,
     /// The year an album came out.
     pub year: Option<String>,
-    /// An album that is one song, or a few around it.
-    pub single: bool,
+    /// What kind of release an album is.
+    pub release: ReleaseKind,
     /// What an artist plays.
     pub genres: Vec<String>,
     pub art: Option<ArtId>,
@@ -485,7 +486,7 @@ impl Collection {
             artists: Vec::new(),
             about: String::new(),
             year: None,
-            single: false,
+            release: ReleaseKind::Album,
             genres: Vec::new(),
             art: None,
             entries: Vec::new(),
@@ -624,6 +625,12 @@ pub struct HiddenArtist {
 
 impl Library {
     pub const SONGS: &'static str = "spotify:collection:tracks";
+
+    /// The page behind the address Spotify says something plays from. It has Liked Songs at one of its own, with
+    /// whose they are in it.
+    pub fn named(uri: &str) -> &str {
+        if uri.starts_with("spotify:user:") && uri.ends_with(":collection") { Library::SONGS } else { uri }
+    }
 
     pub fn collection(&self, uri: &str) -> &Loadable<Collection> {
         const IDLE: &Loadable<Collection> = &Loadable::Idle;
@@ -1091,9 +1098,9 @@ pub enum Play {
     InContext { context: String, track: Track, index: Option<usize> },
     /// A song by itself, with nothing queued after it by Tint.
     Track(Track),
-    /// The song at `at` of `songs`, then the ones after it: a list the listener
-    /// has put in another order or searched, which the service doesn't know.
-    Among { songs: Vec<String>, at: usize, track: Track },
+    /// The song at `at` of `songs`, then the ones after it: the list on `page` as the
+    /// listener has put it in another order or searched it, which the service doesn't know.
+    Among { page: String, songs: Vec<String>, at: usize, track: Track },
     /// A whole playlist or album from its first song, or shuffled.
     Context { uri: String, shuffled: bool },
 }
@@ -1104,6 +1111,14 @@ impl Play {
         match self {
             Play::InContext { track, .. } | Play::Track(track) | Play::Among { track, .. } => Some(track),
             Play::Context { .. } => None,
+        }
+    }
+
+    /// The page it is started from.
+    pub fn page(&self) -> Option<&str> {
+        match self {
+            Play::InContext { context: page, .. } | Play::Context { uri: page, .. } | Play::Among { page, .. } => Some(page),
+            Play::Track(_) => None,
         }
     }
 }

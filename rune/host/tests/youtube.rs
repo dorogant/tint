@@ -30,15 +30,19 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod mac {
     use crate::vault::Vault;
+    use crate::youtube::made_up::{NEWER, PAGE, PLAYER, SONG};
     use crate::youtube::{YouTube, system::Web};
     use block2::RcBlock;
-    use objc2::MainThreadMarker;
     use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSError, NSRunLoop, NSString, NSURL, NSURLRequest};
+    use objc2::runtime::{AnyObject, Sel};
+    use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+    use objc2_app_kit::{
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSView,
+        NSWindow, NSWindowStyleMask,
+    };
+    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSError, NSPoint, NSRect, NSRunLoop, NSSize, NSString, NSURL, NSURLRequest};
     use objc2_web_kit::{WKContentWorld, WKWebView, WKWebsiteDataStore};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -48,80 +52,6 @@ mod mac {
     use tint_ui::navigation::Service;
     use tint_ui::transport::{Command, Playback, Repeat};
     use tint_ui::youtube::{Action, Place, Stage};
-
-    const SONG: &str = "https://music.youtube.com/watch?v=01234abc-_Z";
-
-    /// The site's page as far as the script knows it.
-    const PAGE: &str = r#"
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'">
-        <ytmusic-app-layout><i id="content" class="ytmusic-app"></i></ytmusic-app-layout>
-        <ytmusic-nav-bar><ytmusic-search-box><input></ytmusic-search-box></ytmusic-nav-bar>
-        <i id="guide"><ytmusic-guide-entry-renderer active>Home</ytmusic-guide-entry-renderer>
-          <ytmusic-guide-entry-renderer>Explore</ytmusic-guide-entry-renderer><ytmusic-guide-entry-renderer>Library</ytmusic-guide-entry-renderer></i>
-        <ytmusic-player-bar repeat-mode="NONE"><span class="title">Test song</span><span class="byline"><a>Singer</a></span>
-          <button class="next-button"></button><button class="previous-button"></button>
-          <yt-icon-button class="repeat"></yt-icon-button><yt-icon-button class="shuffle"></yt-icon-button>
-          <i id="like-button-renderer" like-status="INDIFFERENT"><i id="button-shape-like"><button></button></i></i>
-          <i class="toggle-player-page-button"></i>
-          <i id="progress-bar" value="0"></i><i id="volume-slider" value="100"></i></ytmusic-player-bar>
-        <a id="out" href="https://example.com/elsewhere">Out</a>
-        <i id="movie_player"><a class="ytp-title-link"></a></i>
-        <script>ytcfg.set({"LOGGED_IN": false, "DEVICE": ""});</script>
-        <video></video>
-    "#;
-
-    /// A player in the page that only pretends: it changes its marks and says so, as the site's does.
-    const PLAYER: &str = r"
-        const video = document.querySelector('video');
-        Object.defineProperties(video, {
-            paused: {value: true, writable: true}, ended: {value: false, writable: true}, duration: {value: 240},
-            currentTime: {value: 1.25, writable: true}, volume: {value: 1, writable: true}
-        });
-        const fire = name => video.dispatchEvent(new Event(name));
-        video.pause = () => { video.paused = true; fire('pause'); };
-        video.play = () => { video.paused = false; video.ended = false; fire('playing'); };
-        const bar = document.querySelector('ytmusic-player-bar'), like = bar.querySelector('#like-button-renderer');
-        const title = text => bar.querySelector('.title').textContent = text;
-        bar.querySelector('.next-button').onclick = () => document.title = 'next';
-        bar.querySelector('.previous-button').onclick = () => document.title = 'previous';
-        // Repeat steps its mode, the others flip a mark.
-        bar.querySelector('.repeat').onclick = () => bar.setAttribute('repeat-mode', {NONE: 'ALL', ALL: 'ONE', ONE: 'NONE'}[bar.getAttribute('repeat-mode')]);
-        bar.querySelector('.shuffle').onclick = () => bar.dataset.shuffled = (Number(bar.dataset.shuffled) || 0) + 1;
-        like.querySelector('button').onclick = () => like.setAttribute('like-status', like.getAttribute('like-status') === 'LIKE' ? 'INDIFFERENT' : 'LIKE');
-        video.pause();
-        typeof window.tintControl;
-    ";
-
-    /// The site's newer bar, which some accounts have in the other's place since December 2026: read off the site, with
-    /// the numbers it finds its own buttons by. None of the older one's names are in it.
-    const NEWER: &str = r#"
-        bar.remove();
-        const layout = document.querySelector('ytmusic-app-layout'), film = document.querySelector('#movie_player');
-        layout.insertAdjacentHTML('beforeend', `<ytmusic-miniplayer slot="player-bar" class="ytMusicMiniPlayerHost">
-            <div class="ytMusicMiniPlayerProgressBarWrapper"><input type="range" class="ytMusicMiniPlayerProgressBar" aria-valuetext="0:09 of 3:34"></div>
-            <div class="ytmusicTrackInfoTitle"><span>Test song</span></div><div class="ytmusicTrackInfoByline"><a>Singer</a></div>
-            <div client-ve-type="45468"><button aria-pressed="false" aria-label="Losowo"></button></div>
-            <div client-ve-type="36840"><button aria-label="Wstecz"></button></div>
-            <div client-ve-type="54213"><button aria-label="Pauza"></button></div>
-            <div client-ve-type="36841"><button aria-label="Dalej"></button></div>
-            <div client-ve-type="51548"><button aria-pressed="false" aria-label="Bez powtarzania" aria-disabled="false"></button></div>
-            <like-button-view-model><button aria-pressed="false"></button></like-button-view-model>
-            <dislike-button-view-model><button aria-pressed="false"></button></dislike-button-view-model>
-            <div class="ytMusicMiniPlayerVolumePopup"><input type="range" value="100" aria-valuenow="100"></div></ytmusic-miniplayer>`);
-        const mini = layout.querySelector('ytmusic-miniplayer'), at = number => mini.querySelector(`[client-ve-type="${number}"] button`);
-        at(36841).onclick = () => document.title = 'next';
-        at(36840).onclick = () => document.title = 'previous';
-        at(45468).onclick = () => at(45468).ariaPressed = String(at(45468).ariaPressed !== 'true');
-        const modes = ['Bez powtarzania', 'Powtarzaj wszystko', 'Powtarzaj jeden'];
-        at(51548).onclick = () => {
-            const next = (modes.indexOf(at(51548).ariaLabel) + 1) % 3;
-            Object.assign(at(51548), {ariaLabel: modes[next], ariaPressed: String(next > 0)});
-        };
-        const heart = mini.querySelector('like-button-view-model button');
-        heart.onclick = () => heart.ariaPressed = String(heart.ariaPressed !== 'true');
-        // The bar itself opens the song's page, wherever none of its buttons is.
-        mini.onclick = event => { if (!event.target.closest('button, input')) layout.toggleAttribute('player-page-open'); };
-    "#;
 
     struct Bench {
         youtube: YouTube,
@@ -246,10 +176,37 @@ mod mac {
         }
     }
 
+    define_class!(
+        /// Rune's view as far as the keyboard goes: it takes every order that comes up to it for its own. And a menu's
+        /// item is for it, which it counts.
+        // SAFETY: NSView may be subclassed on the main thread, and this has no `Drop` of its own.
+        #[unsafe(super(NSView))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = Cell<usize>]
+        struct Greedy;
+
+        impl Greedy {
+            #[unsafe(method(doCommandBySelector:))]
+            fn order(&self, _: Sel) {}
+
+            #[unsafe(method(undo:))]
+            fn undo(&self, _: Option<&AnyObject>) {}
+
+            #[unsafe(method(redo:))]
+            fn redo(&self, _: Option<&AnyObject>) {}
+
+            #[unsafe(method(chosen:))]
+            fn chosen(&self, _: Option<&AnyObject>) {
+                self.ivars().set(self.ivars().get() + 1);
+            }
+        }
+    );
+
     pub fn run() {
         let mtm = MainThreadMarker::new().expect("the main thread");
+        let app = NSApplication::sharedApplication(mtm);
         // Nothing in the Dock and nothing in front.
-        NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
         let mut bench = Bench::open(mtm);
 
         let slot = bench.state.youtube.slot.clone().expect("a slot");
@@ -362,10 +319,10 @@ mod mac {
             bench.until("the site's own menu", |bench| bench.state.youtube.place == Some(place));
         }
         assert_eq!(bench.script(shown), "true,false", "Tint's bar is there instead");
-        assert_eq!(bench.script("const next = bar.querySelector('.next-button'); bar.setAttribute('is-advertisement', ''); next.remove(); fire('durationchange'); ''"), "");
+        assert_eq!(bench.script("const next = bar.querySelector('.next-button'); advertise(true); next.remove(); fire('durationchange'); ''"), "");
         bench.until("an advertisement without Next", |bench| bench.youtube.advert());
         assert_eq!(bench.script(shown), "true,true", "an advertisement keeps the bar it comes with");
-        assert_eq!(bench.script("bar.removeAttribute('is-advertisement'); bar.remove(); fire('playing'); ''"), "");
+        assert_eq!(bench.script("advertise(false); bar.remove(); fire('playing'); ''"), "");
         bench.until("the song before its controls", |bench| !bench.youtube.advert());
         assert!(!bench.state.youtube.strange && !bench.state.youtube.site_bar);
         assert_eq!(bench.script("document.body.append(bar); fire('playing'); ''"), "");
@@ -390,20 +347,51 @@ mod mac {
         bench.until("repeat one", |bench| bench.state.player.transport.repeat == Repeat::Track);
         assert_eq!(bench.script("bar.dataset.shuffled"), "1");
         assert!(!bench.youtube.advert());
-        bench.script("bar.setAttribute('is-advertisement', ''); document.title = ''; fire('durationchange'); ''");
+        bench.script("advertise(true); document.title = ''; fire('durationchange'); ''");
         bench.until("the advertisement", |bench| bench.youtube.advert());
         bench.send(Intent::Seek { generation: first, position_ms: 99_000.0 });
         bench.press(Command::Next);
         assert_eq!(bench.script("[video.currentTime, document.title].join()"), "12.5,");
-        bench.script("bar.removeAttribute('is-advertisement'); fire('durationchange'); ''");
+        bench.script("advertise(false); fire('durationchange'); ''");
         bench.until("the song after it", |bench| !bench.youtube.advert());
         bench.press(Command::Next);
         assert_eq!(bench.script("document.title"), "next");
         println!("ok: repeat, shuffle and a like are pressed on the site's bar and read back, and an advertisement is told from a song and can't be passed");
 
-        bench.script("bar.querySelector('#volume-slider').setAttribute('value', '50'); ''");
-        bench.until("the site's own volume", |bench| bench.state.player.volume > 0.89);
-        assert_eq!(bench.state.settings.volume, bench.state.player.volume);
+        // The site stops a page that nobody has touched for a while, and goes by these. A click made by script is none of them.
+        bench.script("let touched = 0; for (const name of ['keydown', 'keyup', 'mousedown', 'mouseup']) document.addEventListener(name, () => touched++); ''");
+        bench.press(Command::Next);
+        bench.send(Intent::Seek { generation: first, position_ms: 12_500.0 });
+        bench.send(Intent::Volume(0.6));
+        assert_eq!(bench.script("String(touched)"), "3");
+
+        let loud = "[video.volume.toFixed(4), knob.getAttribute('value'), video.muted].join()";
+        // The site sets its own volume with the next song and in the middle of one. It doesn't always say so.
+        bench.send(Intent::Volume(0.7));
+        assert_eq!(bench.script(loud), "0.1250,37,false", "the site's slider goes along");
+        for said in ["", "video.volume = 1; setTimeout(() => fire('volumechange')); ''", "video.volume = 1; fire('timeupdate'); ''"] {
+            bench.script(said);
+            bench.rest();
+            assert_eq!(bench.script(loud), "0.1250,37,false", "{said}");
+        }
+        assert_eq!(bench.state.player.volume, 0.7);
+        // Quieter by a key of the site's, muted by it and back.
+        bench.script("slide(27); ''");
+        bench.until("the site's own volume", |bench| bench.state.player.volume < 0.65);
+        assert_eq!(bench.script(loud), "0.0700,27,false");
+        let quieter = bench.state.player.volume;
+        assert_eq!(bench.state.settings.volume, quieter);
+        bench.script("mute(true); ''");
+        bench.until("its mute", |bench| bench.state.player.volume == 0.0);
+        bench.script("mute(false); ''");
+        bench.until("the sound", |bench| bench.state.player.volume > 0.0);
+        assert_eq!((bench.state.player.volume, bench.script(loud).as_str()), (quieter, "0.0700,27,false"));
+        // And muted by Tint, below the first of the site's steps, and at the top.
+        for (level, heard) in [(0.0, "0.0000,0,true"), (0.2, "0.0030,2,false"), (1.0, "1.0000,100,false")] {
+            bench.send(Intent::Volume(level));
+            bench.rest();
+            assert_eq!((bench.script(loud).as_str(), bench.state.player.volume), (heard, level));
+        }
         let quiet = bench.woken.load(Ordering::Relaxed);
         bench.script("for (let second = 1; second < 20; second++) bar.querySelector('#progress-bar').setAttribute('value', second); ''");
         bench.rest();
@@ -414,8 +402,10 @@ mod mac {
         bench.script("history.pushState({}, '', '/library'); fire('durationchange'); ''");
         bench.rest();
         assert_eq!((bench.song().0, bench.state.player.generation), ("ytmusic:track:01234abc-_Z", first));
-        bench.script("title('Next song'); fire('durationchange'); ''");
+        bench.script("touched = 0; title('Next song'); fire('durationchange'); ''");
         bench.until("the next song", |bench| bench.song().1 == "Next song");
+        bench.rest();
+        assert_eq!(bench.script("String(touched)"), "0", "told the volume again, the page wasn't touched by anybody");
         assert!(bench.song().0.starts_with("ytmusic:player:"), "a song without a number goes by its name");
         assert_eq!(bench.state.player.generation, first + 1);
         bench.script("video.ended = true; video.paused = true; fire('ended'); ''");
@@ -440,10 +430,10 @@ mod mac {
         bench.script("title('Fourth song'); fire('durationchange'); ''");
         bench.until("the fourth song", |bench| bench.song().1 == "Fourth song");
         assert!(bench.song().0.starts_with("ytmusic:player:"), "the last song's link isn't its own");
-        bench.script("bar.setAttribute('is-advertisement', ''); link.href = 'https://music.youtube.com/watch?v=99999abc-_Z'; title('Fifth song'); fire('durationchange'); ''");
+        bench.script("advertise(true); link.href = 'https://music.youtube.com/watch?v=99999abc-_Z'; title('Fifth song'); fire('durationchange'); ''");
         bench.until("the fifth song", |bench| bench.song().1 == "Fifth song");
         assert!(bench.song().0.starts_with("ytmusic:player:"), "nor is an advertisement's");
-        bench.script("bar.removeAttribute('is-advertisement'); link.href = 'https://music.youtube.com/watch?v=51234abc-_Z'; video.currentTime = 2; fire('durationchange'); ''");
+        bench.script("advertise(false); link.href = 'https://music.youtube.com/watch?v=51234abc-_Z'; video.currentTime = 2; fire('durationchange'); ''");
         bench.until("its number", |bench| bench.song().0 == "ytmusic:track:51234abc-_Z");
         assert_eq!(bench.state.player.generation, first + 5, "the advertisement was no song of its own");
         println!("ok: a song has its number on whatever page the site shows");
@@ -469,13 +459,24 @@ mod mac {
         }
         assert_eq!(bench.script("const reached = heard; heard = 0; String(reached)"), "3");
         assert_eq!(bench.script(&key("document.querySelector('#progress-bar')", "f", "KeyF", "")), "false");
-        // What is typed in keeps them, and so does one with ⌘, and whoever goes about with Tab.
+        // What is typed in keeps them, and so does whoever goes about with Tab.
         assert_eq!(bench.script(&key("document.querySelector('input')", "ArrowRight", "ArrowRight", "")), "true");
         assert_eq!(bench.script(&key("document.querySelector('input')", "f", "KeyF", "")), "true");
-        assert_eq!(bench.script(&key("document.body", "ArrowRight", "ArrowRight", "metaKey: true")), "true");
         assert_eq!(bench.script(&key("document.body", "Tab", "Tab", "")), "true");
         assert_eq!(bench.script(&key("document.body", "ArrowRight", "ArrowRight", "")), "true");
-        assert_eq!(bench.script("String(heard)"), "5");
+        assert_eq!(bench.script("String(heard)"), "4");
+        // With ⌘, or Ctrl on Windows, they are the menu's keys for the same, wherever the keyboard is but where one types.
+        let menu = if cfg!(target_os = "macos") { "metaKey: true" } else { "ctrlKey: true" };
+        for (name, command) in [("ArrowRight", Command::Next), ("ArrowLeft", Command::Previous)] {
+            assert_eq!(bench.script(&key("document.querySelector('#progress-bar')", name, name, menu)), "false");
+            bench.until(name, |bench| !bench.pressed.is_empty());
+            assert_eq!(std::mem::take(&mut bench.pressed), [command]);
+            assert_eq!(bench.script(&key("document.querySelector('input')", name, name, menu)), "true");
+        }
+        assert_eq!(bench.script(&key("document.body", "f", "KeyF", menu)), "true", "the menu's own");
+        assert_eq!(bench.script(&key("document.body", "ArrowRight", "ArrowRight", "altKey: true")), "true");
+        bench.rest();
+        assert!(bench.pressed.is_empty());
         bench.script("document.dispatchEvent(new PointerEvent('pointerdown')); ''");
         bench.script("document.activeElement.blur(); document.querySelector('input').value = 'last time'; ''");
         // On a Ukrainian keyboard the key has another letter.
@@ -494,29 +495,56 @@ mod mac {
         assert!(bench.pressed.is_empty());
         println!("ok: the arrows are the songs' in the page as well, and F goes to its search");
 
+        // In a window that is never shown, with the keyboard in the page.
+        let place = NSRect::new(NSPoint::ZERO, NSSize::new(400.0, 300.0));
+        let greedy = Greedy::alloc(mtm).set_ivars(Cell::new(0));
+        // SAFETY: NSView's and NSWindow's own beginnings. The window is let go by its last owner, which is this.
+        let (greedy, window): (Retained<Greedy>, _) = unsafe {
+            let window = NSWindow::alloc(mtm);
+            let window = NSWindow::initWithContentRect_styleMask_backing_defer(window, place, NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered, false);
+            window.setReleasedWhenClosed(false);
+            (msg_send![super(greedy), initWithFrame: place], window)
+        };
+        window.setContentView(Some(&greedy));
+        greedy.addSubview(&unsafe { bench.view.superview() }.expect("the slot's own view"));
+        assert!(window.makeFirstResponder(Some(&bench.view)));
+        let (bar, top, menu) = (NSMenu::new(mtm), NSMenuItem::new(mtm), NSMenu::new(mtm));
+        // SAFETY: `Greedy` has the method, and lives longer than the menu is there.
+        let item = unsafe { menu.addItemWithTitle_action_keyEquivalent(&NSString::from_str("Spotify"), Some(sel!(chosen:)), &NSString::from_str("1")) };
+        unsafe { item.setTarget(Some(&greedy)) };
+        top.setSubmenu(Some(&menu));
+        bar.addItem(&top);
+        app.setMainMenu(Some(&bar));
+        let key = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown, NSPoint::ZERO, NSEventModifierFlags::Command, 0.0, window.windowNumber(), None, &NSString::from_str("1"), &NSString::from_str("1"), false, 18,
+        );
+        assert!(window.performKeyEquivalent(&key.expect("a key")), "the page has it first");
+        bench.until("the menu", |_| greedy.ivars().get() > 0);
+        app.setMainMenu(None);
+        bench.script("const field = document.querySelector('input'); field.value = ''; field.focus(); document.execCommand('insertText', false, 'abc'); ''");
+        for (order, left) in [(sel!(undo:), ""), (sel!(redo:), "abc")] {
+            // SAFETY: both orders take who gives them, or nobody.
+            assert!(unsafe { bench.view.tryToPerform_with(order, None) });
+            assert_eq!(bench.script("field.value"), left, "{order}");
+        }
+        println!("ok: a key with ⌘ that the page has no use for is the menu bar's, and Undo is the page's");
+
         bench.script("document.querySelector('#out').click(); ''");
         bench.until("the link", |bench| !bench.browsed.borrow().is_empty());
         bench.evaluate("location.href = 'https://example.com/sent'; ''", &page);
-        bench.rest();
-        assert_eq!(*bench.browsed.borrow(), ["https://example.com/elsewhere"]);
+        // The buttons under Share open theirs by script. What a script opens by itself, with nothing pressed, goes nowhere.
+        bench.evaluate("setTimeout(() => { open('https://example.com/unasked'); document.querySelector('#out').click(); }, 1200); ''", &page);
+        bench.evaluate("open('https://example.com/shared', '_blank'); ''", &page);
+        bench.until("what a script opens", |bench| bench.browsed.borrow().len() == 3);
+        assert_eq!(*bench.browsed.borrow(), ["https://example.com/elsewhere", "https://example.com/shared", "https://example.com/elsewhere"]);
         assert!(bench.youtube.sounds() && bench.state.youtube.host.as_deref() == Some("music.youtube.com"));
         println!("ok: a link out goes to the browser, a page that sends itself out goes nowhere, and the song plays on");
 
-        bench.youtube.stop();
-        assert_eq!(bench.script("video.play(); String(video.paused)"), "true");
-        bench.rest();
-        assert!(!bench.youtube.sounds());
-        // Only a press of the listener's own ends that, and a script can't make one.
-        bench.script("document.dispatchEvent(new KeyboardEvent('keydown')); video.play(); ''");
-        bench.rest();
-        assert!(!bench.youtube.sounds());
-        println!("ok: told to be quiet for Spotify, the page doesn't start again by itself");
-
         bench.load(SONG);
         bench.script(&format!("{PLAYER} video.play(); ''"));
-        bench.until("the new page's song", |bench| bench.youtube.sounds());
-        let again = bench.state.player.generation;
-        assert_eq!(again, first + 3, "a new page counts its songs from one, and Tint goes on from its own");
+        // It counts its songs from one, and Tint goes on from its own.
+        let again = first + 3;
+        bench.until("the new page's song", |bench| bench.youtube.sounds() && bench.state.player.generation == again);
         // Kept by the web view and shown again: another page to Tint, though its script never stopped.
         bench.script("dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})); video.play(); ''");
         bench.until("the kept page's song", |bench| bench.state.player.generation == again + 1);
@@ -568,8 +596,22 @@ mod mac {
         bench.send(Intent::SetLiked { uri, liked: true });
         bench.until("the newer bar's like", |bench| bench.state.player.liked == Some(true));
         assert_eq!(bench.script("heart.ariaPressed"), "true");
-        bench.script("mini.querySelector('.ytMusicMiniPlayerVolumePopup input').setAttribute('aria-valuenow', '20'); ''");
-        bench.until("the newer bar's volume", |bench| bench.state.player.volume < 0.85);
+        let loud = "[video.volume.toFixed(4), range.value].join()";
+        bench.send(Intent::Volume(0.7));
+        bench.rest();
+        assert_eq!((bench.script(loud).as_str(), bench.state.player.volume), ("0.1250,13", 0.7));
+        // Its keys move the slider by the older bar's steps, so the number on it isn't the volume.
+        bench.script("site.volume = 7; sound(); range.setAttribute('aria-valuenow', '27'); ''");
+        bench.until("the newer bar's volume", |bench| bench.state.player.volume == quieter);
+        assert_eq!(bench.script(loud), "0.0700,13");
+        bench.script("range.value = 0; range.dispatchEvent(new Event('input')); ''");
+        bench.until("the newer bar slid to nothing", |bench| bench.state.player.volume == 0.0);
+        bench.rest();
+        assert_eq!(bench.script(loud), "0.0000,0");
+        bench.script("range.value = 40; range.dispatchEvent(new Event('input')); ''");
+        bench.until("the sound", |bench| bench.state.player.volume > 0.0);
+        bench.rest();
+        assert_eq!(bench.script(loud), "0.4000,40");
         bench.script("tintControl('page', 0); ''");
         assert_eq!(bench.script("String(layout.hasAttribute('player-page-open'))"), "true");
         println!("ok: the site's newer bar is pressed and read as the older one is, in any language");
@@ -598,7 +640,9 @@ mod mac {
 
         // Windows' web view has one world, and `chrome.webview` for words both ways. A
         // stand-in for that in the page's own world has the script take the way it takes there.
+        // The Mac's script is in the page as well: it gets a volume to hold that isn't the player's.
         bench.load(SONG);
+        bench.script("Object.defineProperty(document.querySelector('video'), 'volume', {value: 1, writable: true}); ''");
         bench.evaluate("const sent = []; window.chrome = {webview: Object.assign(new EventTarget(), {postMessage: text => sent.push(text)})};
             Object.defineProperty(window, 'navigation', {value: Object.assign(new EventTarget(), {canGoBack: false})}); ''", &page);
         bench.evaluate(&format!("{}; ''", include_str!("../src/youtube/page.js")), &page);
@@ -655,6 +699,47 @@ mod mac {
         bench.until("the site's data to be gone", |bench| bench.state.youtube.stage == Stage::Unopened);
         bench.rest();
         println!("ok: signing out ends the page and says when what it kept is gone");
+
+        // Between two songs the site has nothing to pause, and starts the next whatever was said until then.
+        let mut between = Bench::open(mtm);
+        between.load(SONG);
+        between.script(&format!("{PLAYER} video.play(); ''"));
+        between.until("a song", |bench| bench.playback() == Playback::Playing);
+        for goes_on in [false, true] {
+            between.press(Command::Next);
+            between.script("Object.assign(video, {readyState: 0, paused: true}); ''");
+            between.press(Command::TogglePlayPause);
+            if goes_on {
+                between.press(Command::TogglePlayPause);
+            }
+            between.script(&format!("title('Song after {goes_on}'); video.readyState = 4; video.play(); ''"));
+            let then = if goes_on { Playback::Playing } else { Playback::Paused };
+            between.until("the song after", |bench| bench.youtube.wake_at().is_none() && bench.playback() == then && bench.song().1.starts_with("Song after"));
+            assert_eq!(between.script("String(video.paused)"), (!goes_on).to_string());
+            // It is one pause, and no more than that.
+            between.script("video.play(); ''");
+            between.until("the song itself", |bench| bench.playback() == Playback::Playing);
+        }
+        println!("ok: a pause between two songs is heard by the next");
+
+        let mut quiet = Bench::open(mtm);
+        quiet.load(SONG);
+        quiet.script(&format!("{PLAYER} video.play(); ''"));
+        quiet.until("a song", |bench| bench.youtube.sounds());
+        quiet.youtube.stop();
+        assert_eq!(quiet.script("video.play(); String(video.paused)"), "true");
+        quiet.rest();
+        assert!(!quiet.youtube.sounds());
+        // Only a press of the listener's own ends that, and a script can't make one.
+        quiet.script("document.dispatchEvent(new KeyboardEvent('keydown')); video.play(); ''");
+        quiet.rest();
+        assert!(!quiet.youtube.sounds());
+        // Nor does another page, or the same one loaded again.
+        quiet.load(SONG);
+        quiet.script(&format!("{PLAYER} video.play(); ''"));
+        quiet.rest();
+        assert_eq!((quiet.youtube.sounds(), quiet.script("String(video.paused)").as_str()), (false, "true"));
+        println!("ok: told to be quiet for Spotify, the site doesn't start again by itself");
 
         // A window that closes in the middle of a song.
         let folder = bench.folder.clone();

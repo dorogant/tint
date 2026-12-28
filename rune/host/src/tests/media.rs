@@ -43,7 +43,13 @@ fn the_keys_steer_the_song_here_and_signing_out_takes_it_off_the_panel() {
     assert!(told.starts_with(&["pause".into()]), "{told:?}");
     assert!(told.contains(&"next".into()) && told.contains(&"previous".into()) && told.contains(&"seek 61000".into()), "{told:?}");
 
+    // Asleep, the system's playhead went on without the song.
     paper.told();
+    live.send(&mut state, Intent::Sleep(true));
+    live.send(&mut state, Intent::Sleep(false));
+    live.poll(&mut state);
+    assert_eq!(paper.told().len(), 1, "it isn't told again where the song is");
+
     live.send(&mut state, Intent::DisconnectAccount);
     live.poll(&mut state);
     assert_eq!(paper.told(), ["nothing"]);

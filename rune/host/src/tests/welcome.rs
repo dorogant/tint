@@ -121,3 +121,18 @@ fn an_account_spotify_lets_in_nowhere_is_told_what_to_do_about_it() {
     host.until("the library", |host| host.state.library.home.ready().is_some());
     assert_eq!(host.session.shut_out(), None);
 }
+
+/// Spotify had trouble telling who they are, and then refused a like of theirs.
+#[test]
+fn a_refused_like_signs_nobody_out() {
+    let mut host = Host::start(|request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me") => Reply::status(500),
+        ("PUT", "/v1/me/library") => Reply::status(403),
+        _ => None,
+    });
+    host.rest();
+    assert_eq!(host.session.shut_out(), None);
+    host.send(Intent::SetLiked { uri: song_uri("One"), liked: true });
+    host.rest();
+    assert_eq!(host.session.shut_out(), None);
+}

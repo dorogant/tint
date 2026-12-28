@@ -118,6 +118,38 @@ fn a_held_key_skips_one_song_and_goes_on_changing_the_volume() {
     assert_eq!(log(&mut runtime).len(), 2);
 }
 
+/// Held a moment too long, what they open came and went for as long.
+#[test]
+fn a_held_key_opens_or_turns_something_once() {
+    let shift = Mods { shift: true, ..Mods::CMD };
+    let mut runtime = open(SIZE, 1.0);
+    runtime.set_key_platform(KeyPlatform::Mac);
+    press(&mut runtime, command('u'), Mods::CMD);
+    for _ in 0..5 {
+        hold(&mut runtime, command('u'), PhysicalKeyCode::KeyU, Mods::CMD);
+        assert_eq!(runtime.state.toolbar.open, Some(ConnectSection::Queue));
+    }
+    turn(&mut runtime, "tool-queue");
+    press(&mut runtime, command(','), Mods::CMD);
+    for _ in 0..5 {
+        hold(&mut runtime, command(','), PhysicalKeyCode::Comma, Mods::CMD);
+        assert!(runtime.find("settings").is_some());
+    }
+    press(&mut runtime, command(','), Mods::CMD);
+    turn(&mut runtime, "bar-open");
+    let split = runtime.state.settings.split_lyrics;
+    press(&mut runtime, command('l'), shift);
+    for _ in 0..5 {
+        hold(&mut runtime, command('l'), PhysicalKeyCode::KeyL, shift);
+        assert_eq!(runtime.state.settings.split_lyrics, !split);
+    }
+    press(&mut runtime, command('h'), shift);
+    for _ in 0..5 {
+        hold(&mut runtime, command('h'), PhysicalKeyCode::KeyH, shift);
+        assert!(runtime.state.away());
+    }
+}
+
 #[test]
 fn search_is_one_key_away_from_anywhere() {
     let mut runtime = open(SIZE, 1.0);
@@ -177,6 +209,46 @@ fn f_opens_search_from_anywhere_whatever_letter_it_types() {
     }
     for way in ["bar-open", "bar-lyrics"] {
         from(&[way, "tv-mode"], 'а', KeyPlatform::Mac);
+    }
+}
+
+/// The page that Search takes the place of had the keyboard, on a tile or in a field of its own, and what was typed next went nowhere.
+#[test]
+fn search_takes_the_keyboard_from_what_has_it_on_the_page() {
+    // With a ring, as Tab leaves it, and without one, as a click into a field does.
+    let mut lost = Vec::new();
+    for (way, on, ring) in [(None, "tile-1", true), (Some("playlist-3"), "row-301", true), (Some("playlist-3"), "collection-find", false)] {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.set_key_platform(KeyPlatform::Mac);
+        way.iter().for_each(|key| turn(&mut runtime, key));
+        runtime.update(|_, tx| tx.focus(on, ring));
+        runtime.frame(FRAME);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), Some(on)));
+        press(&mut runtime, command('f'), Mods::CMD);
+        settle(&mut runtime);
+        press(&mut runtime, Key::Text("o".into()), Mods::NONE);
+        if searching(&runtime) != Some("o") {
+            lost.push(on);
+        }
+    }
+    assert!(lost.is_empty(), "what is typed is lost after {lost:?}");
+}
+
+/// A computer that is busy hears the keys late and all at once: the letters behind the one that opens Search are meant for its field.
+#[test]
+fn letters_on_the_heels_of_the_key_that_opens_search_are_in_its_field() {
+    for (key, mods) in [(command('f'), Mods::CMD), (Key::Text("f".into()), Mods::NONE)] {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.set_key_platform(KeyPlatform::Mac);
+        log(&mut runtime);
+        runtime.key(KeyEvent { key: key.clone(), mods });
+        for letter in ["o", " ", "f"] {
+            runtime.key(KeyEvent { key: Key::Text(letter.into()), mods: Mods::NONE });
+        }
+        runtime.frame(FRAME);
+        settle(&mut runtime);
+        assert_eq!(searching(&runtime), Some("o f"), "{key:?}");
+        assert!(!log(&mut runtime).iter().any(|intent| matches!(intent, Intent::Transport(_))), "{key:?}: the space is one of the bar's");
     }
 }
 
@@ -275,6 +347,62 @@ fn f_goes_to_the_sites_own_search_on_its_side() {
             runtime.update(|_, tx| tx.blur());
             runtime.frame(FRAME);
         }
+    }
+}
+
+/// The field left the window with the library, and nothing told it that the keyboard had gone. For as long as it was
+/// taken to have it, the keyboard was taken from the site at every look, and a page opened later turned into Search.
+#[test]
+fn a_search_field_that_has_left_the_window_no_longer_has_the_keyboard() {
+    for letter in ['f', 'а'] {
+        let mut runtime = open(SIZE, 1.0);
+        let slot = NativeView::new();
+        slot.set_occupied(true);
+        runtime.update(|app, _| app.youtube = YouTube { stage: Stage::Ready, slot: Some(slot), host: Some("music.youtube.com".into()), ..YouTube::default() });
+        settle(&mut runtime);
+        f(&mut runtime, letter, Mods::NONE, false);
+        settle(&mut runtime);
+        press(&mut runtime, Key::Text("o".into()), Mods::NONE);
+        assert_eq!(searching(&runtime), Some("o"));
+        press(&mut runtime, command('2'), Mods::CMD);
+        settle(&mut runtime);
+        log(&mut runtime);
+        // Nobody types any more.
+        press(&mut runtime, Key::Text(" ".into()), Mods::NONE);
+        assert_eq!(log(&mut runtime), [Intent::Transport(Command::TogglePlayPause)]);
+        press(&mut runtime, command('f'), Mods::CMD);
+        assert_eq!(log(&mut runtime), [Intent::YouTube(Action::Search)]);
+        (0..30).for_each(|_| _ = runtime.frame(FRAME));
+        let mut theirs = false;
+        runtime.update(|_, tx| theirs = tx.focus_within("youtube-site"));
+        assert!(theirs, "the site's own search lost the keyboard");
+    }
+    let mut runtime = open(SIZE, 1.0);
+    settle(&mut runtime);
+    press(&mut runtime, command('f'), Mods::CMD);
+    press(&mut runtime, Key::Text("o".into()), Mods::NONE);
+    press(&mut runtime, command('3'), Mods::CMD);
+    settle(&mut runtime);
+    turn(&mut runtime, "stage-artist-0");
+    settle(&mut runtime);
+    assert!(matches!(runtime.state.nav.current(), Route::Artist(_)), "it is {:?}", runtime.state.nav.current());
+}
+
+/// Rune hands on the keyboard of what leaves the window, and next to Search is the button of the live backgrounds. Nothing showed
+/// that it had it, and Enter opened them.
+#[test]
+fn nobody_has_the_keyboard_once_the_search_field_has_left_the_window() {
+    for away in ['2', '3'] {
+        let mut runtime = open(SIZE, 1.0);
+        settle(&mut runtime);
+        press(&mut runtime, command('f'), Mods::CMD);
+        press(&mut runtime, Key::Text("o".into()), Mods::NONE);
+        assert_eq!(searching(&runtime), Some("o"));
+        press(&mut runtime, command(away), Mods::CMD);
+        settle(&mut runtime);
+        runtime.update(|_, tx| assert_eq!(tx.focused(), None, "after the {away}"));
+        press(&mut runtime, Key::Enter, Mods::NONE);
+        assert!(!runtime.state.toolbar.is_open());
     }
 }
 
@@ -552,6 +680,38 @@ fn the_keyboard_goes_with_the_page_that_opens_and_back_to_what_opened_it() {
     tab_to(&mut runtime, "playlist-1");
     press(&mut runtime, Key::Enter, Mods::NONE);
     assert_eq!(at(&mut runtime), lit("playlist-1"));
+    // A card far down the page that Shift+Tab came to is left as the first tile is.
+    press(&mut runtime, command('['), Mods::CMD);
+    runtime.update(|_, tx| tx.focus("shuffle", true));
+    settle(&mut runtime);
+    let mut card = String::new();
+    while !card.contains("-card-") {
+        press(&mut runtime, Key::Tab, Mods { shift: true, ..Mods::NONE });
+        (card, _) = at(&mut runtime);
+    }
+    // Let go of before the next picture: for that Rune builds the window anew first, and the card is gone by then.
+    runtime.key(KeyEvent { key: Key::Enter, mods: Mods::NONE });
+    runtime.key_up(KeyEvent { key: Key::Enter, mods: Mods::NONE });
+    assert_eq!(at(&mut runtime), ("page-top".to_owned(), false), "from {card}");
+    // The sidebar may have been scrolled away meanwhile: back it goes to the playlist, unless that is too far to be built.
+    for (down, there) in [(500.0, lit("playlist-2")), (3000.0, ("page-top".to_owned(), false))] {
+        let mut runtime = open(SIZE, 1.0);
+        many_playlists(&mut runtime, 100);
+        runtime.set_key_platform(KeyPlatform::Mac);
+        tab_to(&mut runtime, "playlist-2");
+        press(&mut runtime, Key::Enter, Mods::NONE);
+        settle(&mut runtime);
+        let [x, y, w, h] = rect(&runtime, "sidebar");
+        runtime.wheel(x + w / 2.0, y + h / 2.0, -down);
+        runtime.update(|_, tx| tx.focus("collection-play", true));
+        settle(&mut runtime);
+        press(&mut runtime, command('['), Mods::CMD);
+        assert_eq!(at(&mut runtime), there, "{down} down");
+        if there.1 {
+            let [_, row, _, tall] = rect(&runtime, "playlist-2");
+            assert!(row >= y && row + tall <= y + h, "it is at {row}, out of sight");
+        }
+    }
     // Nothing is lit for the mouse, though what was typed in goes with its page.
     for leave in [true, false] {
         turn(&mut runtime, "playlist-3");
@@ -561,6 +721,40 @@ fn the_keyboard_goes_with_the_page_that_opens_and_back_to_what_opened_it() {
         if leave { press(&mut runtime, command('['), Mods::CMD) } else { turn(&mut runtime, "playlist-1") }
         assert_eq!(at(&mut runtime), nowhere);
     }
+}
+
+/// The bar lies over the end of every page: what Tab came to there was behind it.
+#[test]
+fn what_the_keyboard_comes_to_on_a_page_is_in_full_view() {
+    let back = Mods { shift: true, ..Mods::NONE };
+    let mut hidden = Vec::new();
+    for route in [Route::Home, Route::Albums, Route::Artist("3".into()), Route::Songs] {
+        let mut runtime = open(tint_ui::app::MIN_SIZE, 1.0);
+        runtime.set_key_platform(KeyPlatform::Mac);
+        runtime.state.nav.select(route.clone());
+        settle(&mut runtime);
+        let page = format!("page:spotify:{route:?}");
+        for (from, mods) in [("tool-settings", Mods::NONE), ("shuffle", back)] {
+            runtime.update(move |_, tx| tx.focus(from, true));
+            for _ in 0..90 {
+                press(&mut runtime, Key::Tab, mods);
+                settle(&mut runtime);
+                let (mut at, mut on_page) = (String::new(), false);
+                runtime.update(|_, tx| {
+                    on_page = tx.focus_within(&page);
+                    at = tx.focused().unwrap_or_default().to_owned();
+                });
+                if !on_page {
+                    continue;
+                }
+                let ([_, y, _, h], [_, bar, ..]) = (rect(&runtime, &at), rect(&runtime, "bar"));
+                if y + h > bar {
+                    hidden.push(format!("{at} on {route:?} ends at {}, and the bar begins at {bar}", y + h));
+                }
+            }
+        }
+    }
+    assert!(hidden.is_empty(), "{hidden:#?}");
 }
 
 /// The window has its new size before the next picture, and the curtain over it is drawn for a page that is whole.
@@ -635,6 +829,21 @@ fn f11_fills_the_screen_and_brings_the_window_back_wherever_the_keyboard_is() {
     assert!(!asked(&mut runtime), "a Mac's");
 }
 
+/// Ctrl and the comma, pressed in YouTube Music's page, which has the keyboard to itself on Windows.
+#[test]
+fn settings_open_from_the_page_as_well() {
+    let mut runtime = site::at_the_site(SIZE, true);
+    settle(&mut runtime);
+    assert!(runtime.state.preferences.open.is_none());
+    runtime.state.settings_asked = true;
+    let now = runtime.state.now;
+    runtime.update(|app, tx| {
+        tint_ui::app::poll(app, now, tx);
+    });
+    settle(&mut runtime);
+    assert!(runtime.state.preferences.open.is_some() && !runtime.state.settings_asked);
+}
+
 /// Windows makes the window's new size known some pictures after the key, and whatever else is in that picture had
 /// the page glide there for a third of a second: a tap lets the key go just then.
 #[test]
@@ -688,4 +897,48 @@ fn the_page_takes_its_size_in_full_screen_at_once_whatever_comes_with_it() {
             assert!(same, "event {event}, {pictures} later, {changes}, {before}: {is:?}, not {wanted:?}");
         }
     }
+}
+
+/// The page that had the keyboard makes way for the other service's. Left to itself the keyboard goes on
+/// to the next thing in the window, which is Shuffle, with a ring round it, and the next Space presses that.
+#[test]
+fn the_other_service_puts_the_keyboard_on_nothing_one_never_went_to() {
+    let mut wrong = Vec::new();
+    for (route, key) in [(Route::Home, "tile-1"), (Route::Artist("3".into()), "collection-play"), (Route::Playlist("1".into()), "collection-play"), (Route::Songs, "collection-play")] {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.state.nav.select(route.clone());
+        settle(&mut runtime);
+        runtime.update(move |_, tx| tx.focus(key, true));
+        settle(&mut runtime);
+        let mut path = Vec::new();
+        for service in ['2', '1'] {
+            press(&mut runtime, command(service), Mods::CMD);
+            settle(&mut runtime);
+            let mut there = String::new();
+            runtime.update(|_, tx| there = format!("{:?}, lit {}", tx.focused(), tx.focus_visible()));
+            path.push(there);
+        }
+        let shuffled = runtime.state.player.transport.shuffle;
+        log(&mut runtime);
+        press(&mut runtime, Key::Text(" ".into()), Mods::NONE);
+        let asked = log(&mut runtime);
+        if asked != [Intent::Transport(Command::TogglePlayPause)] || runtime.state.player.transport.shuffle != shuffled {
+            wrong.push(format!("from {key} on {route:?}: {path:?}, and Space asks for {asked:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Return on the way back from the site's page, which Tab has reached there.
+#[test]
+fn the_way_back_from_the_site_leaves_the_keyboard_on_no_button() {
+    let mut runtime = site::at_the_site(SIZE, true);
+    runtime.update(|_, tx| tx.focus("youtube-leave", true));
+    settle(&mut runtime);
+    press(&mut runtime, Key::Enter, Mods::NONE);
+    settle(&mut runtime);
+    assert_eq!(runtime.state.nav.service(), Service::Spotify);
+    let mut there = (None, false);
+    runtime.update(|_, tx| there = (tx.focused().map(str::to_owned), tx.focus_visible()));
+    assert!(!there.1 || there.0.as_deref().is_some_and(|key| key.starts_with("service-")), "it went on to {there:?}");
 }

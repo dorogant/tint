@@ -637,6 +637,28 @@ fn a_line_that_wraps_rests_where_the_others_do() {
     }
 }
 
+/// A shout held for a bar is one word of dozens of letters. It ran out of its column, cut at the panel's edge.
+#[test]
+fn a_word_longer_than_its_line_goes_on_in_the_next() {
+    let shout = format!("A{}h", "a".repeat(90));
+    for (window, size) in [(MIN_SIZE, Size::Large), (SIZE, Size::Standard)] {
+        for page in ["open-player", "bar-lyrics"] {
+            let mut runtime = open(window, 1.0);
+            let text = shout.clone();
+            runtime.update(move |app, _| {
+                app.settings.size = size;
+                let Lyrics::Synced(lines) = &mut app.player.lyrics else { panic!("the song has no words") };
+                lines[6].text = text;
+            });
+            turn(&mut runtime, page);
+            settle(&mut runtime);
+            let words = runtime.elements().into_iter().find(|element| element.text.as_ref() == Some(&shout)).expect("the shout");
+            let (wide, room) = (words.text_size.expect("its size")[0], words.rect[2]);
+            assert!(wide <= room + 1.0, "{page} at {window:?}: {wide} points of word in a line of {room}");
+        }
+    }
+}
+
 #[test]
 fn the_caret_marks_the_song_and_a_drag_seeks_without_a_view_build() {
     let mut runtime = counting(SIZE);

@@ -8,7 +8,7 @@
 
 use super::frost::{LIGHT, Window, Work};
 use super::gpu::{self, Blit, Canvas, Later, Part};
-use super::pane::decoded;
+use super::pane::{Cut, decoded};
 use crate::fx::channels;
 use rune_gpu as g;
 use std::f32::consts::TAU;
@@ -34,14 +34,14 @@ pub(crate) struct Mesh {
     /// Left, top, width and height.
     pub rect: [f32; 4],
     pub radius: f32,
-    /// Left, top, right and bottom of what may be drawn, and the corner radius of that.
+    /// Left, top, right and bottom of what may be drawn, and how that ends.
     pub clip: [f32; 4],
-    pub cut: f32,
+    pub cut: Cut,
     pub flow: Flow,
 }
 
 /// `Mesh` in mesh.wgsl, float for float.
-type Numbers = [[f32; 4]; 9];
+type Numbers = [[f32; 4]; 11];
 
 fn stirred(number: u32) -> u32 {
     let state = number.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
@@ -96,7 +96,7 @@ impl Mesh {
         };
         [
             self.rect,
-            [window[0], window[1], self.cut, f32::from(u8::from(linear))],
+            [window[0], window[1], self.cut.round, f32::from(u8::from(linear))],
             self.clip,
             [self.radius, grain / 255.0, seed as f32, phase * SPEED],
             [0, 1, 2, 3].map(|number| drifted(number, 1)),
@@ -104,6 +104,8 @@ impl Mesh {
             color(1),
             color(2),
             color(3),
+            self.cut.soft,
+            self.cut.past,
         ]
     }
 }
@@ -161,7 +163,7 @@ impl Meshes {
         // What is filled is kept, so it can't be left empty for as long as the shader takes.
         self.quads.ready(f.device, LIGHT, f.cache);
         let small = canvas.size.map(|side| side as f32);
-        let mesh = Mesh { rect: [0.0, 0.0, size[0], size[1]], radius: 0.0, clip: [0.0, 0.0, small[0], small[1]], cut: 0.0, flow };
+        let mesh = Mesh { rect: [0.0, 0.0, size[0], size[1]], radius: 0.0, clip: [0.0, 0.0, small[0], small[1]], cut: Cut::default(), flow };
         let number = self.tell(f, &mesh.numbers(small, false, 0.0));
         let mut pass = gpu::begin(f.encoder, &canvas.view, g::LoadOp::Clear(gpu::shown(super::GROUND)));
         self.quads.draw(&mut pass, LIGHT, [0.0; 2], number, &self.nothing);
@@ -184,7 +186,7 @@ impl Meshes {
 mod tests {
     use super::*;
     use crate::fx;
-    use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen};
+    use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, pack_fade};
     use rune_fx::{FxFrame, FxOptions, FxRenderer, FxSlot, Shape};
 
     const WINDOW: Window = Window { size: [360, 240], scale: 1.0 };
@@ -209,13 +211,14 @@ mod tests {
         })
     }
 
-    fn theirs(card: &Gpu, mesh: Mesh, linear: bool) -> Vec<[f32; 3]> {
+    /// `fade` is what Rune says how `mesh.clip` ends with.
+    fn theirs(card: &Gpu, mesh: Mesh, fade: [u32; 4], linear: bool) -> Vec<[f32; 3]> {
         // Its own grain is twice as coarse, and lies otherwise.
         let mut fx = FxRenderer::with_pipeline_cache(&card.device, OFFSCREEN_FORMAT, FxOptions { dither: false }, None);
         fx.set_srgb_blend(!linear);
         let [x, y, width, height] = mesh.rect;
         let layers = [fx::gradient(mesh.flow, Shape::rounded(x, y, width, height, mesh.radius))];
-        let slot = FxSlot::default().scale(1.0).clip(mesh.clip, [0, 0, 0, mesh.cut.to_bits()]);
+        let slot = FxSlot::default().scale(1.0).clip(mesh.clip, fade);
         drawn(card, |work, view| {
             let frame = FxFrame { viewport: WINDOW.size, scale: 1.0, layers: &layers, backdrop: None, sources: &[] };
             fx.prepare_with_encoder(work.device, work.queue, work.encoder, &frame, &[slot]);
@@ -237,8 +240,8 @@ mod tests {
         for (colors, seed, phase) in [(NIGHT, 0, 0.0), (FRUIT, 3, 12.5), (FRUIT, 117, 700.0), ([0xffffff, 0x000000, 0xff0000, 0x00ff00], 255, 1500.25)] {
             for (rect, radius) in [(WHOLE, 0.0), ([24.0, 18.0, 180.0, 180.0], 20.0), ([40.5, 30.25, 260.0, 60.0], 30.0)] {
                 for linear in [false, true] {
-                    let mesh = Mesh { rect, radius, clip: WHOLE, cut: 0.0, flow: Flow { colors, seed, phase } };
-                    let (own, theirs) = (own(&card, mesh, linear), theirs(&card, mesh, linear));
+                    let mesh = Mesh { rect, radius, clip: WHOLE, cut: Cut::default(), flow: Flow { colors, seed, phase } };
+                    let (own, theirs) = (own(&card, mesh, linear), theirs(&card, mesh, [0; 4], linear));
                     let (most, mean) = apart(&own, &theirs);
                     seen.push(format!("{seed} {phase} {rect:?} {linear}: {most} {mean:.3}"));
                     assert!(most <= 2.0 && mean < 0.3, "{mesh:?}, in linear light {linear}: {most} at most and {mean} on average");
@@ -268,12 +271,26 @@ mod tests {
     fn it_is_cut_as_rune_cuts_it() {
         let Some(card) = Gpu::test_headless() else { return };
         let flow = Flow { colors: FRUIT, seed: 1, phase: 40.0 };
-        for (clip, cut) in [([60.0, 40.0, 200.0, 170.0], 0.0), ([60.0, 40.0, 200.0, 170.0], 18.0), ([100.0, 0.0, 360.0, 240.0], 8.0), ([0.0, 0.0, 10.0, 240.0], 0.0)] {
+        let part = [60.0, 40.0, 200.0, 170.0];
+        let sharp = [(part, 0.0), (part, 18.0), ([100.0, 0.0, 360.0, 240.0], 8.0), ([0.0, 0.0, 10.0, 240.0], 0.0)];
+        // A strip of cards fades out at both ends, or at the one there is more behind. Then one that has the first 30 of
+        // 48 pixels past the edge of the page it lies in, one with all 24 there, and one that fades up and down.
+        let soft = [
+            ([48.0, 0.0, 48.0, 0.0], part, 0.0),
+            ([0.0, 0.0, 32.0, 0.0], part, 18.0),
+            ([48.0, 0.0, 0.0, 0.0], [30.0, 40.0, 200.0, 170.0], 0.0),
+            ([24.0, 0.0, 0.0, 0.0], [30.0, 40.0, 200.0, 170.0], 0.0),
+            ([0.0, 40.0, 0.0, 60.5], [60.0, 25.0, 200.0, 170.0], 6.0),
+        ];
+        let sharp = sharp.map(|(clip, round)| (clip, [0; 4], round));
+        for (clip, words, round) in sharp.into_iter().chain(soft.map(|(wide, from, round)| (part, pack_fade(wide, from, part), round))) {
+            let fade = [words[0], words[1], words[2], f32::to_bits(round)];
+            let cut = Cut::of(fade).expect("one that is drawn here");
             let mesh = Mesh { rect: [24.0, 18.0, 220.0, 190.0], radius: 20.0, clip, cut, flow };
-            let (own, theirs) = (own(&card, mesh, false), theirs(&card, mesh, false));
+            let (own, theirs) = (own(&card, mesh, false), theirs(&card, mesh, fade, false));
             let (most, mean) = apart(&own, &theirs);
-            println!("{clip:?} {cut}: {most} {mean:.3}");
-            assert!(most <= 3.0 && mean < 0.3, "cut to {clip:?} with corners of {cut}: {most} at most and {mean} on average");
+            println!("{clip:?} {cut:?}: {most} {mean:.3}");
+            assert!(most <= 3.0 && mean < 0.3, "cut to {clip:?} by {cut:?}: {most} at most and {mean} on average");
         }
     }
 }

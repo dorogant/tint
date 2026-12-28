@@ -18,9 +18,10 @@ use crate::app::{Intent, State, Tint};
 use crate::components::waits;
 use crate::icons::{BACK, LOCK, UP};
 use crate::navigation::{Service, Surface};
-use crate::theme::{BLACK, SECONDARY, Scale, TERTIARY, TROUBLE, WHITE, accent, accent_hover};
+use crate::settings::Size;
+use crate::theme::{BLACK, SECONDARY, TERTIARY, TROUBLE, WHITE, accent, accent_hover};
 use crate::words::{fill, t};
-use rune::{Color, El, Icon, Key, KeyEvent, NativeView, PopupItem, PopupMenu, Tx, col, el, icon, row, spacer};
+use rune::{Color, Curve, Easing, El, Icon, Key, KeyEvent, NativeView, PopupItem, PopupMenu, Tx, col, el, icon, row, spacer};
 
 /// What the listener asks of the site's page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +97,8 @@ pub struct YouTube {
     pub can_go_back: bool,
     /// The site isn't what Tint's look was made for: it has changed, and stands as it is.
     pub strange: bool,
+    /// The site has come, and Tint's look isn't on it yet.
+    pub bare: bool,
     /// Which of its places the site shows in Tint's look. None on any other page of it.
     pub place: Option<Place>,
     /// An advertisement sounds. The site's own bar has what belongs to it.
@@ -130,7 +133,7 @@ pub fn in_view(state: &State) -> bool {
 /// How many times as large as by itself the site's page is drawn: as the interface round it, against the size it
 /// was made for. In Compact it stays as the site has it.
 pub fn zoom(state: &State) -> f32 {
-    (state.scale().factor / Scale::STANDARD.factor).max(1.0)
+    (state.scale().factor / Size::Standard.scale().factor).max(1.0)
 }
 
 /// The site has Tint's look on. A sign-in on Google's page never has, nor has a site that has changed.
@@ -264,11 +267,16 @@ pub(crate) fn plain(app: &Tint, width: f32, height: f32, under: f32) -> El {
     app.scale().panel().key("youtube").instant_changes().size(width, height).child(site(app, slot, width, height - under))
 }
 
-/// The web view's place. Until its first page has come, the middle of it says what is on its way: a Mac's
-/// shows nothing before that, and Windows' is a dark plate, out of which whatever stands over it is cut.
+/// The web view's place. Until its first page has come, and any after it has Tint's look on, the middle of it says what is on
+/// its way: a Mac's shows nothing before that, and Windows' is a dark plate, out of which whatever stands over it is cut.
 fn site(app: &Tint, slot: &NativeView, width: f32, height: f32) -> El {
     let s = app.scale();
-    let coming = (app.youtube.stage == Stage::Loading && app.youtube.host.is_none()).then(|| {
+    let nothing = match app.youtube.stage {
+        Stage::Loading => app.youtube.host.is_none(),
+        Stage::Ready => app.youtube.bare && !app.settings.youtube_original,
+        _ => false,
+    };
+    let coming = nothing.then(|| {
         let what = if app.youtube.at_google() { t("Opening Google’s sign-in page…") } else { t("Opening YouTube Music…") };
         let height = s.px(48.0);
         row()
@@ -495,7 +503,7 @@ fn todo(app: &Tint, digit: Option<&'static str>, what: &str, about: &str) -> El 
         let side = s.px(24.0);
         el().size(side, side).mt(s.px(-2.0)).center().radius(side / 2.0).fill(WHITE.alpha(0.12)).child(s.label(digit, 13.0, 700.0, 0.95))
     });
-    row().items_start().gap(s.px(12.0)).children(digit).child(words)
+    row().items_start().gap(s.px(12.0)).children(digit).child(words.key("todo-words"))
 }
 
 fn ask(action: Action) -> impl Fn(&mut Tint, &mut Tx) + 'static {
@@ -515,7 +523,7 @@ fn button(app: &Tint, key: &'static str, title: &str, look: Look, enabled: bool,
     let s = app.scale();
     let (height, inset) = if look == Look::Small { (24.0, 11.0) } else { (28.0, 13.0) };
     let (fill, hover, ink) = if look == Look::Main { (accent(), accent_hover(), BLACK) } else { (WHITE.alpha(0.1), WHITE.alpha(0.16), WHITE.alpha(0.95)) };
-    let body = el()
+    let mut body = el()
         .key(key)
         .h(s.px(height).max(24.0))
         .px(s.px(inset))
@@ -523,8 +531,19 @@ fn button(app: &Tint, key: &'static str, title: &str, look: Look, enabled: bool,
         .radius(s.px(height / 2.0))
         .fill(fill)
         .role("button")
-        .label(title)
-        .child(s.label(title, 12.0, 600.0, 1.0).color(ink));
+        .label(title);
+    let mut label = s.label(title, 12.0, 600.0, 1.0).color(ink);
+    if enabled && look != Look::Small {
+        if app.still.get() {
+            let fade = Curve::tween(0.1, Easing::EASE_OUT);
+            body = body.press_group().press_fill(fill.alpha(fill.a * 0.78)).press_motion(fade, fade);
+            label = label.group_press().press_color(ink.alpha(ink.a * 0.78)).press_motion(fade, fade);
+        } else {
+            let press = Curve::tween(0.14, Easing::EASE_OUT);
+            body = body.press_scale(0.97).press_motion(press, press);
+        }
+    }
+    let body = body.child(label);
     if enabled {
         body.focusable(true).hover_fill(hover).on_press(press)
     } else {

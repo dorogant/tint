@@ -193,6 +193,8 @@ pub struct State {
     /// The window is to go to full screen, or back, with the next poll. The key was pressed where only the host
     /// hears it, in a web page, or while the last change was still to be seen.
     pub full_screen_asked: bool,
+    /// Settings are to open with the next poll, or to close: their key was pressed in a web page as well.
+    pub settings_asked: bool,
     /// Until then every change is made at once: the window is on its way to full screen or back.
     lands_until: f64,
     /// Draws what is seen while the window goes to full screen and back, where the system shows nothing good.
@@ -289,7 +291,6 @@ impl State {
             && self.toolbar.open == Some(ConnectSection::Queue)
             && self.connect.permitted
             && !self.connect.loading
-            && self.connect.error.is_none()
             && (self.connect.remote || self.player.transport.playback != Playback::Unavailable)
             && self.connect.queue.get(position).is_some_and(|track| track.playable)
     }
@@ -472,6 +473,7 @@ impl Default for State {
             focused: true,
             returns: 0,
             full_screen_asked: false,
+            settings_asked: false,
             lands_until: 0.0,
             curtain: std::cell::Cell::new(None),
             leads: false,
@@ -592,7 +594,6 @@ impl Tint {
         let mut changed = self.backend.poll(&mut self.state);
         changed |= self.state.relief.came();
         changed |= crate::looks::follow(self, tx);
-        changed |= crate::search::sync_focus(&mut self.state, tx);
         crate::youtube::hand_over(&mut self.state, tx);
         if self.state.toolbar.open.is_some() && !self.state.can_connect() {
             self.state.toolbar.open = None;
@@ -606,6 +607,11 @@ impl Tint {
         changed |= tv::tick(&mut self.state, now, tx);
         changed |= said::tick(&mut self.state, now, tx);
         changed |= crate::welcome::follow(self, now, tx);
+        if self.preferences.copied_until.is_some_and(|until| now >= until) {
+            self.preferences.copied_until = None;
+            tx.animated();
+            changed = true;
+        }
         crate::updates::follow(&mut self.state, tx);
         // A backend with nothing due must not leave an earlier wake armed: a
         // refused login and an expired Soloist both cancel a retry that a drop
@@ -630,12 +636,16 @@ impl Tint {
             let before = self.state.shown.replace(showing.clone());
             crate::search::turned(&mut self.state, before.as_ref());
             if let Some(before) = &before {
-                crate::library::turned_from(&self.state, before, tx);
+                crate::library::turned_from(&mut self.state, before, tx);
             }
             let (service, route) = showing;
             self.backend.send(&mut self.state, Intent::Show { service, route });
             changed = true;
+        } else {
+            crate::library::note_the_keyboard(&mut self.state, tx);
         }
+        // After the page has turned: that takes the keyboard to the top of the new one, and Search has it in its field.
+        changed |= crate::search::sync(&mut self.state, tx);
         let state = &mut self.state;
         // Rune lands at once whatever nobody pressed for. A song that ends, words
         // and lists that arrive, a notice that comes and goes are meant to be seen
@@ -785,6 +795,9 @@ pub fn poll(app: &mut Tint, now: f64, tx: &mut Tx) -> bool {
     let changed = app.poll(now, tx);
     if std::mem::take(&mut app.state.full_screen_asked) {
         app.full_screen(tx);
+    }
+    if std::mem::take(&mut app.state.settings_asked) {
+        app.toggle_settings(tx);
     }
     // The new size comes some pictures after the key, and in one with whatever happens then: the key let go is enough.
     if now < app.state.lands_until {

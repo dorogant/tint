@@ -436,8 +436,15 @@ fn a_phrase_that_comes_back_brings_its_own_pose_and_colours_with_it() {
         let still = animator.motif();
         animator.coast(TICK);
         assert_eq!(animator.motif(), still, "{kind:?}: a paused picture stands still");
-        animator.receive(&SpectrumFrame { cut: true, ..SpectrumFrame::QUIET });
-        assert_eq!(animator.motif(), [0.0; 4], "{kind:?}: another song begins without it");
+        let gone: Vec<_> = (0..180)
+            .map(|i| {
+                animator.advance(TICK, &SpectrumFrame { cut: i == 0, ..SpectrumFrame::QUIET });
+                animator.motif()
+            })
+            .collect();
+        let step = [still].iter().chain(&gone).zip(&gone).flat_map(|(a, b)| (0..4).map(move |i| (b[i] - a[i]).abs())).fold(0.0, f32::max);
+        assert!(step < 0.07, "{kind:?}: another song takes it away by {step} in one frame");
+        assert!(gone[179].iter().all(|part| part.abs() < 0.01), "{kind:?}: another song goes on without it: {:?}", gone[179]);
     }
 }
 

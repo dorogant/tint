@@ -56,19 +56,14 @@ pub fn ground(app: &Tint, width: f32, height: f32) -> Option<El> {
     if app.settings.background.now.kind.is_live() || app.away() {
         return None;
     }
-    let ground = app.scale().panel().key("ground").size(width, height);
-    Some(match depth(app, width, height) {
-        Some(depth) => ground.child(depth),
-        None => ground,
-    })
-}
-
-/// A large, soft, dim copy of the playing cover. Nothing while the cover is not decoded.
-fn depth(app: &Tint, width: f32, height: f32) -> Option<El> {
-    let (art, s) = (app.cover()?, app.scale());
-    // Any cover will do for it, and the bar's is there whatever page came before.
-    app.art.get(art, s.px(96.0))?;
-    Some(fx::depth().key("stage-depth").absolute(0.0, 0.0).size(width, height).radius(s.corner).a11y_hidden())
+    let s = app.scale();
+    if let Some(art) = app.cover() {
+        // Any cover will do for its copy, and the bar's is there whatever page came before.
+        app.art.get(art, s.px(96.0));
+    }
+    // The copy is there without a cover too: it fades to nothing by itself, and the next one out of that.
+    let depth = fx::depth().absolute(0.0, 0.0).size(width, height).radius(s.corner).a11y_hidden();
+    Some(s.panel().key("ground").size(width, height).child(depth))
 }
 
 pub fn lyrics_page(app: &Tint, width: f32, height: f32) -> El {

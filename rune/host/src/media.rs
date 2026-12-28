@@ -136,6 +136,11 @@ impl Media {
         self.follow_from(state, here, None);
     }
 
+    /// The computer slept. The system reckons by the time of day, and moved its playhead on meanwhile.
+    pub fn woke(&mut self) {
+        self.told = None;
+    }
+
     /// Tells the system of what has changed. `here` is whether the song on the
     /// player is one that this computer plays. `covers` is where the window has its
     /// cover from, and so the panel too: the window asks for the same address in the

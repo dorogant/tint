@@ -7,6 +7,9 @@
 //! or words another program sent.
 
 use crate::settings::Language;
+use rune::Direction;
+use rune::text::first_strong_char;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -108,6 +111,16 @@ pub(crate) fn untranslated(work: impl FnOnce()) -> Vec<String> {
     MISSED.with_borrow_mut(std::mem::take).into_iter().collect()
 }
 
+/// `words` as they go among others. A name in Arabic or Hebrew had all of its line read from the right with it: the
+/// figures behind it changed places ("songs · 50 min 13"), and a title stood at the far end of its page. Between these
+/// two marks, which nobody sees, it is read its own way and the line keeps to the window's.
+pub(crate) fn apart(words: &str) -> Cow<'_, str> {
+    match first_strong_char(words, false) {
+        Some(Direction::Rtl) => format!("\u{2068}{words}\u{2069}").into(),
+        _ => words.into(),
+    }
+}
+
 /// A sentence with places in it (`%@`, `%lld`, or `%2$@` for the second part
 /// wherever it stands), in the window's language, filled in.
 pub fn fill(english: &str, parts: &[&str]) -> String {
@@ -121,7 +134,7 @@ pub fn fill(english: &str, parts: &[&str]) -> String {
         let (index, kind) = numbered.unwrap_or((next, place));
         match kind.strip_prefix('@').or_else(|| kind.strip_prefix("lld")) {
             Some(after) => {
-                filled.push_str(parts.get(index).copied().unwrap_or_default());
+                filled.push_str(&apart(parts.get(index).copied().unwrap_or_default()));
                 next += 1;
                 rest = after;
             }
@@ -374,6 +387,16 @@ mod tests {
         let missing: Vec<_> = said.into_iter().filter(|words| relay(words) == *words).collect();
         speak(Language::English, &[]);
         assert!(missing.is_empty(), "not in Ukrainian: {missing:#?}");
+    }
+
+    /// A sentence that sends somebody to a button calls it what is written on it.
+    #[test]
+    fn a_button_in_a_sentence_is_called_what_it_says_itself() {
+        // Folders of the computer, and a button on Google's own page.
+        let elsewhere = ["Програми", "Завантаженнях", "Спробувати інший спосіб"];
+        let names = table().values().flat_map(|words| words.split('«').skip(1)).filter_map(|rest| rest.split('»').next());
+        let wrong: Vec<_> = names.filter(|name| !name.starts_with('%') && !elsewhere.contains(name) && !table().values().any(|words| words == name)).collect();
+        assert!(wrong.is_empty(), "no button is called {wrong:?}");
     }
 
     #[test]

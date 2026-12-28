@@ -112,6 +112,27 @@ fn a_press_on_next_shows_the_next_song_with_its_words_before_spotify_has_it() {
     assert_eq!(asked(&host), 1, "it was all in the first answer");
 }
 
+/// The app's own clock stands still while the computer sleeps. A question that Spotify had refused for hours in the
+/// evening was left unasked for as many hours of the next day.
+#[test]
+fn what_comes_next_is_asked_again_once_the_computer_has_slept() {
+    let refuses = Arc::new(AtomicBool::new(true));
+    let busy = refuses.clone();
+    let mut host = Host::start(move |request| match request.path.as_str() {
+        "/v1/me/player" => playing(&track("Voyager", "DaftPunk", "Discovery"), true, 1_000),
+        "/v1/me/player/queue" if busy.load(Ordering::SeqCst) => Reply::status(500),
+        "/v1/me/player/queue" => queue("Voyager", &["Aerodynamic"]),
+        _ => None,
+    });
+    host.until("the song", |host| shown(host).0 == "Voyager" && host.settled());
+    host.state.now = 1.5;
+    host.until("it is refused", |host| asked(host) == 1 && host.session.asks_at().is_some());
+    refuses.store(false, Ordering::SeqCst);
+    host.send(Intent::Sleep(true));
+    host.send(Intent::Sleep(false));
+    host.until("what comes next", |host| looked_for(host).contains(&"Aerodynamic".into()));
+}
+
 /// Somebody queued a song on the phone since Spotify was asked.
 #[test]
 fn a_wrong_guess_goes_as_soon_as_spotify_says_so_and_a_refused_one_with_the_refusal() {

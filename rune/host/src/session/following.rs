@@ -108,6 +108,8 @@ pub(super) struct Following {
     told: HashMap<String, bool>,
     /// Those it is being asked about.
     asking: HashSet<String>,
+    /// Those it wouldn't say it of, and when, on the app clock.
+    refused: HashMap<String, f64>,
     /// Who waits for the permission, as they are listed, and whether to follow them. Each once.
     wanted: Vec<(Card, bool)>,
     browser: Option<Browser>,
@@ -224,6 +226,7 @@ impl Following {
     fn doubt_of(&mut self, artist: &str) {
         self.doubt();
         self.told.remove(artist);
+        self.refused.remove(artist);
         self.unsure |= self.reading;
     }
 }
@@ -268,9 +271,11 @@ impl Session {
     pub(super) fn doubt_artists(&mut self, state: &mut State) {
         self.following.doubt();
         self.following.told.clear();
+        self.following.refused.clear();
+        self.following.failed = None;
         match state.nav.current().clone() {
             Route::Artists => self.open_artists(state, true),
-            Route::Artist(id) => self.look_at_artist(state, &id),
+            Route::Artist(id) => self.look_at_artist(state, &id, true),
             _ => {}
         }
     }
@@ -321,10 +326,12 @@ impl Session {
         true
     }
 
-    /// An artist's page is in front: finds out whether they are followed.
-    pub(super) fn look_at_artist(&mut self, state: &mut State, id: &str) {
+    /// An artist's page is in front: finds out whether they are followed. `opened`: the listener has just opened
+    /// it, which is asking again. The window alone comes back many times an hour.
+    pub(super) fn look_at_artist(&mut self, state: &mut State, id: &str, opened: bool) {
         let artist = uri::uri(Kind::Artist, id);
-        if self.show_followed(state, &artist) || !state.visible || !self.following.asking.insert(artist.clone()) {
+        let rests = !opened && self.following.refused.get(&artist).is_some_and(|at| state.now - at < LEFT_ALONE);
+        if self.show_followed(state, &artist) || !state.visible || rests || !self.following.asking.insert(artist.clone()) {
             return;
         }
         let client = self.followers.clone();
@@ -337,7 +344,7 @@ impl Session {
     }
 
     /// Spotify said whether the listener follows `artist`. If it wouldn't, their page has no button for it until
-    /// it is opened again.
+    /// it is opened again, or is still open ten minutes later as the window comes back.
     pub(super) fn follows(&mut self, state: &mut State, artist: &str, followed: Result<bool, ApiError>) -> bool {
         // They were followed or let go here since, or all of them have been read.
         if !self.following.asking.remove(artist) {
@@ -347,6 +354,7 @@ impl Session {
             Ok(followed) => _ = self.following.told.insert(artist.to_owned(), followed),
             Err(error) => {
                 self.heard(&error);
+                self.following.refused.insert(artist.to_owned(), state.now);
                 return false;
             }
         }
@@ -439,9 +447,15 @@ impl Session {
         // A token that was got since may allow less than the sign-in did.
         let allows = self.client.has_following_permission();
         if let Err(words) = answer.and_then(|()| if allows { Ok(()) } else { Err(NOT_GIVEN.into()) }) {
-            // The note stays, to try again from.
-            if let Some(consent) = &mut state.library.consent {
-                consent.asking = false;
+            // The note stays, to try again from, unless its page was left meanwhile. It is for one artist, and no more
+            // wait for it than that one.
+            let open = if let Route::Artist(id) = state.nav.current() { Some(uri::uri(Kind::Artist, id)) } else { None };
+            match &mut state.library.consent {
+                Some(consent) if open.as_ref() == Some(&consent.artist) => {
+                    consent.asking = false;
+                    self.following.wanted.retain(|(card, _)| card.uri == consent.artist);
+                }
+                _ => self.forget_consent(state),
             }
             state.say(words, true);
             return true;

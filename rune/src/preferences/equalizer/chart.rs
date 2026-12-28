@@ -122,7 +122,7 @@ fn bands(app: &Tint, plan: Plan, level: f32) -> El {
     let spring = settle(app, glide());
     let mut view = el().key("equalizer-bands");
     let hertz = move |along: f32| between(bands, along * bands.len() as f32 - 0.5);
-    view = view.children(sound(app, plan, bands.len(), level, hertz)).children(grid(s, plan, MOST, 0.065));
+    view = view.child(sound(app, plan, bands.len(), level, hertz)).children(grid(s, plan, MOST, 0.065));
     // What the line is drawn through: they move as the points do, on the same spring, and are
     // beside it, where it can look for them.
     for (at, band) in bands.iter().enumerate() {
@@ -384,12 +384,13 @@ fn takes(effect: Effect, hertz: f32) -> f32 {
 }
 
 /// The song's spectrum as it leaves Tint, as many bars to each of the `columns`. Tint hears the
-/// player before the equalizer does, so what that does is added.
-fn sound(app: &Tint, plan: Plan, columns: usize, level: f32, hertz: impl Fn(f32) -> f32) -> Option<El> {
+/// player before the equalizer does, so what that does is added. Switched off it leaves its place, by which
+/// the figures after it are known.
+fn sound(app: &Tint, plan: Plan, columns: usize, level: f32, hertz: impl Fn(f32) -> f32) -> El {
     let equalizer = &app.settings.equalizer;
     // With motion off nothing is heard either, and it would stand still as it last was.
     if !equalizer.spectrum || app.still.get() {
-        return None;
+        return el();
     }
     let shaped = equalizer.on && app.engine.shaping == Shaping::On;
     let sweep = equalizer.tone.sweep(RATE);
@@ -416,7 +417,7 @@ fn sound(app: &Tint, plan: Plan, columns: usize, level: f32, hertz: impl Fn(f32)
         }
         shape
     });
-    Some(canvas.key("equalizer-spectrum-bars").absolute(plan.left, plan.top).size(plan.wide(), plan.tall()))
+    canvas.key("equalizer-spectrum-bars").absolute(plan.left, plan.top).size(plan.wide(), plan.tall())
 }
 
 // MARK: The line as it comes out
@@ -461,7 +462,7 @@ fn response(app: &Tint, plan: Plan, level: f32) -> El {
         .map(|(piece, gain)| [plan.left + piece as f32 / PIECES as f32 * plan.wide(), plan.down(*gain, most)])
         .collect();
     let mut view = el().key("equalizer-response");
-    view = view.children(sound(app, plan, 1, level, hertz)).children(grid(s, plan, most, 0.08));
+    view = view.child(sound(app, plan, 1, level, hertz)).children(grid(s, plan, most, 0.08));
     for tone in [20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0] {
         let x = plan.left + (tone / 20f32).log10() / 3.0 * plan.wide();
         let room = s.px(40.0);

@@ -13,3 +13,7 @@ tint-artwork.workspace = true
 [dev-dependencies]
 # Reads what the process holds, on both systems. Rune is built on it already.
 procwatch = { git = "https://github.com/anomalyco/rune", rev = "ab5a2f676af782a31cf1d5cdfdda019628855315" }
+
+# What the graphics cards hold of it.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.61", features = ["Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }

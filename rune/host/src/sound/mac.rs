@@ -286,6 +286,12 @@ struct Context {
 }
 
 impl Context {
+    fn expect(&self, frames: usize) {
+        if let Some(ring) = &self.ring {
+            ring.expect(frames);
+        }
+    }
+
     /// To the equalizer if it has the sound, and to the analysis, which takes
     /// it as it left the player.
     fn take(&mut self, frames: usize) {
@@ -322,6 +328,7 @@ unsafe extern "C" fn deliver(_: Object, _: *const c_void, input: *const Buffers,
         match buffers {
             [left, right, ..] if !context.interleaved => {
                 let (left, right) = (sound(left), sound(right));
+                context.expect(left.len().min(right.len()));
                 for (left, right) in left.chunks(BLOCK).zip(right.chunks(BLOCK)) {
                     for (slot, (left, right)) in context.block.as_chunks_mut::<2>().0.iter_mut().zip(left.iter().zip(right)) {
                         slot[0] = *left;
@@ -332,6 +339,7 @@ unsafe extern "C" fn deliver(_: Object, _: *const c_void, input: *const Buffers,
             }
             [first, ..] => {
                 let channels = (first.channels as usize).max(1);
+                context.expect(sound(first).len() / channels);
                 for part in sound(first).chunks(BLOCK * channels) {
                     for (slot, frame) in context.block.as_chunks_mut::<2>().0.iter_mut().zip(part.chunks_exact(channels)) {
                         slot[0] = frame[0];
@@ -654,5 +662,31 @@ mod tests {
             assert!(reader.read(&mut sound));
             assert_eq!(sound[..4], [1e-4, -1e-4, 2e-4, -2e-4]);
         }
+    }
+
+    /// Eight of the output's turns to a delivery, and every other one of those a turn late.
+    #[test]
+    fn deliveries_of_many_blocks_play_without_a_gap() {
+        let ring = Ring::new();
+        let mut reader = ring.reader();
+        let mut context =
+            Context { feed: Arc::new(Feed::new()), ring: Some(ring), heard: Arc::default(), interleaved: true, resampler: None, block: Box::new([0.0; BLOCK * 2]) };
+        let (mut written, mut next) = (1, 1);
+        for turn in 0..320 {
+            if matches!(turn % 16, 0 | 9) {
+                let mut frames: Vec<f32> = (written..written + 4 * BLOCK).flat_map(|frame| [frame as f32; 2]).collect();
+                written += 4 * BLOCK;
+                let input = Buffers { count: 1, first: [Buffer { channels: 2, bytes: size_of_val(&frames[..]) as u32, data: frames.as_mut_ptr().cast() }] };
+                // SAFETY: the list and its sound live through the call.
+                unsafe { deliver(0, null(), &input, null(), null_mut(), null(), (&raw mut context).cast()) };
+            }
+            let mut sound = [0.0; 1024];
+            if reader.read(&mut sound) || next > 1 {
+                let heard: Vec<usize> = sound.as_chunks::<2>().0.iter().map(|frame| frame[0] as usize).collect();
+                assert_eq!(heard, (next..next + 512).collect::<Vec<_>>(), "turn {turn}");
+                next += 512;
+            }
+        }
+        assert!(next > 100_000);
     }
 }

@@ -140,7 +140,7 @@ impl Grid {
                 continue;
             };
             for (top, (ink, lit)) in self.rows.iter().zip(&self.inks[column * ROWS..]) {
-                let away = (left + middle - x).hypot(top + middle - y) / s.px(1.0);
+                let away = (left + middle - x).hypot(top + middle - y) / s.factor;
                 let near = much * (-away * away / 2600.0).exp();
                 if near < 0.02 {
                     shape = shape.hidden();
@@ -216,7 +216,8 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
     for level in (every..=ROWS).step_by(every) {
         let middle = tall - s.px(DOT) / 2.0 - s.px(PITCH) * (level - 1) as f32;
         let said = s.digits(round(unit * level as i64), 10.5, 500.0, 0.45);
-        names = names.child(row().h(s.px(14.0)).center_y().child(said).absolute(0.0, middle - s.px(7.0)));
+        // Keyed, as the days are: there are more or fewer of these once the most of them all is another.
+        names = names.child(row().key(format!("board-level-{level}")).h(s.px(14.0)).center_y().child(said).absolute(0.0, middle - s.px(7.0)));
     }
     let slot = long / count.max(1) as f32;
     let lamp = gleam::lights(app, Cast::Card);
@@ -225,7 +226,7 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
         let detail = format!("{}: {}", date(index, true), length(*seconds));
         // The plate under the pointer holds the bar with its date, and what it says comes under both.
         let (over, corner) = (s.px(6.0), s.px(6.0).min(slot / 3.0));
-        let plate = el().size(slot, over + tall + s.px(DATES)).radius(corner);
+        let plate = el().key(format!("board-bar-{index}")).size(slot, over + tall + s.px(DATES)).radius(corner);
         names = names.child(
             // Where the hand is a lamp the dots say what it is over.
             if lamp { plate } else { plate.hover_fill(hover()) }
@@ -237,7 +238,7 @@ pub(super) fn board(app: &Tint, numbers: &ListeningStats, period: Period, calend
             let (wide, high) = (s.px(50.0), s.px(14.0));
             let place = (left + (slot - wide) / 2.0).clamp(gutter, (width - wide).max(gutter));
             let short = s.label(date(index, false), 10.5, 500.0, 0.53);
-            names = names.child(el().size(wide, high).center().child(short).absolute(place, tall + s.px(6.0)));
+            names = names.child(el().key(format!("board-date-{index}")).size(wide, high).center().child(short).absolute(place, tall + s.px(6.0)));
         }
     }
     let lights = app.walk.board(s, period, &bars, busiest, app.still.get()).key(DOTS).a11y_hidden().size(long, tall).absolute(gutter, 0.0);
@@ -304,6 +305,22 @@ mod tests {
         // As many parts wherever it is, on the board or past its ends.
         for lamp in [[3.0, 10.0], [990.0, 100.0], [600.5, -20.0]] {
             assert_eq!(dots(lamp, 0.4).0, parts);
+        }
+    }
+
+    #[test]
+    fn the_lamp_has_faded_where_it_ends_at_every_size() {
+        for size in crate::settings::Size::ALL {
+            let s = size.scale();
+            let tall = s.px(PITCH) * (ROWS - 1) as f32 + s.px(DOT);
+            let grid = Grid::new(&[0; 7], [994.0, tall], s, 1.0, None);
+            let ops = grid.glow([500.0, tall / 2.0], 1.0, s, Shape::new()).ops;
+            let larger = ops.iter().filter_map(|op| match op {
+                rune::shape::Op::Segment { a: [x, _], width: wide, .. } if (x - 500.0).abs() > s.px(LAMP) - s.px(PITCH) => Some((wide - grid.dot) / s.px(1.3)),
+                _ => None,
+            });
+            let last = larger.fold(0.0, f32::max);
+            assert!(last < 0.05, "{size:?}: {last:.3} of its light is left at its end");
         }
     }
 

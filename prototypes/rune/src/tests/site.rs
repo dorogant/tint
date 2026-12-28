@@ -37,6 +37,28 @@ fn there(runtime: &Runtime<Tint>, key: &str) -> bool {
     runtime.find(key).is_some()
 }
 
+#[test]
+fn feedback_on_the_way_in_follows_the_press_without_opening_the_site() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "service-youtube");
+    log(&mut runtime);
+    for reduced in [false, true] {
+        runtime.update(|app, _| app.settings.reduce_motion = reduced);
+        settle(&mut runtime);
+        for key in ["youtube-signin", "youtube-open"] {
+            let [left, top, width, height] = rect(&runtime, key);
+            runtime.pointer_down(left + width / 2.0, top + height / 2.0);
+            run(&mut runtime, 0.2);
+            assert!(close(rect(&runtime, key)[2], if reduced { width } else { width * 0.97 }));
+            runtime.pointer_move(1.0, 1.0);
+            runtime.pointer_up(1.0, 1.0);
+            run(&mut runtime, 0.2);
+            assert!(close(rect(&runtime, key)[2], width));
+        }
+    }
+    assert!(log(&mut runtime).is_empty());
+}
+
 /// By the sidebar, as somebody comes who chose Spotify first: to Google's page and back, on without an
 /// account, and to Tint's look. Each of them is one press, and what comes after it is asked for by itself.
 #[test]
@@ -121,14 +143,37 @@ fn in_tints_look_it_stands_between_tints_sidebar_and_bar() {
 #[test]
 fn the_sidebar_leads_to_the_sites_places_and_lights_the_one_that_shows() {
     let mut runtime = at_the_site(SIZE, false);
+    let lit = |runtime: &Runtime<Tint>, key: &str| {
+        let (plate, row) = (rect(runtime, "library-selection"), rect(runtime, key));
+        assert!((plate[1] - row[1]).abs() < 1.0, "{key}: {plate:?} {row:?}");
+    };
+    assert!(!there(&runtime, "library-selection"));
     for (key, place) in [("youtube-home", Place::Home), ("youtube-explore", Place::Explore), ("youtube-library", Place::Library)] {
         tap(&mut runtime, key);
         assert_eq!(log(&mut runtime), [Intent::YouTube(Action::Go(place))]);
+        settle(&mut runtime);
+        lit(&runtime, key);
     }
-    assert!(!there(&runtime, "library-selection"));
+    // Not the one that was pressed last: the site goes from place to place by itself too.
     changed(&mut runtime, |site| site.place = Some(Place::Explore));
-    let (plate, row) = (rect(&runtime, "library-selection"), rect(&runtime, "youtube-explore"));
-    assert!((plate[1] - row[1]).abs() < 1.0, "{plate:?} {row:?}");
+    lit(&runtime, "youtube-explore");
+}
+
+/// A Mac's web view shows nothing of the site before Tint's look is on it, a second after the page has come.
+#[test]
+fn the_site_is_on_its_way_until_there_is_something_to_see_of_it() {
+    let mut runtime = at_the_site(SIZE, false);
+    changed(&mut runtime, |site| (site.stage, site.host) = (Stage::Loading, None));
+    assert!(there(&runtime, "youtube-coming"));
+    changed(&mut runtime, |site| (site.stage, site.host, site.bare) = (Stage::Ready, Some("music.youtube.com".into()), true));
+    assert!(there(&runtime, "youtube-coming"));
+    changed(&mut runtime, |site| site.bare = false);
+    assert!(!there(&runtime, "youtube-coming"));
+    // The listener has taken Tint's look off while it was on its way.
+    changed(&mut runtime, |site| site.bare = true);
+    runtime.update(|app, _| app.settings.youtube_original = true);
+    settle(&mut runtime);
+    assert!(!there(&runtime, "youtube-coming"));
 }
 
 #[test]

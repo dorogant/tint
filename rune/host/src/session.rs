@@ -38,6 +38,7 @@ use pages::{Known, Listed, Version};
 use releases::{Front, Sight};
 use rune::Waker;
 use std::collections::{HashMap, HashSet};
+use std::iter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -48,7 +49,7 @@ use tint_player::PlayRequest;
 use tint_ui::app::{Backend, Intent, State};
 use tint_ui::model::{Account, Card, Connect, ConnectSection, Home, Library as Shown, Loadable, Lyrics, Play, Recent, ReleaseKind, Secret, Stage, Track};
 use tint_ui::navigation::{Route, Service, Surface};
-use tint_ui::player::{Clock, Notice};
+use tint_ui::player::{Clock, Notice, Origin};
 use tint_ui::search::{History, Past};
 use tint_ui::settings::Range;
 use tint_ui::spotify::{Left, Spotify};
@@ -177,6 +178,12 @@ impl Picked {
     }
 }
 
+/// One that is empty, or is past the last song, is the last page, whatever it names as the next.
+fn ending<Item>(page: Paging<Item>, asked: PageRequest) -> Paging<Item> {
+    let past = page.items.is_empty() || page.total.is_some_and(|total| asked.offset >= total as usize);
+    Paging { next: page.next.filter(|_| !past), ..page }
+}
+
 /// What a page asked for, as the engine takes it. The picked row's song goes
 /// along by name: should Spotify refuse the list, Soloist plays that song alone.
 fn request_here(start: PlaybackStart, picked: Option<&Track>) -> PlayRequest {
@@ -217,6 +224,8 @@ enum Loaded {
     /// was opened again rather than something liked.
     Newest(u64, bool, Result<Paging<SavedTrack>, ApiError>),
     LikedCount(Result<Option<u32>, ApiError>),
+    /// Whether songs are liked of which that was in doubt.
+    Likes(Result<Vec<(String, bool)>, ApiError>),
     /// The album saved last, and how many there are.
     NewestAlbum(Result<Paging<SavedAlbum>, ApiError>),
     /// Everybody the listener follows, and whether they follow one artist.
@@ -292,6 +301,16 @@ struct Start {
     shuffle: Option<bool>,
 }
 
+impl Start {
+    /// Notes that it was pressed on `page`, which is all that is ever known of where a list of songs is from.
+    /// What was found by Search, and the lists in Stats, are no pages to go on with another day.
+    fn come_from(&self, state: &mut State, page: Option<String>) {
+        let songs = self.start.uris.as_ref().or_else(|| self.fallback.as_ref()?.uris.as_ref());
+        let page = page.filter(|page| page.starts_with("spotify:"));
+        state.player.origin = page.zip(songs.cloned()).map(|(page, songs)| Arc::new(Origin { page, songs }));
+    }
+}
+
 fn request(context: Option<String>, uris: Option<Vec<String>>, offset: Option<Offset>) -> PlaybackStart {
     PlaybackStart { context_uri: context, uris, offset, position_ms: None }
 }
@@ -311,6 +330,7 @@ fn on_the_bar(state: &State) -> Option<Left> {
 struct Seen {
     track: Option<Track>,
     context: Option<String>,
+    origin: Option<Arc<Origin>>,
     clock: Clock,
     transport: Transport,
     volume: f32,
@@ -319,7 +339,14 @@ struct Seen {
 impl Seen {
     fn of(state: &State) -> Seen {
         let player = &state.player;
-        Seen { track: player.track.clone(), context: player.context.clone(), clock: player.clock, transport: player.transport, volume: player.volume }
+        Seen {
+            track: player.track.clone(),
+            context: player.context.clone(),
+            origin: player.origin.clone(),
+            clock: player.clock,
+            transport: player.transport,
+            volume: player.volume,
+        }
     }
 
     fn show(&self, state: &mut State) {
@@ -329,7 +356,7 @@ impl Seen {
             player.generation += 1;
             player.lyrics = Lyrics::None;
         }
-        (player.track, player.context) = (self.track.clone(), self.context.clone());
+        (player.track, player.context, player.origin) = (self.track.clone(), self.context.clone(), self.origin.clone());
         (player.clock, player.transport, player.volume) = (self.clock, self.transport, self.volume);
     }
 }
@@ -384,6 +411,8 @@ pub struct Session {
     /// The listener asked for the library while it was being loaded in part from this computer: it is
     /// asked for once more after that.
     again: bool,
+    /// The playlists made here meanwhile. The answer may be from before them.
+    made: Vec<String>,
     /// When the library was last asked for: on the app clock, which stands still while the
     /// computer sleeps, and in seconds since 1970.
     refreshed: (f64, f64),
@@ -553,6 +582,7 @@ impl Session {
             searches: state.search.history.revision(),
             parts: 0,
             again: false,
+            made: Vec::new(),
             refreshed: (state.now, tint_history::now()),
             failed: None,
             rankings: Default::default(),
@@ -679,10 +709,10 @@ impl Session {
         self.covers.source()
     }
 
-    /// Every page and every change that was asked for has been answered.
+    /// Every page, change and command that was asked for has been answered.
     #[cfg(test)]
     pub fn rests(&self) -> bool {
-        self.begun.get() == self.taken && self.edits.is_done()
+        self.begun.get() == self.taken && self.edits.is_done() && self.commands == 0
     }
 
     /// Spotify stopped honouring the sign-in.
@@ -696,7 +726,7 @@ impl Session {
         if self.parts > 0 || self.library.profile().is_some() {
             return None;
         }
-        match self.library.load_error()? {
+        match self.failed.as_ref()? {
             ApiError::Http { status: 403, message } if message.to_lowercase().contains("premium") => Some(OWNER_WITHOUT_PREMIUM),
             ApiError::Http { status: 403, .. } => Some(NOT_LISTED),
             _ => None,
@@ -716,7 +746,11 @@ impl Session {
         let look = self.looks().then_some(self.next_read);
         let search = self.queries.deadline().filter(|_| self.visible);
         let waits = self.waiting.as_ref().map(|(_, until)| *until);
-        [here, look, search, self.liked_due, self.sight.due, waits, self.ahead.due, self.covers.wake_at()].into_iter().flatten().reduce(f64::min)
+        let unsure = self.aside.as_ref().and_then(|aside| aside.unsure);
+        [here, look, search, self.liked_due, self.sight.due, waits, unsure, self.ahead.due, self.panel.wake_at(), self.covers.wake_at()]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min)
     }
 
     fn search(&self, request: tint_web::SearchRequest) {
@@ -891,7 +925,7 @@ impl Session {
                 if let Some(undecided) = self.undecided.take() {
                     let play = match undecided {
                         Undecided::Start(play) => Some(play),
-                        Undecided::Command(_) => self.shown(state),
+                        Undecided::Command(_) => Session::shown(state),
                     };
                     state.connect.choosing = false;
                     if let Some(play) = play {
@@ -932,10 +966,12 @@ impl Session {
             }
             Intent::LoadRanking => self.rank(state),
             Intent::FindLyrics => self.words.again(&mut state.player),
-            // What is on screen is from before the computer slept.
+            // What is on screen is from before the computer slept. And how long Spotify wanted to be left alone is
+            // the client's to know, by the time of day: the clock these two go by stood still.
             Intent::Sleep(false) => {
-                self.next_read = state.now;
+                (self.next_read, self.liked_rest) = (state.now, state.now);
                 self.owed = true;
+                self.ahead.woken();
             }
             // The account's own, and the computer's, are the window's.
             Intent::GrantConnect
@@ -985,7 +1021,8 @@ impl Session {
 
     fn find_with(&mut self, state: &mut State, key: Option<Secret>) {
         let (answer, found) = mpsc::channel();
-        let (client, wake, vault, finder) = (self.client.clone(), self.wake.clone(), self.vault.clone(), self.finder.clone());
+        // It starts songs over the web as well. Told to wait for a page, this one could start nothing for as long.
+        let (client, wake, vault, finder) = (self.client.apart(), self.wake.clone(), self.vault.clone(), self.finder.clone());
         let named = state.settings.soloist.clone().map(Into::into);
         if let Some(Secret(key)) = key {
             self.vault.set_soloist_key_later(Some(key));
@@ -1007,7 +1044,10 @@ impl Session {
         match found {
             Ok(Found { engine, events, key }) => {
                 let player = tint_player::Player::new(engine, f64::from(state.settings.volume), Instant::now());
+                #[cfg(not(test))]
                 let mut here = Spotify::new(player, events, |_| Instant::now());
+                #[cfg(test)]
+                let mut here = Spotify::new(player, events, crate::tests::clock);
                 here.offer(self.last_played(state));
                 here.connect(state, &key);
                 state.engine.has_key = true;
@@ -1253,21 +1293,22 @@ impl Session {
             state.player.clock.running = false;
             state.player.transport.playback = Playback::Loading;
         }
-        let shown = self.shown(state).filter(|_| control == Control::Play).and_then(|play| {
+        let shown = Session::shown(state).filter(|_| control == Control::Play).and_then(|play| {
             let track = play.song()?.clone();
-            let mut start = self.resolve(state, play)?.start;
-            start.position_ms = Some(state.player.position_ms(state.now) as u32).filter(|position| *position > 0);
-            Some((track, start))
+            let page = play.page().map(str::to_owned);
+            let mut start = self.resolve(state, play)?;
+            start.come_from(state, page);
+            start.start.position_ms = Some(state.player.position_ms(state.now) as u32).filter(|position| *position > 0);
+            Some((track, start.start))
         });
         self.commanded();
         self.worker.send(Job::Wake { device: self.last.clone(), control, shown });
     }
 
     /// The song on the bar, as it would be picked on the page it plays from.
-    fn shown(&self, state: &State) -> Option<Play> {
+    fn shown(state: &State) -> Option<Play> {
         let track = state.player.track.clone()?;
         Some(match state.player.context.clone() {
-            Some(context) if self.liked_context().as_ref() == Some(&context) => Play::InContext { context: Shown::SONGS.into(), track, index: None },
             Some(context) => Play::InContext { context, track, index: None },
             None => Play::Track(track),
         })
@@ -1285,6 +1326,7 @@ impl Session {
         if self.commands == 0 && !self.playing_here && self.aside.is_none() {
             self.seen.show(state);
         }
+        state.toolbar.close();
         state.toolbar.open = Some(ConnectSection::Devices);
         state.connect.choosing = true;
         self.undecided = Some(undecided);
@@ -1329,6 +1371,13 @@ impl Session {
             self.load_more(state, Shown::SONGS, false);
             return;
         }
+        // On Home such a song can be pressed before any of them are here.
+        let lacks = |listed: &Listed| listed.list.entries().is_empty() && !listed.is_whole();
+        if matches!(&play, Play::InContext { context, .. } if context == Shown::SONGS) && self.lists.get(Shown::SONGS).is_none_or(lacks) {
+            self.put_off(state, play, PICK_PATIENCE);
+            self.expect(state, &Route::Songs);
+            return;
+        }
         // An artist's page does too, and has ten songs at first.
         if let Some(artist) = self.runs_out(state, &play) {
             self.put_off(state, play, COMPANY_PATIENCE);
@@ -1352,7 +1401,10 @@ impl Session {
 
     /// What comes after a song that was picked in `list` is here, or won't come.
     fn follow_on(&mut self, state: &mut State, list: &str) {
-        if matches!(&self.waiting, Some((Play::InContext { context, .. }, _)) if context == list) {
+        let Some((play, _)) = self.waiting.as_ref().filter(|(play, _)| play.page() == Some(list)) else { return };
+        if self.lists.get(list).is_some_and(|listed| listed.is_near_end(play)) {
+            self.load_more(state, list, false);
+        } else {
             self.go_ahead(state);
         }
     }
@@ -1366,7 +1418,8 @@ impl Session {
     fn begin(&mut self, state: &mut State, play: Play) {
         let picked = play.song().cloned();
         let newest = (!self.playing_here).then(|| play.clone());
-        let Some(Start { start, fallback, shuffle }) = self.resolve(state, play) else {
+        let page = play.page().map(str::to_owned);
+        let Some(start) = self.resolve(state, play) else {
             // It may have been shown already, while the engine started.
             match &mut self.here {
                 Some(here) if self.playing_here => here.show(state),
@@ -1375,6 +1428,8 @@ impl Session {
             Session::say(state, "Your library is still loading. Try again in a moment.".into());
             return;
         };
+        start.come_from(state, page);
+        let Start { start, fallback, shuffle } = start;
         if let Some(here) = self.here.as_mut().filter(|_| self.playing_here) {
             here.start(state, request_here(start, picked.as_ref()), picked.as_ref(), shuffle);
             return;
@@ -1421,7 +1476,7 @@ impl Session {
         Some(match play {
             Play::Track(track) => alone(track),
             // An order the service doesn't know goes as a list.
-            Play::Among { songs, at: place, track } => {
+            Play::Among { songs, at: place, track, .. } => {
                 if songs.len() < 2 || songs.get(place) != Some(&track.uri) {
                     return Some(alone(track));
                 }
@@ -1429,40 +1484,50 @@ impl Session {
                 Start { start: request(None, Some(window.to_vec()), at(position)), fallback: None, shuffle: None }
             }
             Play::Context { uri, shuffled } if uri == Shown::SONGS => {
-                // Should Spotify not take the collection as a context: the songs loaded so far.
+                // Should Spotify not take the collection as a context, or not say whose it is: the songs
+                // loaded so far.
                 let loaded = self.lists.get(Shown::SONGS).map(|listed| listed.list.entries()).filter(|rows| !rows.is_empty());
                 let fallback = loaded.map(|rows| {
                     let songs = rows.iter().filter(|entry| entry.track.is_catalog_track()).take(PlaybackStart::LIST_LIMIT);
                     request(None, Some(songs.map(|entry| entry.track.uri.clone()).collect()), at(0))
                 });
-                Start { start: request(Some(self.liked_context()?), None, None), fallback, shuffle: Some(shuffled) }
+                let (start, fallback) = match self.liked_context() {
+                    Some(context) => (request(Some(context), None, None), fallback),
+                    None => (fallback.filter(|_| self.parts == 0)?, None),
+                };
+                Start { start, fallback, shuffle: Some(shuffled) }
             }
             Play::Context { uri, shuffled } => Start { start: request(Some(uri), None, None), fallback: None, shuffle: Some(shuffled) },
             // Liked Songs can't be started at a song as a context: the rows around the song go instead.
             Play::InContext { context, track, index } if context == Shown::SONGS => {
                 let rows = self.lists.get(Shown::SONGS).map_or(&[][..], |listed| listed.list.entries());
                 let same = |entry: &&tint_web::TrackEntry| entry.track.uri == track.uri;
-                let Some(entry) = index.and_then(|index| rows.get(index)).filter(same).or_else(|| rows.iter().find(same)) else { return Some(alone(track)) };
+                let Some(entry) = index.and_then(|index| rows.get(index)).filter(same).or_else(|| rows.iter().find(same)) else {
+                    if rows.is_empty() {
+                        return Some(alone(track));
+                    }
+                    // Further down than the ones that are here, or unliked since: they come after it.
+                    let songs = rows.iter().filter(|entry| entry.track.is_catalog_track()).map(|entry| entry.track.uri.clone());
+                    let songs = iter::once(track.uri).chain(songs).take(PlaybackStart::LIST_LIMIT).collect();
+                    return Some(Start { start: request(None, Some(songs), at(0)), fallback: None, shuffle: None });
+                };
                 let around = play_rows(rows, entry, "", false);
                 match around.start_index {
                     Some(position) if around.tracks.len() > 1 => Start { start: request(None, Some(around.tracks), at(position)), fallback: None, shuffle: None },
                     _ => alone(track),
                 }
             }
-            // An album and a playlist start at a place in their own list.
+            // An album and a playlist start at the song's address: a place is another song's as soon as the list
+            // has been changed, here or on a phone. But where a playlist has the song twice, that is the first.
             Play::InContext { context, track, index } if PlaybackStart::takes_offset(&context) => {
-                let position = index.and_then(|index| match self.lists.get(&context) {
+                let place = index.zip(self.lists.get(&context)).and_then(|(index, listed)| {
+                    let same = |entry: &tint_web::TrackEntry| entry.track.uri == track.uri;
+                    let rows = listed.list.entries();
+                    let copy = rows.get(index).is_some_and(same) && rows[..index].iter().any(same);
                     // Rows that aren't songs were left out of the page and still count in Spotify's list.
-                    Some(listed) => listed.list.entries().get(index).filter(|entry| entry.track.uri == track.uri).and(listed.list.positions().get(index).copied()),
-                    None => {
-                        let page = state.library.collection(&context).ready().filter(|_| context.starts_with("spotify:album:"));
-                        page.and_then(|page| page.entries.get(index)).filter(|entry| entry.track.uri == track.uri).map(|_| index)
-                    }
+                    listed.list.positions().get(index).copied().filter(|_| copy)
                 });
-                let offset = match position {
-                    Some(position) => at(position),
-                    None => Some(Offset { uri: Some(track.uri), position: None }),
-                };
+                let offset = place.map_or(Some(Offset { uri: Some(track.uri), position: None }), at);
                 Start { start: request(Some(context), None, offset), fallback: None, shuffle: None }
             }
             // An artist takes no place to start at: the page's songs go as a list, and what is
@@ -1472,10 +1537,16 @@ impl Session {
                 let mut songs: Vec<(usize, &str)> = rows.iter().enumerate().filter(|(_, entry)| entry.track.playable).map(|(row, entry)| (row, entry.track.uri.as_str())).collect();
                 let chosen = songs.iter().position(|(row, uri)| Some(*row) == index && *uri == track.uri).or_else(|| songs.iter().position(|(_, uri)| *uri == track.uri));
                 songs.extend(self.beyond(&context, rows).map(|uri| (usize::MAX, uri)));
-                match chosen {
-                    Some(chosen) if songs.len() > 1 => {
+                let album = track.album.as_ref().and_then(|album| album.uri.clone());
+                match (chosen, album) {
+                    (Some(chosen), _) if songs.len() > 1 => {
                         let (window, position) = PlaybackStart::window(&songs, chosen);
                         Start { start: request(None, Some(window.iter().map(|(_, uri)| (*uri).to_owned()).collect()), at(position)), fallback: None, shuffle: None }
+                    }
+                    // It isn't on their page, or that hasn't been here: the song's own album goes on after it.
+                    (_, Some(album)) => {
+                        let offset = Some(Offset { uri: Some(track.uri), position: None });
+                        Start { start: request(Some(album), None, offset), fallback: None, shuffle: None }
                     }
                     _ => alone(track),
                 }
@@ -1567,7 +1638,15 @@ impl Session {
             Loaded::Part(part) => {
                 let known: HashSet<String> = self.library.playlists().iter().map(|playlist| playlist.id.clone()).collect();
                 let used = self.library.recents().clone();
+                let made: Vec<_> = self.made.iter().filter_map(|id| self.library.playlist(id).cloned()).collect();
                 let changes = self.library.apply(part);
+                if changes.intersects(LibraryChanges::PLAYLISTS) {
+                    for playlist in made {
+                        if self.library.playlist(&playlist.id).is_none() {
+                            self.library.add_playlist(playlist, unix_now());
+                        }
+                    }
+                }
                 if changes.intersects(LibraryChanges::ERROR) {
                     self.failed = self.library.load_error().cloned();
                 }
@@ -1588,6 +1667,9 @@ impl Session {
                     self.judge_albums();
                 }
                 self.parts = self.parts.saturating_sub(1);
+                if self.parts == 0 {
+                    self.made.clear();
+                }
                 self.dusty &= !changes.intersects(LibraryChanges::RECENT);
                 self.publish(state, changes);
                 if changes.intersects(LibraryChanges::RECENT) {
@@ -1605,12 +1687,12 @@ impl Session {
             Loaded::Playlist(key, playlist) => return self.looked_up(state, key, playlist),
             Loaded::Items(key, serial, request, page) => {
                 let Some(listed) = self.awaited(&key, serial) else { return false };
-                let added = listed.list.finish_playlist(request, page);
+                let added = listed.list.finish_playlist(request, page.map(|page| ending(page, request)));
                 self.landed(state, &key, added);
             }
             Loaded::Saved(serial, request, page) => {
                 let Some(listed) = self.awaited(Shown::SONGS, serial) else { return false };
-                let added = listed.list.finish_saved(request, page);
+                let added = listed.list.finish_saved(request, page.map(|page| ending(page, request)));
                 self.liked_more(state, added);
             }
             Loaded::KeptItems(key, serial, request, songs) => return self.recalled_items(state, key, serial, request, songs),
@@ -1622,6 +1704,7 @@ impl Session {
                 self.library.set_liked_total(count.ok().flatten());
                 return self.place(state);
             }
+            Loaded::Likes(answer) => self.likes_settled(state, answer),
             Loaded::NewestAlbum(newest) => self.compare_albums(state, newest),
             Loaded::Followed(artists) => self.artists_read(state, artists),
             Loaded::Follows(artist, followed) => return self.follows(state, &artist, followed),
@@ -1780,7 +1863,7 @@ impl Session {
         match left {
             Some(route @ (Route::Home | Route::Albums | Route::Artists)) => self.show(state, &route),
             // Nothing is asked about them behind a hidden window.
-            Some(Route::Artist(id)) => self.look_at_artist(state, &id),
+            Some(Route::Artist(id)) => self.look_at_artist(state, &id, false),
             _ => changed = false,
         }
         if self.visible && let Some(request) = self.queries.poll(state.now) {
@@ -1885,11 +1968,11 @@ impl Session {
                     self.remember(&device);
                     state.connect.chosen = Some(device);
                 }
-                self.panel.finish(state, &self.worker, ticket, result)
+                self.pressed(state, ticket, result)
             }
             Reply::Queued(ticket, result) => {
                 self.answered(now);
-                self.panel.finish(state, &self.worker, ticket, result)
+                self.pressed(state, ticket, result)
             }
             Reply::Several(command) => {
                 self.answered(now);
@@ -1964,11 +2047,11 @@ impl Session {
                 }
                 shows
             }
-            Reply::Ahead(song, result) => {
+            Reply::Ahead(question, result) => {
                 if let Err(error) = &result {
                     self.heard(error);
                 }
-                self.ahead.answered(now, &song, result);
+                self.ahead.answered(now, question, result);
                 false
             }
             Reply::LinedUp(result) => {
@@ -1982,20 +2065,39 @@ impl Session {
             }
             Reply::LikedCheck(check, mut answer) => {
                 let asked = check.uris().to_vec();
-                if let Ok(flags) = &mut answer {
-                    flags.retain(|(song, _)| self.checking.contains(song));
-                }
-                if let Err(error) = &answer {
-                    self.heard(error);
-                    // Rows that are drawn again ask again: not at once, or a service that
-                    // turns requests away would get one for every frame.
-                    self.liked_rest = now + if let ApiError::RateLimited { retry_after } = error { retry_after.max(LIKED_REST) } else { LIKED_REST };
+                // Rows that are drawn again ask again: not at once, or a service that turns requests
+                // away, or says nothing of some of them, would get one for every frame.
+                let wait = match &mut answer {
+                    Ok(flags) => {
+                        let all = flags.len() == asked.len();
+                        flags.retain(|(song, _)| self.checking.contains(song));
+                        (!all).then_some(LIKED_REST)
+                    }
+                    Err(ApiError::RateLimited { retry_after }) => Some(retry_after.max(LIKED_REST)),
+                    Err(error) => {
+                        self.heard(error);
+                        Some(LIKED_REST)
+                    }
+                };
+                if let Some(wait) = wait {
+                    self.liked_rest = now + wait;
                 }
                 self.library.finish_liked_check(check, answer);
                 self.check_liked();
                 asked.iter().fold(false, |changed, song| changed | self.show_kept(state, song))
             }
         }
+    }
+
+    /// How a press in the Queue or Devices panel ended. The panel says so itself, unless it has been
+    /// closed since or is another song's by now.
+    fn pressed(&mut self, state: &mut State, ticket: u64, result: Result<(), ApiError>) -> bool {
+        if self.panel.current(state, ticket) {
+            self.panel.finish(state, &self.worker, result);
+            return true;
+        }
+        // Where something else was picked since, the bar shows that.
+        self.starts == 0 && self.refused(state, result)
     }
 
     /// A command that was shown ahead of its answer has it. Unless more of them are on their
@@ -2076,7 +2178,8 @@ impl Session {
         player.generation += 1;
         player.lyrics = Lyrics::None;
         player.clock = Clock { position_ms: song.position_ms, at: state.now, running: false };
-        (player.track, player.context) = (Some(song.track), song.context);
+        player.track = Some(song.track);
+        player.plays_in(song.context.as_deref());
     }
 
     /// No device is active. The song that was on stays on the bar, paused, and Play goes on

@@ -12,7 +12,7 @@ use crate::form::{self, chief, dimmed, marked, push, segment, words};
 use crate::icons::{CLOSE, DOWN, PLUS, REDO, REPEAT, UNDO, VOLUME, WAVES};
 use crate::model::Shaping;
 use crate::settings::{Curve, Effect, Equalizer, Tone};
-use crate::theme::{INK, SECONDARY, TERTIARY, WHITE, accent, hairline, well};
+use crate::theme::{INK, SECONDARY, TERTIARY, WHITE, accent, accent_ink, hairline, well};
 use crate::words::{decimal, fill, t};
 use rune::{Color, El, Icon, Key, PopupItem, PopupMenu, TextEdit, Tx, col, el, icon, row, spacer};
 
@@ -30,6 +30,8 @@ pub(crate) struct Page {
     /// The name a preset is being saved under, while it is typed.
     naming: bool,
     name: TextEdit,
+    /// The output whose sound that is. It may go to another before the name is typed.
+    named_for: Option<String>,
     /// The preset of the listener's own that was chosen last: what is changed after that is
     /// most likely to be saved in its place.
     chosen: String,
@@ -137,7 +139,7 @@ pub(super) fn equalizer(app: &Tint, width: f32) -> Vec<El> {
     }
     let line = if app.preferences.equalizer.naming { naming(app) } else { presets(app, narrow) };
     card = card
-        .child(el().w_full().h(s.px(40.0)).mount_whole().child(swapped(app, line)))
+        .child(el().key("equalizer-line").w_full().h(s.px(40.0)).mount_whole().child(swapped(app, line)))
         .child(chart::chart(app, inside, level).mt(s.px(2.0)))
         .children(preamp(app, inside, narrow, level))
         .child(effect(app, narrow))
@@ -180,7 +182,7 @@ fn head(app: &Tint) -> El {
 /// A capsule that says what is chosen of `what`, and opens a menu to choose another from.
 fn menu(app: &Tint, key: &'static str, what: &str, chosen: &str, width: f32, open: impl Fn(&mut Tint, &mut Tx) + 'static) -> El {
     let s = app.scale();
-    let height = s.px(28.0);
+    let height = s.px(28.0).max(24.0);
     let capsule = row()
         .key(key)
         .size(width, height)
@@ -211,7 +213,7 @@ fn round(
     press: impl Fn(&mut Tint, &mut Tx) + 'static,
 ) -> El {
     let s = app.scale();
-    let side = s.px(28.0);
+    let side = s.px(28.0).max(24.0);
     let ink = if lit { Color::srgb(INK) } else { WHITE.alpha(0.86) };
     let button = el()
         .key(key)
@@ -328,8 +330,9 @@ fn choose(app: &mut Tint, tx: &mut Tx) {
 
 /// Asks for a name to keep what is set under.
 fn name(app: &mut Tint, tx: &mut Tx) {
+    let output = app.settings.equalizer.output.clone();
     let page = &mut app.preferences.equalizer;
-    page.naming = true;
+    (page.naming, page.named_for) = (true, output);
     page.name = TextEdit::new(page.chosen.clone());
     page.name.set_selection(0, page.chosen.len());
     tx.focus("equalizer-name", false);
@@ -340,7 +343,9 @@ fn save(app: &mut Tint, _: &mut Tx) {
     if name.is_empty() {
         return;
     }
-    app.settings.equalizer.save(&name);
+    let output = app.preferences.equalizer.named_for.take();
+    let equalizer = &mut app.settings.equalizer;
+    equalizer.save(&name, equalizer.tone_of(output.as_deref()));
     (app.preferences.equalizer.naming, app.preferences.equalizer.chosen) = (false, name);
 }
 
@@ -394,19 +399,21 @@ fn preamp(app: &Tint, inside: f32, narrow: bool, level: f32) -> Vec<El> {
     let ink = if shapes { Color::srgb(0x84e8c1) } else { WHITE.alpha(SECONDARY) };
     let dot = s.px(6.0);
     let limiter = row()
+        .key("equalizer-limiter")
         .center_y()
         .gap(s.px(7.0))
         .child(el().size(dot, dot).radius(dot / 2.0).fill(ink))
         .child(s.label(t(if shapes { "Limiter on" } else { "Bypassed" }), 12.0, 600.0, 1.0).color(ink));
     let name = t("Auto preamp");
     let mut line = row()
+        .key("equalizer-level")
         .w_full()
         .h(s.px(44.0))
         .center_y()
         .gap(s.px(10.0))
         .child(toggle(Kit::of(app), "equalizer-auto", name, auto, flip))
         .child(s.label(name, 13.0, 600.0, 1.0).help(t("Turns everything down by as much as the boosts add, so that nothing distorts")))
-        .child(s.digits(decibels(level), 13.0, 600.0, 1.0).color(accent()).w(s.px(60.0)));
+        .child(s.digits(decibels(level), 13.0, 600.0, 1.0).color(accent_ink()).w(s.px(60.0)));
     if auto {
         return vec![line.child(spacer()).child(limiter)];
     }
@@ -429,6 +436,7 @@ fn preamp(app: &Tint, inside: f32, narrow: bool, level: f32) -> Vec<El> {
         .a11y_value(decibels(level))
         .range_value(f64::from(level), f64::from(low), f64::from(high))
         .range_step(f64::from(Tone::STEP))
+        .on_set_value(|app: &mut Tint, value: f64, _: &mut Tx| change(app, |equalizer| equalizer.tone.trim(value as f32)))
         .on_step(move |app: &mut Tint, steps: i32, _: &mut Tx| change(app, |equalizer| equalizer.tone.trim(level + steps as f32 * Tone::STEP)));
     if narrow {
         let below = row().key("equalizer-preamp-line").w_full().h(s.px(28.0)).center_y().child(control);
@@ -455,13 +463,14 @@ fn effect(app: &Tint, narrow: bool) -> El {
     let heard = equalizer.on && now != Effect::None;
     let about = s.label(t(now.about()), 12.0, 500.0, SECONDARY).shrink().min_w(0.0).max_lines(2);
     row()
+        .key("equalizer-effects")
         .w_full()
         .h(s.px(44.0))
         .center_y()
         .gap(s.px(12.0))
         .child(s.label(t("Effect"), 13.0, 600.0, 1.0))
         .child(menu(app, "equalizer-effect", t("Effect"), t(now.label()), s.px(if narrow { 144.0 } else { 170.0 }), choose))
-        .child(if heard { about.color(accent()) } else { about })
+        .child(if heard { about.color(accent_ink()) } else { about })
 }
 
 /// What the hand can do here, and the other way to look at it.
@@ -479,6 +488,7 @@ fn foot(app: &Tint) -> El {
         page.gauge.show(false);
     };
     row()
+        .key("equalizer-foot")
         .w_full()
         .h(s.px(44.0))
         .center_y()
@@ -520,7 +530,8 @@ mod tests {
                 app.settings.equalizer.tone.trim(-4.5);
                 drop(equalizer(&app, width));
                 for named in ["", "Made up"] {
-                    app.settings.equalizer.save("Made up");
+                    let tone = app.settings.equalizer.tone;
+                    app.settings.equalizer.save("Made up", tone);
                     app.preferences.equalizer.pose(true, Some(named));
                     drop(equalizer(&app, width));
                 }

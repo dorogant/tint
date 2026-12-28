@@ -20,7 +20,7 @@ use std::io::{self, Cursor, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tint_ui::app::{self, Backend, Farewell, State, Tint};
+use tint_ui::app::{self, Backend, Farewell, Intent, State, Tint};
 use tint_ui::updates::{Action, Activity, Offer};
 
 const FEED: &str = "https://releases.test/latest";
@@ -241,6 +241,17 @@ fn a_release_s_files_are_only_taken_whole() {
     assert_eq!(take(huge), Err(Problem::Damaged));
 }
 
+/// A full disk takes no empty folder either, and moving Tint to another one would help nobody.
+#[test]
+fn a_disk_that_takes_no_folder_for_the_download_is_called_full() {
+    for full in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+        assert_eq!(Problem::writing(full.into()), Problem::NoRoom);
+    }
+    for other in [ErrorKind::PermissionDenied, ErrorKind::ReadOnlyFilesystem] {
+        assert_eq!(Problem::writing(other.into()), Problem::NotWritable);
+    }
+}
+
 // MARK: One run of Tint
 
 /// What would put a new copy in place. It only writes down what it was given.
@@ -248,6 +259,8 @@ fn a_release_s_files_are_only_taken_whole() {
 struct Hands {
     /// Before the download, and after it.
     refuses: [Mutex<Option<Problem>>; 2],
+    /// It waits for a word, or for the end of whoever would send it.
+    held: Mutex<Option<Receiver<()>>>,
     did: Mutex<Vec<String>>,
 }
 
@@ -268,6 +281,9 @@ impl Install for Arc<Hands> {
 
     fn install(&self, archive: &Path, signature: &str) -> Result<Farewell, Problem> {
         self.answer(1)?;
+        if let Some(held) = self.held.lock().unwrap().take() {
+            let _ = held.recv();
+        }
         let zip = fs::read_to_string(archive).expect("the archive");
         self.did.lock().unwrap().extend([format!("install {zip} {signature}"), archive.display().to_string()]);
         let hands = self.clone();
@@ -529,8 +545,7 @@ fn an_offer_is_taken_from_the_download_to_the_new_copy() {
         assert_eq!(run.settle(), [Activity::Reopening]);
     }
     assert!(github.asked().is_empty() && hands().did().is_empty());
-    run.updates.quit();
-    run.updates.quit();
+    assert!(run.updates.quit(&run.state).is_none() && run.updates.quit(&run.state).is_none());
     assert_eq!(hands().did(), ["clear"]);
 }
 
@@ -732,4 +747,33 @@ fn the_window_goes_from_the_line_in_the_sidebar_to_the_new_copy() {
     assert!(hands().did()[0].starts_with("install zip"));
     runtime.state.backend::<Live>().expect("this computer's backend").quit(&mut State::default());
     assert_eq!(hands().did(), ["clear"], "the old copy is cleared away as Tint ends");
+}
+
+/// On Windows no file has Tint's name for a part of that.
+#[test]
+fn a_tint_closed_while_the_new_copy_is_put_in_place_ends_after_that() {
+    let _alone = alone();
+    HERE.set(Here::new("0.4.0", &GitHub::with_a_release(b"zip".to_vec(), BASE64_STANDARD.encode([7; 64]))));
+    let mut runtime = open();
+    until(&mut runtime, "the offer", |runtime| runtime.state.updates.offer.is_some());
+    let (go_on, held) = mpsc::channel();
+    *hands().held.lock().unwrap() = Some(held);
+    let mut state: State = std::mem::take(&mut runtime.state);
+    let live = runtime.state.backend::<Live>().expect("this computer's backend");
+    live.send(&mut state, Intent::Updates(Action::Install));
+    wait("the download", || {
+        live.poll(&mut state);
+        state.updates.activity == Activity::Installing
+    });
+    let farewell = live.quit(&mut state).expect("something to wait for");
+    let (over, ended) = mpsc::channel();
+    std::thread::spawn(move || {
+        farewell();
+        let _ = over.send(());
+    });
+    assert!(ended.recv_timeout(Duration::from_millis(200)).is_err(), "it ended in the middle of it");
+    go_on.send(()).unwrap();
+    ended.recv_timeout(Duration::from_secs(10)).expect("an end to it");
+    let did = hands().did();
+    assert!(did[0].starts_with("install zip") && did.last().unwrap() == "clear", "{did:?}");
 }

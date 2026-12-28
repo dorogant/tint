@@ -92,12 +92,15 @@ pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     if surface == Surface::Library {
         return on_key_in_the_library(app, event, tx);
     }
+    // A held key's repeats are taken and do nothing more.
     if event.is_command('h') && event.mods.shift {
-        app.put_away(!app.away(), tx);
+        if !tx.key_repeat() {
+            app.put_away(!app.away(), tx);
+        }
         return true;
     }
     if event.is_command('l') && event.mods.shift && surface == Surface::NowPlaying {
-        app.settings.split_lyrics ^= true;
+        app.settings.split_lyrics ^= !tx.key_repeat();
         return true;
     }
     if !matches!(event.key, Key::Escape | Key::Down | Key::Up) || event.mods != Mods::NONE || tx.text_focused() {
@@ -110,7 +113,6 @@ pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !app.away() && event.key != Key::Escape && surface == Surface::Lyrics {
         return false;
     }
-    // A held key's repeats are taken and do nothing more.
     if tx.key_repeat() {
         return true;
     }

@@ -88,7 +88,7 @@ pub fn album(id: &str) -> Option<Collection> {
     Some(Collection {
         artists: vec![by(ARTISTS[artist].0)],
         year: Some(release.year().into()),
-        single: kind == ReleaseKind::Single,
+        release: kind,
         art: release.card.art.clone(),
         entries: entries.collect(),
         ..Collection::new(release.card.uri.clone(), CollectionKind::Album, release.card.title.clone())
@@ -140,9 +140,11 @@ impl Fixture {
     }
 
     /// Brings the songs of the releases that are in sight.
-    pub(super) fn sing(&mut self, state: &mut State, of: Vec<String>) {
+    pub(super) fn sing(&mut self, state: &mut State, of: Vec<String>, again: bool) {
         for uri in of {
-            if state.library.collection(&uri).ready().is_some() {
+            let there = state.library.collection(&uri);
+            // What was refused stays so until the listener asks: the host asks for none that stays in sight.
+            if there.ready().is_some() || !again && matches!(there, Loadable::Failed(_)) {
                 continue;
             }
             self.answer(state, move |_, state| {

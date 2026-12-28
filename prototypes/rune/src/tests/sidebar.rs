@@ -4,7 +4,9 @@ use super::*;
 use crate::fixture::Fixture;
 use tint_ui::app::State;
 use tint_ui::library::Action;
+use tint_ui::model::Account;
 use tint_ui::settings::{Language, Shelving, Size};
+use tint_ui::youtube;
 
 /// What the list has now, from the top. A row that is far from what is in view isn't there.
 fn listed(runtime: &Runtime<Tint>) -> Vec<String> {
@@ -21,6 +23,17 @@ fn says(runtime: &Runtime<Tint>, words: &str) -> bool {
 fn arrives(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State) + 'static) {
     runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(change));
     settle(runtime);
+}
+
+/// How much of the pictures of the two services there is to see, the least of them.
+fn services(runtime: &Runtime<Tint>) -> f32 {
+    let elements = runtime.elements();
+    let of = |service: &str| {
+        let own = |path: &str| path.split_once(service).is_some_and(|(_, inside)| inside.starts_with("/#0"));
+        let picture = elements.iter().filter(|element| !element.exiting && own(&element.path)).map(|element| element.opacity);
+        picture.reduce(f32::min).unwrap_or(0.0)
+    };
+    of("/service-spotify").min(of("/service-youtube"))
 }
 
 /// The left edge of the page beside it.
@@ -41,6 +54,7 @@ fn it_folds_to_a_strip_of_covers_that_stay_where_they_are() {
     let mut way = Vec::new();
     for _ in 0..90 {
         way.push((page(&runtime), across(&runtime)));
+        assert_eq!(services(&runtime), 1.0, "the picture of a service went and came again");
         runtime.frame(FRAME);
     }
     settle(&mut runtime);
@@ -166,15 +180,23 @@ fn what_is_typed_is_looked_for_in_names_and_in_whose_they_are() {
     key(&mut runtime, Key::Text("zzz".into()));
     settle(&mut runtime);
     assert!(listed(&runtime).is_empty() && says(&runtime, "Nothing found"));
-    // Escape takes the words back, and the cross puts the field away.
-    turn(&mut runtime, "library-close");
+    // Escape takes the words back, and puts the field away once it has none.
+    key(&mut runtime, Key::Escape);
+    settle(&mut runtime);
+    assert!(runtime.find("library-find").is_some());
+    assert_eq!(listed(&runtime), whole);
+    key(&mut runtime, Key::Escape);
     settle(&mut runtime);
     assert!(runtime.find("library-find").is_none());
-    assert_eq!(listed(&runtime), whole);
     turn(&mut runtime, "library-search");
     key(&mut runtime, Key::Text("alex".into()));
     settle(&mut runtime);
     assert!(listed(&runtime).iter().all(|key| ["playlist-3", "playlist-5", "playlist-8", "playlist-9"].contains(&key.as_str())), "{:?}", listed(&runtime));
+    // The cross does both at once.
+    turn(&mut runtime, "library-close");
+    settle(&mut runtime);
+    assert!(runtime.find("library-find").is_none());
+    assert_eq!(listed(&runtime), whole);
 }
 
 #[test]
@@ -271,4 +293,76 @@ fn signed_out_it_has_no_library_and_folds() {
     log(&mut runtime);
     tap(&mut runtime, "playlists-again");
     assert_eq!(log(&mut runtime), [Intent::LoadLibrary]);
+}
+
+/// By its place among what is in the picture it was another thing at each step of the picture's coming, and blinked.
+#[test]
+fn the_light_at_the_account_s_picture_stays_as_that_comes() {
+    let mut runtime = open(SIZE, 1.0);
+    arrives(&mut runtime, |state| state.library.profile.as_mut().expect("the listener").art = Some("late".into()));
+    let light = |runtime: &Runtime<Tint>| runtime.presented("account-light").expect("the light");
+    let stood = light(&runtime);
+    assert_eq!(stood.1, 1.0);
+    runtime.state.backend::<Fixture>().expect("the fixture").arrives =
+        Some(Box::new(|state| state.art.insert("late".into(), rune::Pixels::from_rgba(2, 2, vec![90; 16]))));
+    for frame in 0..30 {
+        runtime.frame(FRAME);
+        assert_eq!(light(&runtime), stood, "at {frame}");
+    }
+}
+
+/// The line one types the name in goes once it is done with. Left to itself the keyboard went on to some row below it,
+/// with a ring round it, and the next Return opened that.
+#[test]
+fn a_playlist_that_is_made_leaves_the_keyboard_on_no_other() {
+    let mut wrong = Vec::new();
+    let ways = [("by Return", None), ("by the button", Some("library-make")), ("not at all", Some("library-close")), ("by nobody", Some("Escape"))];
+    for (name, close) in ways {
+        for lit in [true, false] {
+            let mut runtime = open(SIZE, 1.0);
+            settle(&mut runtime);
+            if lit {
+                runtime.update(|_, tx| tx.focus("library-new", true));
+                settle(&mut runtime);
+                key(&mut runtime, Key::Enter);
+            } else {
+                turn(&mut runtime, "library-new");
+            }
+            key(&mut runtime, Key::Text("Rainy days".into()));
+            match close {
+                None => key(&mut runtime, Key::Enter),
+                Some("Escape") => key(&mut runtime, Key::Escape),
+                Some(button) if lit => {
+                    runtime.update(move |_, tx| tx.focus(button, true));
+                    settle(&mut runtime);
+                    key(&mut runtime, Key::Enter);
+                }
+                Some(button) => turn(&mut runtime, button),
+            }
+            settle(&mut runtime);
+            assert!(runtime.find("library-name").is_none(), "made {name}, it is still open");
+            let mut there = (None, false);
+            runtime.update(|_, tx| there = (tx.focused().map(str::to_owned), tx.focus_visible()));
+            if there.1 && there.0.as_deref() != Some("library-new") {
+                wrong.push(format!("made {name}, with the {}: it is on {there:?}", if lit { "keyboard" } else { "mouse" }));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Each has a menu once it has been opened, or signed in to. What the menu's button stood in came with that, and the
+/// service that had just been pressed went and faded in anew.
+#[test]
+fn a_service_stays_as_it_is_as_its_menu_comes_and_goes() {
+    let mut runtime = open(SIZE, 1.0);
+    settle(&mut runtime);
+    for (site, account) in [(youtube::Stage::Unopened, Account::Restoring), (youtube::Stage::Loading, Account::Connected)] {
+        runtime.update(move |app, tx| {
+            (app.youtube.stage, app.library.account) = (site, Some(account));
+            tx.animated();
+        });
+        runtime.frame(FRAME);
+        assert_eq!(services(&runtime), 1.0, "{:?}", runtime.state.library.account);
+    }
 }

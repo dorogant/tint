@@ -85,6 +85,10 @@ pub struct LibraryState {
     /// The page that was last on show, and how far down each was left, the latest at the end.
     page: Option<String>,
     left: Vec<(String, f32)>,
+    /// What [`keyboard_on_page`] said with the last picture.
+    keyboard: Option<bool>,
+    /// What the keyboard is given back to, and when that was asked for.
+    opener: Option<(String, f64)>,
     /// How far down the sidebar is scrolled.
     sidebar: f32,
     /// How the library is looked through there.
@@ -193,22 +197,51 @@ pub(crate) fn open(app: &mut Tint, uri: &str, source: &str) {
 /// Where the keyboard is on a page that has just opened: in front of all that is on it, which may be nothing yet.
 const TOP: &str = "page-top";
 
+/// The page has the keyboard, and whether that is to be seen on the next one.
+fn keyboard_on_page(state: &State, tx: &Tx) -> Option<bool> {
+    let at_top = tx.focused() == Some(TOP);
+    // The way back from the site's page is on that page, and goes with it.
+    let on_it = state.browse.page.as_ref().is_some_and(|page| tx.focus_within(page)) || tx.focus_within("youtube");
+    (at_top || on_it).then(|| at_top || tx.focus_visible())
+}
+
 /// The library turned from `before` to another page. What had the keyboard on the old one is gone with it,
 /// and left to itself that goes to the last thing in front of the page, the way to YouTube Music. On the new
 /// page Tab goes on from its top. Back it is with what led away.
-pub(crate) fn turned_from(state: &State, before: &(Service, Route), tx: &mut Tx) {
-    let at_top = tx.focused() == Some(TOP);
-    if !at_top && !state.browse.page.as_ref().is_some_and(|page| tx.focus_within(page)) {
+pub(crate) fn turned_from(state: &mut State, before: &(Service, Route), tx: &mut Tx) {
+    if crate::search::takes_the_keyboard(state) {
         return;
     }
-    if !at_top && !tx.focus_visible() {
+    // As it was before the key that turned it: let go of before the next picture, it has the window built anew
+    // for that, and by now the keyboard has gone on.
+    let Some(lit) = state.browse.keyboard.or_else(|| keyboard_on_page(state, tx)) else { return };
+    if !lit {
         return tx.blur();
     }
     let opener = before.1.source(before.0).filter(|_| state.nav.arrival() == Arrival::Instant);
-    match opener.and_then(|uri| state.browse.origin(&uri)) {
-        Some(opener) => tx.focus(opener, true),
-        None => tx.focus(TOP, false),
+    let Some(opener) = opener.and_then(|uri| state.browse.origin(&uri).map(str::to_owned)) else { return to_top(tx) };
+    // The sidebar may have been scrolled away from it.
+    tx.scroll_into_view(opener.clone());
+    tx.focus(opener.clone(), true);
+    state.browse.opener = Some((opener, state.now));
+    tx.request_poll();
+}
+
+/// The library shows the page it did: where the keyboard is on it, for [`turned_from`].
+pub(crate) fn note_the_keyboard(state: &mut State, tx: &mut Tx) {
+    // What led away may be on Home no more, and a long sidebar isn't built this far from where it was scrolled to.
+    // That shows with the next picture.
+    if let Some((opener, _)) = state.browse.opener.take_if(|(_, asked)| state.now > *asked)
+        && tx.focused() != Some(opener.as_str())
+    {
+        to_top(tx);
     }
+    state.browse.keyboard = keyboard_on_page(state, tx);
+}
+
+/// The keyboard goes to the top of the page.
+pub(crate) fn to_top(tx: &mut Tx) {
+    tx.focus(TOP, false);
 }
 
 /// `body`, which opens the page of `uri` when it is pressed, asking for it as the press begins. A press
@@ -455,8 +488,10 @@ pub(crate) fn standing(app: &State) -> u32 {
         library.playlists.ready().and_then(|playlists| playlists.first()).map(|card| card.uri.as_str()),
         library.used.last(),
     ];
-    let stages = [stage(&library.home), stage(&library.playlists), stage(&library.albums), stage(&library.artists), page, u32::from(lit)];
-    stages.into_iter().chain(heads.map(|head| head.map_or(0, stamp))).fold(0, |number, part| number.rotate_left(5) ^ part)
+    let ranking = stage(app.stats.ranking(app.settings.stats_range));
+    let lists = [stage(&library.home), stage(&library.playlists), stage(&library.albums), stage(&library.artists), ranking];
+    let stages = lists.into_iter().chain([page, u32::from(lit)]);
+    stages.chain(heads.map(|head| head.map_or(0, stamp))).fold(0, |number, part| number.rotate_left(5) ^ part)
 }
 
 /// How one page gives way to another. The one that goes is gone before the words
@@ -538,6 +573,8 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
         .key(key)
         .size(panel_width, height - below)
         .scroll(ScrollSpec::default())
+        // What Tab comes to is to be seen above the bar.
+        .scroll_margin(under - below)
         // Rune forgets where a page was once it is gone. Gone back to, or come back to from
         // another surface, it is where it was left; opened anew it starts at its top.
         .on_mount(move |app: &mut Tint, tx: &mut Tx| {
@@ -662,7 +699,7 @@ mod tests {
         };
         let page = |kind, full: bool, note: Option<&str>| Collection {
             byline: "Clouds".into(),
-            single: full,
+            release: if full { ReleaseKind::Single } else { ReleaseKind::Album },
             note: note.map(str::to_owned),
             entries: if full { (1..9).map(|id| Entry::new(id, track())).collect() } else { Vec::new() },
             releases: if kind == CollectionKind::Artist { put_out([full; 3]) } else { Discography::default() },

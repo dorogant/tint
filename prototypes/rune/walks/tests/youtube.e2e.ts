@@ -21,6 +21,19 @@ describe('YouTube Music', () => {
     await expect(screen.getByTestId('youtube-title')).toBeHidden();
   });
 
+  test('each service comes back at the place it was left at', async ({ desktop, screen }) => {
+    await screen.getByRole('button', 'Listen without an account').tap();
+    await screen.getByRole('button', 'Redraw it').tap();
+    await screen.getByTestId('youtube-explore').tap();
+    await screen.getByTestId('service-spotify').tap();
+    await screen.getByRole('switch', /^On Repeat,/).tap();
+    await screen.getByRole('heading', 'On Repeat').first().waitFor();
+    await desktop.keyboard.press('ControlOrMeta+2');
+    await expect(screen.getByTestId('youtube-explore')).toBeChecked();
+    await desktop.keyboard.press('ControlOrMeta+1');
+    await expect(screen.getByRole('heading', 'On Repeat').first()).toBeVisible();
+  });
+
   test('a listener keeps the look of YouTube and changes it later', async ({ screen }) => {
     await screen.getByRole('button', 'Listen without an account').tap();
     await screen.getByRole('button', 'Keep YouTube’s look').tap();

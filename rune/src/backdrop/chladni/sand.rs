@@ -687,6 +687,7 @@ mod tests {
                 clear: false,
                 dusk: [0.0; 4],
                 slow: false,
+                gradient: None,
             };
             self.motion.dress(&feed, false);
         }

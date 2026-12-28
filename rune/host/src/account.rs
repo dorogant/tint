@@ -34,7 +34,7 @@ use tint_ui::navigation::{Route, Service};
 use tint_ui::preferences::Section;
 use tint_ui::settings::Settings;
 use tint_ui::stats::{Calendar, Own};
-use tint_ui::transport::Playback;
+use tint_ui::transport::{Command, Playback};
 use tint_web::{Access, Cancel, Client, ClientId, Endpoints, GrantStore, SIGN_IN_TIMEOUT, SignInError, Tokens};
 
 const SETTINGS: &str = "settings.json";
@@ -370,6 +370,12 @@ impl Live {
         Live { youtube, find_company, ..self }
     }
 
+    /// Nothing that Spotify was asked is on its way.
+    #[cfg(test)]
+    pub fn at_rest(&self) -> bool {
+        self.session.as_ref().is_none_or(|session| session.rests() && !session.is_reading())
+    }
+
     /// Gives the sound to the service last started, as the Mac does: the other one
     /// stops, and the bar shows what the one that has it plays.
     fn settle(&mut self, state: &mut State) -> bool {
@@ -410,6 +416,7 @@ impl Live {
         } else {
             state.player.clear();
         }
+        state.player.origin = None;
         state.toolbar.open = None;
         state.connect = Connect::default();
         state.search = Default::default();
@@ -502,7 +509,9 @@ impl Live {
         let song = state.player.track.as_ref().filter(|_| self.plays_here());
         // The clock on the wall goes on while the computer sleeps, and the song doesn't.
         let playing = state.player.transport.playback == Playback::Playing && !self.asleep;
-        if let Some(play) = self.recorder.follow(song, playing, now) {
+        let position = state.player.position_ms(state.now) / 1000.0;
+        let play = if state.advert() { self.recorder.rest(now) } else { self.recorder.follow(song, playing, position, now) };
+        if let Some(play) = play {
             self.history.keep(play);
             if state.nav.current() == &Route::Stats {
                 self.count(state.now, now);
@@ -614,7 +623,13 @@ impl Backend for Live {
             self.settle(state);
             return;
         };
-        if matches!(intent, Intent::Play(_)) && self.session.is_some() && self.youtube.sounds() {
+        // The site may be about to sound: a song pressed there is on its way for a while, and would stop this one.
+        let starts = match intent {
+            Intent::Play(_) | Intent::PlayQueued { .. } => true,
+            Intent::Transport(Command::TogglePlayPause | Command::Resume) => state.player.transport.playback == Playback::Paused,
+            _ => false,
+        };
+        if starts && self.session.is_some() {
             self.youtube.stop();
             self.settle(state);
         }
@@ -632,6 +647,9 @@ impl Backend for Live {
                 // The app clock may have stood still meanwhile, and another day begun.
                 if !asleep && self.turns_at.is_some() {
                     self.count(state.now, tint_history::now());
+                }
+                if let Some(media) = self.media.as_mut().filter(|_| !asleep) {
+                    media.woke();
                 }
                 if let Some(session) = &mut self.session {
                     session.send(state, Intent::Sleep(asleep));
@@ -693,8 +711,8 @@ impl Backend for Live {
                 }
             }
             Intent::Open(link) => self.errands.open(link),
-            // The site's songs have their words from beside the session.
-            Intent::FindLyrics if self.youtube.sounds() => {
+            // Signed out, the site's songs have their words from beside the session.
+            Intent::FindLyrics if self.session.is_none() => {
                 if let Some((_, words)) = &mut self.company {
                     words.again(&mut state.player);
                 }
@@ -759,23 +777,26 @@ impl Backend for Live {
         }
         self.vault.flush();
         // The song that is on ends with the program.
-        if let Some(play) = self.recorder.follow(None, false, tint_history::now()) {
+        if let Some(play) = self.recorder.follow(None, false, 0.0, tint_history::now()) {
             self.history.keep(play);
         }
         self.history.flush();
         if let Some(session) = &mut self.session {
             session.silence();
         }
-        self.updates.quit();
+        let placed = self.updates.quit(state);
         // An engine doesn't outlive the program that runs it, and a playlist changed a
         // moment ago is changed at Spotify too.
         let edits = self.session.as_mut().and_then(Session::unfinished);
-        (edits.is_some() || crate::engine::leaving()).then(|| {
+        (edits.is_some() || placed.is_some() || crate::engine::leaving()).then(|| {
             Box::new(move || {
                 if let Some(edits) = edits {
                     let _ = edits.recv_timeout(LAST_EDITS);
                 }
                 crate::engine::see_out();
+                if let Some(placed) = placed {
+                    placed();
+                }
             }) as Farewell
         })
     }

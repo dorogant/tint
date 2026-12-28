@@ -215,7 +215,7 @@ pub fn chip<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let s = kit.scale;
-    let height = s.px(28.0);
+    let height = s.px(28.0).max(24.0);
     let face = if selected { accent().alpha(0.9) } else { WHITE.alpha(0.07) };
     let ink = if selected { Color::srgb(INK) } else { WHITE.alpha(0.86) };
     let name_el = s.label(name, 12.0, 600.0, 1.0).color(ink);
@@ -277,7 +277,7 @@ pub fn slider<S: 'static>(
         slide.ball.set([value * travel, 0.0]);
     }
     let change = Rc::new(change);
-    let (dragged, stepped) = (change.clone(), change);
+    let (dragged, stepped, told) = (change.clone(), change.clone(), change);
     let hand = slide.clone();
     let drag = move |state: &mut S, drag: &mut Drag, tx: &mut Tx| {
         let level = ((drag.x - ball / 2.0) / travel).clamp(0.0, 1.0);
@@ -308,6 +308,8 @@ pub fn slider<S: 'static>(
         .on_step(move |state: &mut S, steps: i32, tx: &mut Tx| {
             stepped(state, (value + steps as f32 * 0.05).clamp(0.0, 1.0), false, tx)
         })
+        // From a screen reader, or from somebody who steers by voice: a number as `range_value` says it.
+        .on_set_value(move |state: &mut S, value: f64, tx: &mut Tx| told(state, (value / 100.0) as f32, false, tx))
         .child(capsule(WHITE.alpha(0.16)))
         .child(fill)
         .child(knob)

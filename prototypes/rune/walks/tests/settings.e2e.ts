@@ -31,6 +31,25 @@ describe('the settings', () => {
     await expect(screen.getByRole('button', 'Назад: Головна')).toBeVisible();
   });
 
+  test('a curve of the equalizer is picked, given up, taken back, and there the next time', async ({ screen }) => {
+    await screen.getByRole('button', 'Settings').tap();
+    await screen.getByRole('tab', 'Equalizer').tap();
+    await screen.getByRole('switch', 'Equalizer').tap();
+    await screen.getByRole('button', 'Preset: Flat').tap();
+    await screen.getByRole('menuitem', 'Jazz').tap();
+    await expect(screen.getByRole('button', 'Preset: Jazz')).toBeVisible();
+    await screen.getByRole('button', 'Reset').tap();
+    await expect(screen.getByRole('button', 'Preset: Flat')).toBeVisible();
+    await screen.getByRole('button', 'Undo').tap();
+    await expect(screen.getByRole('button', 'Preset: Jazz')).toBeVisible();
+    await screen.getByRole('button', 'Close').tap();
+    await expect(screen.getByRole('dialog', 'Settings')).toBeHidden();
+    await screen.getByRole('button', 'Settings').tap();
+    await screen.getByRole('tab', 'Equalizer').tap();
+    await expect(screen.getByRole('switch', 'Equalizer')).toBeChecked();
+    await expect(screen.getByRole('button', 'Preset: Jazz')).toBeVisible();
+  });
+
   test('another live background is picked', async ({ screen }) => {
     await screen.getByRole('button', 'Visuals').tap();
     for (const [kind, before] of [['side-window', 'mercury'], ['train', 'side-window']]) {
@@ -42,6 +61,7 @@ describe('the settings', () => {
 
   test('the train goes by night once asked to, and no other background is asked', async ({ screen }) => {
     await screen.getByRole('button', 'Visuals').tap();
+    await screen.getByTestId('pick-train').waitFor();
     await expect(screen.getByRole('switch', 'Night')).toBeHidden();
     await screen.getByTestId('pick-train').tap();
     await expect(screen.getByRole('switch', 'Evening')).toBeChecked();

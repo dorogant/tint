@@ -6,16 +6,15 @@ use crate::controls::{Kit, Segment, segmented};
 use crate::form::{line, segment, switch};
 use crate::fx::Metal;
 use crate::words::t;
-use rune::{Align, El, Side, Tx};
+use rune::{El, Tx};
 
 /// The open popover. Drawn only while it is open.
 pub fn panel(app: &Tint) -> El {
     let s = app.scale();
-    s.popover()
+    crate::toolbar::tool_panel(app, "tool-appearance", s.px(300.0))
         .key("appearance-panel")
         .role("dialog")
         .label(t("Appearance"))
-        .w(s.px(300.0))
         .px(s.px(14.0))
         .pt(s.px(14.0))
         .pb(s.px(6.0))
@@ -40,8 +39,6 @@ pub fn panel(app: &Tint) -> El {
             true,
             |app, on| app.settings.reduce_motion = on,
         ))
-        .anchored_fit("tool-appearance", Side::Bottom, Align::End, s.px(8.0))
-        .modal(true, |app: &mut Tint| app.toolbar.appearance = false)
 }
 
 /// The switch for the keyboard's lights, where the system lets them be changed. It says so when

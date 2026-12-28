@@ -160,7 +160,7 @@ impl Bench {
     fn reports(&self, change: Value) {
         let mut report = json!({
             "document": "a1", "turn": 1, "state": "playing", "id": "01234abc-_Z", "title": "Song", "artist": "Singer", "album": "Album",
-            "art": "", "seconds": 10.0, "length": 240.0, "seeked": false, "repeat": "NONE", "like": "INDIFFERENT", "volume": 1.0,
+            "art": "", "seconds": 10.0, "length": 240.0, "seeked": false, "repeat": "NONE", "like": "INDIFFERENT", "volume": null,
         });
         for (key, value) in change.as_object().unwrap() {
             report[key] = value.clone();
@@ -636,6 +636,56 @@ fn the_site_says_whether_somebody_is_signed_in() {
     assert_eq!(bench.state.youtube.signed_in, None);
 }
 
+/// The site's player says that it has ended before the site brings the next song, and says no more where there is none.
+#[test]
+fn a_song_that_is_over_has_the_next_one_on_its_way_for_as_long_as_the_site_takes_to_bring_it() {
+    let mut bench = Bench::playing("over");
+    let over = |bench: &Bench, turn: u64| bench.reports(json!({ "turn": turn, "state": "ended", "seconds": 240.0 }));
+    over(&bench, 1);
+    assert!(bench.at(230.0));
+    assert_eq!((bench.playback(), bench.position()), (Playback::Loading, 240_000.0));
+    let end = bench.youtube.wake_at();
+    over(&bench, 1);
+    assert!(!bench.at(230.9) && bench.youtube.wake_at() == end, "said twice, it has ended once");
+    bench.reports(json!({ "turn": 2, "state": "waiting", "title": "Next", "seconds": 0.0 }));
+    assert!(bench.at(231.0) && bench.playback() == Playback::Loading);
+    assert_eq!(bench.youtube.wake_at(), None, "nothing more is waited for");
+
+    // The last one of the queue.
+    bench.reports(json!({ "turn": 2, "seconds": 0.0 }));
+    assert!(bench.at(231.5) && bench.playback() == Playback::Playing);
+    over(&bench, 2);
+    assert!(bench.at(471.5));
+    let end = bench.youtube.wake_at().expect("a time to look again");
+    assert!(!bench.at(end - 0.01) && bench.playback() == Playback::Loading);
+    assert!(bench.at(end));
+    assert_eq!((bench.playback(), bench.position(), bench.youtube.wake_at()), (Playback::Paused, 240_000.0, None));
+    over(&bench, 2);
+    assert!(!bench.at(end + 1.0) && bench.playback() == Playback::Paused);
+    // With an advertisement after it that one is there again, and has ended for the second time.
+    bench.reports(json!({ "turn": 3, "advert": true, "seconds": 19.0 }));
+    assert!(bench.at(490.0) && bench.playback() == Playback::Playing);
+    bench.reports(json!({ "turn": 3, "advert": true, "state": "ended", "seconds": 20.0 }));
+    assert!(bench.at(491.0) && bench.playback() == Playback::Loading);
+    bench.reports(json!({ "turn": 4, "state": "ended", "seconds": 0.0 }));
+    assert!(bench.at(491.1) && bench.playback() == Playback::Loading);
+    assert!(bench.at(bench.youtube.wake_at().expect("a time to look again")) && bench.playback() == Playback::Paused);
+
+    // What is pressed in that moment is a pause, and a song that was paused stays so when it is moved to its end.
+    bench.reports(json!({ "turn": 5, "seconds": 230.0 }));
+    assert!(bench.at(500.0) && bench.playback() == Playback::Playing);
+    over(&bench, 5);
+    bench.at(510.0);
+    bench.told();
+    bench.send(Intent::Transport(Command::TogglePlayPause));
+    assert_eq!((bench.told(), bench.playback()), (vec!["pause".to_owned()], Playback::Paused));
+    bench.reports(json!({ "turn": 5, "state": "paused", "seconds": 240.0 }));
+    bench.at(510.1);
+    over(&bench, 5);
+    bench.at(510.2);
+    assert_eq!((bench.playback(), bench.youtube.wake_at()), (Playback::Paused, None));
+}
+
 #[test]
 fn what_was_on_its_way_doesnt_undo_a_pause_or_a_seek() {
     let mut bench = Bench::playing("ahead");
@@ -708,11 +758,11 @@ fn there_is_one_volume_whoever_plays() {
     bench.reports(json!({ "turn": 2, "volume": 0.5 }));
     assert!(bench.poll() && bench.told().is_empty());
     assert!((bench.state.player.volume - level(0.5)).abs() < 1e-6 && bench.state.settings.volume == bench.state.player.volume);
-    // A slider that follows what Tint sets is Tint's own level, in its coarser steps.
-    bench.send(Intent::Volume(0.3));
-    bench.told();
+    // Muted there, with a report after it that has nothing new to say of it.
     bench.reports(json!({ "turn": 2, "volume": 0.0 }));
-    assert!(!bench.poll() && bench.state.player.volume == 0.3);
+    bench.reports(json!({ "turn": 2 }));
+    assert!(bench.poll() && bench.told().is_empty());
+    assert_eq!((bench.state.player.volume, bench.state.settings.volume), (0.0, 0.0));
     // Set from a phone, by way of the Spotify that waits underneath.
     bench.state.player.volume = 0.8;
     bench.youtube.match_volume(&bench.state);
@@ -775,6 +825,31 @@ fn told_to_be_quiet_a_page_stays_so_until_the_listener_presses_something_in_it()
     bench.says(Event::Said(json!({ "document": "a1", "ready": true }).to_string()));
     bench.reports(json!({ "turn": 2 }));
     assert!(bench.poll() && bench.youtube.sounds());
+}
+
+/// The page was being loaded again as a song was picked in Spotify. The new one had never heard that it is to be
+/// quiet, went on where the last one was, and took the sound back.
+#[test]
+fn told_to_be_quiet_while_it_loads_a_page_is_told_again_once_it_is_there() {
+    let mut bench = Bench::playing("reload");
+    bench.youtube.stop();
+    bench.told();
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    bench.says(Event::Said(json!({ "document": "b2", "begun": true }).to_string()));
+    bench.poll();
+    assert!(bench.told().contains(&"yield 0.000 0".to_owned()), "a page can only be asked to be quiet once its script runs");
+    bench.reports(json!({ "document": "b2" }));
+    assert!(!bench.poll() && !bench.youtube.sounds(), "it has taken the sound");
+    // Pressed in, it has it like any other.
+    bench.says(Event::Said(json!({ "document": "b2", "ready": true }).to_string()));
+    bench.reports(json!({ "document": "b2" }));
+    assert!(bench.poll() && bench.youtube.sounds());
+    // And one that nobody asked to be quiet isn't.
+    bench.told();
+    bench.says(Event::Arrived("music.youtube.com".into()));
+    bench.says(Event::Said(json!({ "document": "c3", "begun": true }).to_string()));
+    bench.poll();
+    assert!(!bench.told().iter().any(|told| told.starts_with("yield")));
 }
 
 #[test]
@@ -865,6 +940,14 @@ fn links_keys_and_albums_go_where_they_belong() {
     bench.says(Event::Key('u'));
     bench.poll();
     assert!(bench.told().is_empty());
+    // Whoever plays is shuffled, and that is Spotify where its song is the one on the bar.
+    bench.says(Event::Key('s'));
+    bench.says(Event::Key('r'));
+    bench.poll();
+    assert_eq!([(); 3].map(|()| bench.youtube.pressed()), [Some(Intent::Transport(Command::Shuffle)), Some(Intent::Transport(Command::CycleRepeat)), None]);
+    assert!(!bench.state.settings_asked);
+    bench.says(Event::Key(','));
+    assert!(bench.poll() && bench.state.settings_asked);
 }
 
 #[test]
@@ -1008,6 +1091,44 @@ fn a_page_that_has_just_begun_is_told_again_and_a_sign_in_never() {
     assert!(looks(&bench.told()).iter().any(|told| told.starts_with("look")));
 }
 
+/// The site is a second old before Tint's look can go on it, and shows nothing until then.
+#[test]
+fn a_page_is_on_its_way_until_it_wears_tints_look() {
+    for original in [false, true] {
+        let mut bench = Bench::new(&format!("look-comes-{original}"));
+        bench.state.settings.youtube_original = original;
+        bench.send(Intent::YouTube(Action::Open));
+        bench.says(Event::Arrived("accounts.google.com".into()));
+        bench.poll();
+        assert!(!bench.state.youtube.bare, "Google's page is never redrawn");
+        for look in [json!({"document": "a1", "look": true, "place": 0}), json!({"document": "a2", "look": false})] {
+            bench.says(Event::Arrived("music.youtube.com".into()));
+            bench.poll();
+            assert_eq!(bench.state.youtube.bare, !original);
+            bench.says(Event::Said(look.to_string()));
+            assert_eq!(bench.poll(), !original, "a view has something new to read");
+            assert!(!bench.state.youtube.bare);
+        }
+    }
+}
+
+/// On a Mac the page from before is still there, and plays on under the strip that says so. Tint's bar isn't there then.
+#[test]
+fn a_page_left_there_by_a_reload_that_failed_has_its_own_bar() {
+    let mut bench = Bench::playing("look-fails");
+    bench.state.settings.youtube_original = false;
+    to_the_site(&mut bench.state);
+    bench.poll();
+    bench.send(Intent::YouTube(Action::Reload));
+    bench.told();
+    bench.says(Event::Failed);
+    assert!(bench.poll() && bench.youtube.sounds() && !tint_ui::youtube::dressed(&bench.state));
+    assert_eq!(looks(&bench.told()), ["see through false", "look -1.000 0"]);
+    bench.send(Intent::YouTube(Action::Reload));
+    bench.poll();
+    assert!(looks(&bench.told()).len() == 2 && tint_ui::youtube::dressed(&bench.state));
+}
+
 #[test]
 fn a_site_that_has_changed_gets_its_own_look_and_its_own_bar_back() {
     let mut bench = Bench::playing("look-strange");
@@ -1061,7 +1182,8 @@ fn the_page_is_as_large_as_the_interface_round_it() {
     bench.state.settings.size = Size::Large;
     bench.poll();
     bench.poll();
-    assert_eq!(zooms(&bench), ["zoom 1.116"], "once");
+    let larger = Size::Large.scale().factor / Size::Standard.scale().factor;
+    assert_eq!(zooms(&bench), [format!("zoom {larger:.3}")], "once");
     bench.state.settings.size = Size::Compact;
     bench.poll();
     assert_eq!(zooms(&bench), ["zoom 1.000"]);

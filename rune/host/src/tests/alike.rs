@@ -259,3 +259,15 @@ fn they_are_kept_for_two_weeks_and_nobody_for_two_days() {
         assert_eq!((like(&host, "Unheard"), asked(&host)[0]), (Some(Vec::new()), air + unheard), "after {days} more days");
     }
 }
+
+/// Wikidata isn't the only one to say for how long.
+#[test]
+fn whoever_turns_tint_away_for_long_is_left_alone_for_as_long() {
+    type Api = fn(&Request) -> Option<Reply>;
+    for (path, answer) in [(MUSICBRAINZ, known as Api), (LISTENBRAINZ, |request| hundred(request, 60))] {
+        let mut host = Host::start(move |request| if request.path == path { Reply::status(429).map(|reply| Reply { wait: 600, ..reply }) } else { answer(request) });
+        meet(&mut host, "Air");
+        meet(&mut host, "Moon");
+        assert_eq!(host.to("GET", path).len(), 1, "{path}");
+    }
+}

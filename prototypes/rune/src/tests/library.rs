@@ -319,6 +319,23 @@ fn a_playlist_without_a_name_is_headed_as_one_and_plays() {
     assert_eq!(log(&mut runtime), [Intent::Play(Play::Context { uri: uri.into(), shuffled: false })]);
 }
 
+/// Windows, Linux and Android read a text out as it is written, whatever name it was given besides.
+#[test]
+fn a_text_has_no_name_but_its_words_and_a_song_is_told_to_be_explicit() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-1");
+    let (mut told, mut named) = (0, Vec::new());
+    for (_, node) in &runtime.accessibility_tree().nodes {
+        let text = format!("{:?}", node.role()) == "Label";
+        if text && node.label().is_some_and(|name| Some(name) != node.value()) {
+            named.push(format!("{:?} is called {:?}", node.value(), node.label()));
+        }
+        told += usize::from(!text && node.label() == Some("Explicit"));
+    }
+    assert!(named.is_empty(), "{named:?}");
+    assert!(told > 0, "nothing says that a song is explicit");
+}
+
 /// Their albums came and their songs didn't.
 #[test]
 fn an_artist_without_songs_can_be_asked_for_again() {
@@ -755,6 +772,25 @@ fn the_large_button_of_a_page_that_plays_pauses_it_and_goes_on() {
     assert!(matches!(&pressed(&mut runtime)[..], [Intent::Play(Play::Context { .. })]));
 }
 
+#[test]
+fn library_motion_marks_following_without_scaling_the_words_or_waiting_on_keys() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| _ = app.nav.open("spotify:artist:3"));
+    settle(&mut runtime);
+    tap(&mut runtime, "collection-follow");
+    runtime.frame(0.04);
+    let (mark, strength) = runtime.presented("follow-check").unwrap();
+    assert!(strength > 0.0 && strength < 0.7);
+    assert!(seen(&runtime, "Follow") > 0.0 && seen(&runtime, "Following") > 0.0);
+    settle(&mut runtime);
+    assert!(mark[2] < rect(&runtime, "follow-check")[2]);
+    runtime.update(|_, tx| tx.focus("collection-follow", true));
+    runtime.frame(FRAME);
+    key(&mut runtime, Key::Enter);
+    assert_eq!(seen(&runtime, "Follow"), 1.0);
+    assert_eq!(seen(&runtime, "follow-check"), 0.0);
+}
+
 /// Those the listener follows, by name, and whether they do on each one's own page.
 #[test]
 fn an_artist_let_go_or_followed_on_their_page_is_gone_from_the_others_or_among_them() {
@@ -901,7 +937,7 @@ fn follow_is_written_out_and_fits_wherever_it_stands() {
                 let text = runtime.elements().into_iter().find(|element| element.text.as_deref() == Some(word)).unwrap_or_else(|| panic!("no {word}"));
                 let [left, _, wide, _] = text.rect;
                 assert!(!text.text_cut && left > x && left + wide < x + w && x + w < MIN_SIZE.0, "{word} at {size:?}");
-                let there = (rect(&runtime, "collection-shuffle"), x, y, h);
+                let there = (rect(&runtime, "collection-shuffle"), x, y, w, h);
                 assert!(*before.get_or_insert(there) == there, "something moved for {word} at {size:?}");
                 turn(&mut runtime, "collection-follow");
             }

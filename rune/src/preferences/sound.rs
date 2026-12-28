@@ -84,6 +84,7 @@ fn soloist(app: &Tint) -> El {
     let typed = !app.preferences.key.text.trim().is_empty();
     rows.push(
         row()
+            .key("soloist-key-row")
             .w_full()
             .min_h(s.px(52.0))
             .center_y()

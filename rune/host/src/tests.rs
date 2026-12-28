@@ -34,9 +34,11 @@ use tint_web::{Client, Endpoints, Grant, MemoryGrantStore, Tokens};
 mod ahead;
 mod alike;
 mod asleep;
+mod astray;
 mod editing;
 mod following;
 mod here;
+mod hostile;
 mod kept;
 mod looks;
 mod media;
@@ -49,6 +51,16 @@ mod stats;
 mod updates;
 mod welcome;
 mod words;
+
+thread_local! {
+    /// When the app clock of this test's window began, where it is to go faster than the real one.
+    static BEGAN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// The moment the engine is told of at `app` on the app clock.
+pub(crate) fn clock(app: f64) -> Instant {
+    BEGAN.get().map_or_else(Instant::now, |began| began + Duration::from_secs_f64(app))
+}
 
 // MARK: The stand-in
 
@@ -309,7 +321,7 @@ fn played(song: &str, context: Option<(&str, String)>) -> String {
 }
 
 fn page(items: &[String], total: usize, offset: usize, next: bool) -> String {
-    let next = if next { r#""https://api.spotify.com/v1/next""# } else { "null" };
+    let next = if next { format!(r#""https://api.spotify.com/v1/next?offset={}""#, offset + items.len()) } else { "null".into() };
     format!(r#"{{"items":[{}],"limit":50,"next":{next},"offset":{offset},"total":{total}}}"#, items.join(","))
 }
 
@@ -959,6 +971,44 @@ fn liked_songs_start_as_the_rows_around_the_song_and_as_a_list_when_the_collecti
     assert_eq!(host.message(), None);
 }
 
+/// Its button started the list from the top while a song of it played, instead of pausing it.
+#[test]
+fn liked_songs_know_that_it_is_they_that_play() {
+    let on = Arc::new(Mutex::new(("Liked3", serde_json::json!({ "type": "collection", "uri": "spotify:user:me:collection" }))));
+    let now = on.clone();
+    let mut host = Host::start(move |request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me/player") => {
+            let (song, context) = now.lock().unwrap().clone();
+            let mut body: Value = serde_json::from_str(&playing(&track(song, "DaftPunk", "Discovery"), true, 1_000).unwrap().body).unwrap();
+            body["context"] = context;
+            Reply::json(body.to_string())
+        }
+        ("GET", "/v1/me/tracks") => liked(request),
+        _ => None,
+    });
+    // Started somewhere else.
+    host.until("the song", |host| host.state.player.track.is_some() && host.settled());
+    assert_eq!(host.state.player.plays_from(Library::SONGS), Some(true));
+
+    // Started here at one of its rows, which go as a list. Spotify says nothing of where that is from.
+    *on.lock().unwrap() = ("Liked5", Value::Null);
+    host.show(Route::Songs);
+    host.until("the rows", |host| host.collection(Library::SONGS).is_some());
+    let row = host.collection(Library::SONGS).unwrap().entries[5].track.clone();
+    host.send(Intent::Play(Play::InContext { context: Library::SONGS.into(), track: row, index: Some(5) }));
+    host.until("the start is answered", |host| host.to("PUT", "/v1/me/player/play").len() == 1 && host.settled());
+    host.state.now += 1.0;
+    host.until("it plays", |host| host.state.player.transport.playback == Playback::Playing && host.settled());
+    assert_eq!(host.state.player.plays_from(Library::SONGS), Some(true));
+    // The next of them is one as well, and another song isn't.
+    for (song, expected) in [("Liked6", Some(true)), ("Voyager", None)] {
+        *on.lock().unwrap() = (song, Value::Null);
+        host.state.now += 30.0;
+        host.until("the next look", |host| host.state.player.track.as_ref().is_some_and(|track| track.name == song));
+        assert_eq!(host.state.player.plays_from(Library::SONGS), expected, "{song}");
+    }
+}
+
 #[test]
 fn an_album_starts_at_the_pressed_track_and_an_artists_songs_go_as_a_list() {
     let mut host = Host::start(|request| {
@@ -990,7 +1040,7 @@ fn an_album_starts_at_the_pressed_track_and_an_artists_songs_go_as_a_list() {
     assert_eq!(page.entries[1].track.album.as_ref().map(|album| album.name.as_str()), Some("Discovery"));
     host.send(Intent::Play(Play::InContext { context: album.clone(), track: page.entries[1].track.clone(), index: Some(1) }));
     host.until("the album start", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
-    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "context_uri": album, "offset": { "position": 1 } }));
+    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "context_uri": album, "offset": { "uri": song_uri("Two") } }));
 
     let artist = format!("spotify:artist:{}", id("DaftPunk"));
     host.show(Route::Artist(id("DaftPunk")));
@@ -1863,14 +1913,12 @@ fn devices_are_listed_and_only_one_that_takes_commands_can_be_moved_to() {
     assert_eq!(host.state.connect.transferring, None);
     host.send(Intent::Transfer { device: "phone".into() });
     assert_eq!(host.state.connect.transferring.as_deref(), Some("phone"));
-    host.until("the move is answered", |host| host.state.connect.loading);
-    // The rows stay while the list is asked for again, and the move is under way until it is there.
+    host.until("the move is answered", |host| host.to("PUT", "/v1/me/player").len() == 1 && host.settled());
+    // The rows stay, and the move is under way until the list says that it is there.
     assert_eq!((host.state.connect.devices.len(), host.state.connect.transferring.as_deref()), (3, Some("phone")));
-    host.until("the list again", |host| host.to("GET", "/v1/me/player/devices").len() == 2 && !host.state.connect.loading);
     let moves = host.to("PUT", "/v1/me/player");
     assert_eq!(moves.len(), 1);
     assert_eq!(moves[0].json(), serde_json::json!({ "device_ids": ["phone"], "play": false }));
-    assert_eq!(host.state.connect.transferring, None);
 }
 
 #[test]
@@ -1927,6 +1975,64 @@ fn a_queue_answered_after_its_panel_closed_isnt_shown_and_a_queued_song_starts_t
     }
 }
 
+/// Pressed, and the panel was closed before Spotify had answered: nobody was told that it came to nothing.
+#[test]
+fn a_song_or_a_device_that_is_refused_after_its_panel_was_closed_is_told_of() {
+    let presses = [
+        (ConnectSection::Queue, Intent::PlayQueued { position: 1 }, "Spotify returned HTTP 500. Try again."),
+        (ConnectSection::Devices, Intent::Transfer { device: "phone".into() }, UNREACHED),
+    ];
+    for (section, press, words) in presses {
+        let gate = Gate::default();
+        let held = gate.clone();
+        let mut host = Host::start(move |request| match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/v1/me/player") => playing(&track("Voyager", "DaftPunk", "Discovery"), true, 30_000),
+            ("GET", "/v1/me/player/devices") => devices(&[device("desk", true, false), device("phone", false, false)]),
+            ("GET", "/v1/me/player/queue") => queue("Voyager", &["Aerodynamic", "Teardrop"]),
+            ("PUT", _) => {
+                held.wait();
+                Reply::status(500)
+            }
+            _ => None,
+        });
+        host.until("the device", |host| host.state.player.track.is_some() && host.settled());
+        host.state.toolbar.open = Some(section);
+        host.until("the panel", |host| !host.state.connect.loading && host.state.connect.queue.len() + host.state.connect.devices.len() == 2);
+        host.send(press);
+        host.until("it is sent", |host| host.lines().iter().any(|line| line.starts_with("PUT ")));
+        host.state.toolbar.open = None;
+        host.session.poll(&mut host.state);
+        gate.open();
+        host.until("the answer", |host| host.settled());
+        assert_eq!(host.message(), Some(words), "{section:?}");
+    }
+}
+
+const UNREACHED: &str = "Couldn't switch to that device. Check that it is on and try again.";
+
+/// Spotify answered 500 for a computer that was on. In place of the list there was "Spotify returned HTTP 500", with a
+/// button that had nothing to do with it.
+#[test]
+fn a_device_that_cant_be_reached_is_told_of_over_the_list_and_another_can_be_picked() {
+    let mut host = Host::start(|request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me/player") => playing(&track("Voyager", "DaftPunk", "Discovery"), true, 30_000),
+        ("GET", "/v1/me/player/devices") => devices(&[device("desk", true, false), device("laptop", false, false), device("phone", false, false)]),
+        ("PUT", "/v1/me/player") if request.json()["device_ids"][0] == "laptop" => Reply::status(500),
+        _ => None,
+    });
+    host.until("the device", |host| host.state.player.track.is_some() && host.settled());
+    host.state.toolbar.open = Some(ConnectSection::Devices);
+    host.until("the list", |host| host.state.connect.devices.len() == 3 && !host.state.connect.loading);
+    host.send(Intent::Transfer { device: "laptop".into() });
+    host.until("the answer", |host| host.state.connect.transferring.is_none() && host.settled());
+    assert_eq!((host.state.connect.error.as_deref(), host.state.connect.devices.len(), host.message()), (Some(UNREACHED), 3, None));
+
+    host.send(Intent::Transfer { device: "phone".into() });
+    assert_eq!((host.state.connect.error.as_deref(), host.state.connect.transferring.as_deref()), (None, Some("phone")));
+    host.until("the move", |host| host.to("PUT", "/v1/me/player").len() == 2 && !host.state.connect.loading && host.settled());
+    assert_eq!(host.state.connect.error, None);
+}
+
 /// Spotify's own state follows a command a moment later, so a panel asked for right
 /// behind the command shows how it was before.
 #[test]
@@ -1960,7 +2066,7 @@ fn an_open_panel_is_asked_for_again_once_spotify_has_done_what_it_was_told() {
     host.state.toolbar.open = Some(ConnectSection::Devices);
     host.until("the devices", |host| active(host).as_deref() == Some("desk"));
     host.send(Intent::Transfer { device: "phone".into() });
-    host.until("the move is answered", |host| host.to("GET", "/v1/me/player/devices").len() == 2 && !host.state.connect.loading && host.settled());
+    host.until("the move is answered", |host| host.to("PUT", "/v1/me/player").len() == 1 && host.settled());
     assert_eq!(active(&host).as_deref(), Some("desk"), "the music is still on its way");
     now.lock().unwrap().1 = "phone";
     host.state.now = 2.0;

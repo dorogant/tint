@@ -249,7 +249,7 @@ fn an_offer_that_is_taken_ends_with_the_new_copy_in_place() {
     assert_eq!(run.problem(), "");
     assert!(NEW.stands_at(&bench.installed.app) && bench.applications() == ["Tint.app"]);
     // The old copy goes when this program does.
-    run.updates.quit();
+    assert!(run.updates.quit(&run.state).is_none());
 }
 
 #[test]

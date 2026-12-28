@@ -197,7 +197,7 @@ struct Painter {
 
 impl Painter {
     /// `None` as well on a card that can't draw it.
-    fn new(card: &Card, look: usize, views: &[g::TextureView; 2], gone: Gone<'_>) -> Option<Painter> {
+    fn new(card: &Card, look: usize, views: &[g::TextureView; 2], gone: Gone<'_>) -> Option<Box<Painter>> {
         let (label, own) = source(look);
         let (device, cache) = (&card.device, card.cache.as_ref());
         gpu::sound(device, label, || {
@@ -210,14 +210,14 @@ impl Painter {
                 }
             }
             let picture = quads.picture(device, &views[0]);
-            Some(Painter { quads, picture, age: 0.0 })
+            Some(Box::new(Painter { quads, picture, age: 0.0 }))
         })
     }
 }
 
 enum Made {
     NotYet,
-    Ready(Painter),
+    Ready(Box<Painter>),
     /// Its shader can't be made on this card, and the plain line is there for good.
     Never,
 }
@@ -247,7 +247,7 @@ pub(crate) struct Playheads {
     levels: g::Texture,
     views: [g::TextureView; 2],
     looks: [Made; LOOKS],
-    making: Option<Making<Painter>>,
+    making: Option<Making<Box<Painter>>>,
     /// A shader was made since the compositor asked.
     fresh: bool,
     laid: Vec<Laid>,
@@ -297,7 +297,7 @@ impl Playheads {
     /// Makes the shader of the playing song's line at once.
     pub fn ready(&mut self, line: Of) {
         let made = Painter::new(&self.card, line.look(), &self.views, &|| false);
-        self.looks[line.look()] = made.map_or(Made::Never, |painter| Made::Ready(Painter { age: COMING, ..painter }));
+        self.looks[line.look()] = made.map_or(Made::Never, |painter| Made::Ready(Box::new(Painter { age: COMING, ..*painter })));
     }
 
     /// Has that shader made on a thread, for a page nobody has opened yet.

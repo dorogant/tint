@@ -273,14 +273,14 @@ impl Painter {
         if let Painter::Prism(prism) = self { Some(&mut prism.sheet) } else { None }
     }
 
-    /// True while it keeps something it drew into on the way to its picture, or the picture itself.
+    /// True while it keeps something it drew into on the way to its picture.
     pub fn holds(&self) -> bool {
         match self {
             Painter::Plain(plain) => plain.smoke.as_ref().is_some_and(|smoke| smoke.haze.is_some()),
             Painter::Chladni(sand) => sand.holds(),
             Painter::Car(car) => car.holds(),
             Painter::Train(train) => train.holds(),
-            Painter::Prism(prism) => prism.sheet.is_over_a_picture(),
+            Painter::Prism(_) => false,
         }
     }
 
@@ -296,7 +296,7 @@ impl Painter {
             Painter::Chladni(sand) => sand.release(),
             Painter::Car(car) => car.release(),
             Painter::Train(train) => train.release(),
-            Painter::Prism(prism) => prism.sheet.release(),
+            Painter::Prism(_) => {}
         }
     }
 }

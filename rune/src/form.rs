@@ -22,7 +22,8 @@ impl Slides {
     }
 }
 
-/// Rows that belong together. The caption and the note are said in the window's language.
+/// Rows that belong together. The caption and the note are said in the window's language, and the caption is the
+/// group's key: one that comes or goes leaves those under it as they are.
 pub fn group(app: &Tint, caption: &str, note: &str, rows: impl IntoIterator<Item = El>) -> El {
     let s = app.scale();
     let mut body = col().w_full().radius(s.px(12.0)).fill(well()).px(s.px(14.0));
@@ -34,7 +35,7 @@ pub fn group(app: &Tint, caption: &str, note: &str, rows: impl IntoIterator<Item
     }
     let mut group = col().w_full().gap(s.px(7.0));
     if !caption.is_empty() {
-        group = group.child(s.label(t(caption), 12.0, 600.0, SECONDARY).px(s.px(4.0)).role("heading"));
+        group = group.key(caption.to_owned()).child(s.label(t(caption), 12.0, 600.0, SECONDARY).px(s.px(4.0)).role("heading"));
     }
     group = group.child(body);
     if !note.is_empty() {
@@ -43,9 +44,10 @@ pub fn group(app: &Tint, caption: &str, note: &str, rows: impl IntoIterator<Item
     group
 }
 
-/// One row: a name, what it means if the name doesn't say, and its control.
+/// One row: a name, what it means if the name doesn't say, and its control. It is keyed by its name, or the
+/// rows under one that comes or goes would be built anew, and fade in.
 pub fn line(app: &Tint, name: &str, about: &str, control: El) -> El {
-    named(app, t(name), if about.is_empty() { about } else { t(about) }, control)
+    named(app, t(name), if about.is_empty() { about } else { t(about) }, control).key(name.to_owned())
 }
 
 /// The same for words that aren't Tint's or are already in the window's
@@ -156,16 +158,20 @@ pub fn choice<T: Copy + PartialEq + 'static>(app: &Tint, blob: u8, choices: &[(T
 /// whether it is the one that is chosen, and what a press does.
 pub(crate) type Tile<F> = (String, &'static Icon, &'static str, &'static str, bool, F);
 
-/// These on tiles, so many `across` a line of `width`. `name` is what is chosen here.
+/// These on tiles, so many `across` a line of `width`, or half as many where one is too narrow for its name.
+/// `name` is what is chosen here.
 pub(crate) fn tiles<F: Fn(&mut Tint) + 'static>(app: &Tint, name: &str, width: f32, across: usize, all: impl Iterator<Item = Tile<F>>) -> El {
     let s = app.scale();
     let gap = s.px(6.0);
+    let all: Vec<Tile<F>> = all.collect();
+    let widest = all.iter().map(|one| s.wide(t(one.2), 11.5, 600.0) + 2.0).fold(0.0, f32::max);
+    let across = if (width + gap) / across as f32 - gap < widest { across.div_ceil(2) } else { across };
     let room = width - gap * (across - 1) as f32;
     // In whole points, and what is over goes to the first of a line, a point each.
     let side = (room / across as f32).floor();
     let over = (room - side * across as f32) as usize;
     let mut tiles = row().w(width).flex_wrap().gap(gap).role("radiogroup").label(t(name));
-    for (at, one) in all.enumerate() {
+    for (at, one) in all.into_iter().enumerate() {
         tiles = tiles.child(tile(app, one, if at % across < over { side + 1.0 } else { side }));
     }
     tiles
@@ -209,7 +215,20 @@ pub fn marked(
     press: impl Fn(&mut Tint, &mut Tx) + 'static,
 ) -> El {
     let s = app.scale();
-    let height = s.px(28.0);
+    push_body(app, key, name, enabled, press)
+        .children(glyph.map(|glyph| icon(glyph, s.px(12.0)).color(WHITE.alpha(0.8))))
+        .child(s.label(t(name), 12.0, 600.0, 0.95))
+}
+
+pub(crate) fn push_body(
+    app: &Tint,
+    key: impl Into<String>,
+    name: &str,
+    enabled: bool,
+    press: impl Fn(&mut Tint, &mut Tx) + 'static,
+) -> El {
+    let s = app.scale();
+    let height = s.px(28.0).max(24.0);
     let button = row()
         .key(key.into())
         .h(height)
@@ -220,9 +239,7 @@ pub fn marked(
         .fill(WHITE.alpha(0.1))
         .role("button")
         .label(t(name))
-        .child(sheen(height / 2.0))
-        .children(glyph.map(|glyph| icon(glyph, s.px(12.0)).color(WHITE.alpha(0.8))))
-        .child(s.label(t(name), 12.0, 600.0, 0.95));
+        .child(sheen(height / 2.0));
     if enabled {
         button.focusable(true).hover_group_pointer().press_scale(PRESSED).on_press(press)
     } else {
@@ -233,7 +250,7 @@ pub fn marked(
 /// The one button of a group that matters most.
 pub fn chief(app: &Tint, key: impl Into<String>, name: &str, enabled: bool, press: impl Fn(&mut Tint, &mut Tx) + 'static) -> El {
     let s = app.scale();
-    let height = s.px(28.0);
+    let height = s.px(28.0).max(24.0);
     let button = row()
         .key(key.into())
         .h(height)
@@ -304,11 +321,12 @@ pub fn finder(
     submit: impl Fn(&mut Tint, &mut Tx) + 'static,
 ) -> El {
     let s = app.scale();
-    let height = s.px(28.0);
+    let height = s.px(28.0).max(24.0);
     let clear = {
         let (edit, changed) = (edit.clone(), changed.clone());
         move |app: &mut Tint, tx: &mut Tx| {
             *edit(app) = TextEdit::default();
+            tx.focus(key, false);
             changed(app, tx);
         }
     };

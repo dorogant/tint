@@ -51,8 +51,9 @@ pub(super) struct Ahead {
     told: bool,
     /// Answers about it that were of no use.
     tries: u8,
-    /// The song an answer is on its way for.
-    asking: Option<String>,
+    /// The questions so far, and the number of the one an answer is on its way to.
+    asked: u64,
+    asking: Option<u64>,
     /// Spotify isn't asked before this, on the app clock.
     rest: f64,
     /// When it is. Only while somebody looks and a song plays.
@@ -70,6 +71,11 @@ impl Ahead {
     /// Spotify isn't asked before `until`.
     pub fn rest(&mut self, until: f64) {
         self.rest = self.rest.max(until);
+    }
+
+    /// The computer has slept, for longer than this can tell.
+    pub fn woken(&mut self) {
+        self.rest = 0.0;
     }
 
     /// Something else is to play, or in another order. What came before it is no longer what
@@ -136,18 +142,20 @@ impl Ahead {
         self.songs.front().filter(|next| self.on.as_ref().is_some_and(|on| !same(on, next)))
     }
 
-    /// The song Spotify is to be asked about now. `wanted` while somebody looks and a song plays.
-    fn ask(&mut self, now: f64, wanted: bool) -> Option<String> {
+    /// The number of a question Spotify is to be asked now. `wanted` while somebody looks and a song plays.
+    fn ask(&mut self, now: f64, wanted: bool) -> Option<u64> {
         let lacks = wanted && !self.told && self.asking.is_none() && self.on.is_some();
         self.due = lacks.then(|| self.rest.max(now));
         self.due.take_if(|due| *due <= now)?;
-        self.asking = self.on.as_ref().map(|on| on.uri.clone());
-        self.asking.clone()
+        self.asked += 1;
+        self.asking = Some(self.asked);
+        self.asking
     }
 
-    /// Takes in what comes after `song`, which was asked about.
-    pub fn answered(&mut self, now: f64, song: &str, answer: Result<Queued, ApiError>) {
-        if self.asking.as_deref() != Some(song) {
+    /// Takes in the answer to `question`. One about another song, or from before something was
+    /// changed, says nothing.
+    pub fn answered(&mut self, now: f64, question: u64, answer: Result<Queued, ApiError>) {
+        if self.asking != Some(question) {
             return;
         }
         self.asking = None;
@@ -177,8 +185,8 @@ impl Session {
         if let Some(song) = on {
             self.ahead.follow(now, song, (player.transport.shuffle, player.transport.repeat));
         }
-        if let Some(song) = self.ahead.ask(now, self.visible && on.is_some()) {
-            self.worker.send(Job::Ahead(song));
+        if let Some(question) = self.ahead.ask(now, self.visible && on.is_some()) {
+            self.worker.send(Job::Ahead(question));
         }
         let next = self.ahead.next().filter(|_| self.visible);
         self.words.expect(next);
@@ -233,8 +241,8 @@ mod tests {
     fn told(next: &str) -> Ahead {
         let mut ahead = Ahead::default();
         ahead.follow(0.0, &song("A"), PLAIN);
-        assert_eq!(ahead.ask(10.0, true).as_deref(), Some("spotify:track:A"));
-        ahead.answered(10.0, "spotify:track:A", Ok((Some(song("A")), songs(next))));
+        assert_eq!(ahead.ask(10.0, true), Some(1));
+        ahead.answered(10.0, 1, Ok((Some(song("A")), songs(next))));
         ahead
     }
 
@@ -246,9 +254,9 @@ mod tests {
         // Its queue follows a moment later.
         assert_eq!((ahead.ask(1.0, true), ahead.due), (None, Some(2.5)));
         assert_eq!((ahead.ask(9.0, false), ahead.due), (None, None), "nobody looks");
-        assert_eq!(ahead.ask(9.0, true).as_deref(), Some("spotify:track:A"));
+        assert_eq!(ahead.ask(9.0, true), Some(1));
         assert_eq!((ahead.ask(9.5, true), ahead.due), (None, None), "it has been asked");
-        ahead.answered(9.6, "spotify:track:A", Ok((Some(song("A")), songs("B C D"))));
+        ahead.answered(9.6, 1, Ok((Some(song("A")), songs("B C D"))));
         for (now, on) in [(200.0, "B"), (400.0, "C")] {
             assert_eq!(ahead.next().map(|next| next.name.as_str()), Some(on));
             ahead.follow(now, &song(on), PLAIN);
@@ -257,7 +265,7 @@ mod tests {
         }
         assert_eq!(known(&ahead), lies("A B", "C", "D"));
         // At the end of a list there is no more, which is as good an answer.
-        ahead.answered(403.0, "spotify:track:C", Ok((Some(song("C")), songs("D"))));
+        ahead.answered(403.0, 2, Ok((Some(song("C")), songs("D"))));
         assert_eq!((ahead.ask(500.0, true), ahead.due), (None, None));
     }
 
@@ -266,19 +274,33 @@ mod tests {
         let mut ahead = told("B C D");
         ahead.follow(20.0, &song("X"), PLAIN);
         assert_eq!(known(&ahead), lies("", "X", ""));
-        assert_eq!(ahead.ask(22.0, true).as_deref(), Some("spotify:track:X"));
+        let about_x = ahead.ask(22.0, true).unwrap();
         // The answer for a song that has gone since says nothing.
         ahead.follow(23.0, &song("Y"), PLAIN);
-        ahead.answered(24.0, "spotify:track:X", Ok((Some(song("X")), songs("Z"))));
+        ahead.answered(24.0, about_x, Ok((Some(song("X")), songs("Z"))));
         assert_eq!(known(&ahead), lies("", "Y", ""));
 
         let mut ahead = told("B C D");
         for manner in [(Some(true), Repeat::Off), (Some(true), Repeat::Context)] {
             ahead.follow(30.0, &song("A"), manner);
             assert_eq!(known(&ahead), lies("", "A", ""));
-            assert!(ahead.ask(32.0, true).is_some(), "{manner:?}");
-            ahead.answered(32.0, "spotify:track:A", Ok((Some(song("A")), songs("D B C"))));
+            let question = ahead.ask(32.0, true).unwrap_or_else(|| panic!("{manner:?}"));
+            ahead.answered(32.0, question, Ok((Some(song("A")), songs("D B C"))));
         }
+    }
+
+    /// Shuffle was pressed while a slow answer about the same song was on its way.
+    #[test]
+    fn an_answer_from_before_another_order_says_nothing() {
+        let mut ahead = Ahead::default();
+        ahead.follow(0.0, &song("A"), PLAIN);
+        let first = ahead.ask(10.0, true).unwrap();
+        ahead.follow(11.0, &song("A"), (Some(true), Repeat::Off));
+        let second = ahead.ask(13.0, true).unwrap();
+        ahead.answered(14.0, first, Ok((Some(song("A")), songs("B C D"))));
+        assert_eq!(ahead.next(), None);
+        ahead.answered(15.0, second, Ok((Some(song("A")), songs("D B C"))));
+        assert_eq!(known(&ahead), lies("", "A", "D B C"));
     }
 
     #[test]
@@ -287,15 +309,15 @@ mod tests {
         ahead.follow(0.0, &song("B"), PLAIN);
         for asked in [1.5, 11.5, 21.5] {
             assert_eq!((ahead.ask(asked - 0.1, true), ahead.due), (None, Some(asked)));
-            assert!(ahead.ask(asked, true).is_some());
-            ahead.answered(asked, "spotify:track:B", Ok((Some(song("A")), songs("B C"))));
+            let question = ahead.ask(asked, true).unwrap();
+            ahead.answered(asked, question, Ok((Some(song("A")), songs("B C"))));
             assert_eq!(ahead.next(), None);
         }
         assert_eq!((ahead.ask(1_000.0, true), ahead.due), (None, None));
         // With the next song it is worth another try. Spotify may want to be left alone for longer.
         ahead.follow(1_000.0, &song("C"), PLAIN);
-        assert!(ahead.ask(1_002.0, true).is_some());
-        ahead.answered(1_002.0, "spotify:track:C", Err(ApiError::RateLimited { retry_after: 60.0 }));
+        let question = ahead.ask(1_002.0, true).unwrap();
+        ahead.answered(1_002.0, question, Err(ApiError::RateLimited { retry_after: 60.0 }));
         assert_eq!((ahead.ask(1_003.0, true), ahead.due), (None, Some(1_062.0)));
     }
 

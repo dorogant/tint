@@ -14,12 +14,15 @@ struct Desk {
     plays: AtomicBool,
     on: Mutex<String>,
     closed: AtomicBool,
+    /// It is listed, and Spotify can't reach it.
+    fails: AtomicBool,
 }
 
 impl Desk {
     fn paused() -> Arc<Desk> {
         let on = Mutex::new(track("Voyager", "DaftPunk", "Discovery"));
-        Arc::new(Desk { phone: AtomicBool::new(false), active: AtomicBool::new(true), plays: AtomicBool::new(false), on, closed: AtomicBool::new(false) })
+        let [phone, plays, closed, fails] = [false; 4].map(AtomicBool::new);
+        Arc::new(Desk { phone, active: AtomicBool::new(true), plays, on, closed, fails })
     }
 
     fn answer(&self, request: &Request) -> Option<Reply> {
@@ -41,6 +44,7 @@ impl Desk {
                 Reply::json(format!(r#"{{"currently_playing":{},"queue":[{}]}}"#, self.on.lock().unwrap(), next.join(",")))
             }
             ("PUT", "/v1/me/player") if closed && request.json()["device_ids"][0] == "desk" => Reply::status(404),
+            ("PUT", "/v1/me/player") if self.fails.load(yes) && request.json()["device_ids"][0] == "desk" => Reply::status(500),
             ("PUT", "/v1/me/player") => {
                 self.active.store(true, yes);
                 None
@@ -240,6 +244,21 @@ fn play_asks_where_as_well_and_closing_the_list_calls_it_off() {
     host.until("the song goes on", |host| desk.plays.load(Ordering::SeqCst) && host.settled());
     let start = &host.to("PUT", "/v1/me/player/play")[0];
     assert_eq!((start.param("device_id"), &start.json()["position_ms"]), (Some("phone"), &serde_json::json!(187_000)));
+}
+
+/// Spotify answered 500 for a computer in its list. "Spotify returned HTTP 500. Try again." was all that came of Play then,
+/// with a phone there to play on.
+#[test]
+fn play_asks_where_when_the_device_that_was_last_is_listed_and_cant_be_reached() {
+    let desk = Desk::paused();
+    let mut host = forgotten(&desk);
+    desk.fails.store(true, Ordering::SeqCst);
+    desk.phone.store(true, Ordering::SeqCst);
+    host.send(Intent::Transport(Command::TogglePlayPause));
+    asked_where(&mut host);
+    host.send(Intent::Transfer { device: "phone".into() });
+    host.until("the song goes on", |host| desk.plays.load(Ordering::SeqCst) && host.settled());
+    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].param("device_id"), Some("phone"));
 }
 
 /// Nothing plays, so Spotify calls none of them the active one, whatever was chosen.

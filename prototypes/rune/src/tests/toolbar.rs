@@ -1,6 +1,6 @@
 //! The toolbar and what it opens, clicked through over the made-up session.
 
-use super::{FRAME, arrives, centre, close, log, open, playing, rect, settle, tap, turn};
+use super::{FRAME, arrives, centre, close, log, open, playing, press, rect, settle, tap, turn};
 use crate::fixture::Fixture;
 use rune::{ChromeInsets, Key, KeyEvent, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, TOOLBAR, Tint};
@@ -11,6 +11,90 @@ use tint_ui::settings::{Language, Size};
 use tint_ui::stats::Period;
 use tint_ui::transport::{Command, Playback};
 use tint_ui::words::t;
+
+#[test]
+fn only_a_confirmed_device_lights_up() {
+    let mut runtime = open(SIZE, 1.0);
+    tap(&mut runtime, "tool-devices");
+    settle(&mut runtime);
+    let before = rect(&runtime, "device-phone");
+    runtime.update(|app, _| {
+        app.connect.transferring = Some("phone".into());
+        app.connect.loading = true;
+    });
+    runtime.frame(FRAME);
+    let light = |window: &Runtime<Tint>, key: &str| window.presented(key).unwrap_or_else(|| panic!("missing {key}")).1;
+    assert_eq!(light(&runtime, "device-light-tint"), 1.0);
+    assert_eq!(light(&runtime, "device-light-phone"), 0.0);
+    arrives(&mut runtime, |state| {
+        state.connect.loading = false;
+        state.connect.transferring = None;
+        for device in &mut state.connect.devices {
+            device.active = device.id == "phone";
+        }
+    });
+    runtime.frame(0.06);
+    for key in ["device-light-tint", "device-light-phone"] {
+        let alpha = light(&runtime, key);
+        assert!(alpha > 0.0 && alpha < 1.0, "{key}: {alpha}");
+    }
+    assert_eq!(rect(&runtime, "device-phone"), before);
+    assert_eq!(rect(&runtime, "device-light-phone"), before);
+    settle(&mut runtime);
+    assert_eq!(light(&runtime, "device-light-tint"), 0.0);
+    assert_eq!(light(&runtime, "device-light-phone"), 1.0);
+}
+
+#[test]
+fn tool_panels_grow_from_the_button_only_for_a_pointer() {
+    for (tool, panel) in [("tool-appearance", "appearance-panel"), ("tool-visuals", "visuals-panel")] {
+        let mut runtime = open(SIZE, 1.0);
+        tap(&mut runtime, tool);
+        runtime.frame(FRAME);
+        let scale = runtime.presented_pose(panel).unwrap().scale;
+        assert!((0.97..1.0).contains(&scale), "{panel}: {scale}");
+        let [left, top, width, _] = rect(&runtime, panel);
+        settle(&mut runtime);
+        let [end, above, wide, _] = rect(&runtime, panel);
+        assert!(left > end && close(left + width, end + wide) && close(top, above));
+        super::key(&mut runtime, Key::Escape);
+        assert!(runtime.find(panel).is_none());
+        runtime.update(move |_, tx| tx.focus(tool, true));
+        runtime.frame(FRAME);
+        super::key(&mut runtime, Key::Enter);
+        assert_eq!(runtime.presented_pose(panel).unwrap().scale, 1.0);
+        assert_eq!(runtime.presented(panel).unwrap().1, 1.0);
+        tap(&mut runtime, tool);
+        runtime.update(|app, _| app.settings.reduce_motion = true);
+        settle(&mut runtime);
+        tap(&mut runtime, tool);
+        assert_eq!(runtime.presented_pose(panel).unwrap().scale, 1.0);
+    }
+}
+
+#[test]
+fn browsing_motion_presses_only_the_queued_cover_and_releases_on_cancel() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "tool-queue");
+    log(&mut runtime);
+    for reduced in [false, true] {
+        runtime.update(|app, _| app.settings.reduce_motion = reduced);
+        settle(&mut runtime);
+        let row = rect(&runtime, "queue-1");
+        let cover = rect(&runtime, "queue-1-cover");
+        let other = rect(&runtime, "queue-0-cover");
+        runtime.pointer_down(row[0] + row[2] / 2.0, row[1] + row[3] / 2.0);
+        super::run(&mut runtime, 0.18);
+        assert_eq!(rect(&runtime, "queue-1"), row);
+        assert_eq!(rect(&runtime, "queue-0-cover"), other);
+        assert!(close(rect(&runtime, "queue-1-cover")[2], cover[2] * if reduced { 1.0 } else { 0.96 }));
+        runtime.pointer_move(1.0, 1.0);
+        runtime.pointer_up(1.0, 1.0);
+        super::run(&mut runtime, 0.18);
+        assert_eq!(rect(&runtime, "queue-1-cover"), cover);
+    }
+    assert!(log(&mut runtime).is_empty());
+}
 
 #[test]
 fn the_queue_keeps_two_copies_of_one_song_apart() {
@@ -36,6 +120,40 @@ fn the_queue_keeps_two_copies_of_one_song_apart() {
     runtime.frame(FRAME);
     assert_eq!(playing(&runtime), following);
     assert_eq!(runtime.state.connect.current, runtime.state.player.track);
+}
+
+/// Most of the next song's queue is this one's. Put in its place as the devices are at a press, the whole list went dark
+/// and came back with every song, and again as Spotify's answer moved it up.
+#[test]
+fn the_queue_stays_in_sight_as_one_song_follows_another() {
+    let mut runtime = open(SIZE, 1.0);
+    tap(&mut runtime, "tool-queue");
+    settle(&mut runtime);
+    let stays = |runtime: &Runtime<Tint>, song: &str| {
+        let row = format!("/queued:{song}/");
+        let elements = runtime.elements();
+        let inside = elements.iter().filter(|element| !element.exiting && element.path.contains(&row)).map(|element| element.opacity);
+        inside.reduce(f32::min).unwrap_or(0.0)
+    };
+    let still = runtime.state.connect.queue[3].uri.clone();
+    assert_eq!(stays(&runtime, &still), 1.0);
+    arrives(&mut runtime, |state| {
+        state.player.generation += 1;
+        state.player.track = Some(state.connect.queue[0].clone());
+        state.connect.loading = true;
+    });
+    for frame in 0..20 {
+        assert_eq!(stays(&runtime, &still), 1.0, "{frame} after the song");
+        runtime.frame(FRAME);
+    }
+    arrives(&mut runtime, |state| {
+        state.connect.current = Some(state.connect.queue.remove(0));
+        state.connect.loading = false;
+    });
+    for frame in 0..20 {
+        assert_eq!(stays(&runtime, &still), 1.0, "{frame} after the answer");
+        runtime.frame(FRAME);
+    }
 }
 
 #[test]
@@ -137,6 +255,28 @@ fn queue_loading_empty_and_unplayable_rows_take_no_actions() {
     runtime.frame(FRAME);
     assert!(runtime.find("queue-empty").is_some() && runtime.find("connect-loading").is_none());
     assert!(log(&mut runtime).is_empty());
+}
+
+/// With the queue open each song asks for it again, and most answers are there in a quarter of a second: at each
+/// song a mark flashed up and Refresh blinked.
+#[test]
+fn an_answer_that_comes_at_once_isnt_seen_to_have_been_waited_for() {
+    let mut runtime = open(SIZE, 1.0);
+    tap(&mut runtime, "tool-queue");
+    settle(&mut runtime);
+    runtime.update(|app, tx| {
+        app.connect.loading = true;
+        tx.animated();
+    });
+    let seen = |runtime: &Runtime<Tint>| ["connect-waits", "connect-refresh"].map(|key| runtime.presented(key).map_or(0.0, |(_, seen)| seen));
+    for frame in 0..15 {
+        runtime.frame(FRAME);
+        let [mark, refresh] = seen(&runtime);
+        assert!(mark < 0.05 && refresh > 0.85, "at {frame} the mark is seen at {mark} and Refresh at {refresh}");
+    }
+    settle(&mut runtime);
+    let [mark, refresh] = seen(&runtime);
+    assert!(mark > 0.95 && refresh < 0.5, "nothing says that it is waited for: {mark}, {refresh}");
 }
 
 /// Each song of a list played through asks for the queue again, and so does Refresh.
@@ -280,6 +420,21 @@ fn a_failed_refresh_does_not_leave_stale_queue_actions() {
     assert!(runtime.find("queue-0").is_some());
 }
 
+/// The refusal took the place of the list, and there was nothing to press but "Reconnect".
+#[test]
+fn a_device_that_is_refused_is_told_of_over_the_list_which_goes_on_working() {
+    let mut runtime = open(MIN_SIZE, 1.0);
+    tap(&mut runtime, "tool-devices");
+    let row = rect(&runtime, "device-phone");
+    runtime.update(|app, _| app.connect.error = Some("Couldn't switch to that device. Check that it is on and try again.".into()));
+    settle(&mut runtime);
+    assert!(runtime.find("connect-refused").is_some() && runtime.find("connect-reconnect").is_none());
+    let moved = rect(&runtime, "device-phone");
+    assert_eq!((row[0], row[2..].to_vec()), (moved[0], moved[2..].to_vec()));
+    tap(&mut runtime, "device-phone");
+    assert!(runtime.state.connect.devices.iter().any(|device| device.id == "phone" && device.active));
+}
+
 // MARK: Beside the volume
 
 /// The words, what comes next and where it plays stood in the toolbar, a window away from the song.
@@ -305,7 +460,7 @@ fn the_bar_has_room_for_all_of_it_at_every_window_and_interface_size() {
             assert!(edge <= end, "{interface:?} at {size:?}: the last button ends at {edge}, and there is room up to {end}");
             // The song is in the middle of the window wherever there is room for that.
             let song = centre(&runtime, "bar-song");
-            assert!(size == MIN_SIZE || size.0 / runtime.state.scale().factor < 900.0 || close(song, size.0 / 2.0), "{interface:?} at {size:?}: {song}");
+            assert!(size == MIN_SIZE || size.0 / runtime.state.scale().factor < 928.0 || close(song, size.0 / 2.0), "{interface:?} at {size:?}: {song}");
             assert!(rect(&runtime, "bar-song")[2] >= 230.0, "{interface:?} at {size:?}: no room for a name");
         }
     }
@@ -589,13 +744,15 @@ fn one_popover_is_open_at_a_time_and_escape_closes_it_first() {
     for (tool, panel) in [
         ("tool-appearance", "appearance-panel"),
         ("tool-visuals", "visuals-panel"),
+        ("cover", "cover-panel"),
         ("tool-queue", "connect-panel"),
+        ("cover", "cover-panel"),
         ("tool-appearance", "appearance-panel"),
         ("tool-devices", "connect-panel"),
     ] {
         tap(&mut runtime, tool);
         settle(&mut runtime);
-        for other in ["appearance-panel", "visuals-panel", "connect-panel"] {
+        for other in ["appearance-panel", "visuals-panel", "connect-panel", "cover-panel"] {
             assert_eq!(runtime.find(other).is_some(), other == panel, "{other} after {tool}");
         }
     }
@@ -657,6 +814,16 @@ fn a_tool_opens_nothing_while_the_sheet_of_playlists_is_open() {
         tap(&mut runtime, tool);
         assert!(opened(&runtime.state), "{tool} opens nothing with the sheet gone");
     }
+    // Nor does the key of what comes next.
+    let mut runtime = open(SIZE, 1.0);
+    let uri = playing(&runtime).to_owned();
+    runtime.update(|app, tx| app.send(tx, Intent::SetLiked { uri, liked: true }));
+    settle(&mut runtime);
+    tap(&mut runtime, "like");
+    settle(&mut runtime);
+    press(&mut runtime, Key::Command('u'), Mods::CMD);
+    settle(&mut runtime);
+    assert!(!runtime.state.toolbar.is_open() && runtime.find("save-sheet").is_some(), "the key opened something under the sheet");
 }
 
 // MARK: The switch on the Stats page

@@ -157,6 +157,9 @@ mod system {
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
         let (mut by, mut wish): (Option<By>, Wish) = (None, None);
         let (mut lit, mut fade): (Option<[f32; 3]>, Option<Fade>) = (None, None);
+        // A connection that broke, until its keyboards are found again: it knows how they were before. Once nothing
+        // lights them the listener may have them shine another way.
+        let mut last = None;
         loop {
             let next = match (&by, &fade, wish) {
                 (Some(by), Some(_), _) => asked.recv_timeout(by.step()),
@@ -176,10 +179,9 @@ mod system {
             };
             let Some((color, front)) = wish else {
                 by.take().into_iter().for_each(By::let_go);
-                (lit, fade) = (None, None);
+                (last, lit, fade) = (None, None, None);
                 continue;
             };
-            let mut last = None;
             by = match by {
                 Some(By::OpenRgb(link)) if !link.stands() => {
                     last = Some(link);
@@ -189,7 +191,7 @@ mod system {
                 by => by,
             };
             if by.is_none() {
-                let (found, now) = look(last, news && front);
+                let (found, now) = look(&mut last, news && front);
                 by = found;
                 let mut known = known.lock().unwrap();
                 // One that Windows lights isn't missing because Tint is behind another program.
@@ -227,7 +229,7 @@ mod system {
 
     /// OpenRGB first, which lights the keyboard whoever is in front. It has to be opened by hand
     /// and its server started: whoever has done that means it to.
-    fn look(last: Option<Link>, front: bool) -> (Option<By>, Keyboard) {
+    fn look(last: &mut Option<Link>, front: bool) -> (Option<By>, Keyboard) {
         let openrgb = match Found::at(openrgb::ADDRESS, last) {
             Found::Keyboard(link) => return (Some(By::OpenRgb(link)), Keyboard::OpenRgb),
             Found::NoKeyboard => Keyboard::UnknownToOpenRgb,

@@ -87,7 +87,7 @@ boundary, both target checks and a comparison with the reference, not a convinci
 
 One workspace, `rune/Cargo.toml`, with four packages. Rune is pinned at `ab5a2f6`. The shared crates (`tint-player`,
 `tint-web`, `tint-artwork`, `tint-audio` and four more) come from GitHub, from this repository's `windows` branch at
-`28aff3d`.
+`2fe5e99`.
 
 ```
 rune/  tint-ui, the interface: no account, address, file path or sample data in it
@@ -146,6 +146,8 @@ prototypes/rune/  tint-rune-study: the interface over a made-up session
   src/main.rs, board.rs         the scenes; the materials on one page, a background alone
   src/fixture.rs, catalog.rs    the made-up Backend; its songs and photos
   src/tests.rs, src/tests/      what happens when things are pressed; backdrop draws on the GPU and reads it back
+  src/tests/{hands,astray}.rs   hands that press, type, drag and turn the wheel at random. The host's tests/astray.rs has the
+                                same hands at a real session, over a Spotify that remembers, refuses and forgets to answer
   walks/, src/walked.rs         e2e's way through it in a real window; how that window stays out of sight
 ```
 
@@ -201,7 +203,7 @@ text, Rune goes over all of the page: 1.8 ms on an M3's small cores. So what goe
 compositor's, and only the times are bound (`what_the_music_moves_is_drawn_without_going_over_the_page`; it asks
 `core().last_frame_paint_passes()`, 0 for the first two kinds). `live_range_value` doesn't count as a change.
 
-**Wakes** have keys, `0x7469_6e74_…`: 0001 to 000f and 0011 are the interface's (0009 is the window's pace), 0101 the host's. A wake
+**Wakes** have keys, `0x7469_6e74_…`: 0001 to 000f, 0011 and 0012 are the interface's (0009 is the window's pace), 0101 the host's. A wake
 replaces the earlier one under its key, so grep for the prefix before you take one.
 
 **Sizes.** Every length, type size and glyph goes through `app.scale()`: `px`, `label`, `digits`, `symbol`, `headline`.
@@ -250,12 +252,28 @@ of `El`, `Cx`, `Tx` and `App`. Grep that narrowly (`grep -n '^- .El::group_' doc
 CSS and matches none of them: don't write it from memory.
 
 - **The app** is plain `fn` pointers, so its state is one type and the backend boxed. `Cx` has no clock: read `state.now`.
-- **Identity.** An element without a key is known by its place among its siblings without one, so when one comes or goes the
-  rest are taken for each other. Key whatever has siblings that come and go. A debug build warns, but only of what can be
-  pressed: nobody was told that the bars of one period in Stats flew across the lists to become the next one's. Two elements
-  with one key make `find` ambiguous. A removed keyed element fades out and stays presented for some frames.
+- **Identity.** An element without a key is known by its place among all its siblings, those with one too. When something
+  comes or goes, whatever stands after it without a key becomes another element. Where that has the number of one that was
+  there it is taken for it: the bars of one period in Stats flew across the lists to become the next one's. Otherwise it
+  vanishes, fades in at its place over a quarter of a second, and has lost the keyboard and how far it was scrolled or
+  had moved: picking Train took all the presets away for that long. A key on what comes and goes helps none of that: key
+  what stands after it. A debug build warns only of some of it, never of what follows something with a key; the two walkers
+  (`Hands::look`) fall over the rest. Two elements with one key make `find` ambiguous. A removed keyed element fades out and
+  stays presented for some frames.
 - **Motion.** A change no input caused lands at once unless `tx.animated()` was called, and what was picked in a menu is one
   of those. A later builder call overrides an earlier one. Back, search, sorting and filtering land at once.
+  A click opens Appearance and Visuals from the top edge under the tool (97% to full size in 180 ms, back in 120 ms).
+  In Settings one highlight travels between the visible tabs on `snappy()`. Keys skip both motions. Devices keeps its rows
+  while switching: only the active flag in the answer changes the highlight, fading it over 180 ms. With motion reduced
+  all three use a short fade instead of travel or scale. The same spring carries the ring between fixed accents, never
+  from the cover. Copy in Account shows a check for 1.5 seconds without changing width. The buttons on the way into
+  YouTube Music shrink to 97% while held. With motion reduced the ring, check and buttons change opacity instead.
+  A playlist loses its outline at once when a drag leaves, but fades it over 180 ms on a drop. In Add to playlist,
+  Cancel keeps its place as Done appears (97% to full size in 160 ms, back in 100 ms). Follow keeps the wider of
+  its two widths; the words fade over 100 ms and the check grows from 94% in 140 ms. Keys skip the button motions.
+  With motion reduced all three use a 100 ms fade. "Show more" in Search has the wider width of its two words from the
+  start and fades between them in 100 ms. A press on a song in the queue shrinks its cover to 96% and leaves the row
+  still. In a Discography one plate travels between the two ways to look through it, on `snappy()`; keys skip that.
 - **Bound values.** `live_w_frac` scales the element and not its children, so a thumb is the fill's sibling, bound with
   `live_offset`. `live_text` paints in the box its first text was laid out in: give times a fixed width.
 - **Hover and press** without a view build: `hover_group()` on the parent, `group_opacity`, `group_fill` and `group_scale`
@@ -265,7 +283,15 @@ CSS and matches none of them: don't write it from memory.
 - **Keys.** Space is `Key::Text(" ")`. `cx.keyboard_focus_only()` in the root view keeps a press from taking the keyboard:
   without it Space after Next pressed Next again. Rune hands a held press to the newest handler at the same path.
   It holds the keyboard by path as well: of a control that is elsewhere on the next page, under the same key, it knows nothing,
-  and gives the keyboard to the next stop of Tab in what is left. Say where it is to go (`tx.focus`).
+  and gives the keyboard to the next stop of Tab in what is left. Say where it is to go (`tx.focus`). A field that has left
+  the window is never told that the keyboard has gone, and `tx.blur` takes it from whoever has it by then (`search::sync`).
+  A `modal` that closes hands it back to what had it before, whatever `tx.blur` says: only a `tx.focus` in the same change
+  keeps it elsewhere (`song::leave`). What isn't built can't be given it, and nothing says so (`library::note_the_keyboard`).
+  A key that is let go of before the next picture has the window built anew in between, before `poll` hears of the press.
+  So has the next key of a computer that is busy: a field that is to have it is asked for in the handler (`search::begin`).
+  A menu bar's item runs over an open modal, with `keys_first` too: the window's own `on_key` isn't asked then (`menus::items`).
+  A Mac's hosted view gets no key back from the menus by itself: Rune's view claims every order that comes up from it, Undo
+  among them, and WebKit takes the key for used (`youtube::mac::Between`).
 - **Layout.** `virtual_rows` builds only the rows in view, and its closures must stand an index that is gone. Nothing
   shrinks unless told (`.shrink()`, `.truncate()`). `center_y()` on a `col()` centres across. Text needs `.wrap()`, and in a
   box of its own `.align(…)` and `.align_y(…)`: `.center()` is for children.
@@ -398,8 +424,8 @@ navigational approach". Of four ways about the window they picked this one. The 
   it, over what flies there too, and takes both (`bar::resting`). The rest of the player can be used at once.
 - **The keyboard** stays with what the next page has as well. From anything else it goes to Back, and from there to the arrow on
   the bar (`Tint::hand_on`). It had gone on to Settings, which the next Return opened.
-- **Right is the next song and Left the one before** on every page, as the owner asked on 2026-12-23 (`menus::skips`). A
-  field, a slider and YouTube Music's site keep their own arrows.
+- **Right is the next song and Left the one before** on every page, as the owner asked on 2026-12-23 (`menus::skips`), and
+  with the keyboard in YouTube Music's page too (`page.js`). A field and a slider keep their own arrows.
 
 ## The liquid look
 
@@ -415,7 +441,8 @@ at most 30 times a second). Words are read on a pane half as frosted, where what
 one more small picture while there is one). `On::SOFT` is something soft already, the copy of the cover that lies on Now
 Playing and Lyrics without a live background: it is darkened and not looked at. `On::DRAWN` is whatever is drawn there, and
 is dear: the window is drawn up to it and copied. Only the bar over a page that scrolls does that, and the wave of a press
-for as long as it runs. Keep it to one at a time: a second place that looks at the window has it copied twice.
+for as long as it runs. Keep it to one at a time: a second place that looks at the window has it copied twice. The copy is
+Rune's, 29 MB at 3420x2146, made anew after every rest of two seconds: what has read it lets go of it in `trim_caches`.
 
 | Call | Use it for |
 |---|---|
@@ -609,6 +636,9 @@ hardly costs more. Behind frosted panes it gets half a pixel a point thirty time
 pixels everywhere (`allowance`). Where clear glass on such a pane shows stripes, drops, lamps or sand, quick graphics give
 them more: 0.1 to 0.3 ms of an M3. One that nobody shows gives its picture back, and so does a window that is hidden. Their
 shaders are made on a thread (`making.rs`), for Direct3D takes seconds over some, and a new kind fades in over the one before.
+After Gradient, which keeps none of them, it comes out of the last picture of that (`Feed::gradient`). Each of the two is
+laid straight into the window (`effect_applies_opacity`): Rune would give it a layer, 29 MB at 3420x2146. And each by its
+part of what there is of both (`Plan::stand`): at its own share, a quarter of the window's dark shows half way.
 
 They hear `Hearing`: the host's sound thread calls `hear` 30 times a second, and a kick in a frame the window skipped is folded
 into the next. A frame with `cut` is the first after a pause, a jump or a change of song; the phrases heard so far outlast only
@@ -775,12 +805,17 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   is open and has its song. The song stays on the bar, and Play, a song picked on a page and one pressed in the queue wake the
   device that was active last. Until 2026-12-22 the bar was emptied, Space did nothing, and a pick was answered with "No
   Spotify device is active". The same goes for a Tint that has just been opened with nothing active.
+- **To move the music** Spotify says yes in 0.2 s, and its list names the device it came from for about a second more. The
+  Devices panel says "Switching" and asks again until the one that was picked is the active one. Of a computer that was on
+  and in that list Spotify said 500 once, and yes half an hour later: the panel says over its list that the switch didn't
+  come about, and Play, with that one as the last device, asks where. Two computers with Tint are two devices called "Tint".
 - **This computer plays:** Soloist, through `rune/src/spotify.rs`. Never convert a time between the player's `Instant`s and
   Rune's clock: read both at every `send` and `poll`, and anchor there. The engine naming the song just picked confirms the
   pick and is not another start. Never start a second engine, or drain one's events in two places. When it comes up it is
   given what the account has on, and says little of it until it plays: song, artist and place are Spotify's answer to one
   question asked then (`Job::Left`). While another device is the active one, Soloist reports that one's song and volume. The
-  bar shows both, and the volume isn't kept for this computer's next start. A song that is stopped while it loads is stopped
+  bar shows both, and the volume isn't kept for this computer's next start. It never says from what list: a song that isn't
+  one of those started here puts out the light on theirs (`strayed`). A song that is stopped while it loads is stopped
   once more if it begins all the same (`hushed`): Spotify says yes to the pause, and its app forgets it now and then.
 - **When Spotify refuses the account** (Risks, below), it refuses some questions for hours and answers others. A client of
   `tint-web` that was told to wait asks nothing more until then, so each kind of question has a client of its own
@@ -789,9 +824,19 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   press plays them: that asks Soloist and not the Web API. With no device awake the first of them is the song on the bar
   (`last_played`). A long wait is said as the time it ends.
 - **Lists** load as far as they are looked at: all of one took over sixty requests for three thousand liked songs. Edits
-  show at once and are put back if refused. A playlist somebody else changed is read again before anything is moved in it.
+  show at once and are put back if refused. Where the answer to one was lost, Spotify is asked whether it was made, and of
+  a like once more when the next page is opened, for the connection may have gone with the answer. A playlist somebody else
+  changed is read again before anything is moved in it. One that is opened while a change to it is on its way is read once
+  that is made.
+- **A playlist's version** begins with the number of changes there have been (`remote::changes`). After a change Spotify goes
+  on naming the one from before it, for up to four minutes on 2026-12-28, though the songs and the change's own answer are
+  right at once: an older version than the one that is known is no news, and an answer two changes on says that somebody
+  else's came in between, whether Spotify would name a version before or not. A move counts its places in the songs there are,
+  whatever version is sent with it.
 - **Where a row starts:** a playlist at Spotify's own position, since songs it can't play are left out here. Liked Songs and
-  an artist's songs have no list to start in, so the rows round the pressed one are sent. A playlist Spotify won't list for
+  an artist's songs have no list to start in, so the rows round the pressed one are sent, as are those of a list that was
+  sorted or searched. Spotify then names nothing they play from. Tint remembers the page they were pressed on
+  (`Player::origin`), and by that it is lit and Play goes on in it. A playlist Spotify won't list for
   a developer app has its heading, a note why, and a Play that works. Ask for the songs even when the playlist belongs
   to someone else: since December 2026 ownership and collaboration govern editing, not whether Spotify lists the songs.
 - **After an artist's songs** come more of theirs. The page has about ten at first, and Spotify stops after the last of a
@@ -814,12 +859,12 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   fifty to a request, and it is kept and good for an hour; it has no order that would tell from the first fifty what changed.
   Forty requests are the most it may cost: a longer list, or one whose pages lead to nobody new, is shown as far as it was read
   and never says that somebody isn't followed. One that failed is left alone for ten minutes, unless the listener presses "Try
-  again". An artist's page asks about the one artist, once in a run, where no good list says it. A follow is one request on the
-  thread of the other changes; where its answer is lost, the next look asks how it came out. It needs `user-follow-modify`,
-  which no sign-in from before December 2026 has: Follow then sends nothing and offers to ask Spotify. That is a second sign-in
-  beside the one in use (`Tokens::another`), which takes its place only once it has come, is the same account's and allows no
-  less (`go_on_with`), so breaking it off costs nothing. Everybody pressed meanwhile is followed after it. None of this has met
-  the real Spotify yet.
+  again" or "Reload Library". An artist's page asks about the one artist, once in a run, where no good list says it, and rests
+  as long after a refusal unless it is opened again. A follow is one request on the thread of the other changes; where its
+  answer is lost, the next look asks how it came out. It needs `user-follow-modify`, which no sign-in from before December 2026
+  has: Follow then sends nothing and offers to ask Spotify. That is a second sign-in beside the one in use (`Tokens::another`),
+  which takes its place only once it has come, is the same account's and allows no less (`go_on_with`), so breaking it off costs
+  nothing. Everybody pressed meanwhile is followed after it. None of this has met the real Spotify yet.
 - **What was searched for** (`search/history.rs`) is the Search page until something is typed: the 24 latest, each once. What
   was picked from the results stands there with its cover, not the half word it was found by. Words are kept when Return was
   pressed on them, or when what they found (or a refusal) was left with nothing picked. It costs Spotify no question until
@@ -832,7 +877,8 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   window has no tap. Spotify's own app is only listened to, and not for that line. With the Mac's equalizer on, the tap keeps
   Tint's player quiet and Tint plays its sound instead, about 32 ms later; the quiet ends with the tap, so a crash gives the
   player its voice back. macOS can't be asked whether it gave the permission: after some seconds of silence the listener is
-  told, and the next song gets a new tap. In an audio callback there is no allocation, lock, log or call to the interface.
+  told, unless that is in the middle of a song, and the next song gets a new tap. In an audio callback there is no
+  allocation, lock, log or call to the interface.
 - **The equalizer** is Rustify's (github.com/Davidonchik/rustify), which the owner asked for on 2026-12-22 with a picture of
   it: its six or twelve bands of 6 dB either way, its ready-made curves, effects and limiter, and how its page looks and is
   used. The code is MIT, and Rustify is named in the files it came to, in About and by `scripts/third-party-licenses.sh`. What
@@ -858,6 +904,8 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   `SetDuckingPreference` answers Ok and changes nothing about it (Windows 10 22H2).
 - **YouTube Music** (`youtube.rs`) is the real site in WebKit or WebView2, made when it is first opened. `page.js` reports
   the player and presses the site's buttons, `address.rs` lists the pages that may open. The service started last is heard.
+  A phone's Spotify isn't: its song leaves the site alone, and as the engine says last whose song it is, a start here stops
+  the site a tenth of a second later (`Aside::unsure`).
   With Settings > Appearance > "Use YouTube's original look" off (it is on, and then the page is left alone), the site wears
   Tint's look: `look.css`, hung on the mark `tint-look` that `page.js` puts on the page. Its menu and player bar give way to
   Tint's sidebar (`Action::Go` presses the site's own menu, so the music goes on) and Tint's bar, and on the Mac the live
@@ -866,6 +914,7 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   listener's own choice. Its limits: advertisements, their links and the bar they come with stay (`advert`), as do the
   site's name, its search and its sign-in; nothing is read off the pages but the song that plays; nothing is pressed that
   the listener didn't press. A missing menu, search field or content area gives the site its own look back (`strange`).
+  Until the look is on, a second after the page has come, nothing of it is to be seen, and Tint says that it is opening (`bare`).
   Playback never changes the look: a bar without Next stays visible until its controls arrive (`site_bar`), with Now Playing
   in the sidebar. **The site has two bars**: since December 2026 some accounts get `ytmusic-miniplayer` in the place of
   `ytmusic-player-bar`, by the flag `music_web_enable_wiz_miniplayer`, and Tint's Next pressed nothing there. `page.js`
@@ -873,6 +922,15 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   the player (`ad-showing`). Any other bar in that place stays visible. Set in `ytcfg` before the site's script runs, the
   flag brings the newer bar up signed out as well. A sheet for a new part of the site is tried on the real one signed out, muted, in a web view that
   keeps nothing: on a playlist's page there is no player bar until something plays, which no made-up page had shown.
+  **There is one volume, Tint's.** The site gives its player its own again with every song, up to a second into it, and
+  played the second song at full volume whatever Tint's was. So `page.js` moves the site's slider along with Tint's and
+  holds the exact level on the player; what the listener does on the site's bar it reads off the player, for neither bar's
+  numbers are its volume. The site itself turns down only what was recorded louder than -7 LUFS, next to nothing, and that
+  is given up for it.
+  **The site stops when nobody is there**: once its page has gone 40 minutes without a key or the mouse (signed out,
+  2026-12-27), it stops every other song as it begins and asks "Video paused. Continue watching?". Tint's buttons are
+  neither, so `page.js` tells each press as a key let go (`here`). Without any press the question comes as YouTube means it
+  to, and Play goes on from it.
   **Signing in** is one press: `Action::SignIn` goes to Google's own page (`address::sign_in`), which leads on to the site.
   A strip above the page asks for one thing at a time (`step`): to sign in, and then, once, whether Tint shall redraw the
   site; whoever has chosen a look isn't asked (`youtube_look_asked`). The site comes by itself on later runs only after it
@@ -884,7 +942,8 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   (`updates/program.rs`): nobody may write over a program that runs there, but it may be renamed, so Tint.exe steps aside, the
   new one takes its name, and the next start clears the old one away. A copy opened from inside its zip, or in a folder that
   isn't the listener's, says so before anything is fetched.
-- **Quitting** gives the player its voice back first, writes what is left, and waits a few seconds for edits and the engine.
+- **Quitting** gives the player its voice back first, writes what is left, and waits a few seconds for edits, the engine and
+  a new copy that is just being put in place.
 
 ## Build, test, photograph, measure
 
@@ -897,6 +956,7 @@ cargo check  --locked --workspace --target x86_64-pc-windows-msvc   # types only
 cargo check  --locked -p tint-ui -p tint-rune-study --all-targets   # without `spotify`, which the workspace turns on
 ../scripts/walk-rune.sh                                             # the study in a real window, unseen; Mac only, 35 s
 ../scripts/walk-rune.sh --explore player                            # an AI looks for faults there; up to ten minutes of your Claude plan
+TINT_ASTRAY=0..500 cargo test --locked -p tint-rune-study astray    # walks at random, of which a few always run; -p tint-rune: at a session
 
 cargo build --locked -p tint-rune-study
 S=target/debug/tint-rune-study                                      # never start it bare: it opens a window

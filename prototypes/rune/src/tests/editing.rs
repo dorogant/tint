@@ -231,6 +231,33 @@ fn the_queues_menu_leads_out_of_its_panel_and_its_sheet_outlives_the_row() {
 }
 
 #[test]
+fn library_motion_reserves_done_without_moving_cancel_or_sending_a_tick() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-1");
+    turn(&mut runtime, "row-100-keep");
+    log(&mut runtime);
+    let cancel = rect(&runtime, "save-cancel");
+    let place = "save-spotify:playlist:3";
+    tap(&mut runtime, place);
+    runtime.frame(0.04);
+    let (during, opacity) = runtime.presented("save-done").unwrap();
+    assert!(opacity > 0.0 && opacity < 1.0);
+    run(&mut runtime, 0.3);
+    assert_eq!(rect(&runtime, "save-cancel"), cancel);
+    assert!(rect(&runtime, "save-done")[2] > during[2]);
+    tap(&mut runtime, place);
+    assert!(runtime.find("save-done").is_none());
+    run(&mut runtime, 0.2);
+    assert!(runtime.presented("save-done").is_none());
+    assert_eq!(rect(&runtime, "save-cancel"), cancel);
+    runtime.update(|_, tx| tx.focus(place, true));
+    runtime.frame(FRAME);
+    key(&mut runtime, Key::Enter);
+    assert_eq!(runtime.presented("save-done").unwrap().1, 1.0);
+    assert!(edits(&mut runtime).is_empty());
+}
+
+#[test]
 fn the_sheet_gathers_its_ticks_and_sends_them_together() {
     let mut runtime = open(SIZE, 1.0);
     turn(&mut runtime, "playlist-1");
@@ -258,8 +285,6 @@ fn the_sheet_gathers_its_ticks_and_sends_them_together() {
     for leave in ["cancel", "escape"] {
         sheet(&mut runtime);
         tap(&mut runtime, &format!("save-{out}"));
-        // Cancel makes room for Done.
-        run(&mut runtime, 0.4);
         if leave == "cancel" { tap(&mut runtime, "save-cancel") } else { key(&mut runtime, Key::Escape) }
         assert!(runtime.find("save-sheet").is_none(), "{leave} left it open");
         assert_eq!(edits(&mut runtime), [], "{leave}");
@@ -307,15 +332,18 @@ fn a_list_is_searched_and_sorted_and_plays_on_in_that_order() {
     log(&mut runtime);
     tap(&mut runtime, "row-104-number");
     let sent = log(&mut runtime);
-    let [Intent::Play(Play::Among { songs: among, at, track })] = &sent[..] else { panic!("sent {sent:?}") };
-    assert_eq!((among[*at].as_str(), track.name.as_str()), (track.uri.as_str(), wanted.as_str()));
+    let [Intent::Play(Play::Among { page, songs: among, at, track })] = &sent[..] else { panic!("sent {sent:?}") };
+    assert_eq!((page.as_str(), among[*at].as_str(), track.name.as_str()), ("spotify:playlist:1", track.uri.as_str(), wanted.as_str()));
+    // The cross empties the field for something else to be typed.
     tap(&mut runtime, "collection-find-clear");
-    tap(&mut runtime, "collection-find");
     write(&mut runtime, "nothing like it");
     assert!(runtime.find("collection-nothing").is_some() && runtime.find("tracks").is_none());
-    // Escape empties the field, and the page stays.
+    // So does Escape, and the page stays.
     key(&mut runtime, Key::Escape);
     assert!(row(&runtime, 100) && runtime.find("collection-nothing").is_none());
+    write(&mut runtime, &wanted);
+    assert!(row(&runtime, 104) && !row(&runtime, 100), "what was typed after Escape went nowhere");
+    key(&mut runtime, Key::Escape);
 
     tap(&mut runtime, "collection-sort");
     pick(&mut runtime, "Title");
@@ -488,6 +516,9 @@ fn a_song_is_carried_to_a_playlist_or_to_another_place_in_its_own() {
     let [x, y, w, h] = rect(&runtime, "playlist-9");
     carry(&mut runtime, "row-303", (x + w / 2.0, y + h / 2.0));
     assert_eq!(edits(&mut runtime), [Action::Add { playlist: "spotify:playlist:9".into(), song: before[3].clone() }]);
+    runtime.frame(0.04);
+    let strength = runtime.presented("drop-spotify:playlist:9").unwrap().1;
+    assert!(strength > 0.0 && strength < 1.0);
     // Below the fourth row: the gap before the fifth.
     let [x, y, _, h] = rect(&runtime, "row-303");
     carry(&mut runtime, "row-300", (x + 200.0, y + h - 4.0));
@@ -513,6 +544,20 @@ fn a_song_is_carried_to_a_playlist_or_to_another_place_in_its_own() {
     let [x, y, _, h] = rect(&runtime, "row-305");
     carry(&mut runtime, "row-302", (x + 200.0, y + h));
     assert_eq!(edits(&mut runtime), []);
+}
+
+/// To put a song last the hand goes past the last one, and lets it go there. It went back to where it had been.
+#[test]
+fn a_song_let_go_under_the_last_row_goes_to_the_end() {
+    let mut runtime = open(SIZE, 1.0);
+    let short = Collection { editable: true, uri: OWN.into(), ..part(3, 3) };
+    runtime.state.library.collections.insert(OWN.into(), Loadable::Ready(short));
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    log(&mut runtime);
+    let [x, y, _, h] = rect(&runtime, "row-2");
+    carry(&mut runtime, "row-0", (x + 200.0, y + h + 20.0));
+    assert_eq!(edits(&mut runtime), [Action::Move { playlist: OWN.into(), id: 0, gap: 3 }]);
 }
 
 /// The page runs on beneath the bar. A song held just above the bar, where the list can be
@@ -596,6 +641,44 @@ fn rows_follow_a_change_that_leaves_as_many_as_there_were() {
         pick(&mut runtime, order);
         settle(&mut runtime);
         assert_eq!(shown(&runtime, &moved), rows, "by {order}");
+    }
+}
+
+#[test]
+fn library_motion_fades_only_the_playlist_that_received_a_drop() {
+    for reduced in [false, true] {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(|app, tx| {
+            app.settings.reduce_motion = reduced;
+            app.settings.shelving = tint_ui::settings::Shelving::Name;
+            tx.scroll_center("playlist-9");
+        });
+        settle(&mut runtime);
+        let [left, top, width, height] = rect(&runtime, "playlist-9");
+        let at = Some((left + width / 2.0, top + height / 2.0));
+        let ring = "drop-spotify:playlist:9";
+        let strength = |runtime: &Runtime<Tint>| runtime.presented(ring).map_or(0.0, |(_, opacity)| opacity);
+        runtime.drag_text(at);
+        runtime.frame(FRAME);
+        assert_eq!(strength(&runtime), 1.0);
+        runtime.drag_text(None);
+        runtime.frame(FRAME);
+        assert_eq!(strength(&runtime), 0.0);
+        runtime.drag_text(at);
+        runtime.frame(FRAME);
+        runtime.drop_text("spotify:track:7", at);
+        run(&mut runtime, 0.05);
+        assert!(strength(&runtime) > 0.0 && strength(&runtime) < 1.0);
+        run(&mut runtime, 0.08);
+        assert_eq!(strength(&runtime) == 0.0, reduced);
+        run(&mut runtime, 0.1);
+        assert_eq!(strength(&runtime), 0.0);
+        runtime.drag_text(at);
+        runtime.frame(FRAME);
+        assert_eq!(strength(&runtime), 1.0);
+        runtime.drag_text(None);
+        runtime.frame(FRAME);
+        assert_eq!(strength(&runtime), 0.0);
     }
 }
 

@@ -415,12 +415,14 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
     // The track's own thickness stays a hairline measure at every interface size, as on the Mac.
     let m = Metrics { track: 4.0, active: 6.0, thumb: 12.0, hit: if large { wave::height(app, s) } else { s.px(12.0) } };
     let length = player.duration_ms();
-    // The times stand at the track's two ends. On Now Playing they are a size up, and have the room this song's need.
+    // The times stand at the track's two ends. On Now Playing they are a size up, and have the room this song's need. In the
+    // bar every song's have as much, but for a mix of a hundred minutes and more.
+    let marks = duration(length).len() as f32;
     let (lead, trail, gap) = if large {
-        let marks = duration(length).len() as f32;
         (s.px(marks * 8.0), s.px((marks + 1.0) * 8.0), s.px(10.0))
     } else {
-        (s.px(36.0), s.px(40.0), s.px(8.0))
+        let more = (marks - 5.0).max(0.0) * 7.0;
+        (s.px(36.0 + more), s.px(40.0 + more), s.px(8.0))
     };
     let track_width = (width - lead - trail - gap * 2.0).max(0.0);
     // Its times go on in an advertisement: they say how long it still takes.

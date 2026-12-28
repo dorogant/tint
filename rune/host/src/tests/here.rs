@@ -309,6 +309,164 @@ fn report(deck: &Deck, status: CoreEvent, volume: u16, elsewhere: bool) {
     }
 }
 
+/// Soloist says what plays and never where that is from. A phone started something else, and the list last started
+/// here was still the one that was lit, whose button paused it.
+#[test]
+fn what_a_phone_starts_is_not_taken_for_the_list_started_here() {
+    let list = pages::Stored::of("Mine", &["Voyager", "Aerodynamic"]);
+    let (deck, mut host) = started(pages::account(&[&list], |_| None));
+    let mine = list.uri();
+    let begin = |host: &mut Host| {
+        host.send(Intent::Play(Play::InContext { context: mine.clone(), track: song("Voyager"), index: Some(0) }));
+        deck.plays("Voyager");
+        host.until("it plays", |host| host.state.player.transport.playback == Playback::Playing && host.state.player.plays_from(&mine) == Some(true));
+    };
+    let then = |host: &mut Host, name: &'static str| {
+        deck.plays(name);
+        host.until(name, |host| shown(host) == Some(name));
+        host.state.player.plays_from(&mine)
+    };
+    deck.says(CONNECTED);
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    begin(&mut host);
+    // One that was queued is heard in the middle of it.
+    assert_eq!(then(&mut host, "Queued"), Some(true));
+    // It goes over to the phone, which goes on with it, and is then asked for something else there.
+    std::thread::sleep(Duration::from_millis(120));
+    report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 65_535, true);
+    host.until("the phone's volume", |host| host.state.player.volume > 0.9);
+    assert_eq!(then(&mut host, "Aerodynamic"), Some(true));
+    assert_eq!(then(&mut host, "Teardrop"), None);
+    // That has a song of this list as well.
+    assert_eq!(then(&mut host, "Voyager"), None);
+    begin(&mut host);
+    // The phone takes over with something of its own, and the window looks before it is told that it is the phone.
+    std::thread::sleep(Duration::from_millis(120));
+    deck.plays("Angel");
+    host.until("the phone's song", |host| shown(host) == Some("Angel"));
+    report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 65_535, true);
+    host.until("whose it is", |host| host.state.player.volume > 0.9);
+    assert_eq!(host.state.player.plays_from(&mine), None);
+}
+
+/// Only a list that is here to its end can say that a song isn't in it. One played from its tile on Home, one of which
+/// the first songs are here and an artist went dark with the next song on the phone, and stayed so when the music came back.
+#[test]
+fn a_phone_that_goes_on_with_what_was_started_here_leaves_it_lit() {
+    let (few, long) = (pages::Stored::of("Few", &["Voyager", "Aerodynamic"]), pages::Stored::long("Long", 130));
+    let artist = format!("spotify:artist:{}", id("DaftPunk"));
+    for (uri, opens, first, next) in [
+        (few.uri(), None, "Voyager", "Aerodynamic"),
+        (long.uri(), Some(Route::Playlist(id("Long"))), "Song3", "Song120"),
+        (artist, Some(Route::Artist(id("DaftPunk"))), "Hit0", "Rare"),
+    ] {
+        let (deck, mut host) = started(pages::account(&[&few, &long], |request| pages::discography(request, 5)));
+        deck.says(CONNECTED);
+        host.until("the library", |host| host.state.library.home.ready().is_some());
+        opens.into_iter().for_each(|page| host.show(page));
+        host.rest();
+        host.send(Intent::Play(Play::Context { uri: uri.clone(), shuffled: false }));
+        deck.plays(first);
+        host.until("it plays", |host| shown(host) == Some(first) && host.state.player.plays_from(&uri) == Some(true));
+        std::thread::sleep(Duration::from_millis(120));
+        report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 65_535, true);
+        host.until("the phone's volume", |host| host.state.player.volume > 0.9);
+        deck.plays(next);
+        host.until(next, |host| shown(host) == Some(next));
+        assert_eq!(host.state.player.plays_from(&uri), Some(true), "{uri}");
+
+        // It plays here again, and the phone takes over with a song of its own.
+        host.send(Intent::Play(Play::Context { uri: uri.clone(), shuffled: false }));
+        deck.plays(first);
+        report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 32_768, false);
+        host.until("it plays again", |host| shown(host) == Some(first) && host.state.player.volume < 0.6);
+        host.state.now += 20.0;
+        std::thread::sleep(Duration::from_millis(120));
+        deck.plays("Angel");
+        report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 65_535, true);
+        host.until("the phone's song", |host| shown(host) == Some("Angel") && host.state.player.volume > 0.9);
+        assert_eq!(host.state.player.plays_from(&uri), None, "{uri}");
+    }
+}
+
+/// A phone plays, and a list is started here. Until this computer has taken over, which takes seconds, the engine tells of
+/// the phone: its next song was held against the list, which stayed dark while it played.
+#[test]
+fn the_phones_own_next_song_is_not_held_against_a_list_that_is_just_being_started() {
+    let list = pages::Stored::of("Mine", &["Voyager", "Aerodynamic"]);
+    let mine = list.uri();
+    for play in [Play::Context { uri: mine.clone(), shuffled: false }, Play::InContext { context: mine.clone(), track: song("Voyager"), index: Some(0) }] {
+        let (deck, mut host) = started(pages::account(&[&list], |_| None));
+        deck.says(CONNECTED);
+        host.show(Route::Playlist(id("Mine")));
+        host.rest();
+        deck.plays("Angel");
+        report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 65_535, true);
+        host.until("the phone's song", |host| shown(host) == Some("Angel"));
+        host.send(Intent::Play(play));
+        // The engine says that once more, which is no word on the start either.
+        deck.plays("Angel");
+        report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 65_535, true);
+        host.until("the phone's volume", |host| host.state.player.volume > 0.9);
+        std::thread::sleep(Duration::from_millis(120));
+        deck.plays("Teardrop");
+        report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 65_535, true);
+        host.until("the phone's next song", |host| shown(host) == Some("Teardrop"));
+        std::thread::sleep(Duration::from_millis(120));
+        deck.plays("Voyager");
+        report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 32_768, false);
+        host.until("this computer's", |host| shown(host) == Some("Voyager") && host.state.player.volume < 0.6);
+        assert_eq!(host.state.player.plays_from(&mine), Some(true));
+    }
+}
+
+/// Spotify can refuse to list something for hours and start songs all the same. The starts of this computer kept to the
+/// wait of the pages, and what was picked in any list played alone for as long.
+#[test]
+fn a_page_refused_for_hours_leaves_the_starts_of_this_computer_alone() {
+    let (deck, given) = (Arc::new(Deck::default()), Arc::new(Mutex::new(None)));
+    let (find, takes) = (finds(&deck, Some("a-key"), Vault::default(), open_gate()), given.clone());
+    let finder: Finder = Arc::new(move |client, named, wake| {
+        *takes.lock().unwrap() = Some(client.clone());
+        find(client, named, wake)
+    });
+    let refuses = |request: &Request| match request.path.as_str() {
+        "/v1/me/tracks" => Reply::in_hours(10),
+        "/v1/me/player/devices" => devices(&[device("Tint", true, false)]),
+        _ => None,
+    };
+    let mut host = Host::open(refuses, chosen(), finder, Vault::default());
+    host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());
+    host.show(Route::Songs);
+    host.until("the page is refused", |host| matches!(host.state.library.collection(tint_ui::model::Library::SONGS), Loadable::Failed(_)));
+    let starts = Starts::new(given.lock().unwrap().clone().expect("whom to ask"), Vault::default(), || true);
+    let request = PlayRequest { context_uri: Some("spotify:album:a".into()), start_uri: Some(song_uri("Voyager")), ..PlayRequest::default() };
+    starts.start(&request, "Tint", &|| true).expect("a start");
+    assert_eq!(host.to("PUT", "/v1/me/player/play").len(), 1);
+}
+
+/// The phone was turned all the way up. The player here was started again as loud as that, and the sound with it.
+#[test]
+fn a_player_started_again_while_a_phone_plays_is_as_loud_as_it_was_here() {
+    let (deck, mut host) = started(|_| None);
+    deck.says(CONNECTED);
+    deck.plays("Voyager");
+    // Turned down a little here, and then on the phone, which steers this computer.
+    host.until("it plays", |host| host.state.player.transport.playback == Playback::Playing);
+    host.send(Intent::Volume(0.4));
+    // By itself, and not in one breath with what plays.
+    std::thread::sleep(Duration::from_millis(120));
+    deck.says(CoreEvent::Volume { volume: 16_384 });
+    host.until("a quarter", |host| host.state.settings.volume < 0.3);
+    report(&deck, CoreEvent::Playing { position_ms: 0.0 }, 65_535, true);
+    host.until("the phone's volume", |host| host.state.player.volume > 0.9);
+    deck.told();
+    host.send(Intent::Reconnect);
+    host.until("it is started again", |_| deck.told.lock().unwrap().len() == 2);
+    assert_eq!(deck.told(), ["pause", "start a-key 16384"]);
+}
+
 /// The bar shows how loud the phone is while the phone plays. The next start is as loud as
 /// this computer was.
 #[test]
@@ -460,6 +618,58 @@ fn a_computer_waiting_to_be_paired_leaves_the_bar_with_the_other_device() {
     goes_elsewhere(host, Stage::Pairing("Tint".into()));
 }
 
+/// Spotify's list goes on naming the device the music came from for a second after a move. It was asked for right behind the
+/// move and, with an engine on this computer, never again: the old device had its mark back, as if nothing had come of it.
+#[test]
+fn the_list_of_devices_waits_until_spotify_names_the_one_the_music_went_to() {
+    let named = Arc::new(Mutex::new("tint"));
+    let active = named.clone();
+    let (deck, mut host) = started(move |request| match request.path.as_str() {
+        "/v1/me/player/devices" => {
+            let active = *active.lock().unwrap();
+            devices(&["tint", "kitchen", "closed"].map(|name| device(name, name == active, false)))
+        }
+        _ => None,
+    });
+    deck.says(CONNECTED);
+    host.until("the bar is the engine's", |host| !host.state.connect.remote);
+    let marks = |host: &Host| {
+        let active = host.state.connect.devices.iter().find(|device| device.active).map(|device| device.id.clone());
+        (active, host.state.connect.transferring.clone())
+    };
+    let stands = |active: &str, to: Option<&str>| (Some(active.to_owned()), to.map(str::to_owned));
+    let lists = |host: &Host| host.to("GET", "/v1/me/player/devices").len();
+    host.state.toolbar.open = Some(ConnectSection::Devices);
+    host.until("the list", |host| marks(host) == stands("tint", None));
+
+    // Whatever else is asked for in this time isn't the panel's.
+    let look = |host: &mut Host, count: usize| {
+        host.state.now += 1.0;
+        host.until("the next look", |host| lists(host) == count && !host.state.connect.loading);
+    };
+    host.send(Intent::Transfer { device: "kitchen".into() });
+    host.until("the move is answered", |host| host.session.wake_at().is_some_and(|due| due < host.state.now + 1.0));
+    for count in [2, 3] {
+        look(&mut host, count);
+        assert_eq!(marks(&host), stands("tint", Some("kitchen")), "it is on its way");
+    }
+    *named.lock().unwrap() = "kitchen";
+    look(&mut host, 4);
+    assert_eq!((marks(&host), host.state.connect.error.as_deref()), (stands("kitchen", None), None));
+
+    // One that never comes is no reason to go on asking.
+    host.send(Intent::Transfer { device: "closed".into() });
+    host.until("the move is answered", |host| host.to("PUT", "/v1/me/player").len() == 2 && host.session.wake_at().is_some_and(|due| due < host.state.now + 1.0));
+    for count in 5..=9 {
+        assert_eq!(marks(&host), stands("kitchen", Some("closed")));
+        look(&mut host, count);
+    }
+    assert_eq!((marks(&host), host.state.connect.error.as_deref()), (stands("kitchen", None), Some(UNREACHED)));
+    host.state.now += 60.0;
+    host.rest();
+    assert_eq!(lists(&host), 9);
+}
+
 /// A song was pressed while none of two devices is active, and the list of them asks where it goes.
 /// This computer is in that list as well.
 #[test]
@@ -484,6 +694,22 @@ fn a_song_that_waits_for_a_device_to_be_chosen_plays_on_this_computer_when_that_
     host.until("the bar is the engine's", |host| !host.state.connect.remote);
     assert_eq!(deck.told().last(), Some(&format!("load - 1 {} None", song_uri("Voyager"))));
     assert!(host.to("PUT", "/v1/me/player/play").is_empty());
+}
+
+/// The list that asks for a device came up under whichever other panel was open, where nobody saw it, and the
+/// song that was pressed was forgotten.
+#[test]
+fn the_list_that_asks_for_a_device_takes_the_place_of_another_panel() {
+    let two = |request: &Request| match request.path.as_str() {
+        "/v1/me/player/devices" => devices(&[device("kitchen", false, false), device("phone", false, false)]),
+        "/v1/me/player" => Reply::empty(),
+        _ => None,
+    };
+    let mut host = Host::start(two);
+    host.state.toolbar.visuals = true;
+    host.send(Intent::Play(Play::Track(song("Voyager"))));
+    host.until("the list of devices", |host| host.state.connect.choosing && host.settled());
+    assert_eq!((host.state.toolbar.open, host.state.toolbar.visuals), (Some(ConnectSection::Devices), false));
 }
 
 #[test]
@@ -825,7 +1051,7 @@ fn a_start_through_spotify_knows_this_computer_from_the_run_before() {
     let ask = |starts: &Starts| {
         let request = PlayRequest { context_uri: Some("spotify:album:a".into()), start_uri: Some(song_uri("Voyager")), ..PlayRequest::default() };
         assert!(starts.takes(&request));
-        starts.start(&request, "Tint").expect("a start");
+        starts.start(&request, "Tint", &|| true).expect("a start");
         vault.flush();
         let asked = std::mem::take(&mut *spotify.requests.lock().unwrap());
         asked.iter().filter(|request| request.path != "/api/token").map(Request::line).collect::<Vec<_>>()

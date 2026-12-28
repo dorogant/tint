@@ -11,7 +11,7 @@ use crate::icons::{CHECK, PLUS};
 use crate::model::{Library, Place, Places, Track};
 use crate::theme::{BLACK, SECONDARY, Scale, TERTIARY, WHITE, accent, hover, snappy};
 use crate::words::{self, t};
-use rune::{Align, El, ScrollSpec, Side, TextEdit, Tx, col, el, icon, row, spacer};
+use rune::{Align, Curve, Easing, El, ScrollSpec, Side, TextEdit, Transition, Tx, col, el, icon, row, spacer};
 use std::collections::HashMap;
 
 pub(crate) struct Sheet {
@@ -108,11 +108,18 @@ pub(crate) fn sheet(app: &Tint, width: f32, height: f32) -> Option<El> {
     }
     let rule = || el().w_full().h(1.0).my(s.px(8.0)).fill(WHITE.alpha(0.08));
     let mut foot = row().w_full().h(s.px(28.0)).center_y().gap(s.px(8.0)).child(spacer());
-    let leave = if sheet.made && sheet.changed.is_empty() { "Done" } else { "Cancel" };
+    let finished = sheet.made && sheet.changed.is_empty();
+    let leave = if finished { "Done" } else { "Cancel" };
     foot = foot.child(form::push(app, "save-cancel", leave, true, |app: &mut Tint, _: &mut Tx| close(app)));
-    // Until something has changed, Cancel is all there is.
-    if !sheet.changed.is_empty() {
-        foot = foot.child(form::chief(app, "save-done", "Done", true, done));
+    if !finished {
+        let width = s.wide(t("Done"), 12.0, 700.0).ceil() + 2.0 * s.px(14.0);
+        let mut slot = el().w(width).h_full();
+        if !sheet.changed.is_empty() {
+            let (turn, arrive) = if app.still.get() { (Transition::opacity(), 0.1) } else { (Transition::scale(0.97), 0.16) };
+            let button = form::chief(app, "save-done", "Done", true, done).w_full().justify_center().transition(turn);
+            slot = slot.child(button.transition_motion(Curve::tween(arrive, Easing::EASE_OUT), Curve::tween(0.1, Easing::EASE_IN)));
+        }
+        foot = foot.child(slot);
     }
     let find = form::finder(
         app,
@@ -215,11 +222,14 @@ fn choice(app: &Tint, sheet: &Sheet, place: &Place) -> El {
         return line.disabled(true).opacity(0.6);
     }
     let uri = place.uri.clone();
-    line.focusable(true).hover_fill(hover()).press_scale(0.985).on_press(move |app: &mut Tint| {
+    line.focusable(true).hover_fill(hover()).press_scale(0.985).on_press(move |app: &mut Tint, tx: &mut Tx| {
         let state: &mut State = app;
         let Some(place) = state.library.places.list.iter().find(|place| place.uri == uri) else { return };
         if let Some(sheet) = &mut state.browse.sheet {
             sheet.toggle(place);
+            if tx.by_keys() {
+                tx.instant();
+            }
         }
     })
 }

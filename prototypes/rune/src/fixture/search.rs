@@ -71,10 +71,13 @@ impl Fixture {
                 (self.finds, self.sought) = (Some(state.now + TAKES), shown.field.text.clone());
             }
             Action::More => {
-                let text = shown.field.text.clone();
-                if let Loadable::Ready(results) = &mut shown.results {
-                    let more = find(&text, results.songs.len() + PAGE);
-                    (results.songs, results.can_load_more) = (more.songs, more.can_load_more);
+                if !shown.looking
+                    && let Loadable::Ready(results) = &mut shown.results
+                    && results.can_load_more
+                    && !results.loading_more
+                {
+                    results.loading_more = true;
+                    self.finds = Some(state.now + TAKES);
                 }
             }
         }
@@ -86,8 +89,13 @@ impl Fixture {
             return false;
         }
         self.finds = None;
-        let results = find(&state.search.field.text, PAGE);
-        state.search.settle(Loadable::Ready(results));
+        let shown = &mut state.search;
+        if !shown.looking && let Loadable::Ready(results) = &mut shown.results && results.loading_more {
+            let more = find(&shown.field.text, results.songs.len() + PAGE);
+            (results.songs, results.can_load_more, results.loading_more) = (more.songs, more.can_load_more, false);
+        } else {
+            shown.settle(Loadable::Ready(find(&shown.field.text, PAGE)));
+        }
         true
     }
 }

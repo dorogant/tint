@@ -7,7 +7,7 @@ use crate::components::swapped;
 use crate::controls::{PRESSED, sheen};
 use crate::form::Slides;
 use crate::icons::{CLOSE, INFO, PALETTE, PERSON, PLAY, RIBBED, SPARKLES, TUNE, WAVES};
-use crate::theme::{BLACK, SECONDARY, WHITE, accent, hairline, hover, selection};
+use crate::theme::{BLACK, SECONDARY, WHITE, accent, hairline, hover, selection, snappy};
 use crate::words::t;
 use rune::{Color, Curve, Easing, El, Icon, Key, KeyEvent, ScrollSpec, TextEdit, Transition, Tx, col, el, row, spacer};
 
@@ -72,6 +72,7 @@ impl Section {
 /// What the sheet keeps while it is open and between openings.
 pub struct Preferences {
     pub open: Option<Section>,
+    pub copied_until: Option<f64>,
     /// The section it was left at.
     last: Section,
     pub(crate) slides: Slides,
@@ -86,6 +87,7 @@ impl Default for Preferences {
     fn default() -> Preferences {
         Preferences {
             open: None,
+            copied_until: None,
             last: Section::default(),
             slides: Slides::default(),
             equalizer: Default::default(),
@@ -117,8 +119,19 @@ impl Tint {
         self.show_section(section, tx);
     }
 
+    /// What the comma does.
+    pub(crate) fn toggle_settings(&mut self, tx: &mut Tx) {
+        if self.preferences.open.is_some() { self.close_settings() } else { self.open_settings(None, tx) }
+    }
+
     fn show_section(&mut self, section: Section, tx: &mut Tx) {
+        if tx.by_keys() {
+            tx.instant();
+        }
         (self.preferences.open, self.preferences.last) = (Some(section), section);
+        if section != Section::Account {
+            self.preferences.copied_until = None;
+        }
         if section == Section::Playback {
             self.send(tx, crate::app::Intent::FindEngine);
         }
@@ -126,6 +139,7 @@ impl Tint {
 
     pub(crate) fn close_settings(&mut self) {
         self.preferences.open = None;
+        self.preferences.copied_until = None;
         self.preferences.equalizer.close();
         self.preferences.key = TextEdit::new("").secure();
         self.preferences.client = TextEdit::new("");
@@ -135,7 +149,9 @@ impl Tint {
 /// Settings' own keys: the comma every Mac app opens them with, and the way out.
 pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.is_command(',') {
-        if app.preferences.open.is_some() { app.close_settings() } else { app.open_settings(None, tx) }
+        if !tx.key_repeat() {
+            app.toggle_settings(tx);
+        }
         return true;
     }
     if app.preferences.open.is_none() {
@@ -182,26 +198,33 @@ pub fn sheet(app: &Tint, section: Section, width: f32, height: f32) -> El {
 
 fn sidebar(app: &Tint, open: Section, width: f32, height: f32) -> El {
     let s = app.scale();
-    let mut list = col()
+    let (gap, tall, radius) = (s.px(3.0), s.px(34.0), s.px(9.0));
+    let list = col()
         .size(width, height)
         .px(s.px(10.0))
         .pt(s.px(20.0))
-        .gap(s.px(3.0))
+        .gap(gap)
         // Nothing in the sheet reaches its corners but this, so nothing is cut to them (`Scale::uncut`).
         .corners([s.corner, 0.0, 0.0, s.corner])
         .fill(WHITE.alpha(0.025))
         .child(s.label(t("Settings"), 18.0, 700.0, 1.0).px(s.px(10.0)).pb(s.px(12.0)));
     let sections = Section::ALL.into_iter().filter(|section| *section != Section::Equalizer || app.engine.equalizer);
+    let mut tabs = col().w_full().gap(gap);
+    let plate = || el().key("settings-selection").w_full().h(tall).radius(radius).fill(selection()).inert();
+    let still = app.still.get();
+    if !still && let Some(index) = sections.clone().position(|section| section == open) {
+        tabs = tabs.child(plate().absolute(0.0, index as f32 * (tall + gap)).motion(snappy()));
+    }
     for section in sections {
         let (name, glyph, _) = section.face();
         let on = section == open;
         let mut line = row()
             .key(section.key(""))
             .w_full()
-            .h(s.px(34.0))
+            .h(tall)
             .px(s.px(10.0))
             .gap(s.px(11.0))
-            .radius(s.px(9.0))
+            .radius(radius)
             .center_y()
             .role("tab")
             .label(t(name))
@@ -210,10 +233,15 @@ fn sidebar(app: &Tint, open: Section, width: f32, height: f32) -> El {
             .on_press(move |app: &mut Tint, tx: &mut Tx| app.show_section(section, tx))
             .child(s.symbol(glyph, 16.0, 0.8).color(if on { accent() } else { WHITE.alpha(0.7) }))
             .child(s.label(t(name), 13.0, 600.0, if on { 1.0 } else { 0.82 }).shrink().truncate());
-        line = if on { line.fill(selection()) } else { line.hover_fill(hover()) };
-        list = list.child(line);
+        if on && still {
+            let fade = Curve::tween(0.1, Easing::EASE_OUT);
+            line = line.child(plate().absolute(0.0, 0.0).transition(Transition::opacity()).transition_motion(fade, fade));
+        } else if !on {
+            line = line.hover_fill(hover());
+        }
+        tabs = tabs.child(line);
     }
-    list
+    list.child(tabs)
 }
 
 fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {

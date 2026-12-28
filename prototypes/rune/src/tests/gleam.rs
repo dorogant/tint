@@ -221,6 +221,34 @@ fn with_more_contrast_asked_for_no_light_falls_on_what_words_stand_on() {
     assert!(screen.draw(FRAME) == seen, "it is lit again");
 }
 
+/// The song on the player has its title in the accent. Its row is lit up for whoever asks for more contrast, and the
+/// title in Tint's own blue stood out 3 to 1 from that, where it is 5.3 to 1 for everybody else.
+#[test]
+fn with_more_contrast_asked_for_the_title_of_the_song_that_is_on_can_be_read() {
+    let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
+    let mut runtime = open(SIZE, 2.0);
+    // The covers of the study give lighter ones, which can be read as they are.
+    runtime.update(|app, _| app.settings.accent_from_cover = false);
+    turn(&mut runtime, "tile-0");
+    tap(&mut runtime, "row-1-number");
+    let Some(mut screen) = Screen::over(runtime, SIZE, 2.0) else { return };
+    point(&mut screen, AWAY, 1.5);
+    let [x, y, _, h] = rect(&screen.runtime, "row-1-song");
+    let stands_out = |screen: &mut Screen| {
+        let picture = screen.draw(FRAME);
+        // Its title, over the artists, past the light that its cover throws. Two pixels to a point.
+        let title = within(screen, &picture, [x + h + 40.0, y, 60.0, h / 2.0].map(|side| 2.0 * side));
+        let lights = || title.as_chunks::<4>().0.iter().map(|p| rune::Color::srgb_u8(p[0], p[1], p[2]).luminance() + 0.05);
+        lights().fold(0.0, f32::max) / lights().fold(f32::MAX, f32::min)
+    };
+    let usual = stands_out(&mut screen);
+    screen.runtime.set_system_increased_contrast(true);
+    screen.run(1.0);
+    let asked = stands_out(&mut screen);
+    println!("the title stands out {asked:.2} to 1 from its row, and {usual:.2} for whoever asks for nothing");
+    assert!(asked > 4.4, "the title stands out {asked:.2} to 1 from its row, and {usual:.2} for whoever asks for nothing");
+}
+
 #[test]
 fn a_cover_that_leans_flies_home_all_the_same() {
     let mut runtime = open(SIZE, 1.0);

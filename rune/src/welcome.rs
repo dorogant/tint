@@ -524,7 +524,7 @@ pub(crate) fn page(app: &Tint, width: f32, height: f32, under: f32) -> El {
         .children(sheet.trouble.map(|words| trouble(app, &words, width)))
         .children(sheet.middle)
         .children(sheet.main)
-        .children(quiet);
+        .children(quiet.map(|quiet| quiet.key("welcome-quiet")));
     // It stands a little over the middle of what can be seen, and the page scrolls only where that is too low for it.
     col().key("welcome").w_full().min_h(room).items_center().child(el().grow(1.0)).child(swapped(app, body)).child(el().grow(1.35))
 }
@@ -642,7 +642,8 @@ fn place(app: &Tint, width: f32, low: bool) -> Sheet {
     let side = ((width - gap) / 2.0).floor();
     app.welcome.doors.stand_in(side * 2.0);
     let once = if app.developer.id.is_none() { "Set it up once, in your browser." } else { "Sign in once, in your browser." };
-    let arrow = el().size(s.px(COIN), s.px(COIN)).radius(s.px(COIN) / 2.0).center().fill(WHITE.alpha(0.09)).child(s.symbol(&FORWARD, 23.0, 0.8));
+    let arrow = el().key("welcome-arrow").size(s.px(COIN), s.px(COIN)).radius(s.px(COIN) / 2.0).center().fill(WHITE.alpha(0.09));
+    let arrow = arrow.child(s.symbol(&FORWARD, 23.0, 0.8));
     let choices = row()
         .w(width)
         .gap(gap)
@@ -708,7 +709,7 @@ fn choice(app: &Tint, key: &'static str, name: &'static str, about: &str, mark: 
         .on_press(press)
         .children(light)
         .child(mark.group_scale(1.06))
-        .child(words)
+        .child(words.key("door-words"))
 }
 
 // MARK: Signing in
@@ -787,7 +788,8 @@ fn own_app(app: &Tint, ask: Ask) -> Sheet {
                 .color(WHITE.alpha(0.9))
                 .key("welcome-address")
                 .selectable(true);
-            let well = row().min_h(s.px(42.0)).px(s.px(16.0)).center_y().radius(s.px(12.0)).fill(Color::srgb(0x05070b).alpha(0.4)).child(address);
+            let well = row().key("welcome-well").min_h(s.px(42.0)).px(s.px(16.0)).center_y().radius(s.px(12.0));
+            let well = well.fill(Color::srgb(0x05070b).alpha(0.4)).child(address);
             Sheet {
                 title: t("Give it Tint's address").into(),
                 words: Some(t("Any name and description will do. This goes under Redirect URIs:").into()),
@@ -816,7 +818,7 @@ fn own_app(app: &Tint, ask: Ask) -> Sheet {
                 title: t("Paste its Client ID").into(),
                 words: Some(t(if app.welcome.copied.is_some() { "Copied. Tick Web API there too, and save." } else { "Tick Web API there and save. The Client ID is on the app's page." }).into()),
                 trouble,
-                middle: Some(col().w_full().items_center().gap(s.px(8.0)).child(field).children(wrong.then_some(hint))),
+                middle: Some(col().key("welcome-field").w_full().items_center().gap(s.px(8.0)).child(field).children(wrong.then_some(hint))),
                 main: Some(press),
                 quiet: vec![back(app)],
                 ..Sheet::default()
@@ -894,10 +896,11 @@ fn key(app: &Tint) -> Sheet {
     } else {
         ("Get a key for the player", "Spotify gives you one on its site for developers, under Spotify Soloist API Key.")
     };
+    let field = entry(app, "welcome-key", "Soloist API Key", |app| &mut app.welcome.key, &app.welcome.key, save_key, take_key);
     Sheet {
         title: t(title).into(),
         words: Some(t(words).into()),
-        middle: Some(entry(app, "welcome-key", "Soloist API Key", |app| &mut app.welcome.key, &app.welcome.key, save_key, take_key)),
+        middle: Some(field.key("welcome-field")),
         main: Some(press),
         quiet,
         ..Sheet::default()
@@ -931,7 +934,7 @@ fn device(app: &Tint) -> Sheet {
         title: t("Choose this computer in Spotify").into(),
         words: Some(t("Open Spotify on your phone or computer, press its devices button and pick:").into()),
         middle: Some(waits(app, Some(s.label(name, 20.0, 700.0, 0.96).key("welcome-device")))),
-        main: Some(s.label(t(absent), 12.5, 400.0, TERTIARY).max_w(s.px(WORDS)).align(Align::Center).wrap()),
+        main: Some(s.label(t(absent), 12.5, 400.0, TERTIARY).key("welcome-absent").max_w(s.px(WORDS)).align(Align::Center).wrap()),
         quiet: vec![later(app)],
         ..Sheet::default()
     }

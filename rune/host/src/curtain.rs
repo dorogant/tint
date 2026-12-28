@@ -208,11 +208,14 @@ fn hang(window: HWND, still: bool, up: &SyncSender<()>) {
         let clear = now != Some(screen) || uncovered(window, screen) || since.is_some_and(|since| since.elapsed() > TASKBAR);
         whole = if ready && clear { whole + 1 } else { 0 };
     }
+    if still {
+        return;
+    }
     let fading = Instant::now();
-    while !still {
+    loop {
         let gone = fading.elapsed().as_secs_f64() / FADE;
         if gone >= 1.0 {
-            break;
+            return;
         }
         // Quick at first, for the press has gone unanswered for as long as the window took to change.
         curtain.fade((1.0 - gone).powi(2));

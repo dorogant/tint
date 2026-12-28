@@ -12,7 +12,9 @@ use tint_ui::transport::Playback;
 
 // One file per part of the interface, so each can grow without the others.
 mod advert;
+mod aloud;
 mod alike;
+mod astray;
 mod backdrop;
 mod bar;
 mod controls;
@@ -20,6 +22,7 @@ mod editing;
 mod equalizer;
 mod evening;
 mod gleam;
+mod hands;
 mod keys;
 mod library;
 mod names;

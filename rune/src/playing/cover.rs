@@ -303,7 +303,11 @@ pub(super) fn stand(app: &Tint, size: f32, still: bool) -> El {
         // With the sheet of playlists open a press here closes that and no more, as on a tool of the toolbar.
         .modal_exempt(app.toolbar.is_open())
         .hover_group_pointer()
-        .on_press(|app: &mut Tint| app.toolbar.cover ^= true)
+        .on_press(|app: &mut Tint| {
+            let opens = !app.toolbar.cover;
+            app.toolbar.close();
+            app.toolbar.cover = opens;
+        })
         .child(picture)
         .children(coin)
         .child(badge);
@@ -407,7 +411,7 @@ fn card(app: &Tint, size: f32, still: bool) -> El {
         .child(own("card"))
         .child(glare(app, side))
         .children(deal.shadow(side, corner))
-        .child(el().absolute(0.0, 0.0).size(side, side).radius(corner).border(1.0, WHITE.alpha(0.28)));
+        .child(el().key("card-edge").absolute(0.0, 0.0).size(side, side).radius(corner).border(1.0, WHITE.alpha(0.28)));
     let mirror = own("mirror");
     let face = flying(app, face).matched_in_place();
     el().size(size, size * (1.0 + FOOT)).child(deal.next(turning(size, &sway.turn, Some(deal.floor(mirror)), face)))
@@ -462,8 +466,8 @@ pub(crate) fn options(app: &Tint) -> El {
         .py(s.px(16.0))
         .child(s.label(t("Cover and visualizer"), 18.0, 700.0, 1.0))
         .children(crate::visuals::unheard(app, "cover-unheard", false))
-        .child(group(app, "", "", looks::cover(app)))
-        .child(group(app, "", note, looks::drawing(app)))
+        .child(group(app, "", "", looks::cover(app)).key("cover-shape"))
+        .child(group(app, "", note, looks::drawing(app)).key("cover-drawing"))
         .anchored_fit("cover", Side::Right, Align::Center, s.px(12.0))
         .modal(true, |app: &mut Tint| app.toolbar.cover = false)
 }

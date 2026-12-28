@@ -343,6 +343,15 @@ fn a_list_of_more_than_two_thousand_is_read_that_far() {
     assert_eq!((followed(&host, "DaftPunk"), questions(&host), lists(&host)), (Some(true), 1, 0));
 }
 
+/// The window goes out of sight and comes back to the front.
+fn back(host: &mut Host) {
+    for visible in [false, true] {
+        host.state.visible = visible;
+        host.until("the window is seen or isn't", |_| true);
+        host.rest();
+    }
+}
+
 /// The window comes back to the front all day, and each time the list was read again from its first page.
 #[test]
 fn a_list_that_failed_is_left_alone_for_ten_minutes_unless_the_listener_asks() {
@@ -356,13 +365,6 @@ fn a_list_that_failed_is_left_alone_for_ten_minutes_unless_the_listener_asks() {
     });
     open(&mut host, Route::Artists);
     host.rest();
-    let back = |host: &mut Host| {
-        for visible in [false, true] {
-            host.state.visible = visible;
-            host.until("the window is seen or isn't", |_| true);
-            host.rest();
-        }
-    };
     for _ in 0..10 {
         host.state.now += 50.0;
         back(&mut host);
@@ -382,6 +384,26 @@ fn a_list_that_failed_is_left_alone_for_ten_minutes_unless_the_listener_asks() {
     host.state.now += 20.0;
     back(&mut host);
     assert_eq!((lists(&host), shown(&host).len()), (9, 120));
+}
+
+/// "Reload Library" on another page is asking for it as well. The page went on saying why there was no list.
+#[test]
+fn a_list_that_failed_is_read_again_once_the_library_was_reloaded() {
+    let broken = Arc::new(AtomicBool::new(true));
+    let fails = broken.clone();
+    let mut host = Account::of(&["ABBA"]).host_where(move |request| {
+        if request.path == "/v1/me/following" && fails.load(SeqCst) { Reply::status(500) } else { None }
+    });
+    open(&mut host, Route::Artists);
+    host.rest();
+    assert!(matches!(host.state.library.artists, Loadable::Failed(_)));
+    broken.store(false, SeqCst);
+    open(&mut host, Route::Home);
+    host.send(Intent::LoadLibrary);
+    host.rest();
+    open(&mut host, Route::Artists);
+    host.rest();
+    assert_eq!((lists(&host), host.state.library.artists.ready().map(|artists| titles(artists))), (2, Some(vec!["ABBA"])));
 }
 
 /// "Reload Library" is for whoever has changed something elsewhere. What was said of one artist counted on.
@@ -410,6 +432,40 @@ fn an_empty_answer_about_an_artist_is_no_answer() {
     open(&mut host, Route::Artist(id("DaftPunk")));
     host.rest();
     assert_eq!((questions(&host), followed(&host, "DaftPunk")), (1, None));
+}
+
+/// Nor does it say it any sooner for being asked each time the window comes back to the front. Opening the page
+/// again is asking for it.
+#[test]
+fn an_artist_spotify_says_nothing_of_is_left_alone_for_ten_minutes_unless_their_page_is_opened_again() {
+    let broken = Arc::new(AtomicBool::new(true));
+    let fails = broken.clone();
+    let mut host = Account::of(&["DaftPunk"]).host_where(move |request| {
+        if request.path == "/v1/me/library/contains" && fails.load(SeqCst) { Reply::status(500) } else { None }
+    });
+    open(&mut host, Route::Artist(id("DaftPunk")));
+    host.rest();
+    for _ in 0..10 {
+        host.state.now += 50.0;
+        back(&mut host);
+    }
+    assert_eq!((questions(&host), followed(&host, "DaftPunk")), (1, None));
+    // Another has not been asked about.
+    open(&mut host, Route::Artist(id("ABBA")));
+    host.rest();
+    host.state.now += 20.0;
+    back(&mut host);
+    assert_eq!(questions(&host), 2);
+    open(&mut host, Route::Artist(id("DaftPunk")));
+    host.rest();
+    assert_eq!(questions(&host), 3);
+    host.state.now += 590.0;
+    back(&mut host);
+    assert_eq!(questions(&host), 3);
+    broken.store(false, SeqCst);
+    host.state.now += 20.0;
+    back(&mut host);
+    assert_eq!((questions(&host), followed(&host, "DaftPunk")), (4, Some(true)));
 }
 
 // MARK: From one run to the next
@@ -946,6 +1002,32 @@ fn a_listener_who_says_no_in_the_browser_loses_nothing() {
     goes_on(&mut host);
     host.session.allow(&mut host.state, false, |_| true);
     assert_eq!(host.state.library.consent, None);
+}
+
+/// They had left the page of the one they pressed, whose note was gone from sight. That one waited on all the
+/// same, and was followed with the next that Spotify was asked for, whether that was pressed after the no or before it.
+#[test]
+fn whoever_was_pressed_before_a_no_in_the_browser_isnt_followed_with_somebody_else() {
+    for before in [false, true] {
+        let mut host = at_daft_punk(&Account::of(&["ABBA"]), usize::MAX);
+        press(&mut host, "DaftPunk", true);
+        let (send, came) = mpsc::channel::<String>();
+        host.session.allow(&mut host.state, true, move |page| send.send(page.to_owned()).is_ok());
+        open(&mut host, Route::Artist(id("Air")));
+        host.rest_but_for_the_browser("Air");
+        if before {
+            press(&mut host, "Air", true);
+        }
+        assert!(come_back("error=access_denied")(&came.recv().unwrap()));
+        host.until("it is said", |host| host.state.saying().is_some());
+        if !before {
+            press(&mut host, "Air", true);
+        }
+        assert_eq!(host.state.library.consent, waits_for("Air", false));
+        host.session.allow(&mut host.state, true, come_back("code=made-up"));
+        host.until("somebody is followed", |host| host.session.rests() && !told(host).is_empty());
+        assert_eq!(told(&host), [format!("PUT {}", uri_of("Air"))]);
+    }
 }
 
 #[test]

@@ -93,7 +93,9 @@ fn an_advertisement_says_that_it_is_one_and_nothing_moves_for_it() {
 #[test]
 fn a_title_with_no_room_leaves_its_place_to_the_word() {
     let mut runtime = on(Surface::Library, MIN_SIZE);
-    runtime.update(|app, _| app.settings.size = Size::Large);
+    // Windows has the same letters under another name.
+    let large = if cfg!(windows) { Size::Larger } else { Size::Large };
+    runtime.update(|app, _| app.settings.size = large);
     settle(&mut runtime);
     let (title, song) = (rect(&runtime, "bar-title"), rect(&runtime, "bar-song"));
     advert(&mut runtime, true);

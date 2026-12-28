@@ -281,7 +281,6 @@ impl BackgroundAnimator {
             // Keep the scene in place. A new song or seek must earn its
             // own contrast, rhythm and pitch history.
             self.detector = BeatDetector::new();
-            self.motif = [0.0; 4];
             if self.configuration.kind == BackgroundKind::Beams {
                 self.beams.forget_phrase();
             }

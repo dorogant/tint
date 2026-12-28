@@ -59,6 +59,7 @@ fn quad_fragment(in: Corner) -> @location(0) vec4<f32> {
 
 // The same for a picture without a gap in it that fills the window, as every live background does: no
 // corner to round, and nothing under it that shows. A picture of Mercury takes an M3 a tenth less so.
+// Of one that comes or goes the pass itself lays a share.
 @fragment
 fn whole_fragment(in: Corner) -> @location(0) vec4<f32> {
     let color = textureSampleLevel(picture, smoothing, in.seen, 0.0).rgb;

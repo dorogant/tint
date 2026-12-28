@@ -1,6 +1,7 @@
 //! The study's made-up music: songs, artists, words and photos.
 
 use rune::{ImageLimits, Pixels, image::raster_rgba_cover};
+use std::sync::OnceLock;
 use tint_artwork::{CoverPalette, Image, Rgb};
 use tint_ui::model::Palette;
 
@@ -65,16 +66,20 @@ pub const GENRES: &[&[&str]] = &[
 
 pub const LINES: &str = include_str!("../lyrics.txt");
 
-/// Every photo decoded, with what its colours come to.
-pub fn artwork() -> Vec<(Pixels, Palette)> {
-    PHOTOS
-        .iter()
-        .map(|&(bytes, size)| {
-            let rgba = raster_rgba_cover(bytes, size, ImageLimits::new()).unwrap();
-            let colors = palette(&rgba, size as usize);
-            (Pixels::from_rgba(size, size, rgba), colors)
-        })
-        .collect()
+/// Every photo decoded, with what its colours come to. Once for all windows: the tests open hundreds of them, and this
+/// was 57 of the 59 ms that one takes.
+pub fn artwork() -> &'static [(Pixels, Palette)] {
+    static DECODED: OnceLock<Vec<(Pixels, Palette)>> = OnceLock::new();
+    DECODED.get_or_init(|| {
+        PHOTOS
+            .iter()
+            .map(|&(bytes, size)| {
+                let rgba = raster_rgba_cover(bytes, size, ImageLimits::new()).unwrap();
+                let colors = palette(&rgba, size as usize);
+                (Pixels::from_rgba(size, size, rgba), colors)
+            })
+            .collect()
+    })
 }
 
 /// The cover's colours as the app reads them from a real cover (`tint-artwork`,

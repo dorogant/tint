@@ -4,7 +4,9 @@
 
 use crate::cut;
 use crate::fx::{self, On};
+use crate::words;
 use rune::{Color, Curve, Easing, El, HelpLook, Icon, Shadow, Spring, TextStyle, Transition, col, icon, text};
+use std::borrow::Cow;
 use std::cell::Cell;
 
 pub const WHITE: Color = Color::WHITE;
@@ -84,6 +86,22 @@ pub(crate) fn hairline(opacity: f32) -> Color {
 
 pub fn accent() -> Color {
     Color::srgb(accent_hex())
+}
+
+/// How far words stand out from what they are on at the least, 1 to 21, as the web's rules have it for small ones.
+const READS: f32 = 4.5;
+
+/// The accent as the colour of words. Where more contrast is asked for, the row of the song on the player is lit up
+/// (`selection`), and its title was lost on that: it stood out 2 or 3 to 1. There it goes towards white, as far as it
+/// takes to be read and no further.
+pub fn accent_ink() -> Color {
+    let own = accent();
+    if !eyes().strong {
+        return own;
+    }
+    let row = Color::srgb(fx::between(fx::plate_color(veil(PANEL), false), 0xffffff, selection().a));
+    let (has, needs) = (own.luminance(), READS * (row.luminance() + 0.05) - 0.05);
+    own.mix(WHITE, ((needs - has) / (1.0 - has)).clamp(0.0, 1.0))
 }
 
 /// The accent as 0xRRGGBB, which is how a light (`fx::glow`, `fx::radar`) is told its colour.
@@ -391,9 +409,10 @@ fn words(on: On, corner: f32) -> El {
     fx::under(fx::sheer(on, veil(WORDS)), corner)
 }
 
-/// `words` for those beside the player, on its `Scale::pane`.
+/// `words` for those beside the player, on its `Scale::pane`. Keyed by what it is made of, which another background may
+/// change: one then fades into the other, as the backgrounds do.
 pub(crate) fn slab(live: bool, corner: f32) -> El {
-    words(on_pane(live), corner)
+    words(on_pane(live), corner).key(if live { "slab-glass" } else { "slab-plate" })
 }
 
 /// What the glass on `Scale::pane` stands on, and what stands on `words`, on a page of their own
@@ -409,7 +428,12 @@ pub(crate) fn on_words(live: bool) -> On {
 
 /// Unscaled text, for callers that already hold a size in points.
 pub fn label(value: impl Into<String>, size: f32, weight: f32, opacity: f32) -> El {
-    text(value.into()).font(style(size, weight)).color(ink(opacity))
+    let value = value.into();
+    let words = match words::apart(&value) {
+        Cow::Owned(marked) => text(marked).label(value),
+        Cow::Borrowed(_) => text(value),
+    };
+    words.font(style(size, weight)).color(ink(opacity))
 }
 
 fn style(size: f32, weight: f32) -> TextStyle {
@@ -433,18 +457,25 @@ pub fn duration(ms: f64) -> String {
 mod tests {
     use super::*;
     use crate::fx::{channels, plate_color};
+    use crate::settings::{Accent, Settings};
 
-    /// How far white at `opacity` stands out from `ground`, 1 to 21, as the web's rules count it.
+    /// How bright a colour is where the web's rules of contrast count, 0.05 to 1.05.
+    fn light(channels: [f32; 3]) -> f32 {
+        let linear = channels.map(|channel| match channel / 255.0 {
+            dark if dark <= 0.04045 => dark / 12.92,
+            rest => ((rest + 0.055) / 1.055).powf(2.4),
+        });
+        0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] + 0.05
+    }
+
+    /// `ground` with white at `opacity` over it.
+    fn under_white(ground: u32, opacity: f32) -> [f32; 3] {
+        channels(ground).map(|channel| channel + (255.0 - channel) * opacity)
+    }
+
+    /// How far white at `opacity` stands out from `ground`, 1 to 21, as those rules have it.
     fn stands_out(opacity: f32, ground: u32) -> f32 {
-        let light = |channels: [f32; 3]| {
-            let linear = channels.map(|channel| match channel / 255.0 {
-                dark if dark <= 0.04045 => dark / 12.92,
-                rest => ((rest + 0.055) / 1.055).powf(2.4),
-            });
-            0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] + 0.05
-        };
-        let ground = channels(ground);
-        light(ground.map(|channel| channel + (255.0 - channel) * opacity)) / light(ground)
+        light(under_white(ground, opacity)) / light(channels(ground))
     }
 
     /// What is between the panels grows with what is on them, and every edge stays sharp.
@@ -478,5 +509,24 @@ mod tests {
                 assert!(disabled < quietest * 0.6, "a button that can't be pressed looks like one that can on {plate:06x}");
             }
         }
+    }
+
+    /// The row of the song on the player is lit up there, and its title is in the accent.
+    #[test]
+    fn where_more_contrast_is_asked_for_words_in_the_accent_can_be_read_on_a_lit_row() {
+        let (thinnest, thickest) = Settings::GLASS.into_inner();
+        // Tint's own accents, and what covers gave: a dim blue, a red and a yellow that needs no help.
+        for own in Accent::ALL.iter().map(|accent| accent.color()).chain([0x5286d6, 0xff453a, 0xffe08a]) {
+            for glass in [thinnest, Settings::DEFAULT_GLASS, thickest] {
+                wear(own, glass, Eyes::default());
+                assert_eq!(accent_ink(), accent(), "words change for a listener who asked for nothing");
+                wear(own, glass, Eyes::new(false, true));
+                let row = light(under_white(plate_color(veil(PANEL), false), selection().a));
+                let [before, now] = [accent(), accent_ink()].map(|ink| (ink.luminance() + 0.05) / row);
+                assert!(now >= READS * 0.99, "words in {own:06x} stand out {now:.2} to 1 from a lit row, at a glass of {glass}");
+                assert!(now <= before.max(READS * 1.01), "{own:06x} is {now:.2} to 1 and no longer the accent, where {before:.2} was enough");
+            }
+        }
+        wear(0x56aaff, DESIGNED_GLASS, Eyes::default());
     }
 }

@@ -65,8 +65,8 @@ pub struct Report {
     pub liked: Option<bool>,
     /// The site shows its page of the song, with what comes next.
     pub open: bool,
-    /// The site's own volume, 0 to 1, as its slider shows it.
-    pub slider: Option<f64>,
+    /// How loud the listener has just made the player on the site's own bar, 0 to 1.
+    pub volume: Option<f64>,
     /// What sounds is an advertisement, whichever song the page names.
     pub advert: bool,
 }
@@ -185,7 +185,7 @@ pub fn read(text: &str) -> Option<Said> {
         },
         liked: (!fields.like.is_empty()).then_some(fields.like == "LIKE"),
         open: fields.page,
-        slider: fields.volume.filter(|volume| (0.0..=1.0).contains(volume)),
+        volume: fields.volume.filter(|volume| (0.0..=1.0).contains(volume)),
         advert: fields.advert,
     }))
 }
@@ -222,7 +222,7 @@ mod tests {
         assert_eq!((said.track.uri.as_str(), said.track.name.as_str(), said.track.artist_line().as_str()), ("ytmusic:track:01234abc-_Z", "Song", "Singer"));
         assert_eq!((said.track.album.as_ref(), said.track.duration_ms, said.position_ms), (None, 240_000.0, 1250.0));
         assert_eq!(said.track.art, Some(ArtId::from("https://lh3.googleusercontent.com/a")));
-        assert_eq!((said.seeked, said.repeat, said.liked, said.slider), (true, Repeat::Context, Some(true), Some(0.5)));
+        assert_eq!((said.seeked, said.repeat, said.liked, said.volume), (true, Repeat::Context, Some(true), Some(0.5)));
         assert!(said.open && !report(with("page", json!(false))).open);
         assert!(!said.advert && report(with("advert", json!(true))).advert);
         assert_eq!(report(with("repeat", json!("ONE"))).repeat, Repeat::Track);
@@ -243,8 +243,8 @@ mod tests {
         }
         assert_eq!(report(with("title", json!("é".repeat(4000)))).track.name.chars().count(), 512);
         assert_eq!(report(with("art", json!("https://example.com/tracker.gif"))).track.art, None);
-        assert_eq!(report(with("volume", json!(7))).slider, None);
-        assert_eq!(report(with("volume", Value::Null)).slider, None);
+        assert_eq!(report(with("volume", json!(7))).volume, None);
+        assert_eq!(report(with("volume", Value::Null)).volume, None);
     }
 
     /// One address for all of them, and the disc wouldn't turn for the next song nor Ridge know one from another.

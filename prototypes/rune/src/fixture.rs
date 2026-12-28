@@ -16,7 +16,7 @@ use tint_ui::backdrop::{MusicLayers, MusicalTheme, Partials, Section, SpectrumFr
 use tint_ui::library::order::natural;
 use tint_ui::model::{
     Account, AlbumRef, ArtId, ArtistRef, Card, Collection, CollectionKind, Connect, ConnectSection, DeveloperApp, Device, Engine, Entry, HiddenArtist,
-    Home, Library, Line, Loadable, Lyrics, Play, Profile, Recent, Shelf, ShelfKind, Stage, Track,
+    Home, Library, Line, Loadable, Lyrics, Play, Profile, Recent, ReleaseKind, Shelf, ShelfKind, Stage, Track,
 };
 use tint_ui::navigation::{Route, Service};
 use tint_ui::player::Clock;
@@ -43,7 +43,7 @@ pub struct Fixture {
     devices: Vec<Device>,
     /// The songs in Liked Songs.
     saved: HashSet<String>,
-    /// How many rows edits have made, for each to have an id of its own.
+    /// How many rows and playlists edits have made, for each to have an id of its own.
     made: u64,
     /// How many songs were put after the one that plays by hand.
     lined_up: usize,
@@ -172,7 +172,7 @@ fn album(index: usize) -> Collection {
     Collection {
         artists: vec![by(song.artist)],
         year: Some((2016 + index % 9).to_string()),
-        single: index % 3 == 2,
+        release: if index % 3 == 2 { ReleaseKind::Single } else { ReleaseKind::Album },
         art: Some(art(song.art)),
         entries: entries(PLAYLISTS.len() + index, std::iter::once(index).chain(rest)),
         ..Collection::new(format!("spotify:album:{index}"), CollectionKind::Album, song.album)
@@ -322,6 +322,8 @@ fn tune(frame: u64, loud: f32) -> Partials {
 impl Fixture {
     fn start(&mut self, state: &mut State, at: usize) {
         let Some(track) = self.queue.get(at).cloned() else { return };
+        // Those lined up that were passed are lined up no more.
+        self.lined_up = self.lined_up.saturating_sub(at.saturating_sub(self.at));
         self.at = at;
         let now = state.now;
         let player = &mut state.player;
@@ -381,10 +383,7 @@ impl Fixture {
             state.entries(uri).unwrap_or_default().iter().map(|entry| entry.track.clone()).collect()
         };
         self.lined_up = 0;
-        state.player.context = match &play {
-            Play::InContext { context: uri, .. } | Play::Context { uri, .. } => Some(uri.clone()),
-            Play::Track(_) | Play::Among { .. } => None,
-        };
+        state.player.context = play.page().map(str::to_owned);
         match play {
             Play::Track(track) => {
                 self.queue = vec![track];
@@ -473,13 +472,10 @@ impl Fixture {
         connect.loading = false;
         connect.permitted = self.connect_allowed;
         connect.error = self.connect_error.take();
-        if !connect.permitted {
+        if !connect.permitted || connect.error.is_some() {
             connect.current = None;
             connect.queue.clear();
             connect.devices.clear();
-            return;
-        }
-        if connect.error.is_some() {
             return;
         }
         match section {
@@ -527,12 +523,15 @@ fn site(state: &mut State, action: youtube::Action) {
     let there = |host: &str| YouTube { stage: youtube::Stage::Ready, slot: Some(NativeView::new()), host: Some(host.into()), ..YouTube::default() };
     match action {
         youtube::Action::SignIn => state.youtube = YouTube { signing_in: true, ..there("accounts.google.com") },
-        youtube::Action::Open => state.youtube = YouTube { signed_in: Some(false), ..there("music.youtube.com") },
-        youtube::Action::Go(youtube::Place::Explore) if state.player.track.is_none() => {
-            state.player.track = Some(Track { uri: "ytmusic:track:made-up-one".into(), album: None, ..track(0) });
-            state.player.service = Service::YouTubeMusic;
-            state.player.transport.playback = Playback::Playing;
-            state.youtube.site_bar = true;
+        youtube::Action::Open => state.youtube = YouTube { signed_in: Some(false), place: Some(youtube::Place::Home), ..there("music.youtube.com") },
+        youtube::Action::Go(place) => {
+            state.youtube.place = Some(place);
+            if place == youtube::Place::Explore && state.player.track.is_none() {
+                state.player.track = Some(Track { uri: "ytmusic:track:made-up-one".into(), album: None, ..track(0) });
+                state.player.service = Service::YouTubeMusic;
+                state.player.transport.playback = Playback::Playing;
+                state.youtube.site_bar = true;
+            }
         }
         youtube::Action::Leave | youtube::Action::SignOut => state.youtube = YouTube::default(),
         _ => {}
@@ -724,7 +723,7 @@ pub fn app() -> Tint {
     app.engine = Engine { stage: Stage::Off, homebrew: true, equalizer: true, output, ..Engine::default() };
     app.developer = DeveloperApp { id: Some("0123456789abcdef0123456789abcdef".into()), built_in: true, redirect: "http://127.0.0.1:8898/callback".into() };
     app.version = "0.0.0".into();
-    for (index, (pixels, colors)) in catalog::artwork().into_iter().enumerate() {
+    for (index, (pixels, colors)) in catalog::artwork().iter().cloned().enumerate() {
         app.art.insert(art(index), pixels);
         app.art.set_palette(art(index), colors);
     }

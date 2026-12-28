@@ -109,7 +109,7 @@ describe('the bar', () => {
     await screen.getByRole('button', 'Devices').tap();
     await screen.getByRole('button', 'Phone').tap();
     // The one that plays can't be chosen again.
-    await expect(screen.getByRole('button', 'Phone')).toBeDisabled();
+    await expect(screen.getByRole('button', 'Phone, Active device')).toBeDisabled();
     await expect(screen.getByRole('button', 'Tint')).toBeEnabled();
   });
 
@@ -119,8 +119,10 @@ describe('the bar', () => {
     await expect(screen.getByRole('slider', 'Volume')).toHaveValue('0%');
   });
 
-  test('saves the song', async ({ screen }) => {
+  test('saves the song, which is the first of Liked Songs then', async ({ screen }) => {
     await screen.getByTestId('like').tap();
     await expect(screen.getByTestId('like')).toBeChecked();
+    await screen.getByRole('switch', 'Songs').tap();
+    await expect(screen.getByRole('row').first()).toContainText('Slow Motion');
   });
 });

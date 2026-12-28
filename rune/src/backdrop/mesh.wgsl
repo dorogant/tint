@@ -9,6 +9,7 @@
 //       eight bits leave, what bends it, and how far it has flowed.
 // down: how far down each colour is, as a share of the height.
 // colors: each in OKLab, and how far right it is, as a share of the width.
+// soft, gone: how it fades out toward the edges of `clip` (`faded`).
 struct Mesh {
     rect: vec4<f32>,
     window: vec4<f32>,
@@ -16,6 +17,8 @@ struct Mesh {
     face: vec4<f32>,
     down: vec4<f32>,
     colors: array<vec4<f32>, 4>,
+    soft: vec4<f32>,
+    gone: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> mesh: Mesh;
@@ -94,7 +97,7 @@ fn quad_fragment(in: Corner) -> @location(0) vec4<f32> {
 
     // Its corners and those of what it is cut to, a pixel of soft edge each.
     let half = mesh.rect.zw * 0.5;
-    var kept = clamp(0.5 - past(from - half, half, mesh.face.x), 0.0, 1.0);
+    var kept = clamp(0.5 - past(from - half, half, mesh.face.x), 0.0, 1.0) * faded(in.at, mesh.clip, mesh.soft, mesh.gone);
     if mesh.window.z > 0.0 {
         let room = (mesh.clip.zw - mesh.clip.xy) * 0.5;
         kept *= clamp(0.5 - past(in.at - mesh.clip.xy - room, room, mesh.window.z), 0.0, 1.0);

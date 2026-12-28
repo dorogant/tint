@@ -67,7 +67,7 @@
 "Recents" = "Нещодавні";
 "Alphabetical" = "За абеткою";
 "Creator" = "Автор";
-"“%@” is in your library" = "«%@» у вашій медіатеці";
+"Created “%@”" = "Створено «%@»";
 
 // How large the window draws everything
 "This window is too small for it. Make the window larger." = "Для цього розміру вікно замале. Збільште вікно.";

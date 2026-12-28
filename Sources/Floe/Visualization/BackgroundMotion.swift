@@ -267,7 +267,6 @@ struct BackgroundAnimator {
             // Keep the scene in place. A new song or seek must earn its
             // own contrast, rhythm and pitch history.
             detector = BeatDetector()
-            motif = .zero
             if configuration.kind == .chladni { resetPlate() }
             if configuration.kind == .beams { beams.forgetPhrase() }
         }

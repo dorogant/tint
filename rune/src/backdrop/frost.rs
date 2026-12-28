@@ -15,7 +15,7 @@
 
 use super::depth::{self, Depth};
 use super::Backdrop;
-use super::gpu::{self, Blit, Canvas, Pass, Place, Reads};
+use super::gpu::{self, Blit, Canvas, Part, Pass, Place, Reads};
 use super::mesh::{Flow, Meshes};
 use crate::model::ArtId;
 use rune_gpu as g;
@@ -85,6 +85,15 @@ pub(crate) struct Frost {
     turning: f32,
     under: Vec<Under>,
     gradient: Option<Gradient>,
+    /// What lays that over the window, first, and the playing cover's copy over each page that shows it. It is there
+    /// before the gradient is: made as somebody chose that, its shaders had the window stand still for 0.4 s.
+    quads: Blit,
+}
+
+impl Part for Frost {
+    fn blit(&mut self) -> &mut Blit {
+        &mut self.quads
+    }
 }
 
 /// What is under a pane that floats, blurred, and where in the window that pane was last.
@@ -112,9 +121,9 @@ struct Gradient {
     of: Option<Flow>,
     waited: f32,
     drawn: u64,
-    /// What lays it over the window, first, and the playing cover's copy over each page
-    /// that shows it.
-    quads: Blit,
+    /// How strong it was last said to be laid, 0 to 1. No number until it has been.
+    strength: f32,
+    /// It and the playing cover's copy, as `Frost::quads` lays them.
     given: g::BindGroup,
     depth: Depth,
 }
@@ -129,12 +138,12 @@ struct Pane {
     small: Canvas,
     half: Canvas,
     done: Canvas,
-    numbers: g::Buffer,
+    told: g::Buffer,
     written: [f32; 8],
     across: g::BindGroup,
     down: g::BindGroup,
-    /// What was read lately, as the first pass takes it.
-    read: Vec<(g::TextureView, g::BindGroup)>,
+    /// What was read last, as the first pass takes it.
+    read: Option<(g::TextureView, g::BindGroup)>,
 }
 
 /// The blur's lines in the shader. Each look falls between two pixels and weighs both.
@@ -156,15 +165,15 @@ fn taps() -> String {
 impl Pane {
     fn new(device: &g::Device, frost: (&Pass, &Pass), window: Window) -> Pane {
         let [small, half, done] = ["frost small", "frost across", "frost"].map(|label| Canvas::new(device, label, window.small(), LIGHT));
-        let numbers = gpu::uniforms(device, "frost", 32);
-        let across = frost.0.group(device, &numbers, Some(&small.view));
-        let down = frost.1.group(device, &numbers, Some(&half.view));
-        Pane { window, small, half, done, numbers, written: [0.0; 8], across, down, read: Vec::new() }
+        let told = gpu::uniforms(device, "frost", 32);
+        let across = frost.0.group(device, &told, Some(&small.view));
+        let down = frost.1.group(device, &told, Some(&half.view));
+        Pane { window, small, half, done, told, written: [0.0; 8], across, down, read: None }
     }
 
     /// `held` is the part there is of the picture to be read: left, top, width and height,
     /// in the window's pixels.
-    fn tell(&mut self, queue: &g::Queue, share: f32, linear: bool, held: [u32; 4]) {
+    fn numbers(&self, share: f32, linear: bool, held: [u32; 4]) -> [f32; 8] {
         let texel = self.small.size.map(|side| 1.0 / side as f32);
         // To the middle of the last small pixel, for each look weighs two.
         let within = [0, 1].map(|side| {
@@ -174,24 +183,26 @@ impl Pane {
             (from + inset, to - inset)
         });
         let [(left, right), (top, bottom)] = within;
-        let numbers = [texel[0], texel[1], share, if linear { 1.0 } else { 0.0 }, left, top, right, bottom];
+        [texel[0], texel[1], share, if linear { 1.0 } else { 0.0 }, left, top, right, bottom]
+    }
+
+    fn tell(&mut self, queue: &g::Queue, share: f32, linear: bool, held: [u32; 4]) {
+        let numbers = self.numbers(share, linear, held);
         if self.written != numbers {
             self.written = numbers;
-            queue.write_buffer(&self.numbers, 0, bytemuck::cast_slice(&numbers));
+            queue.write_buffer(&self.told, 0, bytemuck::cast_slice(&numbers));
         }
     }
 
-    /// `view` as the first pass reads it.
-    fn reading(&mut self, device: &g::Device, shrink: &Pass, view: &g::TextureView) -> usize {
-        self.read.iter().position(|(known, _)| known == view).unwrap_or_else(|| {
-            // Rune keeps a few pictures of the window and draws in them again. Should it
-            // make new ones every frame, these must not pile up behind it.
-            if self.read.len() == 8 {
-                self.read.clear();
-            }
-            self.read.push((view.clone(), shrink.group(device, &self.numbers, Some(view))));
-            self.read.len() - 1
-        })
+    /// `view` as the first pass reads it. The one before goes: as large as the window, it would stay for as long as
+    /// something here can read it.
+    fn reading(&mut self, device: &g::Device, shrink: &Pass, view: &g::TextureView) -> g::BindGroup {
+        if let Some((_, given)) = self.read.as_ref().filter(|(known, _)| known == view) {
+            return given.clone();
+        }
+        let given = shrink.group(device, &self.told, Some(view));
+        self.read = Some((view.clone(), given.clone()));
+        given
     }
 
     /// The part of the small pictures over `rect` of the window (left, top, width and
@@ -231,6 +242,7 @@ impl Frost {
             turning: 0.0,
             under: Vec::new(),
             gradient: None,
+            quads: Blit::new(device),
         }
     }
 
@@ -249,15 +261,28 @@ impl Frost {
         self.gradient.as_ref().map(|gradient| (&gradient.canvas.view, gradient.drawn, gradient.canvas.size))
     }
 
-    /// `step` seconds on, draws the window's gradient again if it has flowed on and it is time to.
-    /// True while what there is is behind.
-    pub fn mesh(&mut self, f: &mut Work<'_>, window: Window, formats: (bool, [g::TextureFormat; 2]), flow: Flow, meshes: &mut Meshes, step: f32) -> bool {
+    /// `step` seconds on, draws the window's gradient again if it has flowed on and it is time to, to be laid as strong
+    /// as is said with it. True while what there is is behind.
+    pub fn mesh(
+        &mut self,
+        f: &mut Work<'_>,
+        window: Window,
+        (linear, formats): (bool, [g::TextureFormat; 2]),
+        (flow, strength): (Flow, f32),
+        meshes: &mut Meshes,
+        step: f32,
+    ) -> bool {
         let new = self.gradient.as_ref().is_none_or(|gradient| gradient.window != window);
         if new {
             let last = self.gradient.take();
-            self.gradient = Some(Gradient::new(f, last, window, formats));
+            self.gradient = Some(Gradient::new(f, &mut self.quads, last, window, formats));
         }
         let gradient = self.gradient.as_mut().expect("made above");
+        if gradient.strength != strength {
+            gradient.strength = strength;
+            let place = gradient.place().floats(gradient.canvas.size, linear);
+            f.queue.write_buffer(self.quads.slot(f.device, 0), 0, bytemuck::cast_slice(&place));
+        }
         gradient.waited += step;
         if gradient.of == Some(flow) {
             return false;
@@ -276,7 +301,7 @@ impl Frost {
     /// `step` seconds on, gets the copy of the playing cover ready for the pages it lies on.
     /// True while it moves. Without the gradient behind the window there is none.
     pub fn deepen(&mut self, f: &mut Work<'_>, linear: bool, pages: &[Page], playing: Option<(&ArtId, depth::Cover)>, step: f32, still: bool) -> bool {
-        let Some(Gradient { quads, depth, window, .. }) = &mut self.gradient else { return false };
+        let Frost { quads, gradient: Some(Gradient { depth, window, .. }), .. } = self else { return false };
         if pages.is_empty() {
             depth.rest();
             return false;
@@ -292,14 +317,14 @@ impl Frost {
     /// `origin` in the window.
     pub fn fill(&self, pass: &mut g::RenderPass<'_>, format: g::TextureFormat, origin: [f32; 2]) {
         if let Some(gradient) = &self.gradient {
-            gradient.quads.draw(pass, format, origin, 0, &gradient.given);
+            self.quads.draw(pass, format, origin, 0, &gradient.given);
         }
     }
 
     /// Lays the playing cover's copy over a page, by its number, in such a pass.
     pub fn lay(&self, pass: &mut g::RenderPass<'_>, format: g::TextureFormat, origin: [f32; 2], page: usize) {
         if let Some(gradient) = &self.gradient {
-            gradient.quads.draw(pass, format, origin, 1 + page, &gradient.depth.given);
+            self.quads.draw(pass, format, origin, 1 + page, &gradient.depth.given);
         }
     }
 
@@ -326,31 +351,34 @@ impl Frost {
         if !new && !lacks && self.waited < PACE - 0.002 {
             return true;
         }
-        // A turn ends with one whole picture laid over what is left of the last one.
+        // A turn ends with whole pictures. What moves is a tenth of a second behind until then, and a background whose
+        // shaders had to be made first is still on its way in: it catches up over the last few and not in one.
         self.turning = (self.turning - self.waited).max(0.0);
-        let share = if self.turning > 0.0 { turned(self.waited) } else { 1.0 };
+        let share = turned(self.waited).max((1.0 - self.turning / TURN).powi(3));
         (self.waited, self.of) = (0.0, Some(of));
         let Frost { shrink, across, down, soften, background, sheer: softened, .. } = self;
         if new {
             *background = Some(Pane::new(f.device, (&*across, &*down), window));
         }
         let pane = background.as_mut().expect("made above");
-        // There is one at a time, as large as the window. The last one would stay for as long
-        // as something here can read it.
-        pane.read.retain(|(known, _)| known == view);
-        pane.tell(f.queue, share, false, [0, 0, window.size[0], window.size[1]]);
+        let held = [0, 0, window.size[0], window.size[1]];
+        if lacks {
+            // It goes on from the last background, which `small` still has, as the rest of the glass does. Out of
+            // nothing the pane that words lie on was black for a moment when a live background followed the gradient.
+            let (canvas, told) = (Canvas::new(f.device, "sheer", pane.small.size, LIGHT), gpu::uniforms(f.device, "frost", 32));
+            f.queue.write_buffer(&told, 0, bytemuck::cast_slice(&pane.numbers(1.0, false, held)));
+            let last = soften.group(f.device, &told, Some(&pane.small.view));
+            soften.draw_on(f.encoder, &canvas.view, &last, g::LoadOp::Clear(g::Color::BLACK), None);
+            *softened = Some((canvas, soften.group(f.device, &pane.told, Some(&pane.small.view))));
+        }
+        pane.tell(f.queue, share, false, held);
         let read = pane.reading(f.device, shrink, view);
-        shrink.draw(f.encoder, &pane.small.view, &pane.read[read].1);
+        shrink.draw(f.encoder, &pane.small.view, &read);
         across.draw(f.encoder, &pane.half.view, &pane.across);
         let load = if new { g::LoadOp::Clear(g::Color::BLACK) } else { g::LoadOp::Load };
         down.draw_on(f.encoder, &pane.done.view, &pane.down, load, None);
-        if sheer {
-            let (canvas, given) = softened.get_or_insert_with(|| {
-                let canvas = Canvas::new(f.device, "sheer", pane.small.size, LIGHT);
-                (canvas, soften.group(f.device, &pane.numbers, Some(&pane.small.view)))
-            });
-            let load = if lacks { g::LoadOp::Clear(g::Color::BLACK) } else { g::LoadOp::Load };
-            soften.draw_on(f.encoder, &canvas.view, given, load, None);
+        if let Some((canvas, given)) = softened {
+            soften.draw_on(f.encoder, &canvas.view, given, g::LoadOp::Load, None);
         }
         self.turning > 0.0
     }
@@ -391,7 +419,7 @@ impl Frost {
         *turning = if still { 0.0 } else { (*turning - step).max(0.0) };
         pane.tell(f.queue, if *turning > 0.0 { turned(step) } else { 1.0 }, drawn.linear, drawn.held);
         let read = pane.reading(f.device, shrink, drawn.view);
-        shrink.draw_on(f.encoder, &pane.small.view, &pane.read[read].1, clear, Some(pane.part(rect, [reach, reach])));
+        shrink.draw_on(f.encoder, &pane.small.view, &read, clear, Some(pane.part(rect, [reach, reach])));
         across.draw_on(f.encoder, &pane.half.view, &pane.across, clear, Some(pane.part(rect, [0.0, reach])));
         down.draw_on(f.encoder, &pane.done.view, &pane.down, load, Some(part));
         &pane.done.view
@@ -411,7 +439,7 @@ impl Frost {
         *taken = true;
         let ([width, height], part) = (pane.window.size, pane.part(rect, [0.0; 2]));
         pane.tell(f.queue, turned(step), false, [0, 0, width, height]);
-        let given = down.group(f.device, &pane.numbers, Some(&background.half.view));
+        let given = down.group(f.device, &pane.told, Some(&background.half.view));
         down.draw_on(f.encoder, &pane.done.view, &given, g::LoadOp::Load, Some(part));
         Some(&pane.done.view)
     }
@@ -430,12 +458,12 @@ impl Frost {
         Some(&self.under[own].pane.done.view)
     }
 
-    /// Nobody can see the window: whoever drew what was read here is letting go of it, and so
-    /// must this. The small pictures made from it stay, and are what a window that comes back
-    /// has behind its panes at once.
+    /// The window rests: whoever drew what was read here is letting go of it, and so must this.
+    /// The small pictures made from it stay, and are what a window that comes back has behind
+    /// its panes at once.
     pub fn rest(&mut self) {
         let floating = self.under.iter_mut().map(|one| &mut one.pane);
-        self.background.iter_mut().chain(floating).for_each(|pane| pane.read.clear());
+        self.background.iter_mut().chain(floating).for_each(|pane| pane.read = None);
     }
 
     /// The frame is drawn, with the window's gradient behind it or not. True while a pane that
@@ -468,27 +496,23 @@ pub(crate) struct Work<'a> {
 }
 
 impl Gradient {
-    /// `last` is the one of a window of another size, which has the shaders already.
-    fn new(f: &mut Work<'_>, last: Option<Gradient>, window: Window, (linear, formats): (bool, [g::TextureFormat; 2])) -> Gradient {
-        let (mut quads, depth, drawn) = match last {
-            Some(last) => (last.quads, last.depth, last.drawn),
-            None => {
-                let quads = Blit::new(f.device);
-                let depth = Depth::new(f.device, &quads);
-                (quads, depth, 0)
-            }
-        };
+    /// `last` is the one of a window of another size.
+    fn new(f: &mut Work<'_>, quads: &mut Blit, last: Option<Gradient>, window: Window, formats: [g::TextureFormat; 2]) -> Gradient {
+        let (depth, drawn) = last.map_or_else(|| (Depth::new(f.device, quads), 0), |last| (last.depth, last.drawn));
         let canvas = Canvas::new(f.device, "gradient", window.small(), LIGHT);
-        let ([width, height], [across, down]) = (window.size.map(|side| side.max(1) as f32), canvas.size.map(|side| side as f32));
-        for format in formats {
-            quads.ready(f.device, format, f.cache);
-        }
-        quads.set_window([width, height]);
-        // Its last row of pixels may reach past the window's end.
-        let place = Place { rect: [0.0, 0.0, width, down * width / across], window: [width, height], radius: 0.0, strength: 1.0, grain: 1.0, dusk: [0.0; 4] };
-        f.queue.write_buffer(quads.slot(f.device, 0), 0, bytemuck::cast_slice(&place.floats(canvas.size, linear)));
+        // They are on their way for as long as the window is new. Laid without them it would have nothing behind it.
+        quads.all_ready(f.device, formats, f.cache);
+        quads.set_window(window.size.map(|side| side.max(1) as f32));
         let given = quads.picture(f.device, &canvas.view);
-        Gradient { canvas, window, of: None, waited: 0.0, drawn, quads, given, depth }
+        Gradient { canvas, window, of: None, waited: 0.0, drawn, strength: f32::NAN, given, depth }
+    }
+
+    /// All over the window. Its last row of pixels may reach past the window's end.
+    fn place(&self) -> Place {
+        let window = self.window.size.map(|side| side.max(1) as f32);
+        let [across, down] = self.canvas.size.map(|side| side as f32);
+        let rect = [0.0, 0.0, window[0], down * window[0] / across];
+        Place { rect, window, radius: 0.0, strength: self.strength, grain: 1.0, dusk: [0.0; 4] }
     }
 }
 
@@ -531,10 +555,10 @@ mod tests {
             assert_eq!(frost.sheer().is_some(), version == 1, "the one for a page of words is there while one is");
             queue.submit([encoder.finish()]);
             let read = &frost.background.as_ref().expect("it was blurred").read;
-            assert!(read.len() == 1 && read[0].0 == picture.view, "{} pictures are kept", read.len());
+            assert!(read.as_ref().is_some_and(|(known, _)| *known == picture.view), "an older picture is kept");
         }
         frost.rest();
-        assert!(frost.background.as_ref().is_some_and(|pane| pane.read.is_empty()), "one is kept for a window nobody sees");
+        assert!(frost.background.as_ref().is_some_and(|pane| pane.read.is_none()), "one is kept for a window that rests");
     }
 
     #[test]

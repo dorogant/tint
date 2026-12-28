@@ -187,8 +187,8 @@ impl Starts {
 
     /// Looks for this computer among the account's devices. Another one may run Tint as well, by the same
     /// name, so it is told by whether Soloist says that it is active, which only one of them is.
-    fn look(&self, name: &str) -> Result<String, StartError> {
-        let devices = self.client.playback_devices().map_err(StartError::Api)?;
+    fn look(&self, name: &str, wanted: &dyn Fn() -> bool) -> Result<String, StartError> {
+        let devices = self.client.playback_devices_while(wanted).map_err(StartError::Api)?;
         let active = (self.active)();
         let named = devices.into_iter().filter(|device| device.name == name && !device.is_restricted);
         let mut ours: Vec<_> = named.filter_map(|device| Some((device.is_active == active, device.id?))).collect();
@@ -220,7 +220,7 @@ impl RemoteStart for Starts {
         playback_start(request).is_some()
     }
 
-    fn start(&self, request: &PlayRequest, name: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    fn start(&self, request: &PlayRequest, name: &str, wanted: &dyn Fn() -> bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let start = playback_start(request).ok_or("Soloist starts that by itself")?;
         if !self.client.has_playback_permission() {
             return Err(StartError::NotPermitted.into());
@@ -231,13 +231,13 @@ impl RemoteStart for Starts {
             known.0.clone()
         };
         if let Some(address) = known {
-            match self.client.start_playback(&start, &address) {
+            match self.client.start_playback_while(wanted, &start, &address) {
                 // Spotify gives a device a new address now and then.
                 Err(error) if error.status() == Some(404) => {}
                 answer => return Ok(answer?),
             }
         }
-        Ok(self.client.start_playback(&start, &self.look(name)?)?)
+        Ok(self.client.start_playback_while(wanted, &start, &self.look(name, wanted)?)?)
     }
 }
 

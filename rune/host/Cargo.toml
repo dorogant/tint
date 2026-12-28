@@ -14,9 +14,9 @@ tint-history.workspace = true
 # What the live backgrounds hear, and on its way there: a ring between two threads, the sound brought to
 # one rate, and the tap on the player on Windows.
 tint-song = { path = "../song" }
-tint-audio = { git = "https://github.com/dorogant/tint", rev = "28aff3d34eca5c16da986fe3c3ec0feaeb5c85ca" }
+tint-audio = { git = "https://github.com/dorogant/tint", rev = "2fe5e99389be3987ae8e53d68695b94e499c79ca" }
 # Runs Spotify's own headless player, which is the listener's to install.
-tint-soloist = { git = "https://github.com/dorogant/tint", rev = "28aff3d34eca5c16da986fe3c3ec0feaeb5c85ca" }
+tint-soloist = { git = "https://github.com/dorogant/tint", rev = "2fe5e99389be3987ae8e53d68695b94e499c79ca" }
 # Update signatures are written in it.
 base64 = "0.23"
 chrono = "0.4"
@@ -42,9 +42,9 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSImageRep", "NSResponder", "NSScreen", "NSView"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSImageRep", "NSResponder", "NSScreen", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSKeyValueObserving", "NSObject", "NSPathUtilities", "NSProcessInfo", "NSString", "NSURL", "NSURLError", "NSURLRequest", "NSURLResponse", "NSUUID", "NSUserDefaults", "NSValue"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKBackForwardList", "WKBackForwardListItem", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKBackForwardList", "WKBackForwardListItem", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
 
 # Has a downloaded Tint prove it is one, before it takes this one's place.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
@@ -60,12 +60,16 @@ wasapi = "0.28.0"
 # The version `webview2-com` speaks, whose types are in every call of its. And the media controls:
 # the panel beside the volume, and the keyboard's media keys. And which programs play, for Spotify's own,
 # and the volume of the player for the equalizer. And the keyboard's lights.
-windows = { version = "0.61", features = ["Devices_Enumeration", "Devices_Lights", "Foundation", "Media", "Storage_Streams", "UI", "Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = ["Devices_Enumeration", "Devices_Lights", "Foundation", "Media", "Storage_Streams", "UI", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # Signs and packs what a made-up release holds.
 rune-deflate = { git = "https://github.com/anomalyco/rune", rev = "ab5a2f676af782a31cf1d5cdfdda019628855315" }
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "ab5a2f676af782a31cf1d5cdfdda019628855315", default-features = false, features = ["ed25519-sign"] }
+
+# Windows' own list of what plays, for the test of the media controls.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.61", features = ["Media_Control"] }
 
 # Runs on the main thread, where a web view has to be.
 [[test]]
@@ -73,5 +77,5 @@ name = "youtube"
 harness = false
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSRunningApplication"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSRunLoop"] }

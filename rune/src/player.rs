@@ -9,9 +9,10 @@ pub mod progress;
 pub mod volume;
 pub mod wave;
 
-use crate::model::{Lyrics, Track};
+use crate::model::{Library, Lyrics, Track};
 use crate::navigation::Service;
 use crate::transport::{Playback, Repeat, Transport};
+use std::sync::Arc;
 
 /// Where the song is, without a timer: a position, when it was read, and whether
 /// it moves. Arithmetic only, so anything may ask every frame.
@@ -59,6 +60,13 @@ pub enum Notice {
     Message(String),
 }
 
+/// Songs that were started here as a list, and the page they are from.
+#[derive(Clone)]
+pub struct Origin {
+    pub page: String,
+    pub songs: Vec<String>,
+}
+
 pub struct Player {
     pub transport: Transport,
     /// The song to show: the one just picked, until the engine has loaded it.
@@ -75,6 +83,8 @@ pub struct Player {
     pub liked: Option<bool>,
     /// The playlist, album or artist the song plays from, where that is known.
     pub context: Option<String>,
+    /// What a list was last started from here. Spotify names nothing its songs play from.
+    pub origin: Option<Arc<Origin>>,
     /// Which service the playing song comes from, whichever library is open.
     pub service: Service,
     pub notice: Option<Notice>,
@@ -93,6 +103,7 @@ impl Default for Player {
             volume_available: true,
             liked: None,
             context: None,
+            origin: None,
             service: Service::Spotify,
             notice: None,
             lyrics: Lyrics::None,
@@ -102,9 +113,18 @@ impl Default for Player {
 
 impl Player {
     /// Nobody plays any more. The count of songs goes on, or a reply about the
-    /// last song could be taken for one about the next.
+    /// last song could be taken for one about the next. And the list that was started
+    /// here may play on, once the bar is Spotify's again.
     pub fn clear(&mut self) {
-        *self = Player { generation: self.generation + 1, ..Player::default() };
+        *self = Player { generation: self.generation + 1, origin: self.origin.take(), ..Player::default() };
+    }
+
+    /// Notes what the song on the player plays from: `named` by Spotify, or else the page it was started from
+    /// in a list.
+    pub fn plays_in(&mut self, named: Option<&str>) {
+        let on = |origin: &&Arc<Origin>| self.track.as_ref().is_some_and(|track| origin.songs.contains(&track.uri));
+        let page = named.map(Library::named).or_else(|| self.origin.as_ref().filter(on).map(|origin| origin.page.as_str()));
+        self.context = page.map(str::to_owned);
     }
 
     pub fn duration_ms(&self) -> f64 {

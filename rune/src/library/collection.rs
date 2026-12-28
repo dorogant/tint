@@ -17,14 +17,14 @@ use crate::components::{coin, cover, swapped, waits};
 use crate::form;
 use crate::fx;
 use crate::icons::{ADD, ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PIN, PLAY, SAVED, SHUFFLE, SORT};
-use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play, ReleaseKind};
+use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play};
 use crate::motion::{BOUNCE, KICK, answers, replaces};
 use crate::navigation::Route;
-use crate::theme::{BLACK, WHITE, accent, accent_hex, duration, selection};
+use crate::theme::{BLACK, WHITE, accent, accent_hex, accent_ink, duration, selection};
 use crate::transport::{Command, Playback};
 use crate::visualizer::sounding as sounding_bars;
 use crate::words::{self, fill, t};
-use rune::{Align, Color, El, GrowthSpec, PopupMenu, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
+use rune::{Align, Color, Curve, Easing, El, GrowthSpec, PopupMenu, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
 use std::rc::Rc;
 
 /// A row's height in Compact points, and an album's: its songs have no covers.
@@ -77,7 +77,7 @@ pub fn collection(app: &Tint, uri: &str, width: f32, tall: f32) -> El {
     let songs = match data {
         Loadable::Ready(collection) => songs(app, collection, uri, width),
         Loadable::Failed(message) if uri == Library::SONGS || known(app, uri).is_some() => {
-            col().child(remark(app, &ALERT, message, Some(again(app)), width).mt(s.px(24.0)))
+            col().key("collection-failed").child(remark(app, &ALERT, message, Some(again(app)), width).mt(s.px(24.0)))
         }
         Loadable::Failed(message) => return failed(app, t("Couldn't load this page"), message, again(app)),
         Loadable::Idle | Loadable::Loading => waiting(outline(app, width)),
@@ -202,7 +202,8 @@ fn listed(app: &Tint, page: El, collection: &Collection, uri: &str, width: f32) 
     {
         // While the rest loads nobody can say yet that it isn't there.
         let words = if collection.more { t("Looking through the rest of the list…").to_owned() } else { fill("No songs match “%@”.", &[look.find.text.trim()]) };
-        return page.child(s.label(words, 13.0, 400.0, 0.62).key("collection-nothing").mt(s.px(22.0)).ml(s.px(10.0)));
+        let nothing = s.line(&words, 13.0, 400.0, 0.62, width - s.px(10.0)).key("collection-nothing");
+        return page.child(nothing.mt(s.px(22.0)).ml(s.px(10.0)));
     }
     page.child(tracks(app, uri, width))
 }
@@ -278,8 +279,7 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
 
     let chip = t(match kind {
         CollectionKind::Playlist => "Playlist",
-        CollectionKind::Album if loaded.is_some_and(|collection| collection.single) => ReleaseKind::Single.noun(loaded.map_or(0, Collection::count)),
-        CollectionKind::Album => "Album",
+        CollectionKind::Album => loaded.map_or("Album", |collection| collection.release.noun(collection.count())),
         CollectionKind::Songs => "Library",
         CollectionKind::Artist => "Artist",
     });
@@ -311,7 +311,7 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     if let Some(written) = written.filter(|_| lines == 0) {
         about = about.help(written);
     }
-    let words = words.child(about).child(buttons(app, uri, kind, loaded));
+    let words = words.child(about).child(buttons(app, uri, kind, loaded).key("collection-buttons"));
     row().gap(s.px(24.0)).child(cover).child(words)
 }
 
@@ -330,7 +330,7 @@ fn about(app: &Tint, collection: &Collection, width: f32) -> El {
             });
             return line(&genres.collect::<Vec<_>>().join(" · ")).shrink();
         }
-        CollectionKind::Playlist => parts.push(collection.byline.clone()),
+        CollectionKind::Playlist => parts.push(words::apart(&collection.byline).into_owned()),
         CollectionKind::Album => parts.extend(collection.year.clone()),
         CollectionKind::Songs => {}
     }
@@ -419,12 +419,7 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
     // An artist is followed in words: a plus beside Shuffle doesn't say what it adds, or to what. Once they are
     // followed there is nothing more to do here, and the button steps back.
     if let Some(followed) = super::followed(app, uri) {
-        let artist = uri.to_owned();
-        let (mark, name) = if followed { (Some(&SAVED), "Following") } else { (None, "Follow") };
-        let follow = form::marked(app, "collection-follow", mark, name, true, move |app: &mut Tint, tx: &mut Tx| {
-            app.send(tx, Intent::Library(Action::Follow { artist: artist.clone(), followed: !followed }));
-        });
-        buttons = buttons.child(follow.checked(followed).opacity(if followed { 0.7 } else { 1.0 }).ml(s.px(4.0)));
+        buttons = buttons.child(follow(app, uri.to_owned(), followed).ml(s.px(4.0)));
     }
     if let Some(pinned) = super::pinned(app, uri).filter(|_| kind == CollectionKind::Playlist) {
         let name = t(if pinned { "Unpin" } else { "Pin to Sidebar" });
@@ -438,6 +433,30 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
         }));
     }
     buttons
+}
+
+fn follow(app: &Tint, artist: String, followed: bool) -> El {
+    let s = app.scale();
+    let side = s.px(12.0);
+    let wide = |name| s.wide(t(name), 12.0, 600.0).ceil();
+    let width = wide("Follow").max(side + s.px(6.0) + wide("Following")) + 2.0 * s.px(13.0);
+    let name = if followed { "Following" } else { "Follow" };
+    let mut button = form::push_body(app, "collection-follow", name, true, move |app, tx| {
+        app.send(tx, Intent::Library(Action::Follow { artist: artist.clone(), followed: !followed }));
+        if tx.by_keys() {
+            tx.instant();
+        }
+    }).checked(followed).w(width).justify_center().opacity(if followed { 0.7 } else { 1.0 });
+    let fade = Curve::tween(0.1, Easing::EASE_OUT);
+    if followed {
+        let (turn, time) = if app.still.get() { (Transition::opacity(), fade) } else {
+            (Transition::scale(0.94), Curve::tween(0.14, Easing::EASE_OUT))
+        };
+        let mark = icon(&SAVED, side).key("follow-check").color(WHITE.alpha(0.8));
+        button = button.child(mark.transition(turn).transition_motion(time, time));
+    }
+    let label = s.label(t(name), 12.0, 600.0, 0.95).key(name).transition(Transition::opacity());
+    button.opacity_motion(fade).child(label.transition_motion(fade, fade))
 }
 
 /// A field to find a song in the list by, and the order it is in.
@@ -486,7 +505,7 @@ fn tools(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
 /// The button that says what a page is sorted `by`, lit once that is not the order it comes in.
 pub(super) fn sorter(app: &Tint, key: &'static str, by: &'static str, sorted: bool) -> El {
     let s = app.scale();
-    let ink = if sorted { accent() } else { WHITE.alpha(0.66) };
+    let ink = if sorted { accent_ink() } else { WHITE.alpha(0.66) };
     row()
         .key(key)
         .h(s.px(28.0))
@@ -535,7 +554,7 @@ pub(crate) fn tracks(app: &Tint, uri: &str, width: f32) -> El {
     let count = order.as_ref().map_or(entries.len(), |order| order.len());
     let list = listing(app, uri, width, count, order.clone());
     let Some(collection) = collection else { return list };
-    let place = col().w(width).child(list);
+    let place = col().key("tracks-place").w(width).child(list);
     // The songs still to come have their places under the last one, so scrolling
     // down to them doesn't end at an edge.
     let place = if order.is_none() && collection.more && collection.note.is_none() {
@@ -622,8 +641,10 @@ fn arranged(app: &Tint, place: El, uri: &str, width: f32, count: usize) -> El {
     let own = uri.to_owned();
     let gap_at = move |y: f32| (((y - lead) / height).round().max(0.0) as usize).min(count);
     let (hovered, dropped) = (uri.to_owned(), uri.to_owned());
+    // To put a song last the hand goes past the last one. The page has as much room under it.
     let place = place
-        .key("tracks-place")
+        .pb(s.gutter)
+        .mb(-s.gutter)
         .accepts_payload(move |_: &Tint, load| load.downcast_ref::<Carried>().is_some_and(|carried| carried.from.0 == own))
         .on_payload_hover(move |app: &mut Tint, hover, tx: &mut Tx| {
             let landing = match hover.point() {
@@ -714,8 +735,8 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
     line = line
         .child(spacer().min_w(clear))
         .child(keep(app, kept.clone(), track, KEEP, false))
-        .child(s.digits(duration(track.duration_ms), 12.0, 500.0, 0.65).w(long).align(Align::End))
-        .child(row().w(tail).justify_center().child(more));
+        .child(s.digits(duration(track.duration_ms), 12.0, 500.0, 0.65).key("row-long").w(long).align(Align::End))
+        .child(row().key("row-tail").w(tail).justify_center().child(more));
     if current {
         line = line.fill(selection());
     }
@@ -751,7 +772,7 @@ fn ordinal(app: &Tint, playable: bool, number: usize, current: bool) -> El {
     } else if sounding {
         el().role("img").label(t("Playing")).child(sounding_bars(s.px(14.0), accent_hex()))
     } else if current {
-        s.digits(number.to_string(), 12.0, 600.0, 1.0).color(accent())
+        s.digits(number.to_string(), 12.0, 600.0, 1.0).color(accent_ink())
     } else {
         s.digits(number.to_string(), 12.0, 400.0, 0.45)
     };
@@ -814,7 +835,7 @@ fn picked(app: &mut Tint, tx: &mut Tx, list: &str, id: u64, from: &str) {
         Some(rows) => {
             let playable: Vec<&Entry> = rows.iter().map(|row| &entries[*row]).filter(|entry| entry.track.playable).collect();
             let at = playable.iter().position(|entry| entry.id == id).unwrap_or_default();
-            Play::Among { songs: playable.into_iter().map(|entry| entry.track.uri.clone()).collect(), at, track }
+            Play::Among { page: list.to_owned(), songs: playable.into_iter().map(|entry| entry.track.uri.clone()).collect(), at, track }
         }
         None => Play::InContext { context: list.to_owned(), track, index: Some(index) },
     };

@@ -2,6 +2,7 @@
 //! for that, and the sizes there are to choose from stay what the listener likes.
 
 use super::*;
+use tint_ui::growth::{in_a_window, on_a_screen};
 use tint_ui::preferences::Section;
 use tint_ui::settings::{Language, Size};
 
@@ -28,7 +29,9 @@ fn a_window_that_fills_a_monitor_is_composed_as_it_is_on_a_laptop() {
         for key in PRESSED {
             let ([_, top, _, height], [_, below, _, taller]) = (rect(&small, key), rect(&large, key));
             assert!((taller - height * 2.0).abs() <= 2.0, "{size:?}: {key} is {height} tall on a laptop and {taller} on the monitor");
-            assert!((below - top * 2.0).abs() <= 10.0, "{size:?}: {key} is {top} from the top on a laptop and {below} on the monitor");
+            // Where all else is drawn smallest, what stands over the list keeps the size a hand needs.
+            let kept = if size.scale().px(28.0) < 24.0 { 16.0 } else { 10.0 };
+            assert!((below - top * 2.0).abs() <= kept, "{size:?}: {key} is {top} from the top on a laptop and {below} on the monitor");
         }
         assert_eq!(large.state.settings.size, size, "what was chosen is not what is drawn");
     }
@@ -37,7 +40,7 @@ fn a_window_that_fills_a_monitor_is_composed_as_it_is_on_a_laptop() {
 /// Reckoned with the size that was chosen, a window with no room to spare took back what somebody had just made larger.
 #[test]
 fn a_size_that_is_chosen_shows_in_every_window_as_it_does_on_a_laptop() {
-    let tall = |screen, window| [Size::Compact, Size::Standard, Size::Large].map(|size| rect(&on(screen, window, size), "tool-settings")[3]);
+    let tall = |screen, window| [Size::Compact, Size::Standard, Size::Large].map(|size| rect(&on(screen, window, size), "bar")[3]);
     let shares = |[compact, standard, large]: [f32; 3]| [standard / compact, large / compact];
     let usual = shares(tall(LAPTOP, SIZE));
     // The usual window left on a monitor, a first one there, half of its screen, and a quarter of a larger one.
@@ -63,9 +66,11 @@ fn it_follows_to_another_screen_and_back_by_itself() {
     };
     // The same window has room there for some of it, and all of it once it fills the screen.
     let tall = |places: [[f32; 4]; 7]| places[1][3];
-    let there = take_to(MONITOR, LAPTOP);
-    assert!((1.25..1.4).contains(&(tall(there) / tall(before))), "{} after {}", tall(there), tall(before));
-    assert!(tall(take_to(MONITOR, MONITOR)) > tall(there) * 1.4);
+    let grows = |places, by: f32| assert!((tall(places) / tall(before) - by).abs() < 0.05, "{} after {}, and it has room for {by} times that", tall(places), tall(before));
+    let (some, all) = (in_a_window(MONITOR, LAPTOP), on_a_screen(MONITOR));
+    assert!(some > 1.25 && all > some * 1.3);
+    grows(take_to(MONITOR, LAPTOP), some);
+    grows(take_to(MONITOR, MONITOR), all);
     assert_eq!(take_to(LAPTOP, LAPTOP), before);
     assert_eq!(runtime.state.settings.size, Size::Standard);
 }

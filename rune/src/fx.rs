@@ -269,7 +269,9 @@ pub fn backdrop(kind: Backdrop) -> El {
 }
 
 fn live(kind: Backdrop, dusk: f32) -> El {
-    effect(BACKDROP).effect_data([kind.number(), dusk, 0.0, 0.0]).effect_fallback(Color::srgb(0x0b0e14))
+    let slot = effect(BACKDROP).effect_data([kind.number(), dusk, 0.0, 0.0]).effect_fallback(Color::srgb(0x0b0e14));
+    // It fades as it is laid (`backdrop::Slot::share`).
+    slot.effect_applies_opacity(true)
 }
 
 /// `backdrop` for the window itself. The live ones are held down
@@ -278,7 +280,11 @@ fn live(kind: Backdrop, dusk: f32) -> El {
 /// further, 0 to 1, for a page that has no glass of its own: the window comes to it over a moment,
 /// and what stands on `On::BACKGROUND` with it.
 pub(crate) fn behind(kind: Backdrop, dusk: f32) -> El {
-    if kind == Backdrop::Gradient { effect(MESH).effect_data([-1.0, 0.42, 0.0, 0.0]) } else { live(kind, dusk) }
+    if kind != Backdrop::Gradient {
+        return live(kind, dusk);
+    }
+    // It fades as it is laid, as the live ones do (`Plan::stand`).
+    effect(MESH).effect_data([-1.0, 0.42, 0.0, 0.0]).effect_applies_opacity(true)
 }
 
 /// The playing cover's light, filling the slot: a copy of it that is blurred until nothing
@@ -446,7 +452,7 @@ const GLIMPSE: f64 = 246.0 / 255.0;
 const GLIMPSED: f32 = 0.2085;
 
 /// `share` of the way from one colour to another.
-fn between(from: u32, to: u32, share: f32) -> u32 {
+pub(crate) fn between(from: u32, to: u32, share: f32) -> u32 {
     let (from, to) = (channels(from), channels(to));
     packed([0, 1, 2].map(|channel| from[channel] + (to[channel] - from[channel]) * share))
 }

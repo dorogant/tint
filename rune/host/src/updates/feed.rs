@@ -4,7 +4,7 @@
 //! the network is only read as far as such an answer can go, and an address in it is
 //! only followed when it is an https one.
 
-use super::Problem;
+use super::{Problem, is_full};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Display, Formatter};
@@ -214,11 +214,8 @@ impl Feed {
     /// every piece, and of how much where that is known, and ends it by answering false.
     pub fn download(&self, address: &Address, file: &Path, heard: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<(), Problem> {
         let Reply { mut body, length, .. } = self.file(address)?;
-        let mut file = File::create_new(file).map_err(|_| Problem::NotWritable)?;
-        let stopped = |error: io::Error| match error.kind() {
-            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Problem::NoRoom,
-            _ => Problem::Stopped,
-        };
+        let mut file = File::create_new(file).map_err(Problem::writing)?;
+        let stopped = |error: io::Error| if is_full(&error) { Problem::NoRoom } else { Problem::Stopped };
         let mut piece = vec![0; PIECE];
         let mut here = 0;
         // What is larger is not Tint, whether the server says so or just goes on sending.

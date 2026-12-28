@@ -181,13 +181,15 @@ impl Fixture {
             }
             Action::Create { name, song } => {
                 let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
-                let uri = format!("spotify:playlist:{}", playlists.len());
+                self.made += 1;
+                let name = if name.is_empty() { format!("My Playlist #{}", self.made) } else { name };
+                let uri = format!("spotify:playlist:made-{}", self.made);
                 playlists.insert(0, Card { uri: uri.clone(), title: name.clone(), subtitle: Some("Alex".into()), art: None });
                 state.library.editable.insert(0, uri.clone());
                 let made = Collection { byline: "Alex".into(), editable: true, ..Collection::new(uri.clone(), CollectionKind::Playlist, name.clone()) };
                 state.library.collections.insert(uri.clone(), Loadable::Ready(made));
                 self.uses(state, &uri);
-                let Some(song) = song else { return state.say(fill("“%@” is in your library", &[&name]), false) };
+                let Some(song) = song else { return state.say(fill("Created “%@”", &[&name]), false) };
                 self.put(state, &uri, &song, true);
                 state.library.places.list.insert(1, Place { uri, title: name, art: None, count: Some(1), holds: Some(true) });
             }
@@ -209,7 +211,7 @@ impl Fixture {
             // Every song the study has is here from the start.
             Action::More { .. } => {}
             Action::Releases { artist, of, upto } => self.release(state, &artist, of, upto),
-            Action::Songs { of, .. } => self.sing(state, of),
+            Action::Songs { of, again, .. } => self.sing(state, of, again),
         }
     }
 }

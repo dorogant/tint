@@ -1,9 +1,9 @@
 //! The small controls: the kit on its own, and the player's (transport, the
 //! playhead, volume) over the made-up session.
 
-use super::{FRAME, built, centre, close, open, rect, settle, tap, turn};
-use rune::{Cx, El, Env, Runtime, WheelEvent, col};
-use tint_ui::app::{SIZE, Tint};
+use super::{FRAME, built, centre, close, open, press, rect, run, settle, tap, turn};
+use rune::{Cx, El, Env, Key, Runtime, WheelEvent, col};
+use tint_ui::app::{Intent, SIZE, Tint};
 use tint_ui::controls::{Kit, Slide, chip, slider, toggle};
 
 /// A window of the kit's controls alone, over a state of its own: the kit asks
@@ -124,6 +124,76 @@ fn the_wheel_over_the_volume_turns_it_up_and_down() {
     settle(&mut runtime);
     assert_eq!(runtime.state.player.volume, 0.0);
     assert!(runtime.accessibility_tree().nodes.iter().any(|(_, node)| node.label() == Some("Unmute")));
+}
+
+/// Only a press on the speaker noted how loud it was. Turned down to nothing any other way, the music came back at the
+/// 60 % that Tint begins with, however quiet it had been. A wheel, a trackpad and the arrows go a step at a time, and
+/// once the level before each of them was noted, it came back as next to nothing.
+#[test]
+fn the_speaker_brings_the_music_back_as_loud_as_it_was_however_it_was_turned_off() {
+    const BEFORE: f32 = 0.3;
+    for way in ["the wheel", "a trackpad", "a drag", "the arrows", "the menu's keys", "the speaker"] {
+        let mut runtime = open(SIZE, 2.0);
+        runtime.set_key_platform(rune::KeyPlatform::Mac);
+        runtime.update(|app, tx| app.send(tx, Intent::Volume(BEFORE)));
+        settle(&mut runtime);
+        let [x, y, w, h] = rect(&runtime, "volume");
+        let mut turn = |wheel: WheelEvent, times: usize| {
+            for _ in 0..times {
+                runtime.wheel_event(wheel.at(x + w / 2.0, y + h / 2.0));
+                run(&mut runtime, 0.05);
+            }
+        };
+        match way {
+            "the wheel" => turn(WheelEvent::new(0.0, -100.0).ticks(Some(-1.0)), 6),
+            "a trackpad" => turn(WheelEvent::new(0.0, -4.0), 30),
+            "a drag" => {
+                runtime.pointer_down(x + w * BEFORE, y + h / 2.0);
+                for step in 0..32 {
+                    runtime.pointer_move(x + w * (BEFORE - 0.01 * step as f32), y + h / 2.0);
+                    runtime.frame(FRAME);
+                }
+                runtime.pointer_up(x - 10.0, y + h / 2.0);
+            }
+            "the arrows" => {
+                runtime.update(|_, tx| tx.focus("volume", true));
+                (0..6).for_each(|_| press(&mut runtime, Key::Left, rune::Mods::NONE));
+            }
+            "the menu's keys" => (0..3).for_each(|_| press(&mut runtime, Key::Down, rune::Mods::CMD)),
+            _ => tap(&mut runtime, "mute"),
+        }
+        settle(&mut runtime);
+        assert_eq!(runtime.state.player.volume, 0.0, "{way}");
+        tap(&mut runtime, "mute");
+        let level = runtime.state.player.volume;
+        assert!((level - BEFORE).abs() < 0.005, "turned off with {way} at {BEFORE} it comes back at {level}");
+    }
+}
+
+/// Turned down and left there for a while, that is how loud it was. And the speaker, pressed right after a turn, keeps what
+/// it turned off.
+#[test]
+fn what_the_music_was_turned_down_to_is_as_loud_as_it_was() {
+    let level = |runtime: &Runtime<Tint>| (runtime.state.player.volume * 100.0).round() as i32;
+    let mut runtime = open(SIZE, 2.0);
+    settle(&mut runtime);
+    let [x, y, w, h] = rect(&runtime, "volume");
+    let notches = |by: f32| WheelEvent::new(0.0, by * 100.0).ticks(Some(by)).at(x + w / 2.0, y + h / 2.0);
+    runtime.update(|app, tx| app.send(tx, Intent::Volume(0.5)));
+    settle(&mut runtime);
+    runtime.wheel_event(notches(-4.0));
+    run(&mut runtime, 0.2);
+    tap(&mut runtime, "mute");
+    tap(&mut runtime, "mute");
+    assert_eq!(level(&runtime), 30, "the speaker brings back something else than it turned off");
+    run(&mut runtime, 2.0);
+    runtime.wheel_event(notches(-4.0));
+    run(&mut runtime, 3.0);
+    runtime.wheel_event(notches(-4.0));
+    run(&mut runtime, 0.2);
+    assert_eq!(level(&runtime), 0);
+    tap(&mut runtime, "mute");
+    assert_eq!(level(&runtime), 10, "it was listened to at 10 % for three seconds");
 }
 
 /// Over the bar and over the controls of Now Playing, for they are the last thing in the window, and

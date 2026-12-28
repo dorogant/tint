@@ -71,18 +71,22 @@ pub enum Found {
 }
 
 impl Found {
-    /// `last` is the connection there was until now, whose keyboards may be among these again.
-    pub fn at(address: SocketAddr, last: Option<Link>) -> Found {
-        match Link::open(address, last) {
+    /// `last` is the connection there was until now, whose keyboards may be among these again. It is kept
+    /// until they are: OpenRGB forgets them for as long as it looks through the devices.
+    pub fn at(address: SocketAddr, last: &mut Option<Link>) -> Found {
+        match Link::open(address, last.as_ref()) {
             Ok(link) if link.keyboards.is_empty() => Found::NoKeyboard,
-            Ok(link) => Found::Keyboard(link),
+            Ok(link) => {
+                *last = None;
+                Found::Keyboard(link)
+            }
             Err(_) => Found::Nobody,
         }
     }
 }
 
 impl Link {
-    fn open(address: SocketAddr, last: Option<Link>) -> Result<Link> {
+    fn open(address: SocketAddr, last: Option<&Link>) -> Result<Link> {
         let mut server = TcpStream::connect_timeout(&address, TO_CONNECT)?;
         server.set_read_timeout(Some(TO_ANSWER))?;
         server.set_write_timeout(Some(TO_ANSWER))?;
@@ -101,11 +105,11 @@ impl Link {
             let written = ask(&mut link.server, device, REQUEST_DEVICE, &VERSION.to_le_bytes())?;
             link.keyboards.extend(keyboard(device, &written).ok_or_else(strange)?);
         }
-        let mut last = last.map(|last| last.keyboards).unwrap_or_default();
+        let last = last.map(|last| &last.keyboards[..]).unwrap_or_default();
         for keyboard in &mut link.keyboards {
             // It shines in Tint's own colour by now.
-            if let Some(same) = last.iter_mut().find(|last| last.known == keyboard.known) {
-                keyboard.before = same.before.take().or(keyboard.before.take());
+            if let Some(same) = last.iter().find(|last| last.known == keyboard.known) {
+                keyboard.before = same.before.clone().or(keyboard.before.take());
             }
             say(&mut link.server, keyboard.device, SET_CUSTOM_MODE, &[])?;
         }
@@ -360,7 +364,7 @@ mod tests {
     #[test]
     fn every_lamp_of_the_keyboard_takes_the_colour_and_gives_it_back() {
         let (address, told) = server(vec![device(6, "A mouse", 0), device(KEYBOARD, "KD3B", 1)]);
-        let Found::Keyboard(mut link) = Found::at(address, None) else { panic!("the keyboard wasn't found") };
+        let Found::Keyboard(mut link) = Found::at(address, &mut None) else { panic!("the keyboard wasn't found") };
         assert!(link.stands());
         link.show([0x10, 0x20, 0x30]).unwrap();
         link.give_back();
@@ -376,10 +380,16 @@ mod tests {
     #[test]
     fn a_keyboard_that_is_found_again_goes_back_to_what_it_was_at_first() {
         let (address, _told) = server(vec![device(KEYBOARD, "KD3B", 1)]);
-        let Found::Keyboard(first) = Found::at(address, None) else { panic!("the keyboard wasn't found") };
+        let Found::Keyboard(first) = Found::at(address, &mut None) else { panic!("the keyboard wasn't found") };
         let was = first.keyboards[0].before.clone();
+        let mut last = Some(first);
+        // OpenRGB looks through its devices again and hasn't come to the keyboard yet. Then it is closed for a moment.
+        let (address, _told) = server(vec![device(6, "A mouse", 0)]);
+        assert!(matches!(Found::at(address, &mut last), Found::NoKeyboard));
+        let nobody = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap();
+        assert!(matches!(Found::at(nobody, &mut last), Found::Nobody));
         let (address, _told) = server(vec![device(KEYBOARD, "Another", 0), device(KEYBOARD, "KD3B", 0)]);
-        let Found::Keyboard(again) = Found::at(address, Some(first)) else { panic!("the keyboard wasn't found") };
+        let Found::Keyboard(again) = Found::at(address, &mut last) else { panic!("the keyboard wasn't found") };
         assert_eq!(again.keyboards[1].before, was);
         assert_eq!(again.keyboards[0].before.as_ref().map(|before| (before.mode, before.colors.len())), Some((0, 3)));
     }
@@ -387,9 +397,9 @@ mod tests {
     #[test]
     fn openrgb_without_a_keyboard_is_told_from_no_openrgb() {
         let (address, _told) = server(vec![device(6, "A mouse", 0)]);
-        assert!(matches!(Found::at(address, None), Found::NoKeyboard));
+        assert!(matches!(Found::at(address, &mut None), Found::NoKeyboard));
         let nobody = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap();
-        assert!(matches!(Found::at(nobody, None), Found::Nobody));
+        assert!(matches!(Found::at(nobody, &mut None), Found::Nobody));
         // Cut short, as by a program that isn't OpenRGB.
         let whole = device(KEYBOARD, "KD3B", 1);
         assert!((0..whole.len()).all(|length| keyboard(0, &whole[..length]).is_none_or(|found| found.is_none())));
@@ -399,7 +409,7 @@ mod tests {
     #[test]
     #[ignore = "needs OpenRGB with its server started and a keyboard, which may be one of its debug devices"]
     fn the_openrgb_that_runs_lights_a_keyboard_and_gives_it_back() {
-        let Found::Keyboard(mut link) = Found::at(ADDRESS, None) else { panic!("no OpenRGB with a keyboard") };
+        let Found::Keyboard(mut link) = Found::at(ADDRESS, &mut None) else { panic!("no OpenRGB with a keyboard") };
         println!("{:?}", link.keyboards);
         let was: Vec<_> = link.keyboards.iter().map(|keyboard| keyboard.before.clone()).collect();
         for step in 0..60_u8 {
@@ -408,12 +418,12 @@ mod tests {
         }
         assert!(link.stands());
         thread::sleep(Duration::from_millis(500));
-        let Found::Keyboard(lit) = Found::at(ADDRESS, None) else { panic!("OpenRGB went away") };
+        let Found::Keyboard(lit) = Found::at(ADDRESS, &mut None) else { panic!("OpenRGB went away") };
         // The last colour of all, which was 19 of red and 236 of blue.
         assert!(lit.keyboards.iter().all(|keyboard| keyboard.before.as_ref().is_some_and(|now| now.colors.iter().all(|color| *color == 0xec_00_13))));
         link.give_back();
         thread::sleep(Duration::from_millis(500));
-        let Found::Keyboard(after) = Found::at(ADDRESS, None) else { panic!("OpenRGB went away") };
+        let Found::Keyboard(after) = Found::at(ADDRESS, &mut None) else { panic!("OpenRGB went away") };
         // `SET_CUSTOM_MODE` of the last look is said after the device was read.
         assert_eq!(after.keyboards.iter().map(|keyboard| keyboard.before.as_ref().map(|now| now.mode)).collect::<Vec<_>>(), was.iter().map(|was| was.as_ref().map(|was| was.mode)).collect::<Vec<_>>());
     }

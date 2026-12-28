@@ -18,9 +18,9 @@ use crate::icons::{ALERT, GRID, MUSIC, QUEUE, SHUFFLE};
 use crate::model::{Collection, Discography, Loadable, Play, Release, ReleaseKind, Releases, ShelfKind};
 use crate::motion::{KICK, answers as answering};
 use crate::navigation::Route;
-use crate::theme::{Scale, WHITE, choice};
+use crate::theme::{Scale, WHITE, choice, snappy};
 use crate::words::{self, fill, t};
-use rune::{El, GrowthSpec, Icon, PopupMenu, TextEdit, Tx, col, el, row, spacer};
+use rune::{Curve, Easing, El, GrowthSpec, Icon, PopupMenu, TextEdit, Transition, Tx, col, el, row, spacer};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -238,7 +238,7 @@ pub(super) fn shelf(app: &Tint, artist: &Collection, uri: &str, width: f32) -> E
         }
     };
     if let Some(switch) = switch(app, SHELVES, releases, ["Popular releases", "Popular"], shown, width, set) {
-        shelf = shelf.child(row().child(switch));
+        shelf = shelf.child(row().key("releases-kinds").child(switch));
     }
     if here > 0 || trouble.is_none() {
         let whose = uri.to_owned();
@@ -270,7 +270,7 @@ pub(super) fn shelf(app: &Tint, artist: &Collection, uri: &str, width: f32) -> E
         let strip = sideways(app, key.to_owned(), strip, width, height, |_, _| false).child(cards);
         // Another strip comes in its place: by a press, and as one section for another does.
         let strip = swapped(app, el().key(format!("{key}-strip")).size(width, height).child(strip));
-        shelf = shelf.child(el().size(width, height).mount_whole().child(strip));
+        shelf = shelf.child(el().key("releases-shelf").size(width, height).mount_whole().child(strip));
     }
     if let (Some(words), Some(kind)) = (trouble, shown) {
         shelf = shelf.child(remark_on(app, "releases", &ALERT, words, Some(load(uri, Some(kind), here + MORE)), width));
@@ -330,7 +330,7 @@ pub(super) fn page(app: &Tint, artist: &str, width: f32) -> El {
     let halt = halt(loaded, browse, waits);
     let on = |halt| halted(app, artist, loaded, browse, halt, listed.len(), width);
     if listed.is_empty() && (waits.is_none() || halt.is_some() || browse.needs_all()) {
-        let nothing = |words: String| s.label(words, 13.0, 400.0, 0.62).key("releases-nothing");
+        let nothing = |words: String| s.line(&words, 13.0, 400.0, 0.62, width).key("releases-nothing");
         // While the rest loads nobody can say yet that it isn't there.
         return page.child(match (halt, waits) {
             (Some(halt), _) => on(halt),
@@ -436,7 +436,8 @@ fn heading(app: &Tint, artist: &str, data: &Loadable<Collection>, browse: &Brows
     let count = row().key("releases-count").h(s.px(17.0)).center_y().child(count);
     let words = col().grow(1.0).shrink().min_w(0.0).gap(s.px(2.0)).child(row().w_full().child(name)).child(count);
     let mut top = row().key("releases-heading").w(width).gap(s.px(16.0)).center_y().child(portrait).child(words);
-    let Some(page) = data.ready() else { return top };
+    let all = col().gap(s.px(18.0));
+    let Some(page) = data.ready() else { return all.child(top) };
     if !narrow {
         top = top.child(tools);
     }
@@ -450,9 +451,9 @@ fn heading(app: &Tint, artist: &str, data: &Loadable<Collection>, browse: &Brows
     };
     let kinds = switch(app, KINDS, &page.releases, ["All"; 2], browse.kind, width, set).map(|switch| row().child(switch));
     let find = finder(app, artist, browse, if narrow { width * 0.4 } else { s.px(220.0) });
-    let far = row().gap(s.px(8.0)).center_y().children(progress(app, &page.releases, browse));
+    let far = row().key("releases-far").gap(s.px(8.0)).center_y().children(progress(app, &page.releases, browse));
     let below = if narrow {
-        let looking = row().w(width).center_y().gap(s.px(12.0)).child(find).child(far).child(spacer());
+        let looking = row().key("releases-looking").w(width).center_y().gap(s.px(12.0)).child(find).child(far).child(spacer());
         col().gap(s.px(12.0)).children(kinds).child(looking.child(sorting(app, artist, browse)).child(views(app)))
     } else {
         row().w(width).center_y().gap(s.px(12.0)).children(kinds).child(spacer()).child(far).child(find)
@@ -463,7 +464,7 @@ fn heading(app: &Tint, artist: &str, data: &Loadable<Collection>, browse: &Brows
     let below = below.key("releases-tools").on_mount(move |app: &mut Tint, tx: &mut Tx| {
         if self::browse(app, &back).is_some_and(Browse::needs_all) { looked(app, tx, &back) } else { tx.live_only() }
     });
-    col().gap(s.px(18.0)).child(top).child(below)
+    all.child(top).child(below)
 }
 
 /// How many releases the service says there are of a kind, or of every kind. None while it hasn't
@@ -528,12 +529,28 @@ fn sorting(app: &Tint, artist: &str, browse: &Browse) -> El {
 fn views(app: &Tint) -> El {
     let s = app.scale();
     let side = s.px(28.0);
+    let gap = s.px(2.0);
+    let still = app.still.get();
+    let plate = || el().key("releases-selection").size(side, side).radius(side / 2.0).fill(choice()).inert();
+    let mut buttons = row().gap(gap).center_y();
+    if !still {
+        let left = if app.settings.releases_as_covers { side + gap } else { 0.0 };
+        buttons = buttons.child(plate().absolute(left, 0.0).motion(snappy()));
+    }
     let view = |key: &'static str, name: &'static str, glyph: &'static Icon, covers: bool| {
         let chosen = app.settings.releases_as_covers == covers;
         let view = el().key(key).size(side, side).radius(side / 2.0).center().role("button").label(t(name)).help(t(name));
-        let view = view.focusable(true).checked(chosen);
-        let view = if chosen { view.fill(choice()) } else { view.hover_fill(WHITE.alpha(0.08)) };
+        let mut view = view.focusable(true).checked(chosen);
+        if chosen && still {
+            let fade = Curve::tween(0.1, Easing::EASE_OUT);
+            view = view.child(plate().absolute(0.0, 0.0).transition(Transition::opacity()).transition_motion(fade, fade));
+        } else if !chosen {
+            view = view.hover_fill(WHITE.alpha(0.08));
+        }
         view.press_scale(0.93).child(s.symbol(glyph, 15.0, if chosen { 1.0 } else { 0.62 })).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            if tx.by_keys() {
+                tx.instant();
+            }
             app.settings.releases_as_covers = covers;
             let artist = app.nav.current().source(app.nav.service());
             if let Some(artist) = artist.filter(|_| covers) {
@@ -544,7 +561,7 @@ fn views(app: &Tint) -> El {
         })
     };
     let (list, covers) = (view("releases-list", "With songs", &QUEUE, false), view("releases-covers", "Covers only", &GRID, true));
-    row().gap(s.px(2.0)).center_y().child(list).child(covers)
+    buttons.child(list).child(covers)
 }
 
 /// The listener changed how the releases are looked through, or came back to them so.

@@ -267,7 +267,9 @@ fn timed(app: &Tint, lines: &[Line], size: f32, width: f32, height: f32) -> El {
     }
     // One glass for the whole column, outside the list and its faded edges, which would
     // cut into the light round it.
-    let glass = fx::crystal(on(app)).key("stage-sung").absolute(0.0, 0.0).size(1.0, 1.0).radius(s.px(CORNER)).a11y_hidden();
+    // Keyed by what it shows, as the slab is (`theme::slab`): another background fades the one into the other.
+    let key = if app.settings.background.now.kind.is_live() { "stage-sung" } else { "stage-sung-plain" };
+    let glass = fx::crystal(on(app)).key(key).absolute(0.0, 0.0).size(1.0, 1.0).radius(s.px(CORNER)).a11y_hidden();
     let glass = if still { glass.live_rect(&follow.glass) } else { glass.live_rect(follow.glass.smooth(snappy())) };
     if active.is_some() && !follow.astray {
         column = column.child(glass);
@@ -307,7 +309,7 @@ fn sung(app: &Tint, line: &Line, index: usize, distance: i32, size: f32, width: 
     } else {
         let words = text(line.text.as_str())
             .w(width - pad * 2.0)
-            .wrap()
+            .wrap_anywhere()
             .font(app.settings.face.words(size))
             .color(ink(strength));
         if now {

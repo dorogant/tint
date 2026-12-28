@@ -15,7 +15,7 @@ use crate::preferences::Section;
 use crate::settings::{Background, Preset, Tuning};
 use crate::theme::{Scale, TERTIARY, WHITE};
 use crate::words::t;
-use rune::{Align, El, Icon, ScrollSpec, Side, Tx, col, el, row, spacer};
+use rune::{Align, El, Icon, ScrollSpec, Tx, col, el, row, spacer};
 
 /// The open popover. Drawn only while it is open.
 pub fn panel(app: &Tint) -> El {
@@ -37,20 +37,17 @@ pub fn panel(app: &Tint) -> El {
         .scroll(ScrollSpec::default())
         .child(kinds(app, width - 2.0 * edge, 4).py(s.px(10.0)))
         .children((app.settings.background.now.kind == Backdrop::Train).then(|| hour(app).min_h(s.px(30.0)).pt(0.0).pb(s.px(12.0))))
-        .child(presets(app, s.by(0.92)).pb(s.px(4.0)))
-        .child(automatic(app, false).min_h(s.px(34.0)).py(s.px(4.0)))
-        .children(note.map(|note| note.pb(s.px(5.0))));
-    s.popover()
+        .child(presets(app, s.by(0.92)).key("visuals-presets").pb(s.px(4.0)))
+        .child(automatic(app, false).key("visuals-automatic").min_h(s.px(34.0)).py(s.px(4.0)))
+        .children(note.map(|note| note.key("visuals-note").pb(s.px(5.0))));
+    crate::toolbar::tool_panel(app, "tool-visuals", width)
         .key("visuals-panel")
         .role("dialog")
         .label(t("Live background"))
-        .w(width)
         .px(edge)
         .pt(s.px(12.0))
         .child(row().w_full().center_y().child(s.label(t("Live background"), 15.0, 700.0, 1.0)).child(spacer()).child(more))
         .child(choices)
-        .anchored_fit("tool-visuals", Side::Bottom, Align::End, s.px(8.0))
-        .modal(true, |app: &mut Tint| app.toolbar.visuals = false)
 }
 
 /// Why nothing moves with the music, where what would is chosen: Tint can't hear

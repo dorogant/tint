@@ -155,7 +155,8 @@ pub fn home(library: &tint_web::Library, albums: &[Card]) -> Home {
             _ => Card { uri: shortcut.uri.into(), title: shortcut.title.unwrap_or_default().into(), subtitle: None, art: art(shortcut.images) },
         })
         .collect();
-    let recent = home.recent_songs.iter().map(|item| Recent { track: track(&item.track), context: resume_context(item).map(str::to_owned) }).collect();
+    let page = |item| resume_context(item).map(|uri| Library::named(uri).to_owned());
+    let recent = home.recent_songs.iter().map(|item| Recent { track: track(&item.track), context: page(item) }).collect();
     let top = home.top_artists.iter().map(|artist| portrait(artist));
     let rest = |cards: &[Card]| cards.iter().filter(|card| shortcuts.iter().all(|tile| tile.uri != card.uri)).cloned().collect();
     let last = if albums.is_empty() {
@@ -236,8 +237,13 @@ pub fn liked_songs(owner: &str, rows: &[TrackEntry], note: Option<String>) -> Co
     Collection { byline: owner.into(), entries: entries(rows), note, ..Collection::new(Library::SONGS, CollectionKind::Songs, "Liked Songs") }
 }
 
-fn is_single(kind: Option<&str>) -> bool {
-    kind == Some("single")
+/// Which kind of release an album is, in the service's word for it.
+fn release_kind(word: Option<&str>) -> ReleaseKind {
+    match word {
+        Some("single") => ReleaseKind::Single,
+        Some("compilation") => ReleaseKind::Compilation,
+        _ => ReleaseKind::Album,
+    }
 }
 
 pub fn album(page: &AlbumPage) -> Collection {
@@ -245,7 +251,7 @@ pub fn album(page: &AlbumPage) -> Collection {
     Collection {
         artists: makers(&album.artists),
         year: album.as_ref().year().map(str::to_owned),
-        single: is_single(album.album_type.as_deref()),
+        release: release_kind(album.album_type.as_deref()),
         art: art(&album.images),
         entries: entries(&page.entries),
         ..Collection::new(album.uri.clone(), CollectionKind::Album, album.name.clone())
@@ -288,14 +294,9 @@ const KNOWN_FOR: usize = 10;
 /// in the order of those, then the newest of the rest. Spotify has such a list and tells
 /// developer apps of none.
 pub fn known_for(artist: &Artist, popular: &PopularSongs, all: &Discography) -> Vec<Release> {
-    let kind = |album: &tint_web::AlbumRef| match album.album_type.as_deref() {
-        Some("compilation") => ReleaseKind::Compilation,
-        kind if is_single(kind) => ReleaseKind::Single,
-        _ => ReleaseKind::Album,
-    };
     // A song is on other people's collections as well.
     let theirs = |album: &&tint_web::AlbumRef| album.artists.iter().any(|credit| credit.id.as_deref() == Some(&artist.id));
-    let known = popular.tracks().iter().filter_map(|song| song.album.as_ref()).filter(theirs).map(|album| release(kind(album), album));
+    let known = popular.tracks().iter().filter_map(|song| song.album.as_ref()).filter(theirs).map(|album| release(release_kind(album.album_type.as_deref()), album));
     let newest = all.listed(None).0.into_iter().filter_map(|place| all.get(place)).cloned();
     // An album and its deluxe edition have two addresses, and the same one with bad words and without has one name.
     let mut had = HashSet::new();

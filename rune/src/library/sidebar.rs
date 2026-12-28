@@ -15,12 +15,13 @@ use crate::icons::{ALBUMS, ALERT, ARTISTS, CHECK, CLOSE, EXPLORE, FOLD, HOME, MO
 use crate::model::{Account, Card, Library, Loadable};
 use crate::navigation::{Route, Service};
 use crate::settings::Shelving;
-use crate::theme::{BLACK, TERTIARY, TROUBLE, WHITE, accent, accent_hex, choice, snappy};
+use crate::theme::{BLACK, TERTIARY, TROUBLE, WHITE, accent, accent_hex, accent_ink, choice, snappy};
 use crate::transport::Command;
 use crate::visualizer;
 use crate::words::{fill, relay, t};
 use crate::youtube::{self, Place};
-use rune::{Color, El, Icon, PopupItem, PopupMenu, ScrollPos, ScrollSpec, Side, TextEdit, Transition, Tx, col, el, icon, row, spacer};
+use rune::{Color, Curve, Easing, El, Icon, Key, KeyEvent, PopupItem, PopupMenu, ScrollPos, ScrollSpec, Side, Spring, TextEdit,
+    Transition, Tx, col, el, icon, row, spacer};
 use std::cmp::Reverse;
 use std::ops::Range;
 
@@ -288,14 +289,15 @@ pub(super) fn sidebar(app: &Tint, height: f32, under: f32) -> El {
     }
     if lacks && folded {
         let again = icon_button(app, "playlists-again", "Try again", &ALERT, false).on_press(|app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::LoadLibrary));
-        stack.entries.push(row().w(inner).justify_center().child(again.help_side(Side::Right)));
+        stack.entries.push(row().key("library-again").w(inner).justify_center().child(again.help_side(Side::Right)));
     } else if let Loadable::Failed(message) = &library.playlists
         && lacks
     {
         stack.entries.push(s.label(relay(message), 12.0, 400.0, TERTIARY).key("playlists-failed").px(s.px(ROW_PAD + 6.0)).wrap());
         // Home has the same button when nothing at all came.
         if !matches!(library.home, Loadable::Failed(_)) {
-            stack.entries.push(row().px(s.px(ROW_PAD + 6.0)).mt(s.px(6.0)).child(retry(app, "playlists-again", Intent::LoadLibrary)));
+            let again = retry(app, "playlists-again", Intent::LoadLibrary);
+            stack.entries.push(row().key("library-again").px(s.px(ROW_PAD + 6.0)).mt(s.px(6.0)).child(again));
         }
     }
     if waits {
@@ -332,6 +334,7 @@ pub(super) fn sidebar(app: &Tint, height: f32, under: f32) -> El {
         })
         .child(list.children(stack.entries));
     let services = col()
+        .key("services")
         .px(pad)
         .py(s.px(8.0))
         .gap(1.0)
@@ -379,14 +382,29 @@ fn types(app: &mut Tint, tx: &mut Tx, field: Field) {
     tx.focus(if field == Field::Find { "library-find" } else { "library-name" }, false);
 }
 
-/// Puts that away again, with what was typed.
-fn typed(app: &mut Tint) {
+/// Puts that away again, with what was typed. A button on it that had the keyboard hands it back to the one that opened
+/// it: left to itself it went on to a row of the list, and the next Return opened that.
+fn typed(app: &mut Tint, tx: &mut Tx) {
+    if tx.focus_visible() {
+        tx.focus(if app.browse.shelf.field == Some(Field::Find) { "library-search" } else { "library-new" }, true);
+    }
     (app.browse.shelf.field, app.browse.shelf.text) = (None, TextEdit::default());
+}
+
+/// Escape does so too, once there are no words left for it to take back.
+fn escapes(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let shelf = &app.browse.shelf;
+    let over = shelf.field == Some(Field::Name) || shelf.text.text.is_empty();
+    let leaves = over && event.key == Key::Escape && !shelf.text.is_composing();
+    if leaves {
+        typed(app, tx);
+    }
+    leaves
 }
 
 fn names(app: &mut Tint, tx: &mut Tx) {
     let name = app.browse.shelf.text.text.trim().to_owned();
-    typed(app);
+    typed(app, tx);
     app.send(tx, Intent::Library(Action::Create { name, song: None }));
 }
 
@@ -395,7 +413,7 @@ fn looking(app: &Tint, width: f32, height: f32) -> El {
     let s = app.scale();
     let shelf = &app.browse.shelf;
     let line = row().key("library-tools").size(width, height).center_y().px(s.px(ROW_PAD)).gap(s.px(4.0));
-    let close = || icon_button(app, "library-close", "Close", &CLOSE, false).on_press(|app: &mut Tint| typed(app));
+    let close = || icon_button(app, "library-close", "Close", &CLOSE, false).on_press(|app: &mut Tint, tx: &mut Tx| typed(app, tx));
     match shelf.field {
         Some(Field::Find) => {
             let room = width - s.px(ROW_PAD) * 2.0 - s.px(28.0) - s.px(4.0);
@@ -409,12 +427,12 @@ fn looking(app: &Tint, width: f32, height: f32) -> El {
                 |_: &mut Tint, _: &mut Tx| {},
                 |_: &mut Tint, tx: &mut Tx| tx.blur(),
             );
-            return line.child(find).child(close());
+            return line.on_key_preview(escapes).child(find).child(close());
         }
         Some(Field::Name) => {
             let name = form::field(app, "library-name", "Name of the playlist", false, |app| &mut app.browse.shelf.text, &shelf.text, names);
             let make = icon_button(app, "library-make", "Create", &CHECK, true).on_press(names);
-            return line.child(name).child(make).child(close());
+            return line.on_key_preview(escapes).child(name).child(make).child(close());
         }
         None => {}
     }
@@ -452,7 +470,7 @@ fn item(app: &Tint, kept: &Kept, width: f32, radius: f32, open: bool) -> El {
     let s = app.scale();
     let folded = app.settings.sidebar_folded;
     let (card, source) = (kept.card, kept.key.clone());
-    let (side, gap, pad, button) = (s.px(THUMB), s.px(WORDS), s.px(ROW_PAD), s.px(28.0));
+    let (side, gap, pad, button) = (s.px(THUMB), s.px(WORDS), s.px(ROW_PAD), s.px(28.0).max(24.0));
     // The row keeps a cover while its own has flown to the page's heading: a twin
     // with no part in the flight takes its place at once.
     let showing = if app.nav.service() == Service::Spotify { app.nav.current().uri(Service::Spotify) } else { None };
@@ -491,11 +509,11 @@ fn item(app: &Tint, kept: &Kept, width: f32, radius: f32, open: bool) -> El {
     } else {
         let room = width - pad * 2.0 - side - gap - if plays.is_some() { button } else { 0.0 };
         let title = s.line(&card.title, 13.0, if open || playing { 600.0 } else { 500.0 }, if open { 1.0 } else { 0.88 }, room.max(0.0));
-        let title = if playing { title.color(accent()) } else { title };
+        let title = if playing { title.color(accent_ink()) } else { title };
         let pin = kept.pinned.then(|| icon(&PIN, s.px(11.0)).color(accent()));
         let left = if kept.pinned { room - s.px(15.0) } else { room };
-        let about = row().gap(s.px(4.0)).center_y().children(pin).child(s.line(&about, 11.5, 400.0, 0.55, left.max(0.0)));
-        item = item.child(col().grow(1.0).shrink().min_w(0.0).gap(s.px(2.0)).child(title).child(about));
+        let about = row().gap(s.px(4.0)).center_y().children(pin).child(s.line(&about, 11.5, 400.0, 0.55, left.max(0.0)).key("side-about"));
+        item = item.child(col().key("side-names").grow(1.0).shrink().min_w(0.0).gap(s.px(2.0)).child(title).child(about));
         if plays.is_some() {
             item = item.child(el().w(button - gap));
         }
@@ -541,29 +559,40 @@ fn item(app: &Tint, kept: &Kept, width: f32, radius: f32, open: bool) -> El {
 /// `item` taking the songs that are dropped on it.
 fn receiving(app: &Tint, item: El, uri: String, width: f32, radius: f32) -> El {
     let s = app.scale();
-    let here = Landing::Playlist(uri.clone());
-    let item = if app.browse.landing.as_ref() == Some(&here) {
-        let ring = el().absolute(0.0, 0.0).size(width, s.px(ROW)).radius(radius).fill(accent().alpha(0.18)).border(1.5, accent());
-        item.child(ring)
+    let held = matches!(&app.browse.landing, Some(Landing::Playlist(place)) if place == &uri);
+    let dropped = app.answered.as_ref().is_some_and(|answer| !answer.over && answer.key == uri);
+    let item = if held || dropped {
+        let ring = el().key(format!("drop-{uri}")).absolute(0.0, 0.0).size(width, s.px(ROW)).radius(radius)
+            .fill(accent().alpha(0.18)).border(1.5, accent()).inert().transition(Transition::none());
+        let fade = Curve::tween(if app.still.get() { 0.1 } else { 0.18 }, Easing::EASE_OUT);
+        item.child(if held { ring.opacity_motion(Spring::NONE) } else { ring.opacity(0.0).opacity_motion(fade) })
     } else {
         item
     };
-    let (own, over, text) = (uri.clone(), here.clone(), uri.clone());
+    let entered = |app: &mut Tint, place: &str, inside| {
+        if inside && app.answered.as_ref().is_some_and(|answer| answer.key == place) {
+            app.answered = None;
+        }
+        app.browse.held(Landing::Playlist(place.to_owned()), inside)
+    };
+    let (own, here, over, text) = (uri.clone(), uri.clone(), uri.clone(), uri.clone());
     item.accepts_payload(move |_: &Tint, load| load.downcast_ref::<Carried>().is_some_and(|carried| carried.from.0 != own))
         .on_payload_hover(move |app: &mut Tint, hover, tx: &mut Tx| {
-            if !app.browse.held(here.clone(), hover.over()) {
+            if !entered(app, &here, hover.over()) {
                 tx.live_only();
             }
         })
         .on_payload_drop_as(move |app: &mut Tint, carried: &Carried, _, tx: &mut Tx| {
+            app.answer(tx, &uri);
             app.send(tx, Intent::Library(Action::Add { playlist: uri.clone(), song: carried.song.clone() }));
         })
         // Links to songs, from the browser or from Spotify's own app.
         .on_drop_hover(move |app: &mut Tint, inside, _: &mut Tx| {
-            app.browse.held(over.clone(), inside);
+            entered(app, &over, inside);
         })
         .on_drop_text(move |app: &mut Tint, dropped, tx: &mut Tx| {
             app.browse.landing = None;
+            app.answer(tx, &text);
             app.send(tx, Intent::Library(Action::AddLinks { playlist: text.clone(), text: dropped.to_owned() }));
         })
 }
@@ -580,8 +609,9 @@ fn service(app: &Tint, target: Service, width: f32, radius: f32) -> El {
         Service::Spotify => {
             // Orange while the library can't be read; its own colour says all is well.
             let well = matches!(app.library.account, None | Some(Account::Connected));
-            let dot = el().size(7.0, 7.0).absolute(portrait - 7.0, portrait - 7.0).radius(4.0).fill(if well { accent() } else { Color::srgb(TROUBLE) });
-            let photo = cover(app, profile.and_then(|profile| profile.art.as_ref()), portrait, portrait / 2.0).child(dot);
+            let light = el().key("account-light").size(7.0, 7.0).absolute(portrait - 7.0, portrait - 7.0).radius(4.0);
+            let light = light.fill(if well { accent() } else { Color::srgb(TROUBLE) });
+            let photo = cover(app, profile.and_then(|profile| profile.art.as_ref()), portrait, portrait / 2.0).child(light);
             // Whose it is takes a moment to hear at each start, and isn't heard at all while
             // Spotify refuses or can't be reached. They are signed in all the same.
             let who = match (profile, &app.library.account) {
@@ -629,28 +659,25 @@ fn service(app: &Tint, target: Service, width: f32, radius: f32) -> El {
         .on_press(move |app: &mut Tint| app.nav.show_service(target))
         .child(photo);
     let item = if folded { item.help(name).help_side(Side::Right) } else { item.child(words).child(hint) };
-    if !has_menu {
-        return item.press_scale(0.98);
-    }
-    if folded {
-        return item.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| menu(app, tx, press.into())).press_scale(0.98);
-    }
-    let side = s.px(24.0);
-    let dots = if target == Service::Spotify { "account-menu" } else { "youtube-menu" };
-    let button = el()
-        .key(dots)
-        .absolute(width - side - s.px(8.0), s.px(7.0))
-        .size(side, side)
-        .radius(side / 2.0)
-        .center()
-        .role("button")
-        .label(t("Account"))
-        .hover_fill(WHITE.alpha(0.12))
-        .group_opacity(0.0, 1.0)
-        .on_press(move |app: &mut Tint, tx: &mut Tx| menu(app, tx, dots.into()))
-        .child(s.symbol(&MORE, 15.0, 0.85));
-    let item = item.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| menu(app, tx, press.into()));
-    el().size(width, s.px(38.0)).hover_group().child(item.press_scale(0.98)).child(button)
+    let item = if has_menu { item.on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| menu(app, tx, press.into())) } else { item };
+    let button = (has_menu && !folded).then(|| {
+        let side = s.px(24.0);
+        let dots = if target == Service::Spotify { "account-menu" } else { "youtube-menu" };
+        el()
+            .key(dots)
+            .absolute(width - side - s.px(8.0), s.px(7.0))
+            .size(side, side)
+            .radius(side / 2.0)
+            .center()
+            .role("button")
+            .label(t("Account"))
+            .hover_fill(WHITE.alpha(0.12))
+            .group_opacity(0.0, 1.0)
+            .on_press(move |app: &mut Tint, tx: &mut Tx| menu(app, tx, dots.into()))
+            .child(s.symbol(&MORE, 15.0, 0.85))
+    });
+    // Around it with a button or without, or it would be another one as that comes.
+    el().size(width, s.px(38.0)).hover_group().child(item.press_scale(0.98)).children(button)
 }
 
 /// What can be done about the account as a whole.

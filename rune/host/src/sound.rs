@@ -376,6 +376,8 @@ struct Keeper {
     known: bool,
     /// The process whose sound came through in this run.
     proven: Option<u32>,
+    /// The song in which a player was heard last.
+    heard_in: Option<u64>,
     /// Seconds that a player not heard in this run has made sound.
     unheard: u32,
     /// The sound couldn't be taken over, or nothing would open to play it through: the player
@@ -411,6 +413,7 @@ impl Keeper {
             refusals: 0,
             known,
             proven: None,
+            heard_in: None,
             unheard: 0,
             refused: false,
             rebuilt: 0,
@@ -672,9 +675,14 @@ impl Keeper {
         };
         if sounded {
             self.unheard = 0;
+            self.heard_in = Some(self.wants.song);
             self.trust(process, true);
         } else {
-            self.unheard += u32::from(self.wants.sounding && !proven);
+            if self.wants.sounding && !proven {
+                // A song that was heard may have a minute of silence in it, so only a second of that counts. A permission
+                // taken away is told of in the next song, which that second gives a tap of its own.
+                self.unheard = if self.heard_in == Some(self.wants.song) { 1 } else { self.unheard + 1 };
+            }
             if deaf {
                 self.trust(process, false);
             }

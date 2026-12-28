@@ -342,6 +342,9 @@ pub(crate) struct Slot {
     /// Left, top, width, height in the window's pixels, and the corner radius.
     pub rect: [f32; 4],
     pub radius: f32,
+    /// How much of it is there. A slot that comes or goes fades as it is laid: Rune would give each a layer as large as
+    /// itself for it, and two of the window's size are 57 MB at 3420x2146.
+    pub share: f32,
 }
 
 impl Slot {
@@ -448,6 +451,8 @@ pub(crate) struct Feed {
     pub dusk: [f32; 4],
     /// The graphics here are slow ones (`is_slow` in `fx`).
     pub slow: bool,
+    /// The window's gradient as it was last drawn, while that gives way to a live kind, and how much of it has gone, 0 to 1.
+    pub gradient: Option<(Canvas, f32)>,
 }
 
 /// What a picture at rest was drawn from. It is drawn again only when this changes.
@@ -488,44 +493,44 @@ impl Fade {
     }
 }
 
-type Picture = (Canvas, rune_gpu::BindGroup);
+/// What a kind is drawn into, as a slot samples it, and as rough glass does once it is seen through some.
+type Picture = (Canvas, rune_gpu::BindGroup, Option<rune_gpu::BindGroup>);
 
 /// How a slot's picture is laid into the window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Way {
     /// Cut to the slot's corners, and over what is under it.
     Cut,
-    /// Over all of the window, which is less work.
-    Whole,
-    /// The same through the kind's own rough glass.
-    Rough,
+    /// Over all of the window, which is less work: this share of it, of one that comes or goes.
+    Whole(f32),
+    /// The same through the rough glass of this kind.
+    Rough(usize, f32),
 }
 
 pub(crate) struct Gpu {
     key: DeviceKey,
     blit: Blit,
-    /// One pixel of the window's own dark, for where there is no picture yet.
-    ground: (rune_gpu::TextureView, rune_gpu::BindGroup),
+    /// What there is where there is no picture yet: the gradient the window had until now, or a pixel of its own dark.
+    ground: Picture,
     painters: [Made; LIVE],
     pictures: [Option<Picture>; LIVE],
 }
 
 impl Gpu {
-    fn new(device: &rune_gpu::Device, encoder: &mut rune_gpu::CommandEncoder, key: DeviceKey) -> Gpu {
-        let blit = Blit::new(device);
-        let ground = gpu::pixel(device, encoder, "ground", gpu::shown(GROUND));
-        let given = blit.picture(device, &ground);
-        Gpu { key, blit, ground: (ground, given), painters: [const { Made::NotYet }; LIVE], pictures: Default::default() }
+    fn new(device: &rune_gpu::Device, encoder: &mut rune_gpu::CommandEncoder, key: DeviceKey, blit: Blit, gradient: Option<Canvas>) -> Gpu {
+        let ground = gradient.unwrap_or_else(|| Canvas { size: [1, 1], view: gpu::pixel(device, encoder, "ground", gpu::shown(GROUND)) });
+        let given = blit.picture(device, &ground.view);
+        Gpu { key, blit, ground: (ground, given, None), painters: [const { Made::NotYet }; LIVE], pictures: Default::default() }
     }
 
     /// One that has the shaders of the kind behind the window, for `Stage::take`.
     pub(crate) fn ready(card: &gpu::Card, kind: usize) -> Gpu {
         let (device, cache) = (&card.device, card.cache.as_ref());
-        let mut made = card.handing(|encoder| Gpu::new(device, encoder, card.fit.device));
+        let mut made = card.handing(|encoder| Gpu::new(device, encoder, card.fit.device, Blit::new(device), None));
         // Beside each other: Mercury's five waited 0.8 to 1 s at a first start on Windows for the one that lays its picture.
         let painter = std::thread::scope(|threads| {
             let painter = threads.spawn(|| making::painter(card, kind, &|| false));
-            made.blit.all_whole_ready(device, card.fit.formats, cache);
+            made.blit.whole_ready(device, card.fit.formats[0], cache);
             painter.join().ok().flatten()
         });
         made.painters[kind] = painter.map_or(Made::Never, Made::Ready);
@@ -545,16 +550,24 @@ impl Gpu {
         if let Made::Ready(Painter::Ported(painter)) = &mut self.painters[kind] { painter.sheet_mut() } else { None }
     }
 
-    /// The picture of a kind, or the window's own dark, as a slot samples it, and its size.
+    /// The rough glass of one kind, for the picture of another or its own to be seen through.
+    fn sheet_over(&mut self, device: &rune_gpu::Device, of: usize, shown: usize) -> Option<&mut rough::Sheet> {
+        let Made::Ready(Painter::Ported(painter)) = &mut self.painters[of] else { return None };
+        let (sheet, (canvas, _, behind)) = (painter.sheet_mut()?, self.pictures[shown].as_mut()?);
+        behind.get_or_insert_with(|| sheet.behind(device, &canvas.view));
+        Some(sheet)
+    }
+
+    /// The picture of a kind, or what there is without one, as a slot samples it, and its size.
     fn shown(&self, kind: Option<usize>) -> (&rune_gpu::BindGroup, [u32; 2]) {
-        let picture = kind.and_then(|kind| self.pictures[kind].as_ref());
-        picture.map_or((&self.ground.1, [1, 1]), |(canvas, given)| (given, canvas.size))
+        let (canvas, given, _) = kind.and_then(|kind| self.pictures[kind].as_ref()).unwrap_or(&self.ground);
+        (given, canvas.size)
     }
 
     /// Lays what the window had before over a new kind's picture, so that whatever shows
     /// it (the window, the glass on it) sees the one come out of the other.
     fn veil(&mut self, f: &mut Frame<'_, Tint>, number: usize, kind: usize, over: Option<usize>, strength: f32) {
-        let Some((canvas, _)) = &self.pictures[kind] else { return };
+        let Some((canvas, ..)) = &self.pictures[kind] else { return };
         let (view, size) = (canvas.view.clone(), canvas.size.map(|side| side as f32));
         self.blit.ready(f.device, gpu::PICTURE, f.pipeline_cache().as_ref());
         let (_, covering) = self.shown(over);
@@ -738,7 +751,10 @@ impl Stage {
                 gpu.painters[kind] = painter.map_or(Made::Never, Made::Ready);
                 f.note_pipeline_compiled();
                 let over = behind.filter(|_| asks(kind).any(|slot| slot.fills(feed.window)));
-                fades[kind] = (!feed.still).then_some(Fade { over, left: Fade::LONG });
+                // The chosen one, there before the gradient has begun to go, comes in under it, as fast as that goes.
+                let chosen = feed.background.now.kind.live() == Some(kind);
+                let soon = chosen && feed.gradient.as_ref().is_some_and(|(_, gone)| *gone < 0.2);
+                fades[kind] = (!feed.still && !soon).then_some(Fade { over, left: Fade::LONG });
             }
         }
         let next = |gpu: &Gpu| {
@@ -776,7 +792,10 @@ impl Stage {
     /// Before the window is drawn: moves each kind that has a slot on by this
     /// frame and draws its picture if one is due. True while anything still
     /// moves, which is the compositor's reason to ask for another frame.
-    pub(crate) fn prepare(&mut self, f: &mut Frame<'_, Tint>, slots: &[Slot], feed: &Feed, heard: &[SpectrumFrame]) -> bool {
+    ///
+    /// `whole` is what the window lays its own pictures with. After Gradient nothing is left here of what lays a
+    /// background's, and the window stood still for the shaders of that.
+    pub(crate) fn prepare(&mut self, f: &mut Frame<'_, Tint>, whole: &Blit, slots: &[Slot], feed: &Feed, heard: &[SpectrumFrame]) -> bool {
         self.placed.clear();
         let first = !std::mem::replace(&mut self.open, true);
         if slots.is_empty() {
@@ -784,9 +803,13 @@ impl Stage {
             return false;
         }
         let key = f.device_key();
-        if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
+        // Only a device that went away has the window wait for what is being made on it: after Gradient there is nothing
+        // here either, and Direct3D may be at the shader of the kind before that for seconds.
+        if self.gpu.as_ref().is_some_and(|gpu| gpu.key != key) || self.making.as_ref().is_some_and(|making| making.key != key) {
             self.release();
-            self.gpu = Some(Gpu::new(f.device, f.encoder, key));
+        }
+        if self.gpu.is_none() {
+            self.gpu = Some(Gpu::new(f.device, f.encoder, key, whole.twin(), feed.gradient.as_ref().map(|(last, _)| last.clone())));
         }
         let cache = f.pipeline_cache();
         let (device, linear) = (f.device, !f.srgb_blend());
@@ -804,16 +827,13 @@ impl Stage {
             gpu.blit.set_window(feed.window);
             // What the app itself asks for is whole. The rest is made for the first slot that isn't.
             let cut = linear || slots.iter().any(|slot| !slot.fills(feed.window));
-            let formats = [f.format, f.ui.layer_format()];
-            for format in formats {
-                gpu.blit.whole_ready(device, format, cache.as_ref());
-                if cut {
-                    gpu.blit.ready(device, format, cache.as_ref());
-                }
+            gpu.blit.whole_ready(device, f.format, cache.as_ref());
+            if cut {
+                gpu.blit.all_ready(device, [f.format, f.ui.layer_format()], cache.as_ref());
             }
             for kind in 0..LIVE {
                 if let Some(sheet) = gpu.sheet_mut(kind) {
-                    sheet.ready(device, formats, cache.as_ref());
+                    sheet.ready(device, f.format, cache.as_ref());
                 }
             }
             let mut ask = |kind: usize, [width, height]: [f32; 2]| {
@@ -871,13 +891,10 @@ impl Stage {
             self.fades[kind] = fade;
             moving |= flowing || fade.is_some();
             let gpu = self.gpu.as_mut().expect("made above");
-            if gpu.pictures[kind].as_ref().is_none_or(|(canvas, _)| canvas.size != size) {
+            if gpu.pictures[kind].as_ref().is_none_or(|(canvas, ..)| canvas.size != size) {
                 let canvas = Canvas::new(device, "backdrop", size, gpu::PICTURE);
                 let picture = gpu.blit.picture(device, &canvas.view);
-                if let Some(sheet) = gpu.sheet_mut(kind) {
-                    sheet.put_over(device, &canvas.view);
-                }
-                gpu.pictures[kind] = Some((canvas, picture));
+                gpu.pictures[kind] = Some((canvas, picture, None));
                 self.drawn[kind] = None;
             }
             // The picture: at the kind's own rate while it moves, once more whenever what a
@@ -904,7 +921,7 @@ impl Stage {
             self.drawn[kind] = Some(drawn);
             self.version += 1;
             self.versions[kind] = self.version;
-            let (Some((canvas, _)), Made::Ready(painter)) = (&gpu.pictures[kind], &mut gpu.painters[kind]) else { continue };
+            let (Some((canvas, ..)), Made::Ready(painter)) = (&gpu.pictures[kind], &mut gpu.painters[kind]) else { continue };
             let scale = size[1] as f32 / points[1].max(1.0);
             match painter {
                 Painter::Mercury(renderer) => {
@@ -935,17 +952,25 @@ impl Stage {
             let dusk = if fills { feed.dusk } else { [0.0; 4] };
             let size = gpu.shown(shown).1;
             // Whatever fills the window is at its full strength, and no picture has a gap in it.
-            let way = match shown.filter(|_| fills && !linear).and_then(|kind| Some((kind, gpu.sheet_mut(kind)?))) {
-                Some((kind, sheet)) => {
-                    let share = 1.0 - self.fades[kind].map_or(0.0, Fade::veil);
-                    let rough = self.motions[kind - 1].rough(feed.window[0] / feed.window[1].max(1.0), feed.scale, share);
-                    sheet.tell(device, f.queue, rough, size, feed.window, dusk);
-                    Way::Rough
+            // Rough glass comes with its own kind, and goes with it under the next one.
+            let glass = shown.filter(|_| fills && !linear).and_then(|kind| {
+                let under = self.fades[kind].and_then(|fade| Some((fade.over?, fade.veil())));
+                let (of, share) = [Some((kind, 1.0)), under].into_iter().flatten().find(|(of, _)| gpu.sheet(*of).is_some())?;
+                Some((kind, of, share * (1.0 - self.fades[of].map_or(0.0, Fade::veil))))
+            });
+            let way = match glass {
+                Some((kind, of, share)) => {
+                    let rough = self.motions[of - 1].rough(feed.window[0] / feed.window[1].max(1.0), feed.scale, share);
+                    if let Some(sheet) = gpu.sheet_over(device, of, kind) {
+                        sheet.tell(device, f.queue, number, rough, size, feed.window, dusk);
+                    }
+                    Way::Rough(of, slot.share)
                 }
-                None if fills && !linear => Way::Whole,
+                None if fills && !linear => Way::Whole(slot.share),
                 None => Way::Cut,
             };
-            if way != Way::Rough {
+            if !matches!(way, Way::Rough(..)) {
+                let strength = strength * slot.share;
                 let place = Place { rect: slot.rect, window: feed.window, radius: slot.radius, strength, grain: 0.0, dusk };
                 let buffer = gpu.blit.slot(device, number).clone();
                 f.write_buffer(&buffer, 0, bytemuck::cast_slice(&place.floats(size, linear)));
@@ -967,8 +992,8 @@ impl Stage {
     pub(crate) fn picture(&self, kind: Backdrop) -> Option<(&rune_gpu::TextureView, u64, [u32; 2])> {
         let (gpu, kind) = (self.gpu.as_ref()?, kind.live()?);
         let shown = if gpu.can_draw(kind) { Some(kind) } else { self.behind };
-        let picture = shown.and_then(|kind| gpu.pictures[kind].as_ref().map(|(canvas, _)| (&canvas.view, self.versions[kind], canvas.size)));
-        Some(picture.unwrap_or((&gpu.ground.0, 0, [1, 1])))
+        let picture = shown.and_then(|kind| gpu.pictures[kind].as_ref().map(|(canvas, ..)| (&canvas.view, self.versions[kind], canvas.size)));
+        Some(picture.unwrap_or((&gpu.ground.0.view, 0, gpu.ground.0.size)))
     }
 
     /// Seconds since what fills the window was drawn.
@@ -994,10 +1019,10 @@ impl Stage {
         let picture = gpu.shown(shown).0;
         match way {
             Way::Cut => gpu.blit.draw(pass, format, origin, number, picture),
-            Way::Whole => gpu.blit.lay(pass, format, origin, number, picture),
-            Way::Rough => {
-                if let Some(sheet) = shown.and_then(|kind| gpu.sheet(kind)) {
-                    sheet.draw(pass, format, origin);
+            Way::Whole(share) => gpu.blit.lay(pass, format, origin, number, picture, share),
+            Way::Rough(of, share) => {
+                if let (Some(sheet), Some((.., Some(behind)))) = (gpu.sheet(of), shown.and_then(|kind| gpu.pictures[kind].as_ref())) {
+                    sheet.draw(pass, format, origin, number, behind, share);
                 }
             }
         }
@@ -1021,6 +1046,8 @@ mod tests {
         ui: Renderer,
         off: Offscreen,
         runtime: Runtime<Tint>,
+        /// The window's own.
+        whole: Blit,
         stage: Stage,
         playing: bool,
         look: Background,
@@ -1028,6 +1055,8 @@ mod tests {
         cover: [[f32; 3]; 4],
         /// What the analyzer says in every frame.
         heard: Vec<SpectrumFrame>,
+        /// The window's gradient on its way out, and how much of it has gone.
+        gradient: Option<(Canvas, f32)>,
         /// The last frame, read back.
         pixels: Vec<u8>,
     }
@@ -1042,8 +1071,10 @@ mod tests {
             runtime.frame(0.0);
             let (ui, off) = (Renderer::new(&card.device, OFFSCREEN_FORMAT), Offscreen::new(&card.device, 320, 200));
             let stage = Stage { make, ..Stage::default() };
+            let mut whole = Blit::new(&card.device);
+            whole.whole_ready(&card.device, OFFSCREEN_FORMAT, None);
             let (look, cover) = (Background::default(), [[0.3, 0.4, 0.8]; 4]);
-            Some(Rig { card, ui, off, runtime, stage, playing: true, look, cover, heard: Vec::new(), pixels: Vec::new() })
+            Some(Rig { card, ui, off, runtime, whole, stage, playing: true, look, cover, heard: Vec::new(), gradient: None, pixels: Vec::new() })
         }
 
         /// One frame with this kind behind the window: whether the stage asks for another,
@@ -1052,7 +1083,7 @@ mod tests {
             let mut encoder = self.card.device.create_command_encoder(&Default::default());
             let size = (self.off.width, self.off.height);
             let window = [size.0 as f32, size.1 as f32];
-            let slots = [Slot { index: 0, kind, rect: [0.0, 0.0, window[0], window[1]], radius: 0.0 }];
+            let slots = [Slot { index: 0, kind, rect: [0.0, 0.0, window[0], window[1]], radius: 0.0, share: 1.0 }];
             let feed = Feed {
                 dt: Rig::FRAME,
                 refresh: None,
@@ -1072,6 +1103,7 @@ mod tests {
                 clear: false,
                 dusk: [0.0; 4],
                 slow: false,
+                gradient: self.gradient.clone(),
             };
             let mut frame = Frame {
                 device: &self.card.device,
@@ -1085,7 +1117,7 @@ mod tests {
                 rt: &mut self.runtime,
                 ui: &mut self.ui,
             };
-            let more = self.stage.prepare(&mut frame, &slots, &feed, &self.heard);
+            let more = self.stage.prepare(&mut frame, &self.whole, &slots, &feed, &self.heard);
             {
                 let mut pass = gpu::onto(frame.encoder, frame.target);
                 self.stage.draw(&mut pass, 0, OFFSCREEN_FORMAT, [0.0; 2]);
@@ -1180,6 +1212,44 @@ mod tests {
         }
     }
 
+    /// Somebody goes through the picker quickly, from Gradient: the second background is there when the third has begun
+    /// to come. It took the gradient's place in its slot, which was still most of the window, from one picture to the next.
+    #[test]
+    fn a_kind_that_is_there_when_the_next_has_been_chosen_comes_as_softly() {
+        let Some(mut rig) = Rig::new(making::painter) else { return };
+        rig.stage.open();
+        let card = gpu::Card::testing(&rig.card);
+        let view = card.handing(|encoder| gpu::pixel(&card.device, encoder, "gradient", rune_gpu::Color::BLACK));
+        rig.gradient = Some((Canvas { size: [1, 1], view }, 0.1));
+        rig.look.now.kind = Backdrop::Fluid;
+        rig.frame(Backdrop::Prism);
+        let before = rig.pixels.clone();
+        let steps: Vec<f32> = rig.until(Backdrop::Prism).iter().map(|frame| frame.2).collect();
+        let (step, whole) = (steps.iter().copied().fold(0.0, f32::max), apart(&before, &rig.pixels));
+        assert!(whole > 0.02 && step < 0.3 * whole, "the slot changes by {step} of {whole} in one frame: {steps:.3?}");
+    }
+
+    /// The dust on Prism's light is in the glass before its picture. The next background faded in out of the picture alone,
+    /// if its shaders took longer than its slot to come in, and the dust was gone at once from all of the window.
+    #[test]
+    fn rough_glass_goes_as_softly_as_the_background_behind_it() {
+        let Some(mut rig) = Rig::new(making::painter) else { return };
+        // How far a pixel is from the one beside it, on average: Fluid has nothing small in it.
+        let grain = |rig: &Rig| {
+            let green: Vec<f32> = rig.pixels.as_chunks::<4>().0.iter().map(|p| f32::from(p[1])).collect();
+            green.chunks(rig.off.width as usize).flat_map(|row| row.windows(2).map(|two| (two[0] - two[1]).abs())).sum::<f32>() / green.len() as f32
+        };
+        rig.until(Backdrop::Prism);
+        (0..60).for_each(|_| _ = rig.frame(Backdrop::Prism));
+        let mut seen = vec![grain(&rig)];
+        while rig.shown() != Some(Backdrop::Fluid) || rig.stage.fades.iter().any(Option::is_some) {
+            rig.paced(Backdrop::Fluid);
+            seen.push(grain(&rig));
+        }
+        let (all, step) = (seen[0] - seen[seen.len() - 1], seen.windows(2).map(|two| two[0] - two[1]).fold(0.0, f32::max));
+        assert!(all > 1.0 && step < 0.3 * all, "{step} of {all} goes in one frame: {seen:.2?}");
+    }
+
     #[test]
     fn no_other_background_has_the_window_make_a_shader() {
         let Some(mut rig) = Rig::new(making::painter) else { return };
@@ -1189,6 +1259,10 @@ mod tests {
             rig.until(kind);
             assert_eq!(gpu::MADE_HERE.get(), before, "the window stood still for one of {kind:?}'s");
         }
+        // A window on Gradient has let all of them go.
+        rig.stage.forget();
+        rig.until(Backdrop::Mercury);
+        assert_eq!(gpu::MADE_HERE.get(), before, "the window stood still after Gradient");
     }
 
     #[test]
@@ -1258,6 +1332,32 @@ mod tests {
         }
         rig.stage.forget();
         assert!(rig.stage.making.is_none() && rig.stage.gpu.is_none());
+    }
+
+    /// On Gradient the window keeps nothing, for there is nothing to draw. What was being made before it is at its
+    /// shader yet, for which Direct3D may take seconds, and the next choice stood still until that was through.
+    #[test]
+    fn a_choice_after_gradient_does_not_wait_for_what_was_being_made_before_it() {
+        static LET_ON: AtomicUsize = AtomicUsize::new(0);
+        /// Beams is at a shader for as long as the test wants, and nobody can stop it there.
+        fn held(card: &gpu::Card, kind: usize, gone: Gone<'_>) -> Option<Painter> {
+            let began = Instant::now();
+            while Some(kind) == Backdrop::Beams.live() && LET_ON.load(Ordering::Relaxed) == 0 && began.elapsed() < Duration::from_secs(8) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            making::painter(card, kind, gone)
+        }
+        let Some(mut rig) = Rig::new(held) else { return };
+        rig.until(Backdrop::Mercury);
+        rig.frame(Backdrop::Beams);
+        assert!(rig.stage.making.is_some());
+        rig.stage.forget();
+        let began = Instant::now();
+        rig.frame(Backdrop::Fluid);
+        let stood = began.elapsed();
+        LET_ON.store(1, Ordering::Relaxed);
+        assert!(stood < Duration::from_secs(4), "the window stood still for {stood:?}");
+        rig.until(Backdrop::Fluid);
     }
 
     #[test]

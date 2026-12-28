@@ -3,7 +3,7 @@
 use super::*;
 use rune::{Key, KeyEvent, Mods};
 use tint_ui::model::Loadable;
-use tint_ui::navigation::Route;
+use tint_ui::navigation::{Route, Service};
 use tint_ui::search::{History, Past};
 
 fn write(runtime: &mut Runtime<Tint>, text: &str) {
@@ -49,9 +49,12 @@ fn what_was_found_stays_in_sight_while_the_next_is_looked_for() {
     let first = names(&runtime);
     assert_eq!(first, ["Radio Silence", "Everything in Waves", "After the Rain", "In Orbit", "Another Morning"]);
     // Another letter: the rows stay, dimmed, and can still be played.
+    let seen = |runtime: &Runtime<Tint>| runtime.presented("search-songs").map_or(0.0, |(_, seen)| seen);
     write(&mut runtime, " ");
+    assert!(seen(&runtime) > 0.9, "they went dark at a stroke");
     write(&mut runtime, "o");
     run(&mut runtime, 0.2);
+    assert!(seen(&runtime) < 0.7, "nothing says that these are the last ones");
     assert_eq!(names(&runtime), first);
     assert!(runtime.state.search.looking && there(&runtime, "search-songs") && !there(&runtime, "page-loading"));
     run(&mut runtime, 0.8);
@@ -88,17 +91,66 @@ fn a_search_that_finds_nothing_says_so_and_leaving_it_goes_back_to_the_page_it_w
 }
 
 #[test]
+fn browsing_motion_keeps_show_more_in_place_until_the_next_songs_arrive() {
+    for keys in [false, true] {
+        let mut runtime = searching();
+        write(&mut runtime, "a");
+        run(&mut runtime, 1.0);
+        let before = rect(&runtime, "search-more");
+        let both = |runtime: &Runtime<Tint>| there(runtime, "search-next") && there(runtime, "search-loading-more");
+        if keys {
+            runtime.update(|_, tx| tx.focus("search-more", true));
+            runtime.frame(FRAME);
+            key(&mut runtime, Key::Enter);
+        } else {
+            tap(&mut runtime, "search-more");
+        }
+        run(&mut runtime, 0.04);
+        assert!(runtime.state.search.results.ready().unwrap().loading_more);
+        assert_eq!(both(&runtime), !keys);
+        run(&mut runtime, 0.2);
+        assert_eq!(rect(&runtime, "search-more"), before);
+        assert_eq!(names(&runtime).len(), 5);
+        tap(&mut runtime, "search-more");
+        run(&mut runtime, 0.24);
+        assert_eq!(names(&runtime).len(), 10);
+        assert_eq!(both(&runtime), !keys);
+        run(&mut runtime, 0.2);
+        assert_eq!(rect(&runtime, "search-more"), before);
+        assert!(!there(&runtime, "search-loading-more"));
+    }
+}
+
+#[test]
 fn a_song_that_was_found_is_played_among_the_others_and_more_of_them_can_be_asked_for() {
     let mut runtime = searching();
     write(&mut runtime, "in");
     run(&mut runtime, 1.0);
     assert_eq!(names(&runtime).len(), 5);
     tap(&mut runtime, "search-more");
-    run(&mut runtime, 0.4);
+    run(&mut runtime, 0.8);
     assert!(names(&runtime).len() > 5 && !there(&runtime, "search-more"));
     let (name, id) = runtime.state.search.results.ready().map(|results| (results.songs[2].track.name.clone(), results.songs[2].id)).expect("songs");
     tap(&mut runtime, &format!("row-{id}-number"));
     assert_eq!(runtime.state.player.track.as_ref().map(|track| &track.name), Some(&name));
+}
+
+/// The field keeps the keyboard while a song's menu is opened with the mouse, and got it back when the menu went:
+/// with that Search was open again, over the page that had been picked.
+#[test]
+fn the_menu_of_a_song_that_was_found_leads_to_its_album_and_its_artist() {
+    for id in ["album", "artist-0"] {
+        let mut runtime = searching();
+        write(&mut runtime, "in orbit");
+        run(&mut runtime, 1.0);
+        assert!(runtime.state.search.field.focused);
+        let song = runtime.state.search.results.ready().expect("songs").songs[0].clone();
+        let (album, artist) = (song.track.album.and_then(|album| album.uri), song.track.artists[0].uri.clone());
+        right(&mut runtime, &format!("row-{}", song.id));
+        pick(&mut runtime, id);
+        run(&mut runtime, 0.6);
+        assert_eq!(runtime.state.nav.current().uri(Service::Spotify), if id == "album" { album } else { artist }, "{id}");
+    }
 }
 
 /// What stands in the list of what was searched for, from its top.

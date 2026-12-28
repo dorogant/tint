@@ -21,6 +21,10 @@ pub mod system;
 #[path = "youtube/windows.rs"]
 pub mod system;
 #[cfg(test)]
+#[cfg_attr(not(windows), allow(dead_code))]
+#[path = "youtube/made_up.rs"]
+pub mod made_up;
+#[cfg(test)]
 #[path = "youtube/tests.rs"]
 mod tests;
 
@@ -59,10 +63,8 @@ const AHEAD: f64 = 1.0;
 const STARTS: f64 = 3.0;
 /// And the site has nothing to say of the next song for most of a second.
 const SKIPS: f64 = 4.0;
-
-/// A volume slider of the site's shows whole steps of five in a hundred. A place
-/// within one of Tint's own level is that level read back, and not a new choice.
-const SLIDER_STEP: f64 = 0.026;
+/// After the end of a song the site has taken up to 1.1 s to begin with the next one.
+const ENDS: f64 = 1.5;
 
 /// `Event::Key` for F11, which has no letter.
 const FULL_SCREEN: char = '\u{11}';
@@ -233,8 +235,6 @@ struct Site {
     /// Another service has the sound. The page keeps quiet until the listener
     /// presses something in it, or the next video would start by itself over Spotify.
     quiet: bool,
-    /// Where the site's own volume slider was at the last report.
-    slider: Option<f64>,
     /// What this loading of the page was last told of Tint's look (`look`).
     look: Option<f64>,
     /// What this loading of the page was last told of its volume (`hush`).
@@ -255,8 +255,6 @@ impl Site {
     }
 
     fn forget_document(&mut self) {
-        self.quiet = false;
-        self.slider = None;
         if let Some(document) = self.document.take() {
             self.past.push_back(document);
             // A sign-in goes through a handful of pages.
@@ -274,9 +272,7 @@ impl Site {
         if self.past.iter().any(|past| past == document) {
             return false;
         }
-        let quiet = self.quiet;
         self.forget_document();
-        self.quiet = quiet;
         self.document = Some(document.to_owned());
         true
     }
@@ -290,6 +286,8 @@ enum Ahead {
     Seek,
     /// To the song before or after this one.
     Skip,
+    /// This one has ended, and the site goes on by itself if it has another.
+    Over,
 }
 
 impl Ahead {
@@ -298,6 +296,7 @@ impl Ahead {
             Ahead::Start => STARTS,
             Ahead::Pause | Ahead::Seek => AHEAD,
             Ahead::Skip => SKIPS,
+            Ahead::Over => ENDS,
         }
     }
 }
@@ -311,8 +310,8 @@ struct Song {
     news: bool,
     fresh: bool,
     seeked: bool,
-    /// The listener has moved the site's own volume here.
-    slid: Option<f64>,
+    /// The listener has made the player this loud on the site's own bar.
+    volume: Option<f64>,
     ahead: Option<(Ahead, f64)>,
 }
 
@@ -421,7 +420,7 @@ impl YouTube {
         let page = (self.make)(Place { slot, folder, line: line.clone(), address });
         shown.stage = if page.is_some() { Stage::Loading } else { Stage::Failed };
         self.site = page.map(|page| Site {
-            page, line, reached: false, before: None, document: None, past: VecDeque::new(), quiet: false, slider: None, look: None, order: None, shaped: false, clear: false, zoom: 1.0,
+            page, line, reached: false, before: None, document: None, past: VecDeque::new(), quiet: false, look: None, order: None, shaped: false, clear: false, zoom: 1.0,
         });
         // The page may have to be looked after from here on, and the time of the
         // next poll was settled before this was asked for.
@@ -506,7 +505,7 @@ impl YouTube {
     /// Spotify has the sound now.
     pub fn stop(&mut self) {
         self.song = None;
-        if let Some(site) = &mut self.site {
+        if let Some(site) = self.site.as_mut().filter(|site| !site.quiet) {
             site.quiet = true;
             site.page.control("yield", 0.0, 0);
             site.page.pause();
@@ -550,7 +549,8 @@ impl YouTube {
                 self.song = None;
                 (site.look, site.order) = (None, None);
                 // A sign-in is Google's own page, and black on nothing can't be read.
-                site.see_through(!state.settings.youtube_original && host == address::PLAYER);
+                shown.bare = !state.settings.youtube_original && host == address::PLAYER;
+                site.see_through(shown.bare);
                 (shown.strange, shown.place, shown.advert, shown.signed_in) = (false, None, false, None);
                 shown.site_bar = false;
                 shown.host = Some(host);
@@ -582,6 +582,11 @@ impl YouTube {
                 state.nav.show_service(if key == '1' { Service::Spotify } else { Service::YouTubeMusic });
             }
             Event::Key(FULL_SCREEN) => state.full_screen_asked = true,
+            Event::Key(',') => state.settings_asked = true,
+            Event::Key(key @ ('s' | 'r')) => {
+                self.pressed.push_back(if key == 's' { Command::Shuffle } else { Command::CycleRepeat });
+                return false;
+            }
             Event::Key(key @ ('3' | '4')) => state.nav.show(if key == '3' { Surface::NowPlaying } else { Surface::Lyrics }),
             Event::Key(key) => {
                 match key {
@@ -604,7 +609,8 @@ impl YouTube {
     /// Has the page wear Tint's look or the site's own, as the settings have it now.
     fn dress(&mut self, state: &State) {
         let Some(site) = &mut self.site else { return };
-        let ours = !state.settings.youtube_original;
+        // The page that a failed loading left there has no bar of Tint's over it, and needs its own.
+        let ours = !state.settings.youtube_original && state.youtube.stage != Stage::Failed;
         let look = if ours { f64::from(tint_ui::theme::accent_hex()) } else { -1.0 };
         // A listener who never asked for it has the site's page left alone.
         let bare = !ours && site.look.is_none_or(|before| before < 0.0);
@@ -639,6 +645,9 @@ impl YouTube {
             Some(Said::Begun) => {
                 // Told before there was a script to hear it, it hasn't heard it.
                 (site.look, site.order) = (None, None);
+                if site.quiet {
+                    site.page.control("yield", 0.0, 0);
+                }
                 return false;
             }
             Some(Said::Pressed { document, command }) => {
@@ -664,7 +673,9 @@ impl YouTube {
                     return false;
                 }
                 site.see_through(on.is_some() && state.youtube.host.as_deref() == Some(address::PLAYER));
-                return put(&mut state.youtube.strange, on.is_none()) | put(&mut state.youtube.place, on.flatten()) | put(&mut state.youtube.site_bar, site_bar);
+                let shown = &mut state.youtube;
+                return put(&mut shown.bare, false) | put(&mut shown.strange, on.is_none()) | put(&mut shown.place, on.flatten())
+                    | put(&mut shown.site_bar, site_bar);
             }
             None => return false,
         };
@@ -672,20 +683,21 @@ impl YouTube {
             return false;
         }
         let before = self.song.take().filter(|song| song.report.document == report.document);
-        let slid = report.slider.filter(|slider| site.slider.is_some_and(|before| before != *slider));
-        site.slider = report.slider.or(site.slider);
+        // One that was paused and then moved to its end has none coming after it.
+        let over = report.state == Sounding::Ended && state.player.transport.playback != Playback::Paused
+            && before.as_ref().is_some_and(|song| song.report.state != Sounding::Ended || song.report.turn < report.turn);
         self.song = match before {
             // A page takes the sound by playing, not by having something it could play.
             None if report.state != Sounding::Playing => None,
-            None => Some(Song { at: state.now, seeked: false, news: true, fresh: true, slid: None, ahead: None, report }),
+            None => Some(Song { at: state.now, seeked: false, news: true, fresh: true, volume: None, ahead: None, report }),
             Some(song) if report.turn < song.report.turn => Some(song),
             Some(song) => Some(Song {
                 at: state.now,
                 news: true,
                 fresh: song.fresh || report.turn > song.report.turn,
                 seeked: song.seeked || report.seeked,
-                slid: slid.or(song.slid),
-                ahead: song.ahead.filter(|_| report.turn == song.report.turn),
+                volume: report.volume.or(song.volume),
+                ahead: if over { Some((Ahead::Over, state.now + ENDS)) } else { song.ahead.filter(|_| report.turn == song.report.turn) },
                 report,
             }),
         };
@@ -711,7 +723,7 @@ impl YouTube {
             player.lyrics = Lyrics::None;
             if player.service != Service::YouTubeMusic {
                 player.service = Service::YouTubeMusic;
-                player.notice = None;
+                (player.notice, player.context) = (None, None);
                 // The one before may have been another device's.
                 player.volume = state.settings.volume;
                 player.volume_available = true;
@@ -738,10 +750,15 @@ impl YouTube {
             Ahead::Seek => !seeked,
             // A song that goes on has none after it, and one begun anew none before it.
             Ahead::Skip => !seeked && !(playback == Playback::Playing && position_ms > shown + DRIFT_MS),
+            Ahead::Over => report.state == Sounding::Ended,
         });
         let ahead = song.ahead.map(|(what, _)| what);
-        let playback = if ahead.is_some_and(|what| what != Ahead::Seek) { player.transport.playback } else { playback };
-        let position_ms = if ahead.is_some_and(|what| what != Ahead::Pause) { shown } else { position_ms };
+        let playback = match ahead {
+            None | Some(Ahead::Seek) => playback,
+            Some(Ahead::Over) => Playback::Loading,
+            Some(Ahead::Start | Ahead::Pause | Ahead::Skip) => player.transport.playback,
+        };
+        let position_ms = if matches!(ahead, None | Some(Ahead::Pause | Ahead::Over)) { position_ms } else { shown };
         // The site shuffles what is queued; it has no shuffle that stays on.
         changed |= put(&mut player.transport, Transport { playback, shuffle: None, repeat: report.repeat });
         let running = playback == Playback::Playing;
@@ -750,8 +767,8 @@ impl YouTube {
             changed = true;
         }
         // Moved on the site's own page, its volume is a choice like one made on Tint's bar.
-        if let Some(slider) = song.slid.take().filter(|slider| (slider - amplitude(player.volume)).abs() > SLIDER_STEP) {
-            player.volume = level(slider);
+        if let Some(volume) = song.volume.take() {
+            player.volume = level(volume);
             state.settings.volume = player.volume;
             self.told = Some(player.volume);
             changed = true;

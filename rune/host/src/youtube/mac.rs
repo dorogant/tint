@@ -6,17 +6,17 @@ use super::address::{self, Destination};
 use super::{Event, Line, Page, Place, SCRIPT};
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::NSView;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2_app_kit::{NSResponder, NSView};
 use objc2_foundation::{
     NSBundle, NSDate, NSDictionary, NSError, NSKeyValueChangeKey, NSKeyValueChangeNewKey, NSKeyValueObservingOptions, NSNumber,
     NSObjectNSKeyValueObserverRegistration, NSProcessInfo, NSString, NSURL, NSURLErrorCancelled, NSURLRequest, NSUUID, ns_string,
 };
 use objc2_web_kit::{
     WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy,
-    WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKUIDelegate, WKUserContentController, WKUserScript, WKUserScriptInjectionTime,
+    WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::c_void;
@@ -51,6 +51,8 @@ pub fn make(place: Place) -> Option<Box<dyn Page>> {
 pub struct Web {
     pub view: Retained<WKWebView>,
     ears: Retained<Ears>,
+    /// Kept here, for the web view doesn't.
+    _between: Retained<Between>,
     store: Retained<WKWebsiteDataStore>,
     line: Arc<Line>,
     mtm: MainThreadMarker,
@@ -70,10 +72,12 @@ impl Web {
         let container: &NSView = unsafe { handle.ns_view.cast().as_ref() };
         let ears = Ears::new(place.line.clone(), mtm);
         // SAFETY: everything here is WebKit's documented use on the main thread, which
-        // `mtm` proves. WebKit doesn't keep its delegate: `Web` does, and takes it back in `drop`.
+        // `mtm` proves. WebKit doesn't keep its delegates: `Web` does, and takes them back in `drop`.
         let view = unsafe {
             let configuration = WKWebViewConfiguration::new(mtm);
             configuration.setWebsiteDataStore(&store);
+            // Only what the listener has pressed may ask for a window: see `opened`.
+            configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
             configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&browser_name(safari().as_deref(), system()))));
             // A world of the script's own: it sees the page, and the page can't see it.
             let world = WKContentWorld::defaultClientWorld(mtm);
@@ -90,6 +94,7 @@ impl Web {
             controller.addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*ears), &world, &NSString::from_str(HANDLER));
             let view = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), container.bounds(), &configuration);
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*ears)));
+            view.setUIDelegate(Some(ProtocolObject::from_ref(&*ears)));
             let object: &NSObject = &view;
             for path in WATCHED {
                 object.addObserver_forKeyPath_options_context(&ears, &NSString::from_str(path), NSKeyValueObservingOptions::New, std::ptr::null_mut());
@@ -99,7 +104,10 @@ impl Web {
             view
         };
         container.addSubview(&view);
-        Some(Web { view, ears, store, line: place.line.clone(), mtm })
+        let between = Between::new(container, mtm);
+        // SAFETY: `Web` keeps it for as long as the web view knows it, as `drop` has it.
+        unsafe { view.setNextResponder(Some(&between)) };
+        Some(Web { view, ears, _between: between, store, line: place.line.clone(), mtm })
     }
 
     fn address(&self) -> Option<String> {
@@ -125,7 +133,9 @@ impl Page for Web {
     }
 
     fn pause(&self) {
+        // The web view's own way is there before the script is, and the script knows a song that is still to come.
         unsafe { self.view.pauseAllMediaPlaybackWithCompletionHandler(None) };
+        self.control("pause", 0.0, 0);
     }
 
     fn go(&self, address: &str) {
@@ -182,6 +192,7 @@ impl Drop for Web {
                 object.removeObserver_forKeyPath(&self.ears, &NSString::from_str(path));
             }
             self.view.setNavigationDelegate(None);
+            self.view.setUIDelegate(None);
             let controller = self.view.configuration().userContentController();
             controller.removeScriptMessageHandlerForName_contentWorld(&NSString::from_str(HANDLER), &WKContentWorld::defaultClientWorld(self.mtm));
             controller.removeAllUserScripts();
@@ -190,6 +201,7 @@ impl Drop for Web {
             // Whoever may still hold the view holds an empty page.
             self.view.loadHTMLString_baseURL(ns_string!(""), None);
             self.view.removeFromSuperview();
+            self.view.setNextResponder(None);
         }
     }
 }
@@ -220,7 +232,7 @@ define_class!(
     unsafe impl WKNavigationDelegate for Ears {
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn asked(&self, view: &WKWebView, action: &WKNavigationAction, decide: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
-            let allowed = self.allows(view, action);
+            let allowed = self.allows(view, action, false);
             decide.call((if allowed { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
         }
 
@@ -259,6 +271,16 @@ define_class!(
         }
     }
 
+    unsafe impl WKUIDelegate for Ears {
+        /// The page's script asks for a window, as the buttons under the site's Share do. A link that asks for one never
+        /// gets here: `asked` has answered it.
+        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+        fn opened(&self, view: &WKWebView, _: &WKWebViewConfiguration, action: &WKNavigationAction, _: &WKWindowFeatures) -> Option<Retained<WKWebView>> {
+            self.allows(view, action, true);
+            None
+        }
+    }
+
     impl Ears {
         /// The page's history grew or ran out, or its address is another.
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
@@ -277,6 +299,58 @@ define_class!(
         }
     }
 );
+
+define_class!(
+    /// Stands between the web view and Rune's views, for the sake of the menu bar. A key with ⌘ is the page's first, and
+    /// one it has no use for goes to the menus, but only if nothing behind the page claims the order that AppKit makes
+    /// of such a key, `noop:`. Rune's view claims every order. With the keyboard in the page neither Tint's own keys did
+    /// anything, nor Copy and Paste, nor ⌘Q. It takes Undo and Redo too, for fields of its own.
+    // SAFETY: NSResponder may be subclassed on the main thread, and this has no `Drop` of its own.
+    #[unsafe(super(NSResponder))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Retained<NSView>]
+    struct Between;
+
+    impl Between {
+        #[unsafe(method(doCommandBySelector:))]
+        fn order(&self, order: Sel) {
+            let behind = self.ivars();
+            // SAFETY: every responder has the method, and both are asked on the main thread.
+            unsafe {
+                match behind.window().filter(|_| order == sel!(noop:)) {
+                    Some(window) => msg_send![&window, doCommandBySelector: order],
+                    None => msg_send![behind, doCommandBySelector: order],
+                }
+            }
+        }
+
+        #[unsafe(method(undo:))]
+        fn undo(&self, _: Option<&AnyObject>) {
+            if let Some(steps) = self.undoManager() {
+                steps.undo();
+            }
+        }
+
+        #[unsafe(method(redo:))]
+        fn redo(&self, _: Option<&AnyObject>) {
+            if let Some(steps) = self.undoManager() {
+                steps.redo();
+            }
+        }
+    }
+);
+
+impl Between {
+    fn new(behind: &NSView, mtm: MainThreadMarker) -> Retained<Between> {
+        let this = Between::alloc(mtm).set_ivars(behind.retain());
+        // SAFETY: `init` of NSResponder, which takes nothing. All else that comes goes on to the view, which it keeps.
+        unsafe {
+            let this: Retained<Between> = msg_send![super(this), init];
+            this.setNextResponder(Some(behind));
+            this
+        }
+    }
+}
 
 /// Where what WebKit says goes, and what of it was said last.
 struct Told {
@@ -317,10 +391,11 @@ impl Ears {
         }
     }
 
-    fn allows(&self, view: &WKWebView, action: &WKNavigationAction) -> bool {
+    /// `opened`: by a script, which WebKit doesn't say, but which was let do it because the listener has pressed something.
+    fn allows(&self, view: &WKWebView, action: &WKNavigationAction, opened: bool) -> bool {
         // SAFETY: read on the main thread, where WebKit asks.
         let (frame, kind, request) = unsafe { (action.targetFrame(), action.navigationType(), action.request()) };
-        let link = kind == WKNavigationType::LinkActivated;
+        let link = opened || kind == WKNavigationType::LinkActivated;
         // What a page puts inside itself is its own.
         if frame.as_ref().is_some_and(|frame| !unsafe { frame.isMainFrame() }) {
             return true;

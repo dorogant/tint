@@ -57,6 +57,20 @@ fn a_copy_that_knows_of_no_releases_says_nothing_of_them() {
     assert!(!says(&mut runtime, "0.5.0"));
 }
 
+/// It vanished and faded in again when a group came to stand over it.
+#[test]
+fn what_stands_under_the_updates_is_the_same_with_them_and_without() {
+    let mut runtime = about(SIZE, |updates| updates.on = false);
+    let place = |runtime: &Runtime<Tint>| {
+        let elements = runtime.elements();
+        elements.iter().find(|element| element.text.as_deref().is_some_and(|text| text.starts_with("Offline downloads"))).expect("the last of the page").path.clone()
+    };
+    let before = place(&runtime);
+    runtime.update(|app, _| app.updates.on = true);
+    runtime.frame(FRAME);
+    assert_eq!(place(&runtime), before);
+}
+
 #[test]
 fn the_line_in_the_sidebar_makes_its_own_room_and_leads_to_settings() {
     for size in [MIN_SIZE, SIZE] {

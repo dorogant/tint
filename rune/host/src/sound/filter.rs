@@ -168,7 +168,8 @@ impl Filter {
         for part in sound.chunks_mut(STEP * 2) {
             let wide = &mut wide[..part.len()];
             for (wide, sample) in wide.iter_mut().zip(&*part) {
-                *wide = f64::from(*sample);
+                // One that is no number would stay in the filters for good, and nothing after it be one.
+                *wide = if sample.is_finite() { f64::from(*sample) } else { 0.0 };
             }
             for (band, goal) in self.bands.iter_mut().zip(gains) {
                 if band.gain != goal {
@@ -386,6 +387,23 @@ mod tests {
         assert!((after(Effect::Reverb, 0.0) - 0.8).abs() < 0.001);
         assert!(after(Effect::Reverb, 0.0297) > 0.1 && after(Effect::Reverb, 0.0411) > 0.1);
         assert!((after(Effect::Chorus, 0.0) - 0.72).abs() < 0.001);
+    }
+
+    /// It would go round in the filters, and in an echo, until Tint is closed.
+    #[test]
+    fn a_sample_that_is_no_number_is_silence_and_the_music_goes_on() {
+        let rate = 48_000.0;
+        for voice in Effect::ALL.iter().map(|effect| with(*effect)).chain([bands(|_| 3.0)]) {
+            let mut filter = playing(voice, rate);
+            let (before, _) = measure(&mut filter, 1000.0, rate, 0.25);
+            let mut odd = [0.1f32; 512];
+            (odd[200], odd[301]) = (f32::NAN, f32::INFINITY);
+            filter.process(&mut odd);
+            assert!(odd.iter().all(|sample| sample.is_finite()), "{voice:?} lets it through");
+            let (after, _) = measure(&mut filter, 1000.0, rate, 0.25);
+            // Some effects come and go by a decibel.
+            assert!((after - before).abs() < 2.0, "{voice:?}: {before} dB before, {after} after");
+        }
     }
 
     #[test]

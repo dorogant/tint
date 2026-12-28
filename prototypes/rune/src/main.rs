@@ -329,6 +329,11 @@ const SCENES: &[app::Scene] = &[
     }),
     ("search-loading", |app| sought(app, "in", Loadable::Loading)),
     ("search", |app| sought(app, "in", Loadable::Ready(fixture::search::find("in", 5)))),
+    ("search-more", |app| {
+        let mut results = fixture::search::find("in", 5);
+        results.loading_more = true;
+        sought(app, "in", Loadable::Ready(results));
+    }),
     ("search-again", |app| {
         sought(app, "in o", Loadable::Ready(fixture::search::find("in", 5)));
         app.search.begin();
@@ -443,6 +448,10 @@ const SCENES: &[app::Scene] = &[
         app.connect.devices.iter_mut().for_each(|device| device.active = false);
         (app.connect.chosen, app.connect.remote) = (Some("phone".into()), true);
     }),
+    ("devices-refused", |app| {
+        asked(app, ConnectSection::Devices);
+        app.connect.error = Some("Couldn't switch to that device. Check that it is on and try again.".into());
+    }),
     ("devices-pairing", |app| {
         app.settings.plays_here = true;
         app.engine.stage = Stage::Pairing("Tint on Made-up Mac".into());
@@ -484,7 +493,15 @@ const SCENES: &[app::Scene] = &[
     }),
     ("settings-equalizer-off", |app| settings(app, Section::Equalizer)),
     ("settings-appearance", |app| settings(app, Section::Appearance)),
+    ("settings-fixed-accent", |app| {
+        app.settings.accent_from_cover = false;
+        settings(app, Section::Appearance);
+    }),
     ("settings-account", |app| settings(app, Section::Account)),
+    ("settings-copied", |app| {
+        app.preferences.copied_until = Some(app.now + 3.0);
+        settings(app, Section::Account);
+    }),
     ("settings-about", |app| settings(app, Section::About)),
     ("gunmetal", |app| app.settings.metal = Metal::Gunmetal),
     // Each background behind a playing song.

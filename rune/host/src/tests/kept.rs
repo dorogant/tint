@@ -1222,6 +1222,36 @@ fn liked_songs_are_there_at_once_and_only_what_spotify_lists_counts_as_liked() {
     assert!(liked.lock().unwrap()[..50].iter().all(|song| host.state.saved.get(&song_uri(song)) == Some(Kept::Liked)));
 }
 
+/// Taken out from the bar before Liked Songs was opened, a song had its heart back with the songs of the last run, and
+/// nothing could take that away again.
+#[test]
+fn a_song_taken_out_before_liked_songs_is_opened_gets_no_heart_back() {
+    let runs = Runs::new("taken-out");
+    let liked = Arc::new(Mutex::new(vec!["Voyager", "Teardrop"]));
+    let there = liked.clone();
+    let mut host = runs.first(move |request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me/tracks") => {
+            let song = |name: &&str| format!(r#"{{"added_at":null,"track":{}}}"#, track(name, "DaftPunk", "Discovery"));
+            let songs: Vec<String> = there.lock().unwrap().iter().map(song).collect();
+            Reply::json(page(&songs, songs.len(), 0, false))
+        }
+        ("DELETE", "/v1/me/library") => {
+            there.lock().unwrap().remove(0);
+            Reply::empty()
+        }
+        _ => None,
+    });
+    host.show(Route::Songs);
+    host.rest();
+    let mut host = runs.next(host);
+    host.rest();
+    host.send(Intent::SetLiked { uri: song_uri("Voyager"), liked: false });
+    host.rest();
+    host.show(Route::Songs);
+    host.rest();
+    assert_eq!((rows(&host, Library::SONGS), host.state.saved.get(&song_uri("Voyager"))), (vec!["Teardrop".to_owned()], Some(Kept::Nowhere)));
+}
+
 // MARK: Whose it is
 
 /// The account is signed out of while answers are on their way: they aren't there for the next one.

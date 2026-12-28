@@ -6,11 +6,12 @@
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-use url::Url;
+use url::{Position, Url};
 
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -46,8 +47,8 @@ pub struct Source {
     musicbrainz: Url,
     listenbrainz: Url,
     rest: Duration,
-    /// Wikidata isn't asked before this.
-    quiet: Arc<Mutex<Option<Instant>>>,
+    /// Who said to be left alone, by their address, and until when.
+    quiet: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 /// One of them didn't answer. Which one is of no matter to the listener.
@@ -143,15 +144,12 @@ impl Source {
 
     /// Nothing where it doesn't answer: MusicBrainz is asked then.
     fn ask_wikidata(&self, query: &str) -> Vec<Row> {
-        if self.quiet.lock().unwrap().is_some_and(|until| Instant::now() < until) {
-            return Vec::new();
-        }
         let mut url = self.wikidata.clone();
         url.query_pairs_mut().append_pair("format", "json").append_pair("query", query);
         match self.ask::<Rows>(&url) {
             Ok(Answer::Here(rows)) => rows.results.bindings,
             Ok(Answer::Busy(seconds)) => {
-                *self.quiet.lock().unwrap() = Some(Instant::now() + Duration::from_secs(seconds.clamp(SHORTEST_QUIET, LONGEST_QUIET)));
+                self.leave_alone(&url, seconds.max(SHORTEST_QUIET));
                 Vec::new()
             }
             Ok(Answer::Nothing) | Err(Unavailable) => Vec::new(),
@@ -173,7 +171,15 @@ impl Source {
         Err(Unavailable)
     }
 
+    fn leave_alone(&self, url: &Url, seconds: u64) {
+        let until = Instant::now() + Duration::from_secs(seconds.min(LONGEST_QUIET));
+        self.quiet.lock().unwrap().insert(url[..Position::AfterPath].to_owned(), until);
+    }
+
     fn ask<Data: DeserializeOwned>(&self, url: &Url) -> Result<Answer<Data>, Unavailable> {
+        if self.quiet.lock().unwrap().get(&url[..Position::AfterPath]).is_some_and(|until| Instant::now() < *until) {
+            return Err(Unavailable);
+        }
         let request = self.agent.get(url.as_str()).header("User-Agent", crate::lyrics::NAME).header("Accept", "application/json");
         let mut response = request.call().map_err(|_| Unavailable)?;
         match response.status().as_u16() {
@@ -183,8 +189,9 @@ impl Source {
             }
             404 => Ok(Answer::Nothing),
             429 | 503 => {
-                let seconds = response.headers().get("Retry-After").and_then(|header| header.to_str().ok()?.trim().parse().ok());
-                Ok(Answer::Busy(seconds.unwrap_or(0)))
+                let seconds = response.headers().get("Retry-After").and_then(|header| header.to_str().ok()?.trim().parse().ok()).unwrap_or(0);
+                self.leave_alone(url, seconds);
+                Ok(Answer::Busy(seconds))
             }
             _ => Err(Unavailable),
         }

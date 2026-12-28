@@ -31,7 +31,7 @@ fn somebody(seed: u64, world: &Shared) -> Hands {
     let mut state = State::default();
     state.settings.plays_here = dice.one_in(2);
     note(format!("{size:?} at {scale}, plays here {}, {} of 100 come to nothing", state.settings.plays_here, world.lock().unwrap().trouble));
-    let finder: Finder = if state.settings.plays_here { soloist(world.clone()) } else { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let finder: Finder = if state.settings.plays_here { soloist(world.clone()) } else { Arc::new(|_, _, _| Err(Missing::Key)) };
     let mut host = Host::allowed(&format!("{SCOPE} user-follow-read user-follow-modify"), over(world.clone()), state, finder, Vault::default());
     let state = std::mem::take(&mut host.state);
     let mut app = Tint::new(host);

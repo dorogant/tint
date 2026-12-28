@@ -7,7 +7,8 @@
 //! sign-in goes back to the one that was there before.
 
 use crate::artwork::{self, Covers};
-use crate::computer::{Computer, Errands, News};
+use crate::computer::{self, Computer};
+use crate::engine::supply::Supply;
 use crate::history::{Keeper, Recorder};
 use crate::lamps::Lamps;
 use crate::looks::{self, Looks};
@@ -101,7 +102,9 @@ pub type Company = (Covers, Words);
 
 pub struct Live {
     vault: Vault,
-    errands: Errands,
+    computer: Arc<dyn Computer>,
+    /// The player for this computer.
+    supply: Arc<Supply>,
     wake: Option<Waker>,
     login: Option<Login>,
     session: Option<Session>,
@@ -142,6 +145,12 @@ pub struct Live {
     /// The window's place as it is kept, and where it has been moved since.
     place: Option<Place>,
     moved: Option<(WindowPlacement, f64)>,
+}
+
+/// Has the listener's browser show a page.
+fn show(computer: &Arc<dyn Computer>, address: String) {
+    let computer = computer.clone();
+    thread::spawn(move || computer.browse(&address));
 }
 
 /// What a helper thread brings: the account it can open, if any.
@@ -274,7 +283,7 @@ impl Login {
     }
 
     /// Signs in through the browser.
-    fn begin(wake: Waker, vault: Vault, history: Keeper, computer: Arc<dyn Computer>, id: ClientId) -> Login {
+    fn begin(wake: Waker, vault: Vault, history: Keeper, supply: Arc<Supply>, computer: Arc<dyn Computer>, id: ClientId) -> Login {
         let given_up = Arc::<AtomicBool>::default();
         let kept = Wanted { vault: vault.clone(), given_up: given_up.clone() };
         let address = Arc::<Mutex<Option<String>>>::default();
@@ -289,7 +298,7 @@ impl Login {
             shelf::forget(&vault);
             vault.flush();
             let covers = Covers::kept(&vault, wake);
-            Ok(Arrived { has_key: vault.soloist_key().is_some(), setup: Some((Setup::new(client, vault, history), covers)) })
+            Ok(Arrived { has_key: vault.soloist_key().is_some(), setup: Some((Setup::new(client, vault, history, supply), covers)) })
         });
         (login.given_up, login.address) = (given_up, address);
         login
@@ -297,13 +306,14 @@ impl Login {
 
     /// Picks up the sign-in this computer remembers. It asks Spotify nothing:
     /// the library's first requests find out whether it still holds.
-    fn restore(wake: Waker, vault: Vault, history: Keeper) -> Login {
+    fn restore(wake: Waker, vault: Vault, history: Keeper, supply: Arc<Supply>) -> Login {
         Login::on_a_thread(wake.clone(), false, move |_| {
             let signed_in = GrantStore::load(&vault).is_some();
             let setup = signed_in.then(|| {
                 // First: they are decoded while the library is read and the window made.
                 let covers = Covers::kept(&vault, wake);
-                (Setup::new(Client::new(&Tokens::new(Endpoints::spotify(), vault.clone())), vault.clone(), history), covers)
+                let client = Client::new(&Tokens::new(Endpoints::spotify(), vault.clone()));
+                (Setup::new(client, vault.clone(), history, supply), covers)
             });
             Ok(Arrived { has_key: vault.soloist_key().is_some(), setup })
         })
@@ -313,10 +323,7 @@ impl Login {
 impl Live {
     fn new(vault: Vault, computer: Arc<dyn Computer>, settings: Settings) -> Live {
         let browser = computer.clone();
-        let youtube = YouTube::new(vault.clone(), Box::new(move |url| {
-            let (browser, url) = (browser.clone(), url.to_owned());
-            thread::spawn(move || browser.browse(&url));
-        }));
+        let youtube = YouTube::new(vault.clone(), Box::new(move |url| show(&browser, url.to_owned())));
         let covers = vault.clone();
         let company = move |wake: &Waker| {
             let vault = covers.clone();
@@ -328,8 +335,9 @@ impl Live {
             reliefs: Reliefs::new(vault.clone()),
             updates: Updates::new(vault.clone(), computer.clone()),
             place: place(&vault),
+            supply: Arc::new(Supply::new(&vault, computer.players())),
             vault,
-            errands: Errands::new(computer),
+            computer,
             wake: None,
             login: None,
             session: None,
@@ -416,7 +424,7 @@ impl Live {
         } else {
             state.player.clear();
         }
-        state.player.origin = None;
+        (state.player.origin, state.player.shuffled) = (None, None);
         state.toolbar.open = None;
         state.connect = Connect::default();
         state.search = Default::default();
@@ -443,29 +451,7 @@ impl Live {
         let Some(wake) = self.wake.clone().filter(|_| self.vault.is_open()) else { return };
         state.library.account = Some(Account::Restoring);
         self.after = after;
-        self.login = Some(Login::restore(wake, self.vault.clone(), self.history.clone()));
-    }
-
-    fn look_for_soloist(&mut self, state: &mut State) {
-        if let Some(wake) = &self.wake {
-            self.errands.look(state.settings.soloist.clone().map(Into::into), &mut state.engine, wake);
-        }
-    }
-
-    /// A Soloist that wasn't there, or was past its days, can be started once
-    /// one is.
-    fn heard(&mut self, state: &mut State, news: News) {
-        if news == News::Installed {
-            self.look_for_soloist(state);
-        }
-        let ready = match state.engine.stage {
-            Stage::NoEngine => news == News::Looked && state.engine.found.is_some(),
-            Stage::Expired => news == News::Installed,
-            _ => false,
-        };
-        if ready && state.settings.plays_here && let Some(session) = &mut self.session {
-            session.send(state, Intent::Reconnect);
-        }
+        self.login = Some(Login::restore(wake, self.vault.clone(), self.history.clone(), self.supply.clone()));
     }
 
     /// What can be got ready before there is an account to play for.
@@ -598,7 +584,7 @@ impl Live {
 impl Backend for Live {
     fn start(&mut self, state: &mut State, wake: Waker) {
         self.youtube.start(wake.clone());
-        if let Some(desk) = self.errands.computer.desk() {
+        if let Some(desk) = self.computer.desk() {
             state.engine.equalizer = desk.takes_over();
             self.hush = desk.hush().inspect(|hush| hush.wakes(wake.clone()));
             let (hearing, vault) = (state.hearing.clone(), self.vault.clone());
@@ -610,8 +596,8 @@ impl Backend for Live {
                 wake: wake.clone(),
             }));
         }
-        self.media = Some(Media::new(self.errands.computer.clone(), wake.clone()));
-        self.lamps = self.errands.computer.lamps(wake.clone());
+        self.media = Some(Media::new(self.computer.clone(), wake.clone()));
+        self.lamps = self.computer.lamps(wake.clone());
         state.keyboard = if self.lamps.is_some() { Keyboard::Unknown } else { Keyboard::Dark };
         self.updates.start(state, wake.clone());
         self.wake = Some(wake);
@@ -660,8 +646,7 @@ impl Backend for Live {
                 if let Some(login) = &self.login {
                     // The browser was closed, or is behind something: the same page once more.
                     if let Some(address) = login.address.lock().unwrap().clone() {
-                        let computer = self.errands.computer.clone();
-                        thread::spawn(move || computer.browse(&address));
+                        show(&self.computer, address);
                     }
                     return;
                 }
@@ -677,7 +662,7 @@ impl Backend for Live {
                 state.connect.available = true;
                 state.connect.loading = true;
                 state.toolbar.open = section;
-                self.login = Some(Login::begin(wake, self.vault.clone(), self.history.clone(), self.errands.computer.clone(), id));
+                self.login = Some(Login::begin(wake, self.vault.clone(), self.history.clone(), self.supply.clone(), self.computer.clone(), id));
             }
             Intent::DisconnectAccount => {
                 // Giving up on the browser brings back the sign-in from before it.
@@ -704,13 +689,7 @@ impl Backend for Live {
                 crate::engine::forget(self.session.as_mut().and_then(Session::part), &self.vault);
                 self.forget(state);
             }
-            Intent::FindEngine => self.look_for_soloist(state),
-            Intent::InstallEngine => {
-                if let Some(wake) = &self.wake {
-                    self.errands.install(&mut state.engine, wake);
-                }
-            }
-            Intent::Open(link) => self.errands.open(link),
+            Intent::Open(link) => show(&self.computer, computer::address(link).to_owned()),
             // Signed out, the site's songs have their words from beside the session.
             Intent::FindLyrics if self.session.is_none() => {
                 if let Some((_, words)) = &mut self.company {
@@ -720,7 +699,7 @@ impl Backend for Live {
             Intent::Genres(question) => self.looks.ask(state, question, self.session.as_ref().map(Session::client), self.wake.as_ref()),
             Intent::Updates(action) => self.updates.send(state, action, tint_history::now()),
             Intent::Library(Action::Allow(on)) => {
-                let computer = self.errands.computer.clone();
+                let computer = self.computer.clone();
                 if let Some(session) = &mut self.session {
                     session.allow(state, on, move |address| computer.browse(address));
                 }
@@ -736,7 +715,8 @@ impl Backend for Live {
         let now = tint_history::now();
         state.leads = crate::front::leads();
         state.screen = crate::place::screen();
-        let changed = self.keys(state) | self.catch_up(state) | self.updates.poll(state, now);
+        let supplied = self.wake.as_ref().is_some_and(|wake| self.supply.follow(state, now, wake));
+        let changed = supplied | self.keys(state) | self.catch_up(state) | self.updates.poll(state, now);
         // After `catch_up`, so that all of these are told of a song that has just started.
         self.record(state, now);
         let (here, covers) = (self.plays_here(), self.cover_source());
@@ -831,10 +811,6 @@ impl Live {
             state.stats.own = Some(own);
             changed = true;
         }
-        while let Some(news) = self.errands.poll(&mut state.engine) {
-            self.heard(state, news);
-            changed = true;
-        }
         if let Some(login) = &self.login {
             let outcome = match login.result.try_recv() {
                 Ok(result) => result,
@@ -892,6 +868,7 @@ impl Live {
 mod tests {
     use super::*;
     use crate::computer::Bare;
+    use crate::engine::supply;
     use crate::session::searches;
     use crate::tests::tune as song;
     use crate::vault::tests::Folder;
@@ -947,35 +924,18 @@ mod tests {
         }
     }
 
-    /// A computer Homebrew can put a Soloist on, or can't. It runs nothing.
+    /// A computer with a browser, which notes what it is to show, and with a player to be had for it.
     #[derive(Default)]
-    struct Shelf {
-        soloist: Mutex<Option<String>>,
-        refuses: Option<&'static str>,
-        asked: Mutex<Vec<String>>,
-    }
+    struct Shelf(Mutex<Vec<String>>);
 
     impl Computer for Shelf {
-        fn soloist(&self, named: Option<std::path::PathBuf>) -> Option<String> {
-            named.map(|path| path.display().to_string()).or_else(|| self.soloist.lock().unwrap().clone())
-        }
-
-        fn homebrew(&self) -> bool {
-            true
-        }
-
-        fn install(&self, upgrade: bool) -> Result<(), String> {
-            self.asked.lock().unwrap().push(if upgrade { "upgrade" } else { "install" }.into());
-            if let Some(why) = self.refuses {
-                return Err(why.into());
-            }
-            *self.soloist.lock().unwrap() = Some(if upgrade { "2.0 (made up)" } else { "1.0 (made up)" }.into());
-            Ok(())
-        }
-
         fn browse(&self, address: &str) -> bool {
-            self.asked.lock().unwrap().push(address.into());
+            self.0.lock().unwrap().push(address.into());
             true
+        }
+
+        fn players(&self) -> Option<supply::Source> {
+            Some(crate::tests::supply::source("1.0"))
         }
     }
 
@@ -1134,50 +1094,32 @@ mod tests {
         bench.live.login = Some(Login { result, address, cancel: Default::default(), given_up: Arc::default(), asked: true });
         bench.state.library.account = Some(Account::Authorizing);
         bench.send(Intent::GrantConnect);
-        bench.wait("the browser", |_| !shelf.asked.lock().unwrap().is_empty());
-        assert_eq!(*shelf.asked.lock().unwrap(), ["https://accounts.made.up/sign-in"]);
+        bench.wait("the browser", |_| !shelf.0.lock().unwrap().is_empty());
+        assert_eq!(*shelf.0.lock().unwrap(), ["https://accounts.made.up/sign-in"]);
         assert!(bench.live.login.is_some() && bench.state.library.account == Some(Account::Authorizing), "the sign-in was begun anew");
     }
 
     #[test]
-    fn a_soloist_is_found_installed_and_brought_up_to_date() {
+    fn a_link_opens_its_page() {
+        use tint_ui::model::Link;
         let shelf = Arc::new(Shelf::default());
         let mut bench = Bench::on(Vault::default(), shelf.clone());
-        bench.send(Intent::FindEngine);
-        // Until it has looked, nothing may say that there is none.
-        assert!(bench.state.engine.looking);
-        bench.wait("a look at the computer", |bench| bench.state.engine.homebrew);
-        assert_eq!((bench.state.engine.found.as_ref(), bench.state.engine.looking), (None, false));
-        for (asked, version) in [("install", "1.0 (made up)"), ("upgrade", "2.0 (made up)")] {
-            bench.send(Intent::InstallEngine);
-            assert!(bench.state.engine.installing);
-            // A second press while it works asks for nothing.
-            bench.send(Intent::InstallEngine);
-            bench.wait(version, |bench| bench.state.engine.found.as_deref() == Some(version));
-            assert_eq!((bench.state.engine.installing, &bench.state.engine.trouble), (false, &None));
-            assert_eq!(std::mem::take(&mut *shelf.asked.lock().unwrap()), [asked]);
+        for link in [Link::AboutLyrics, Link::Hearing] {
+            bench.send(Intent::Open(link));
+            bench.wait("the page", |_| shelf.0.lock().unwrap().pop().is_some_and(|page| page == computer::address(link)));
         }
-        // One pointed at is looked for where it is.
-        bench.state.settings.soloist = Some("/made/up/soloist".into());
-        bench.send(Intent::FindEngine);
-        bench.wait("the one chosen", |bench| bench.state.engine.found.as_deref() == Some("/made/up/soloist"));
-        bench.send(Intent::Open(tint_ui::model::Link::AboutLyrics));
-        bench.wait("the browser", |_| *shelf.asked.lock().unwrap() == ["https://lrclib.net"]);
-        bench.send(Intent::Open(tint_ui::model::Link::Hearing));
-        bench.wait("System Settings", |_| shelf.asked.lock().unwrap().last().is_some_and(|page| page.ends_with("?Privacy_AudioCapture")));
     }
 
+    /// It is there by the time they have their key.
     #[test]
-    fn an_install_that_fails_says_why() {
-        let shelf = Shelf { refuses: Some("No room left (made up)"), ..Shelf::default() };
-        let mut bench = Bench::on(Vault::default(), Arc::new(shelf));
-        bench.send(Intent::InstallEngine);
-        bench.wait("the reason", |bench| bench.state.engine.trouble.is_some());
-        assert_eq!(bench.state.engine.trouble.as_deref(), Some("No room left (made up)"));
-        assert_eq!((bench.state.engine.installing, &bench.state.engine.found), (false, &None));
-        // The next try starts clean.
-        bench.send(Intent::InstallEngine);
-        assert_eq!((bench.state.engine.installing, &bench.state.engine.trouble), (true, &None));
+    fn the_player_comes_by_itself_once_playing_here_is_being_set_up() {
+        let folder = Folder::new("player");
+        let mut bench = Bench::on(folder.vault(), Arc::new(Shelf::default()));
+        bench.until(&Account::SignedOut(None));
+        assert_eq!(bench.state.engine.found, None);
+        bench.state.welcome.here = true;
+        bench.wait("the player", |bench| bench.state.engine.found.as_deref() == Some("1.0") && !bench.state.engine.fetching);
+        assert_eq!(fs::read_dir(folder.0.join("Rune/Caches/Soloist")).unwrap().count(), 2, "the player, and what is known of it");
     }
 
     /// Each look at the sound costs something, so it is taken only for a song

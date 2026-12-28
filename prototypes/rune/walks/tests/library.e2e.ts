@@ -66,6 +66,24 @@ describe('the library', () => {
     await expect(screen.getByRole('row', 'After the Rain').getByRole('image', 'Explicit')).toBeVisible();
   });
 
+  test('a playlist is shuffled on its page until it is pressed again or another list plays', async ({ screen }) => {
+    const [there, everywhere] = [screen.getByTestId('collection-shuffle'), screen.getByTestId('shuffle')];
+    await screen.getByRole('switch', /^On Repeat,/).tap();
+    await there.tap();
+    await expect(there).toBeChecked();
+    await expect(everywhere).toBeChecked();
+    await there.tap();
+    await expect(everywhere).not.toBeChecked();
+    // The song goes on, and it is still this playlist's.
+    await expect(screen.getByTestId('collection-play')).toHaveAccessibleName('Pause');
+    await there.tap();
+    await expect(everywhere).toBeChecked();
+    await screen.getByRole('switch', 'Songs').tap();
+    await expect(there).not.toBeChecked();
+    await screen.getByRole('row').first().tap();
+    await expect(everywhere).not.toBeChecked();
+  });
+
   test('a playlist is paused where it was started, on Home and in the sidebar', async ({ screen }) => {
     await screen.getByTestId('tile-play-3').tap();
     await expect(screen.getByTestId('play')).toHaveAccessibleName('Pause');

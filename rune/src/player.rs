@@ -44,9 +44,6 @@ pub enum Disconnect {
     Pairing { device: String },
     /// The saved login was not accepted. `message` is the engine's, or empty.
     Rejected { message: String },
-    /// This Soloist build is past the 90 days Spotify lets one run. A newer
-    /// download is the way back; trying the same build again will not start.
-    Expired,
     Lost,
 }
 
@@ -85,6 +82,8 @@ pub struct Player {
     pub context: Option<String>,
     /// What a list was last started from here. Spotify names nothing its songs play from.
     pub origin: Option<Arc<Origin>>,
+    /// The playlist, album or artist whose own Shuffle turned shuffle on. It is over with that list.
+    pub shuffled: Option<String>,
     /// Which service the playing song comes from, whichever library is open.
     pub service: Service,
     pub notice: Option<Notice>,
@@ -104,6 +103,7 @@ impl Default for Player {
             liked: None,
             context: None,
             origin: None,
+            shuffled: None,
             service: Service::Spotify,
             notice: None,
             lyrics: Lyrics::None,
@@ -116,7 +116,19 @@ impl Player {
     /// last song could be taken for one about the next. And the list that was started
     /// here may play on, once the bar is Spotify's again.
     pub fn clear(&mut self) {
-        *self = Player { generation: self.generation + 1, origin: self.origin.take(), ..Player::default() };
+        let (origin, shuffled) = (self.origin.take(), self.shuffled.take());
+        *self = Player { generation: self.generation + 1, origin, shuffled, ..Player::default() };
+    }
+
+    /// What a start on `page` makes of shuffle, None where it stays as it is. The page's own buttons say it (`asked`), and
+    /// their Shuffle is for that page's list alone: whatever is started elsewhere goes in order again. Where shuffle was on
+    /// by the listener's own hand it stays on, and a page's Shuffle takes nothing from that.
+    pub fn shuffles(&mut self, page: Option<&str>, asked: Option<bool>) -> Option<bool> {
+        let of_a_page = self.shuffled.is_some();
+        let on = asked.or_else(|| (of_a_page && self.shuffled.as_deref() != page).then_some(false))?;
+        let own = self.transport.shuffle == Some(true) && !of_a_page;
+        self.shuffled = page.filter(|_| on && !own).map(str::to_owned);
+        Some(on)
     }
 
     /// Notes what the song on the player plays from: `named` by Spotify, or else the page it was started from

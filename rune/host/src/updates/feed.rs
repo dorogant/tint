@@ -136,10 +136,12 @@ pub struct Reply {
     pub status: u16,
     /// How long the body is, where the server says so.
     pub length: Option<u64>,
+    /// The server's name for this body: another body has another.
+    pub tag: Option<String>,
     pub body: Box<dyn Read>,
 }
 
-/// How the feed reaches the network. A test has one that doesn't.
+/// How a download reaches the network. A test has one that doesn't.
 pub trait Transport: Send + Sync {
     fn open(&self, address: &str, accept: &str) -> io::Result<Reply>;
 }
@@ -149,7 +151,7 @@ pub struct Web(ureq::Agent);
 
 impl Web {
     /// GitHub turns away a question from nobody. The version says nothing of the person.
-    pub fn new(version: &Version) -> Web {
+    pub fn new(version: impl Display) -> Web {
         // The system says whom to trust, as for all else Tint asks the network for.
         let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
         let config = ureq::Agent::config_builder()
@@ -172,9 +174,10 @@ impl Web {
 impl Transport for Web {
     fn open(&self, address: &str, accept: &str) -> io::Result<Reply> {
         let answer = self.0.get(address).header("Accept", accept).call().map_err(ureq::Error::into_io)?;
+        let tag = answer.headers().get("etag").and_then(|tag| tag.to_str().ok()).map(str::to_owned);
         let (status, body) = (answer.status().as_u16(), answer.into_body());
         // A body that ends before its length is an error there, and no short file here.
-        Ok(Reply { status, length: body.content_length(), body: Box::new(body.into_reader()) })
+        Ok(Reply { status, length: body.content_length(), tag, body: Box::new(body.into_reader()) })
     }
 }
 
@@ -210,30 +213,9 @@ impl Feed {
         if bytes.len() == 64 { Ok(signature) } else { Err(Problem::BadSignature) }
     }
 
-    /// Saves a release's archive as a new file. `heard` is told how much of it is here after
-    /// every piece, and of how much where that is known, and ends it by answering false.
+    /// Saves a release's archive as a new file.
     pub fn download(&self, address: &Address, file: &Path, heard: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<(), Problem> {
-        let Reply { mut body, length, .. } = self.file(address)?;
-        let mut file = File::create_new(file).map_err(Problem::writing)?;
-        let stopped = |error: io::Error| if is_full(&error) { Problem::NoRoom } else { Problem::Stopped };
-        let mut piece = vec![0; PIECE];
-        let mut here = 0;
-        // What is larger is not Tint, whether the server says so or just goes on sending.
-        while here.max(length.unwrap_or(0)) <= LARGEST_ARCHIVE {
-            if !heard(here, length) {
-                return Err(Problem::Stopped);
-            }
-            let read = match body.read(&mut piece) {
-                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                read => read.map_err(stopped)?,
-            };
-            if read == 0 {
-                return if here > 0 { Ok(()) } else { Err(Problem::Damaged) };
-            }
-            file.write_all(&piece[..read]).map_err(stopped)?;
-            here += read as u64;
-        }
-        Err(Problem::Damaged)
+        save(self.file(address)?, file, heard)
     }
 
     fn file(&self, address: &Address) -> Result<Reply, Problem> {
@@ -244,6 +226,31 @@ impl Feed {
     fn open(&self, address: &str, accept: &str) -> Result<Reply, Problem> {
         self.transport.open(address, accept).map_err(|_| Problem::Unreachable)
     }
+}
+
+/// Saves what a server sends as a new file. `heard` is told how much of it is here after every piece, and
+/// of how much where that is known, and ends it by answering false.
+pub fn save(Reply { mut body, length, .. }: Reply, file: &Path, heard: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<(), Problem> {
+    let mut file = File::create_new(file).map_err(Problem::writing)?;
+    let stopped = |error: io::Error| if is_full(&error) { Problem::NoRoom } else { Problem::Stopped };
+    let mut piece = vec![0; PIECE];
+    let mut here = 0;
+    // What is larger is not what was asked for, whether the server says so or just goes on sending.
+    while here.max(length.unwrap_or(0)) <= LARGEST_ARCHIVE {
+        if !heard(here, length) {
+            return Err(Problem::Stopped);
+        }
+        let read = match body.read(&mut piece) {
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            read => read.map_err(stopped)?,
+        };
+        if read == 0 {
+            return if here > 0 { Ok(()) } else { Err(Problem::Damaged) };
+        }
+        file.write_all(&piece[..read]).map_err(stopped)?;
+        here += read as u64;
+    }
+    Err(Problem::Damaged)
 }
 
 fn refusal(status: u16) -> Problem {
@@ -283,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_release_is_asked_for_as_it_is() {
-        let web = Web::new(&Version::parse("0.5.24").unwrap());
+        let web = Web::new(Version::parse("0.5.24").unwrap());
         let packing = crate::tests::packing_of(|address| {
             // The agent every copy uses, let through to a server on this machine.
             let answer = web.0.get(address).config().https_only(false).proxy(None).build().call().unwrap();

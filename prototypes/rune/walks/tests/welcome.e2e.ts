@@ -43,13 +43,13 @@ describe('the first run', () => {
 
   test('making an app goes one thing at a time, and each has a way back', async ({ screen }) => {
     await screen.getByTestId('welcome-own-app').tap();
-    await expect(screen.getByTestId('welcome-part')).toContainText('1 of 3');
-    await screen.getByTestId('welcome-dashboard').tap();
-    await expect(screen.getByTestId('welcome-part')).toContainText('2 of 3');
+    await expect(screen.getByTestId('welcome-part')).toContainText('1 of 2');
+    await screen.getByTestId('welcome-make').tap();
+    await expect(screen.getByTestId('welcome-words')).toContainText("Tint's address is copied.");
     await screen.getByTestId('welcome-back').tap();
     await expect(screen.getByRole('heading', "Make an app on Spotify's site")).toBeVisible();
     await screen.getByTestId('welcome-have').tap();
-    await expect(screen.getByTestId('welcome-part')).toContainText('3 of 3');
+    await expect(screen.getByTestId('welcome-part')).toContainText('2 of 2');
     await screen.getByRole('textbox', 'Client ID').fill('not an ID');
     await expect(screen.getByTestId('welcome-client-wrong')).toBeVisible();
     // Typed whole, it takes the button. Pasted whole, it wouldn't.
@@ -64,8 +64,7 @@ describe('playing on this computer', () => {
     await app.open();
     await screen.getByTestId('tool-devices').tap();
     await screen.getByTestId('play-here').tap();
-    // The study's computer has the player already, so it begins with the key.
-    await expect(screen.getByTestId('welcome-part')).toContainText('2 of 3');
+    await expect(screen.getByTestId('welcome-part')).toContainText('1 of 2');
     await screen.getByTestId('welcome-later').tap();
     await expect(screen.getByRole('heading', 'Good evening, Alex')).toBeVisible();
   });
@@ -76,7 +75,7 @@ describe('playing on this computer', () => {
     await screen.getByTestId('play-here').tap();
     await screen.getByTestId('welcome-key').fill('a-made-up-key-of-some-length');
     await screen.getByTestId('welcome-key-save').tap();
-    await expect(screen.getByTestId('welcome-part')).toContainText('3 of 3');
+    await expect(screen.getByTestId('welcome-part')).toContainText('2 of 2');
     await expect(screen.getByTestId('welcome-device')).toContainText('Tint on Made-up Mac');
     await screen.getByTestId('welcome').waitFor({ state: 'hidden' });
     await expect(screen.getByRole('heading', 'Good evening, Alex')).toBeVisible();

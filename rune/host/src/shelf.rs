@@ -380,6 +380,8 @@ pub struct Song {
     pub side: Option<u32>,
     pub palette: Option<Palette>,
     pub shuffle: Option<bool>,
+    /// The list whose own Shuffle turned it on.
+    pub shuffled: Option<String>,
     pub repeat: Repeat,
     /// None where it couldn't be changed.
     pub volume: Option<f32>,

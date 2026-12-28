@@ -87,7 +87,7 @@ boundary, both target checks and a comparison with the reference, not a convinci
 
 One workspace, `rune/Cargo.toml`, with four packages. Rune is pinned at `ab5a2f6`. The shared crates (`tint-player`,
 `tint-web`, `tint-artwork`, `tint-audio` and four more) come from GitHub, from this repository's `windows` branch at
-`2fe5e99`.
+`380de5e`.
 
 ```
 rune/  tint-ui, the interface: no account, address, file path or sample data in it
@@ -133,7 +133,8 @@ rune/host/  tint-rune, the program, for both systems
   src/alike.rs                  who else an artist's listeners play, from ListenBrainz, Wikidata and MusicBrainz
   src/connect.rs, remote.rs     sends commands to Spotify's player, in order; that player as the bar shows it
   src/{catalog,search,artwork,lyrics,history,looks}.rs   what is loaded, and from where
-  src/engine.rs, computer.rs    Soloist; the computer as a trait, so tests get a made-up one
+  src/engine.rs, engine/        Soloist: its process; supply, how it is downloaded and renewed; signed, whether it is Spotify's
+  src/computer.rs               the computer as a trait, so tests get a made-up one
   src/sound.rs, sound/          the tap, the analysis; the equalizer's bands and limiter (filter), what else it does (effects)
   src/media.rs, media/          Control Center, Windows' panel, media keys
   src/youtube.rs, youtube/      the site's web view, the script in it (page.js), which pages may open (address)
@@ -756,14 +757,16 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   Settings, else the one built in, else a `.spotify-client-id` beside the program. Giving up in the browser goes back to the
   sign-in that was kept. A refused sign-in anywhere ends the session and says so. Soloist's pairing is apart from it.
 - **Leaving** is two things. Disconnect Library forgets the library's sign-in, and ends what plays here, which the Mac's
-  doesn't. Log Out of Spotify forgets that, Soloist's key and Soloist's own sign-in, and turns playing here off.
+  doesn't. Log Out of Spotify forgets that, Soloist's key and Soloist's own sign-in, and turns playing here off. The
+  player itself stays.
 - **What is kept** is in one folder with one writer (`vault.rs`): `Application Support/Floe/Rune`, its owner's alone and out
   of backups, or `%APPDATA%\Tint\Rune`, the two secrets sealed by Windows. The secrets are `spotify-grant` and
   `soloist-api-key`; plain are `settings.json`, `window.json`, `sound.json`, `library.json` (pins, hidden artists),
   `recents.json`, `searches.json`, `looks.json`, `genres.json`, `updates.json`, `youtube.json`, `plays.jsonl` with
   `plays-copied.json`, and `reliefs/`, two kilobytes for each of the last 4,000 songs that were heard here, named by a number
-  made of the song's address; Soloist has a folder of its own in it. A file that can't be read counts as absent. The other Tint's
-  history is copied over with `stats::read`, which only reads: opened as a `History`, a live file could be rewritten.
+  made of the song's address; Soloist has a folder of its own in it, for its sign-in and what it keeps of songs. A file that
+  can't be read counts as absent. The other Tint's history is copied over with `stats::read`, which only reads: opened as a
+  `History`, a live file could be rewritten.
 - **What can be asked for again** is in the system's own folder for that, `Library/Caches/<bundle ID>` or
   `%LOCALAPPDATA%\Tint\Rune` (`Vault::cache`). `Answers` holds what Spotify said (`shelf.rs`), 64 MB of it, one file to an
   address, for the listener's eyes alone and gone when they sign out: the library, a page that was open before and the first
@@ -772,7 +775,8 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   each fifty, only the first page is while that is as it was, but all of them after a day, a change made here or
   "Reload Library". What was searched for and what plays where is never kept there. `Covers` holds 150 MB of pictures. Which
   of them Home was drawn with, and how large, is noted among the answers (`shelf::first_page`): the next start decodes them
-  while the window is made, so they are in its first picture and don't come after it.
+  while the window is made, so they are in its first picture and don't come after it. `Soloist` holds the player, 25 MB, and
+  `soloist.json`: which one it is and when Spotify was last asked.
 - **A page is asked for as the press begins** (`leads` in `library.rs`, `Intent::Expect`), not when it ends: that is about a
   tenth of a second of the two or three an answer takes. A press that ends elsewhere has asked for a page that is only kept.
 - **A new default** reaches nobody who has a `settings.json`, which holds every setting, also those nobody touched. For one
@@ -817,6 +821,19 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   bar shows both, and the volume isn't kept for this computer's next start. It never says from what list: a song that isn't
   one of those started here puts out the light on theirs (`strayed`). A song that is stopped while it loads is stopped
   once more if it begins all the same (`hushed`): Spotify says yes to the pause, and its app forgets it now and then.
+- **Soloist comes by itself** (`engine/supply.rs`): nobody is asked to find, install or renew it. It isn't in Tint's archive,
+  since Spotify lets nobody hand it on (Risks). Each copy of Tint downloads it from the address Spotify's own instructions
+  use, which is always the newest build's: as the page that sets up playing here opens, or before a start where there is none.
+  Once a day, for whoever plays here, it asks for a newer one, and an hour later where no answer came. A build stops with exit
+  code 10 when it is 90 days old; then the newer one is had and started, and what was pressed meanwhile plays in it. Spotify's
+  server names no version, only an `ETag`, and sends all of the file whatever `If-None-Match` says: so the head of one answer
+  is read, and its body only where the tag is another. On 2026-12-28 a new one (11 MB) was here, unpacked and proven in 1.4 s
+  on the Mac, and nothing new was told in 14 ms. The PC took 5 to 8 s with Defender on, 4 of them for the zip's checksum in a
+  build for tests; a release build does that in 13 ms. It is let in when it carries Spotify's signature (`signed.rs`) and
+  answers `--version`; anything else is thrown away, and the one that is here goes on. A newer one waits beside it as
+  `soloist-next` until the next start, for Windows lets nobody replace a program that runs. Its path never changes: Windows'
+  firewall asks once for each. A start whose download failed is the only thing a listener ever sees of it
+  (`Stage::NoEngine`, with why).
 - **When Spotify refuses the account** (Risks, below), it refuses some questions for hours and answers others. A client of
   `tint-web` that was told to wait asks nothing more until then, so each kind of question has a client of its own
   (`connect::apart`): with one for all, Space couldn't wake a device because the library was refused. Home has the songs
@@ -839,6 +856,16 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   (`Player::origin`), and by that it is lit and Play goes on in it. A playlist Spotify won't list for
   a developer app has its heading, a note why, and a Play that works. Ask for the songs even when the playlist belongs
   to someone else: since December 2026 ownership and collaboration govern editing, not whether Spotify lists the songs.
+- **A page's Shuffle is for that page's list** (`Player::shuffles`). What is started anywhere else goes in order again, in the
+  next run too, and pressed again the button ends it: it is lit while its list plays shuffled. Turned on at the bar, by its
+  keys or on another device shuffle is the listener's own and stays. Until 2026-12-28 an album that was shuffled on its page
+  left it on for every list after it, whose pages said nothing of it.
+- **A list that Spotify wouldn't start** on this computer, without a connection or after too many questions: Soloist plays the
+  pressed song by itself, and what Spotify has after such a song is its own recommendations. To the listener that was a
+  shuffle that couldn't be turned off. The player goes through the list instead (`carried.rs` in `tint-player`), as do Next
+  and Previous: it queues the next song 20 s before the end of the one that is on, and no sooner, for nothing takes a song out
+  of Soloist's queue. An album or a playlist is sent with the rows round the pressed song for that (`request_here`). The song
+  still stays alone where the page of its list has never been here, and for the second copy of a song in a playlist.
 - **After an artist's songs** come more of theirs. The page has about ten at first, and Spotify stops after the last of a
   list or begins it again. A song pressed there with fewer than twenty after it is shown at once and waits for one round
   of questions, two pages of search and two albums side by side, at most two seconds: then the list has the next popular
@@ -1052,6 +1079,11 @@ The Swift app's own offline checks say what "as on the Mac" means. In a checkout
   share it. **On 2026-12-22 testing used it up:** more than a hundred starts of the real program, eight to ten
   questions each, and pages in between. At 15:22 every question about the library was refused for the next ten hours. Test
   against the stand-in and the study; start the real program a few times, for what only it can show, and count.
+- **What Spotify allows with Soloist.** "Do not redistribute Spotify Soloist archives or binaries directly. Link other users to
+  Downloads and updates instead" (its documentation, read on 2026-12-28). So no file of it is ever in Tint's archive or on
+  GitHub. The same page has a script fetch the newest build from its address, and says to install a newer one before the 90
+  days are over. Whether an app may do that for its listener it doesn't say. Everybody's key is their own, and never in Tint.
+  A build of Spotify's that is signed, starts and doesn't play would reach everyone within a day.
 - **The look was judged on pictures** and a made-up beat. The first minutes with real music may ask for other numbers.
 
 ## What only the owner can check
@@ -1072,6 +1104,8 @@ Both builds have been used by hand on the owner's computers, the Mac's with its 
   after that, media keys, a night's sleep.
 - [ ] The equalizer: the bands, each of the effects, whether anything clicks as it goes on and off, and whether headphones and
   speakers each come back with their own sound.
+- [ ] Playing on this computer, set up from nothing with a real account: the key, the player that comes by itself, Tint picked in
+  Spotify, and on Windows the firewall's question about the player's new place.
 - [ ] A phone playing: how soon Pause, a seek and the volume show, and whether anything jumps back.
 - [ ] Adding, removing and moving songs, then the same playlist in Spotify's own app.
 - [ ] An artist with many singles: whether everything Spotify's own app lists under Discography is here, and how soon the songs

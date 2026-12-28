@@ -4,13 +4,13 @@
 
 use super::{FRAME, arrives, builds, close, counting, key, log, open, rect, settle, tap, turn};
 use crate::fixture::Fixture;
-use crate::{SCENES, first_run, here, settings, without_an_app};
+use crate::{NO_PLAYER, SCENES, first_run, here, lacks_player, settings, without_an_app};
 use rune::{Key, KeyEvent, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, State, Tint};
 use tint_ui::model::{Account, Link, Profile, Secret, Stage};
 use tint_ui::navigation::{Route, Service};
+use tint_ui::player::Notice;
 use tint_ui::player::notice::NO_DEVICE;
-use tint_ui::player::{Disconnect, Notice};
 use tint_ui::preferences::Section;
 use tint_ui::settings::{Language, Size};
 use tint_ui::welcome::{self, Ask};
@@ -52,9 +52,13 @@ fn there(runtime: &Runtime<Tint>, key: &str) -> bool {
     runtime.find(key).is_some()
 }
 
-/// Whether the window says `words`, as a name or as text.
+/// All the window says, as names and as text.
+fn said(runtime: &mut Runtime<Tint>) -> Vec<String> {
+    runtime.accessibility_tree().nodes.iter().flat_map(|(_, node)| [node.label(), node.value()]).flatten().map(str::to_owned).collect()
+}
+
 fn says(runtime: &mut Runtime<Tint>, words: &str) -> bool {
-    runtime.accessibility_tree().nodes.iter().any(|(_, node)| [node.label(), node.value()].into_iter().flatten().any(|said| said.contains(words)))
+    said(runtime).iter().any(|said| said.contains(words))
 }
 
 fn asks(runtime: &Runtime<Tint>) -> Option<Ask> {
@@ -76,13 +80,9 @@ fn begin(size: (f32, f32), scene: impl FnOnce(&mut Tint) + 'static) -> Runtime<T
     runtime
 }
 
-/// A first launch of a copy with a developer app in it, on a computer with no Soloist.
+/// A first launch of a copy with a developer app in it.
 fn launch() -> Runtime<Tint> {
     begin(SIZE, |app| first_run(app, Account::SignedOut(None)))
-}
-
-fn bare(runtime: &mut Runtime<Tint>, bare: bool) {
-    runtime.state.backend::<Fixture>().expect("the fixture").bare = bare;
 }
 
 fn is_refused(runtime: &mut Runtime<Tint>, why: &'static str) {
@@ -104,7 +104,7 @@ fn a_first_launch_asks_where_the_music_is_and_nothing_else() {
     assert_eq!(asks(&runtime), Some(Ask::Where));
     assert!(says(&mut runtime, "Welcome to Tint") && says(&mut runtime, "Where is your music?"));
     assert!(there(&runtime, "welcome-spotify") && there(&runtime, "welcome-youtube"));
-    // Playing here is no part of it, so nobody looks for a player either.
+    // Playing here is no part of it.
     assert!(!says(&mut runtime, "Soloist") && log(&mut runtime).is_empty());
     // Every page of a library that isn't there is this one. Tint's own count needs no account.
     for (link, welcome) in [("songs-link", true), ("stats-link", false), ("home-link", true)] {
@@ -188,26 +188,22 @@ fn bring_your_own() -> Runtime<Tint> {
 }
 
 #[test]
-fn with_no_app_built_in_making_one_goes_one_thing_at_a_time() {
+fn with_no_app_built_in_making_one_takes_two_presses_and_a_paste() {
     let mut runtime = bring_your_own();
     assert!(says(&mut runtime, "Set it up once, in your browser.") && !there(&runtime, "welcome-own-app"));
     tap(&mut runtime, "welcome-spotify");
     assert_eq!((asks(&runtime), log(&mut runtime)), (Some(Ask::Make), vec![]));
     wait(&mut runtime, 0.5);
-    assert!(says(&mut runtime, "1 of 3") && !says(&mut runtime, "Client ID"));
-    tap(&mut runtime, "welcome-dashboard");
-    assert_eq!(log(&mut runtime), [Intent::Open(Link::SpotifyDashboard)]);
-    wait(&mut runtime, 0.5);
     let address = runtime.state.developer.redirect.clone();
-    assert!(says(&mut runtime, "2 of 3") && !address.is_empty() && says(&mut runtime, &address));
+    assert!(says(&mut runtime, "1 of 2") && !address.is_empty() && says(&mut runtime, &address));
+    // One press takes them there with all they need.
     let clipboard = rune::clipboard::memory();
     runtime.use_clipboard(&clipboard);
-    tap(&mut runtime, "welcome-copy");
+    tap(&mut runtime, "welcome-make");
+    assert_eq!(log(&mut runtime), [Intent::Open(Link::NewApp)]);
     assert_eq!(clipboard.text().as_deref(), Some(&address));
     wait(&mut runtime, 0.5);
-    assert!(says(&mut runtime, "3 of 3") && says(&mut runtime, "Copied."));
-    wait(&mut runtime, 1.5);
-    assert!(!says(&mut runtime, "Copied.") && says(&mut runtime, "The Client ID is on the app's page."));
+    assert!(says(&mut runtime, "2 of 2") && says(&mut runtime, "Tint's address is copied."));
     // The field has the keyboard: pasted, with no press before it and none after it, that is all.
     paste(&mut runtime, &format!(" {}\n", CLIENT.to_uppercase()));
     assert_eq!(log(&mut runtime), [Intent::ClientId(Some(CLIENT.into())), Intent::GrantConnect]);
@@ -253,10 +249,12 @@ fn every_part_of_it_has_a_way_back() {
     wait(&mut runtime, 0.5);
     // Whoever has made one skips to its Client ID, and can look the address up all the same.
     tap(&mut runtime, "welcome-have");
-    for ask in [Ask::Client, Ask::Address, Ask::Make] {
+    wait(&mut runtime, 0.5);
+    assert!(asks(&runtime) == Some(Ask::Client) && !says(&mut runtime, "is copied"));
+    for ask in [Ask::Make, Ask::Where] {
+        tap(&mut runtime, "welcome-back");
         wait(&mut runtime, 0.5);
         assert_eq!(asks(&runtime), Some(ask));
-        tap(&mut runtime, "welcome-back");
     }
     assert_eq!((asks(&runtime), log(&mut runtime)), (Some(Ask::Where), vec![]));
 }
@@ -269,10 +267,10 @@ fn an_address_that_isnt_in_their_app_is_a_press_away_while_the_browser_waits() {
     wait(&mut runtime, 0.5);
     assert!(says(&mut runtime, "Tint's address isn't in your app yet."));
     tap(&mut runtime, "welcome-missed");
-    assert_eq!((asks(&runtime), log(&mut runtime)), (Some(Ask::Address), vec![Intent::DisconnectAccount]));
-    // From there it is the same way again, and the ID is still in its field.
+    assert_eq!((asks(&runtime), log(&mut runtime)), (Some(Ask::Make), vec![Intent::DisconnectAccount]));
+    // They have the app, so it is one press back, and the ID is still in its field.
     wait(&mut runtime, 0.5);
-    tap(&mut runtime, "welcome-copy");
+    tap(&mut runtime, "welcome-have");
     wait(&mut runtime, 0.5);
     assert!(says(&mut runtime, CLIENT));
     tap(&mut runtime, "welcome-connect");
@@ -417,45 +415,37 @@ fn home_offers_to_play_here_until_that_is_put_away_for_good() {
     assert_eq!(log(&mut runtime), []);
 }
 
-/// Their songs went to the phone from one day to the next, and nothing said why.
+/// Their songs would go to the phone from one day to the next, and nothing would say why.
 #[test]
-fn whoever_plays_here_is_told_that_the_player_has_to_be_renewed() {
-    // On Home, and there is no putting it away.
-    let mut runtime = begin(SIZE, |app| app.engine.stage = Stage::Expired);
-    assert!(!runtime.state.settings.offers_here && says(&mut runtime, welcome::EXPIRED) && !there(&runtime, "offer-close"));
+fn whoever_plays_here_and_lacks_the_player_is_told_so() {
+    let mut runtime = begin(SIZE, lacks_player);
+    assert!(!runtime.state.settings.offers_here && says(&mut runtime, "Spotify's player isn't here yet") && !there(&runtime, "offer-close"));
+    // One press tries again, and what comes of that is said there.
     tap(&mut runtime, "offer-set-up");
-    // What is there is tried, for they may have the newer one by now.
-    assert_eq!(log(&mut runtime), [Intent::FindEngine, Intent::Reconnect]);
+    assert_eq!(log(&mut runtime), [Intent::Reconnect]);
+    arrives(&mut runtime, |state| (state.engine.stage, state.engine.fetching) = (Stage::Starting, true));
     wait(&mut runtime, 0.5);
-    assert!(asks(&runtime) == Some(Ask::Player) && says(&mut runtime, "Update Spotify's player"));
-    // And over whatever they are at, where a new connection or a new sign-in helps nobody.
-    let mut runtime = begin(SIZE, |app| {
-        app.engine.stage = Stage::Expired;
-        crate::troubled(app, Disconnect::Expired);
-    });
-    assert!(there(&runtime, "notice") && !there(&runtime, "reconnect") && !there(&runtime, "sign-in"));
-    tap(&mut runtime, "notice-update");
+    assert!(there(&runtime, "welcome-waiting") && says(&mut runtime, "Downloading Spotify's player…"));
+    arrives(&mut runtime, |state| (state.engine.stage, state.engine.fetching) = (Stage::NoEngine(NO_PLAYER.into()), false));
     wait(&mut runtime, 0.5);
-    assert!(asks(&runtime) == Some(Ask::Player) && !there(&runtime, "notice"));
+    assert!(says(&mut runtime, NO_PLAYER));
+    tap(&mut runtime, "welcome-again");
+    assert_eq!(log(&mut runtime), [Intent::Reconnect]);
+    // Whoever puts it off has played here before, and goes on doing so another day.
+    tap(&mut runtime, "welcome-later");
+    assert!(!there(&runtime, "welcome-coin") && log(&mut runtime).is_empty() && runtime.state.settings.plays_here);
 }
 
 #[test]
-fn playing_here_is_set_up_one_thing_at_a_time_until_songs_play() {
+fn playing_here_takes_a_key_and_a_pick_in_spotify() {
     let mut runtime = begin(SIZE, |app| app.settings.offers_here = true);
-    bare(&mut runtime, true);
+    runtime.state.backend::<Fixture>().expect("the fixture").bare = true;
     tap(&mut runtime, "offer-set-up");
-    assert_eq!(log(&mut runtime), [Intent::FindEngine]);
+    assert_eq!(log(&mut runtime), []);
     wait(&mut runtime, 0.5);
-    assert!(asks(&runtime) == Some(Ask::Player) && says(&mut runtime, "1 of 3") && !there(&runtime, "welcome-key"));
-    tap(&mut runtime, "welcome-install");
-    wait(&mut runtime, 0.5);
-    assert!(says(&mut runtime, "Installing…") && !there(&runtime, "welcome-install"), "once is enough");
-    // Installed, the next part comes by itself.
-    wait(&mut runtime, 3.0);
-    assert_eq!(log(&mut runtime), [Intent::InstallEngine]);
-    assert!(asks(&runtime) == Some(Ask::Key) && says(&mut runtime, "2 of 3"));
+    assert!(asks(&runtime) == Some(Ask::Key) && says(&mut runtime, "1 of 2"));
     tap(&mut runtime, "welcome-key-get");
-    assert_eq!(log(&mut runtime), [Intent::Open(Link::SpotifyDashboard)]);
+    assert_eq!(log(&mut runtime), [Intent::Open(Link::SoloistKey)]);
     wait(&mut runtime, 0.5);
     assert!(says(&mut runtime, "Paste your key"));
     // Back from the browser with it, ⌘V is enough, wherever they pressed last.
@@ -463,10 +453,15 @@ fn playing_here_is_set_up_one_thing_at_a_time_until_songs_play() {
     paste(&mut runtime, KEY);
     assert_eq!(log(&mut runtime), [Intent::SoloistKey(Some(Secret(KEY.into())))]);
     assert!(asks(&runtime) == Some(Ask::Device) && !says(&mut runtime, KEY));
-    wait(&mut runtime, 3.0);
-    assert!(there(&runtime, "welcome-device") && says(&mut runtime, "Tint on Made-up Mac") && says(&mut runtime, "3 of 3"));
+    // The player comes by itself.
+    wait(&mut runtime, 0.5);
+    assert!(says(&mut runtime, "Downloading Spotify's player…"));
+    wait(&mut runtime, 1.5);
+    assert!(says(&mut runtime, "Starting Spotify's player…"));
+    wait(&mut runtime, 1.5);
+    assert!(there(&runtime, "welcome-device") && says(&mut runtime, "Tint on Made-up Mac") && says(&mut runtime, "2 of 2"));
     // Picked over there, it is done, and the library is back.
-    wait(&mut runtime, 4.5);
+    wait(&mut runtime, 4.0);
     assert!(!there(&runtime, "welcome") && there(&runtime, "home") && !there(&runtime, "offer"));
     assert!(runtime.state.engine.stage == Stage::Ready && !runtime.state.settings.offers_here);
     assert_eq!(log(&mut runtime), []);
@@ -480,7 +475,7 @@ fn with_nothing_to_play_on_every_way_leads_to_the_set_up() {
     settle(&mut runtime);
     log(&mut runtime);
     tap(&mut runtime, "notice-here");
-    assert_eq!(log(&mut runtime), [Intent::DismissNotice, Intent::FindEngine]);
+    assert_eq!(log(&mut runtime), [Intent::DismissNotice]);
     wait(&mut runtime, 0.5);
     assert!(there(&runtime, "welcome-coin") && !there(&runtime, "notice"));
     // Any other message has nothing to do with it, and with a player here there is nothing to set up.
@@ -497,9 +492,8 @@ fn with_nothing_to_play_on_every_way_leads_to_the_set_up() {
     settle(&mut runtime);
     log(&mut runtime);
     tap(&mut runtime, "play-here");
-    assert_eq!(log(&mut runtime), [Intent::FindEngine]);
     wait(&mut runtime, 1.0);
-    assert!(there(&runtime, "welcome-coin") && runtime.state.toolbar.open.is_none());
+    assert!(there(&runtime, "welcome-coin") && runtime.state.toolbar.open.is_none() && log(&mut runtime).is_empty());
 }
 
 /// The window goes behind another and comes back.
@@ -511,71 +505,8 @@ fn comes_back(runtime: &mut Runtime<Tint>) {
 }
 
 #[test]
-fn a_player_fetched_by_hand_is_found_when_they_come_back() {
-    // Homebrew is not on every computer: then the download is the way.
-    let mut runtime = begin(SIZE, |app| {
-        here(app, Stage::Off, false);
-        app.engine.homebrew = false;
-    });
-    assert!(!there(&runtime, "welcome-install"));
-    tap(&mut runtime, "welcome-download");
-    assert_eq!(log(&mut runtime), [Intent::Open(Link::SoloistDownloads)]);
-    comes_back(&mut runtime);
-    assert_eq!((log(&mut runtime), asks(&runtime)), (vec![Intent::FindEngine], Some(Ask::Player)));
-    bare(&mut runtime, false);
-    comes_back(&mut runtime);
-    assert_eq!((log(&mut runtime), asks(&runtime)), (vec![Intent::FindEngine], Some(Ask::Key)));
-    // There is nothing more to look for, neither here nor anywhere else in the window.
-    comes_back(&mut runtime);
-    tap(&mut runtime, "welcome-later");
-    comes_back(&mut runtime);
-    assert_eq!(log(&mut runtime), []);
-}
-
-#[test]
-fn nothing_is_said_to_be_missing_before_it_was_looked_for() {
-    let mut runtime = begin(SIZE, |app| {
-        here(app, Stage::Off, false);
-        app.engine.looking = true;
-    });
-    assert_eq!(asks(&runtime), Some(Ask::Look));
-    assert!(says(&mut runtime, "Looking for Spotify's player on this computer…") && !there(&runtime, "welcome-later"));
-    arrives(&mut runtime, |state| state.engine.looking = false);
-    assert!(asks(&runtime) == Some(Ask::Player) && there(&runtime, "welcome-later"));
-    // Looked for again, it stays what it is.
-    arrives(&mut runtime, |state| state.engine.looking = true);
-    assert_eq!(asks(&runtime), Some(Ask::Player));
-}
-
-#[test]
-fn an_install_that_failed_leaves_the_download() {
-    let mut runtime = begin(SIZE, |app| {
-        here(app, Stage::Off, false);
-        app.engine.trouble = Some("Homebrew couldn't install Spotify Soloist.".into());
-    });
-    assert!(there(&runtime, "welcome-trouble") && there(&runtime, "welcome-install"));
-    tap(&mut runtime, "welcome-download");
-    assert_eq!(log(&mut runtime), [Intent::Open(Link::SoloistDownloads)]);
-}
-
-#[test]
-fn a_player_that_ran_out_is_replaced_and_started_again() {
-    let mut runtime = begin(SIZE, |app| here(app, Stage::Expired, true));
-    assert!(says(&mut runtime, "Update Spotify's player") && !there(&runtime, "welcome-key"));
-    // The same one is still there.
-    comes_back(&mut runtime);
-    assert_eq!(log(&mut runtime), [Intent::FindEngine]);
-    // They fetched a newer one.
-    arrives(&mut runtime, |state| state.engine.found = Some("Soloist 2.0.0 (made up)".into()));
-    assert_eq!(log(&mut runtime), [Intent::Reconnect]);
-    // Whoever puts it off has played here before, and goes on doing so another day.
-    tap(&mut runtime, "welcome-later");
-    assert!(!there(&runtime, "welcome-coin") && log(&mut runtime).is_empty() && runtime.state.settings.plays_here);
-}
-
-#[test]
 fn a_player_that_didnt_start_is_tried_again_or_given_another_key() {
-    let mut runtime = begin(SIZE, |app| here(app, Stage::Failed("Spotify Soloist didn't open its local WebSocket server.".into()), true));
+    let mut runtime = begin(SIZE, |app| here(app, Stage::Failed("Spotify Soloist didn't open its local WebSocket server.".into())));
     tap(&mut runtime, "welcome-again");
     assert_eq!(log(&mut runtime), [Intent::Reconnect]);
     tap(&mut runtime, "welcome-key-another");
@@ -596,7 +527,7 @@ fn a_player_that_didnt_start_is_tried_again_or_given_another_key() {
 
 #[test]
 fn it_can_be_left_for_another_day_and_taken_up_where_it_was() {
-    let mut runtime = begin(SIZE, |app| here(app, Stage::Off, true));
+    let mut runtime = begin(SIZE, |app| here(app, Stage::Off));
     paste(&mut runtime, KEY);
     wait(&mut runtime, 0.5);
     log(&mut runtime);
@@ -604,14 +535,14 @@ fn it_can_be_left_for_another_day_and_taken_up_where_it_was() {
     assert_eq!(log(&mut runtime), [Intent::PlayHere(false)]);
     settle(&mut runtime);
     assert!(!there(&runtime, "welcome") && there(&runtime, "home"));
-    // With the player and its key there, all that is left is to play.
+    // With its key there, all that is left is to play.
     runtime.update(welcome::set_up);
     wait(&mut runtime, 0.5);
-    assert_eq!(log(&mut runtime), [Intent::FindEngine, Intent::PlayHere(true)]);
+    assert_eq!(log(&mut runtime), [Intent::PlayHere(true)]);
     assert!(!there(&runtime, "welcome") && runtime.state.engine.stage == Stage::Ready);
 
     // Called off among the devices, the page has nothing left to wait for.
-    let mut runtime = begin(SIZE, |app| here(app, Stage::Off, true));
+    let mut runtime = begin(SIZE, |app| here(app, Stage::Off));
     paste(&mut runtime, KEY);
     wait(&mut runtime, 0.5);
     runtime.update(|app, tx| app.send(tx, Intent::PlayHere(false)));
@@ -622,7 +553,7 @@ fn it_can_be_left_for_another_day_and_taken_up_where_it_was() {
 #[test]
 fn whatever_is_chosen_next_is_a_way_on() {
     for (link, page) in [("home-link", Route::Home), ("songs-link", Route::Songs), ("stats-link", Route::Stats)] {
-        let mut runtime = begin(SIZE, |app| here(app, Stage::Off, true));
+        let mut runtime = begin(SIZE, |app| here(app, Stage::Off));
         assert!(there(&runtime, "welcome"), "it goes before anybody has chosen anything");
         turn(&mut runtime, link);
         assert_eq!((there(&runtime, "welcome"), runtime.state.nav.current()), (false, &page));
@@ -640,7 +571,7 @@ fn a_search_and_back_are_ways_on_as_well() {
             let from = from.clone();
             let runtime = begin(SIZE, move |app| {
                 app.nav.select(from);
-                here(app, Stage::Off, true);
+                here(app, Stage::Off);
             });
             assert!(there(&runtime, "welcome"));
             runtime
@@ -659,7 +590,7 @@ fn a_search_and_back_are_ways_on_as_well() {
         assert_eq!((there(&back, "welcome"), back.state.nav.current()), (false, &from));
     }
     // Back is there for that where it led nowhere, and then it leads nowhere again.
-    let mut runtime = begin(SIZE, |app| here(app, Stage::Off, true));
+    let mut runtime = begin(SIZE, |app| here(app, Stage::Off));
     let lit = |runtime: &Runtime<Tint>| runtime.elements().iter().any(|element| element.key.as_deref() == Some("back") && element.focusable);
     assert!(lit(&runtime) && !runtime.state.nav.can_go_back());
     tap(&mut runtime, "back");
@@ -673,9 +604,9 @@ type Scene = (&'static str, fn(&mut Tint));
 
 /// The scenes in which the page shows.
 fn pages() -> Vec<Scene> {
-    let not = ["welcome-offer", "welcome-offer-expired", "welcome-no-device"];
+    let not = ["welcome-offer", "welcome-offer-no-player", "welcome-no-device"];
     let pages: Vec<_> = SCENES.iter().copied().filter(|(name, _)| name.starts_with("welcome") && !not.contains(name)).collect();
-    assert!(pages.len() >= 19);
+    assert!(pages.len() >= 16);
     pages
 }
 
@@ -685,20 +616,21 @@ fn pages() -> Vec<Scene> {
 fn everything_a_page_asks_is_in_sight_in_the_smallest_window() {
     for size in Size::ALL {
         for language in [Language::English, Language::Ukrainian] {
-            let mut runtime = open(MIN_SIZE, 1.0);
-            runtime.update(move |app, _| (app.settings.size, app.settings.language, app.settings.reduce_motion) = (*size, language, true));
+            let mut seen = Vec::new();
             for (name, scene) in pages() {
-                runtime.update(|app, tx| {
-                    (app.engine, app.welcome) = Default::default();
-                    app.engine.homebrew = true;
+                // Each in a window of its own: one scene's account was still there for the next.
+                let mut runtime = begin(MIN_SIZE, move |app| {
+                    (app.settings.size, app.settings.language, app.settings.reduce_motion) = (*size, language, true);
                     scene(app);
-                    tx.instant();
                 });
-                wait(&mut runtime, 0.6);
                 let page = format!("welcome-{:?}", asks(&runtime).expect("a page"));
                 let ([_, y, _, h], bar) = (rect(&runtime, &page), rect(&runtime, "bar")[1]);
                 assert!(y + h <= bar, "{name}, {size:?} {language:?}: it ends at {}, and the bar begins at {bar}", y + h);
                 assert!(there(&runtime, "welcome-coin"), "{name}: nothing on it says what to press");
+                // One that lost what its scene set up shows another's page, and its own goes unmeasured.
+                let said = said(&mut runtime);
+                assert!(!seen.contains(&said), "{name} shows what another scene does");
+                seen.push(said);
             }
         }
     }
@@ -710,14 +642,10 @@ fn every_state_stays_inside_the_page_in_both_languages() {
     for size in [MIN_SIZE, SIZE] {
         for interface in Size::ALL {
             for language in [Language::English, Language::Ukrainian] {
-                let mut runtime = open(size, 1.0);
                 for (name, scene) in &scenes {
+                    let mut runtime = open(size, 1.0);
                     runtime.update(|app, tx| {
-                        (app.engine, app.settings) = Default::default();
-                        (app.settings.size, app.settings.language) = (*interface, language);
-                        app.settings.reduce_motion = true;
-                        app.welcome = Default::default();
-                        app.engine.homebrew = true;
+                        (app.settings.size, app.settings.language, app.settings.reduce_motion) = (*interface, language, true);
                         scene(app);
                         tx.instant();
                     });
@@ -770,7 +698,7 @@ fn the_drop_of_metal_goes_on_to_what_is_pressed_next() {
 
 #[test]
 fn waiting_costs_no_view_builds() {
-    let waits: [fn(&mut Tint); 2] = [|app| first_run(app, Account::Authorizing), |app| here(app, Stage::Pairing("Tint".into()), true)];
+    let waits: [fn(&mut Tint); 2] = [|app| first_run(app, Account::Authorizing), |app| here(app, Stage::Pairing("Tint".into()))];
     for scene in waits {
         let mut runtime = counting(SIZE);
         runtime.update(|app, _| scene(app));

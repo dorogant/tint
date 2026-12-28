@@ -55,7 +55,7 @@ fn new() -> Vec<u8> {
 
 /// A zip of these files, the way one is written: a header before each, and all of them again
 /// in the list at the end. The first is packed and the rest are laid in as they are.
-fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     let (mut body, mut list) = (Vec::new(), Vec::new());
     for (index, (name, file)) in files.iter().enumerate() {
         let (method, packed) = if index == 0 { (8u16, rune_deflate::compress_raw(file, 6)) } else { (0, file.to_vec()) };

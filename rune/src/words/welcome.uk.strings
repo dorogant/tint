@@ -18,35 +18,26 @@
 "Its owner needs Spotify Premium." = "Його власнику потрібен Spotify Premium.";
 
 // An app of the listener's own
-"Make an app on Spotify's site" = "Створіть застосунок на сайті Spotify";
-"Spotify lets Tint in through an app of your own. It is free: sign in there and press Create app." = "Spotify впускає Tint через ваш власний застосунок. Це безкоштовно: увійдіть там і натисніть Create app.";
+"Make an app on Spotify's site" = "Створіть застосунок у Spotify";
+"Spotify lets Tint in through an app of your own, which is free. Any name and description will do, and this goes under Redirect URIs:" = "Spotify впускає Tint через ваш власний застосунок, це безкоштовно. Назва й опис можуть бути довільними, а в Redirect URIs вставте:";
+"Copy and open Spotify's site" = "Скопіювати й відкрити сайт Spotify";
 "Open Spotify's site" = "Відкрити сайт Spotify";
 "I have one already" = "У мене вже є";
-"Give it Tint's address" = "Додайте адресу Tint";
-"Any name and description will do. This goes under Redirect URIs:" = "Назва й опис можуть бути довільними. А це впишіть у Redirect URIs:";
-"Copy the address" = "Скопіювати адресу";
 "Paste its Client ID" = "Вставте його Client ID";
-"Tick Web API there and save. The Client ID is on the app's page." = "Позначте там Web API і збережіть. Client ID буде на сторінці застосунку.";
-"Copied. Tick Web API there too, and save." = "Скопійовано. Ще позначте там Web API і збережіть.";
+"Tint's address is copied. Paste it there under Redirect URIs, tick Web API and save. Then copy the Client ID from the app's page." = "Адресу Tint скопійовано. Вставте її там у Redirect URIs, позначте Web API і збережіть. Потім скопіюйте Client ID зі сторінки застосунку.";
+"It is on the app's page on Spotify's site. Tint's address has to be among its Redirect URIs." = "Він на сторінці застосунку на сайті Spotify. Адреса Tint має бути серед його Redirect URIs.";
 "There is nothing to paste yet." = "Поки що нічого вставляти.";
 
 // Playing on this computer
 "Play on this computer too" = "Слухайте й на цьому комп'ютері";
 "Put away" = "Прибрати";
-"Spotify's player needs an update." = "Програвач Spotify потрібно оновити.";
-"Update" = "Оновити";
-"Looking for Spotify's player on this computer…" = "Шукаю програвач Spotify на цьому комп'ютері…";
-"Install Spotify's player" = "Встановіть програвач Spotify";
-"It is called Soloist, and plays your songs on this computer." = "Він зветься Soloist і грає ваші пісні на цьому комп'ютері.";
-"Update Spotify's player" = "Оновіть програвач Spotify";
-"Installing…" = "Встановлюю…";
-"Install it, then come back here. Tint finds it by itself." = "Встановіть його й поверніться сюди. Tint знайде його сам.";
-"Extract the ZIP in Downloads, then come back here. Tint finds it by itself." = "Розпакуйте ZIP у «Завантаженнях» і поверніться сюди. Tint знайде його сам.";
 "Get a key for the player" = "Отримайте ключ для програвача";
-"Spotify gives you one on its site for developers, under Spotify Soloist API Key." = "Spotify дає його на сайті для розробників, у розділі Spotify Soloist API Key.";
+"Songs play here through Spotify's own player, which Tint downloads by itself. It needs a key of yours from Spotify's site." = "Пісні тут грає власний програвач Spotify, який Tint завантажує сам. Йому потрібен ваш ключ із сайту Spotify.";
 "Paste your key" = "Вставте свій ключ";
 "Copy it on Spotify's site, under Spotify Soloist API Key, then come back here." = "Скопіюйте його на сайті Spotify, у розділі Spotify Soloist API Key, і поверніться сюди.";
+"Downloading Spotify's player…" = "Завантажую програвач Spotify…";
 "Starting Spotify's player…" = "Запускаю програвач Spotify…";
+"Spotify's player isn't here yet" = "Програвача Spotify тут ще немає";
 "Use this key" = "Використати цей ключ";
 "Use another key" = "Ввести інший ключ";
 "Choose this computer in Spotify" = "Виберіть цей комп'ютер у Spotify";

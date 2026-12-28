@@ -4,7 +4,7 @@
 
 #[cfg(target_os = "macos")]
 mod bundles;
-mod programs;
+pub(super) mod programs;
 
 use super::{Duration, Instant};
 use crate::account::{self, Live};
@@ -58,7 +58,7 @@ type Answers = Box<dyn Fn(&str) -> Answer + Send>;
 
 fn said(status: u16, body: impl Into<Vec<u8>>) -> Answer {
     let body = body.into();
-    Ok(Reply { status, length: Some(body.len() as u64), body: Box::new(Cursor::new(body)) })
+    Ok(Reply { status, length: Some(body.len() as u64), tag: None, body: Box::new(Cursor::new(body)) })
 }
 
 /// What GitHub says of a release, trimmed to what matters.
@@ -198,7 +198,7 @@ impl Read for BreaksOff {
 }
 
 fn half(kind: ErrorKind) -> Answer {
-    Ok(Reply { status: 200, length: Some(8), body: Box::new(Cursor::new("half").chain(BreaksOff(kind))) })
+    Ok(Reply { status: 200, length: Some(8), tag: None, body: Box::new(Cursor::new("half").chain(BreaksOff(kind))) })
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn a_release_s_files_are_only_taken_whole() {
     let again = feed.download(&https(ZIP[1]), &file, &mut |_, _| true);
     assert_eq!(again, Err(Problem::NotWritable), "it wrote over a file that was there");
     // One that is no Tint is turned away for what it says it is, before any of it is fetched.
-    let huge = || Ok(Reply { status: 200, length: Some(LARGEST_ARCHIVE + 1), body: Box::new(BreaksOff(ErrorKind::Other)) });
+    let huge = || Ok(Reply { status: 200, length: Some(LARGEST_ARCHIVE + 1), tag: None, body: Box::new(BreaksOff(ErrorKind::Other)) });
     assert_eq!(take(huge), Err(Problem::Damaged));
 }
 
@@ -578,7 +578,7 @@ fn trickling(length: Option<u64>, times: usize) -> (Arc<GitHub>, Vec<Sender<Vec<
         FEED => release("v0.4.1", &[ZIP, SIGNATURE]),
         _ if address == ZIP[1] => {
             let pieces = bodies.lock().unwrap().next().expect("the archive was asked for once too often");
-            Ok(Reply { status: 200, length, body: Box::new(Trickle { pieces, left: Cursor::default() }) })
+            Ok(Reply { status: 200, length, tag: None, body: Box::new(Trickle { pieces, left: Cursor::default() }) })
         }
         _ => said(200, signature.clone()),
     });

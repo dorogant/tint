@@ -350,7 +350,7 @@ fn songs_that_were_added_before_the_rest_was_refused_are_there() {
 fn a_sign_in_from_before_playlists_could_be_changed_is_told_what_to_do() {
     let list = Stored::of("Mine", &["One"]);
     let scope = "user-library-read user-library-modify user-read-playback-state user-modify-playback-state playlist-read-private";
-    let nobody: Finder = Arc::new(|_, _, _| Err(Missing::Engine));
+    let nobody: Finder = Arc::new(|_, _, _| Err(Missing::Key));
     let mut host = Host::allowed(scope, account(&[&list], |_| None), State::default(), nobody, Vault::default());
     host.rest();
     let advice = "Tint needs your permission to change playlists. Connect Spotify again in Settings, under Account.";
@@ -843,7 +843,7 @@ fn a_saved_album_stays_while_the_list_is_on_its_way_and_the_songs_played_last_ar
 #[test]
 fn an_album_that_is_opened_goes_first_and_is_there_in_the_next_run() {
     let folder = std::env::temp_dir().join(format!("tint-rune-albums-{}", std::process::id()));
-    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Key)) };
     let api = || shop(Arc::default(), Arc::new(Mutex::new(vec!["Discovery", "Homework", "Alive"])));
     let vault = Vault::at(folder.clone());
     let mut host = Host::open(api(), State::default(), nobody(), vault.clone());
@@ -951,7 +951,7 @@ fn a_playlist_made_somewhere_else_goes_on_top() {
 #[test]
 fn a_pin_and_when_a_playlist_was_last_played_from_are_there_in_the_next_run() {
     let folder = std::env::temp_dir().join(format!("tint-rune-pins-{}", std::process::id()));
-    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Key)) };
     let radar = format!("spotify:playlist:{}", id("Radar"));
     let list = |host: &Host| -> Vec<String> { titles(host.state.library.playlists.ready().unwrap()).into_iter().map(str::to_owned).collect() };
     let on = |playing_from: String| {

@@ -5,7 +5,7 @@
 //! Spotify counts requests, tells ten releases at a time and the songs of one. Both load as far as
 //! they are looked at. Finding a release and sorting by name need all of them, and ask for them.
 
-use super::collection::{ALBUM_ROW, again, sorter, track_row};
+use super::collection::{ALBUM_ROW, again, shuffle, sorter, track_row};
 use super::home::{all, arrows, blank, card_size, lines, play, ranks, saying, sideways};
 use super::order::{natural, plain};
 use super::song::way;
@@ -14,9 +14,8 @@ use crate::app::{Intent, State, Tint};
 use crate::components::{swapped, waits};
 use crate::controls::{Kit, Segment, segmented};
 use crate::form;
-use crate::icons::{ALERT, GRID, MUSIC, QUEUE, SHUFFLE};
-use crate::model::{Collection, Discography, Loadable, Play, Release, ReleaseKind, Releases, ShelfKind};
-use crate::motion::{KICK, answers as answering};
+use crate::icons::{ALERT, GRID, MUSIC, QUEUE};
+use crate::model::{Collection, Discography, Loadable, Release, ReleaseKind, Releases, ShelfKind};
 use crate::navigation::Route;
 use crate::theme::{Scale, WHITE, choice, snappy};
 use crate::words::{self, fill, t};
@@ -796,16 +795,9 @@ fn head(app: &Tint, release: &Release, first: bool, width: f32) -> El {
     let facts = [t(release.noun()).to_owned(), release.year().to_owned(), songs];
     let facts = facts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
 
-    let shuffle = format!("{key}-shuffle");
-    let (shuffled, own) = (uri.clone(), shuffle.clone());
-    let round = el().key(shuffle.clone()).size(s.px(36.0), s.px(36.0)).center().radius(s.px(18.0)).hover_fill(WHITE.alpha(0.09));
-    let round = round.role("button").label(t("Shuffle")).help(t("Shuffle")).focusable(true);
-    let round = round.child(answering(app, &shuffle, KICK, s.symbol(&SHUFFLE, 18.0, 0.78))).on_press(move |app: &mut Tint, tx: &mut Tx| {
-        app.answer(tx, &own);
-        app.send(tx, Intent::Play(Play::Context { uri: shuffled.clone(), shuffled: true }));
-    });
     let start = play(app, format!("{key}-play"), &release.card, s.px(38.0));
-    let buttons = row().gap(s.px(8.0)).center_y().mt(s.px(14.0)).child(start).child(round.press_scale(0.93));
+    let shuffle = shuffle(app, format!("{key}-shuffle"), uri, true);
+    let buttons = row().gap(s.px(8.0)).center_y().mt(s.px(14.0)).child(start).child(shuffle);
 
     // As tall as the cover and no taller: the buttons stand on its lower edge.
     let facts = s.label(facts, 12.5, 500.0, 0.68).mt(s.px(5.0)).truncate();

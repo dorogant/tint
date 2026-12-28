@@ -222,8 +222,8 @@ fn this_computer(app: &Tint) -> Option<El> {
         Stage::Unsupported | Stage::Ready => return None,
         Stage::Off if app.engine.has_key => push(app, "play-here", "Play here", true, |app, tx| app.send(tx, Intent::PlayHere(true))),
         Stage::Starting | Stage::Pairing(_) => push(app, "play-here", "Cancel", true, |app, tx| app.send(tx, Intent::PlayHere(false))),
-        Stage::Off | Stage::NoEngine | Stage::NoKey | Stage::Expired => push(app, "play-here", "Set up", true, crate::welcome::set_up),
-        Stage::Failed(_) => push(app, "play-here", "Try again", true, |app, tx| app.send(tx, Intent::Reconnect)),
+        Stage::Off | Stage::NoKey => push(app, "play-here", "Set up", true, crate::welcome::set_up),
+        Stage::NoEngine(_) | Stage::Failed(_) => push(app, "play-here", "Try again", true, |app, tx| app.send(tx, Intent::Reconnect)),
     };
     let words = col()
         .gap(s.px(2.0))

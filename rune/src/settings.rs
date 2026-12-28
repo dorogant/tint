@@ -817,8 +817,6 @@ pub struct Settings {
     pub plays_here: bool,
     /// Home offers to play on this computer: until it does, or until the listener has put that away.
     pub offers_here: bool,
-    /// Where the listener said Soloist is, when it isn't where Tint looks.
-    pub soloist: Option<String>,
     /// The Spotify developer app the library signs in through. Public: PKCE has no secret.
     pub client_id: Option<String>,
     /// What the two halves of Stats were last looked at over.
@@ -893,7 +891,6 @@ impl Default for Settings {
             volume: 0.7,
             plays_here: false,
             offers_here: true,
-            soloist: None,
             client_id: None,
             stats_period: Period::Week,
             stats_range: Range::Weeks,

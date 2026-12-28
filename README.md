@@ -30,7 +30,8 @@ You need a Mac with Apple Silicon and macOS 26, or a PC with Windows 10 or 11 (6
 3. Tint asks where your music is, and then for one thing at a time.
    **YouTube Music:** sign in on Google's own page, and say whether Tint shall redraw the site.
    **Spotify:** make a free Client ID on Spotify's site and sign in. To play on this computer as well, press **Set up**
-   on Home: it brings [Spotify Soloist](https://developer.spotify.com/documentation/soloist).
+   on Home and bring a key from there. Tint downloads Spotify's own player,
+   [Soloist](https://developer.spotify.com/documentation/soloist), and keeps it up to date.
 
 After that Tint tells you about new versions and installs them from **Settings → About**. So does the first
 Tint (0.4), which becomes this one: your listening history and your Client ID come along, and you sign in once.
@@ -53,8 +54,8 @@ that are still in `Sources/` are what the Rust port is tested against.
 
 ## Good to know
 
-Tint is unofficial: it is not affiliated with or endorsed by Spotify, Google or YouTube. It streams only, with no
-downloads. Lyrics come from [LRCLIB](https://lrclib.net) and belong to their rights holders. Similar artists
+Tint is unofficial: it is not affiliated with or endorsed by Spotify, Google or YouTube. It streams only: songs
+can't be downloaded. Lyrics come from [LRCLIB](https://lrclib.net) and belong to their rights holders. Similar artists
 come from [ListenBrainz](https://listenbrainz.org), [MusicBrainz](https://musicbrainz.org) and
 [Wikidata](https://www.wikidata.org). The equalizer comes from
 [Rustify](https://github.com/Davidonchik/rustify).

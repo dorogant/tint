@@ -48,11 +48,11 @@
 "Songs play on another of your Spotify devices." = "Пісні грають на іншому вашому пристрої Spotify.";
 "Songs will play here once Spotify is connected." = "Пісні гратимуть тут, щойно ви підключите Spotify.";
 "This window can't play by itself." = "Це вікно не вміє грати саме.";
+"Downloading…" = "Завантажую…";
+"Downloading Soloist…" = "Завантажую Soloist…";
 "Starting Soloist…" = "Запускаю Soloist…";
-"Needs Spotify Soloist, Spotify's own player for computers." = "Потрібен Spotify Soloist — власний програвач Spotify для комп'ютерів.";
 "Soloist needs an API key of yours." = "Soloist потребує вашого API-ключа.";
 "Open Spotify on your phone or computer and select \"%@\" under Devices to finish pairing." = "Щоб завершити підключення, відкрийте Spotify на телефоні чи комп'ютері й виберіть «%@» серед пристроїв.";
-"This Soloist is past the 90 days Spotify lets one run. Get a newer one." = "Цьому Soloist понад 90 днів, довше Spotify не дозволяє йому працювати. Завантажте новіший.";
 "Enter your Spotify Soloist API key to connect." = "Щоб підключитися, введіть API-ключ Spotify Soloist.";
 "Spotify Soloist isn't installed yet. Download it from developer.spotify.com." = "Spotify Soloist ще не встановлено. Завантажте його з developer.spotify.com.";
 "Tint couldn't find the folder for its data." = "Tint не знайшов папки для своїх даних.";
@@ -63,16 +63,8 @@
 
 // Soloist and its key
 "Spotify Soloist" = "Spotify Soloist";
-"Not installed" = "Не встановлено";
-"Install with Homebrew" = "Встановити через Homebrew";
-"Update with Homebrew" = "Оновити через Homebrew";
+"Spotify's own player. Tint downloads it and keeps it up to date." = "Власний програвач Spotify. Tint сам завантажує та оновлює його.";
 "Working…" = "Виконую…";
-"Homebrew couldn't install Spotify Soloist." = "Homebrew не зміг встановити Spotify Soloist.";
-"Homebrew was not found. Install Spotify Soloist from developer.spotify.com." = "Homebrew не знайдено. Встановіть Spotify Soloist із developer.spotify.com.";
-"Download from Spotify" = "Завантажити зі Spotify";
-"Choose…" = "Вибрати…";
-"Choose Spotify Soloist" = "Виберіть Spotify Soloist";
-"The window to choose a file didn't open." = "Вікно вибору файлу не відкрилося.";
 "Open Spotify on your phone or computer and select \"%@\" under Devices to finish pairing. If it isn't there, both have to be on the same network, and Windows Firewall has to let soloist.exe through." = "Щоб завершити підключення, відкрийте Spotify на телефоні чи комп'ютері й виберіть «%@» серед пристроїв. Якщо його там немає, обидва мають бути в одній мережі, а брандмауер Windows має пропускати soloist.exe.";
 "API key" = "API-ключ";
 "Kept on this computer, for this app alone." = "Зберігається на цьому комп'ютері, лише для цього застосунку.";
@@ -82,8 +74,7 @@
 "Soloist API Key" = "API-ключ Soloist";
 "New Soloist API Key" = "Новий API-ключ Soloist";
 "Save & Connect" = "Зберегти й підключити";
-"Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist builds expire after 90 days; update with Homebrew or download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Кожна збірка Soloist працює 90 днів: коли Tint попросить, оновіть її через Homebrew або завантажте свіжу зі Spotify.";
-"Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here. Soloist comes as a ZIP: extract it in Downloads and press Check Again. Builds expire after 90 days; download a fresh one from Spotify when Tint asks." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди. Soloist завантажується як ZIP: розпакуйте його в папці «Завантаження» й натисніть «Перевірити ще раз». Кожна збірка працює 90 днів: коли Tint попросить, завантажте свіжу зі Spotify.";
+"Generate a key under Spotify Soloist API Key in Spotify's developer dashboard and paste it here." = "Створіть ключ у розділі Spotify Soloist API Key на сайті Spotify для розробників і вставте його сюди.";
 
 // The live backgrounds
 "Waiting for player audio." = "Очікування звуку програвача.";

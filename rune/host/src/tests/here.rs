@@ -523,6 +523,63 @@ fn an_album_and_a_list_start_here_as_the_page_asked() {
     assert_eq!(shown(&host), Some("Voyager"));
 }
 
+/// Spotify can refuse to start a list. Its song plays by itself then, and what comes after it is the rest of the page
+/// all the same, and nothing that Spotify recommends.
+#[test]
+fn a_list_that_spotify_would_not_start_goes_on_as_its_page_has_it() {
+    let list = pages::Stored::of("Mine", &["Voyager", "Aerodynamic", "Superheroes"]);
+    let (deck, mut host) = started(pages::account(&[&list], |_| None));
+    deck.says(CONNECTED);
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    host.send(Intent::Play(Play::InContext { context: list.uri(), track: song("Aerodynamic"), index: Some(1) }));
+    deck.says(CoreEvent::Alone { uri: song_uri("Aerodynamic") });
+    deck.plays("Aerodynamic");
+    host.until("it plays", |host| host.state.player.transport.playback == Playback::Playing);
+    deck.says(CoreEvent::Position { position_ms: 195_000.0 });
+    let next = format!("queue {}", song_uri("Superheroes"));
+    host.until("the next one is queued", |_| deck.told.lock().unwrap().contains(&next));
+}
+
+/// An album was shuffled on its page, and from then on every list was: Liked Songs from its first song as well, whose
+/// page says nothing of it.
+#[test]
+fn shuffle_pressed_on_a_page_is_over_with_that_pages_list() {
+    let (deck, mut host) = started(|_| None);
+    deck.says(CONNECTED);
+    host.until("the bar is the engine's", |host| !host.state.connect.remote);
+    let album = |name: &str| format!("spotify:album:{}", id(name));
+    let whole = |name: &str, shuffled| Intent::Play(Play::Context { uri: album(name), shuffled });
+    let one = |name: &str, title: &str| Intent::Play(Play::InContext { context: album(name), track: song(title), index: None });
+    let at_the_bar = || Intent::Transport(Command::Shuffle);
+    deck.told();
+    for (pressed, told) in [
+        (whole("Discovery", true), Some(true)),
+        (one("Discovery", "Voyager"), None),
+        (one("Homework", "Alive"), Some(false)),
+        (one("Discovery", "Voyager"), None),
+        // From one page's Shuffle to the next one's it stays on.
+        (whole("Homework", true), Some(true)),
+        (whole("Discovery", true), None),
+        (Intent::Play(Play::Track(song("Alive"))), Some(false)),
+        // Turned on at the bar it is the listener's own, and a page's Shuffle takes nothing from that.
+        (at_the_bar(), Some(true)),
+        (one("Homework", "Alive"), None),
+        (whole("Discovery", true), None),
+        (one("Homework", "Alive"), None),
+        (whole("Homework", false), Some(false)),
+        // As it is where it was turned off there and on again.
+        (whole("Discovery", true), Some(true)),
+        (at_the_bar(), Some(false)),
+        (at_the_bar(), Some(true)),
+        (one("Homework", "Alive"), None),
+    ] {
+        host.send(pressed.clone());
+        let shuffled: Vec<String> = deck.told().into_iter().filter(|told| told.starts_with("shuffle")).collect();
+        assert_eq!(shuffled, told.map(|on| format!("shuffle {on}")).into_iter().collect::<Vec<_>>(), "{pressed:?}");
+    }
+}
+
 /// The songs to come after one that was picked on an artist's page are asked for first, and the
 /// song before it goes on until then. The bar is about the one that was picked all the same.
 #[test]
@@ -602,8 +659,8 @@ fn kitchen(request: &Request) -> Option<Reply> {
 
 #[test]
 fn without_soloist_or_a_key_a_song_goes_to_the_other_device() {
-    let none = Arc::new(|_: &Client, _: Option<std::path::PathBuf>, _: Waker| Err(Missing::Engine));
-    goes_elsewhere(Host::open(kitchen, chosen(), none, Vault::default()), Stage::NoEngine);
+    let none = Arc::new(|_: &Client, _: bool, _: Waker| Err(Missing::Engine("There is none (made up).")));
+    goes_elsewhere(Host::open(kitchen, chosen(), none, Vault::default()), Stage::NoEngine("There is none (made up).".into()));
     let deck = Arc::new(Deck::default());
     goes_elsewhere(Host::open(kitchen, chosen(), finds(&deck, None, Vault::default(), open_gate()), Vault::default()), Stage::NoKey);
     assert!(deck.told().is_empty());
@@ -726,24 +783,49 @@ fn a_refused_key_says_so_and_trying_again_leaves_the_bar_alone() {
     assert_eq!(host.state.player.notice, None, "the panel says it; the bar is another device's");
 }
 
-/// Spotify gives a player 90 days, and the next one is another program in another folder. The engine that ran the old
-/// one was asked to try again, which it did with the old one, for ever.
+/// Spotify gives a player 90 days. Nobody has to know: a newer one is had and started, and it plays what was pressed
+/// meanwhile.
 #[test]
-fn after_a_player_that_is_past_its_days_the_newer_one_is_started() {
+fn a_player_past_its_days_is_renewed_without_a_question() {
     let (old, new) = (Arc::new(Deck::default()), Arc::new(Deck::default()));
-    let finders = [&old, &new].map(|deck| finds(deck, Some("a-key"), Vault::default(), open_gate()));
-    let looks = AtomicUsize::new(0);
-    let finder: Finder = Arc::new(move |client, named, wake| finders[looks.fetch_add(1, Ordering::Relaxed).min(1)](client, named, wake));
-    let mut host = Host::open(|_| None, chosen(), finder, Vault::default());
+    let [older, newer] = [&old, &new].map(|deck| finds(deck, Some("a-key"), Vault::default(), open_gate()));
+    let finder: Finder = Arc::new(move |client, expired, wake| if expired { newer(client, expired, wake) } else { older(client, expired, wake) });
+    let mut host = Host::open(kitchen, chosen(), finder, Vault::default());
     host.until("the old one is started", |_| !old.told().is_empty());
+    host.send(Intent::Play(Play::Track(song("Voyager"))));
     old.says(CoreEvent::SoloistExpired);
-    host.until("its days are over", |host| host.state.engine.stage == Stage::Expired);
-    host.session.send(&mut host.state, Intent::Reconnect);
-    assert_eq!(host.state.engine.stage, Stage::Starting);
-    host.until("the newer one is started", |_| !new.told().is_empty());
+    host.until("the newer one is started", |host| {
+        assert_eq!((&host.state.engine.stage, &host.state.player.notice), (&Stage::Starting, &None));
+        !new.told.lock().unwrap().is_empty()
+    });
     assert!(old.told().iter().all(|told| !told.starts_with("start")), "the old one is left alone");
+    assert_eq!(new.told(), ["start a-key 32768"]);
     new.says(CONNECTED);
-    host.until("songs play here", |host| host.session.plays_here() && host.state.engine.stage == Stage::Ready);
+    host.until("the song that was pressed", |_| new.told.lock().unwrap().iter().any(|told| told.starts_with("load") && told.contains("Voyager")));
+    assert_eq!(host.state.engine.stage, Stage::Ready);
+    assert!(host.to("PUT", "/v1/me/player/play").is_empty(), "it went to the kitchen");
+}
+
+/// Spotify has no newer one. That is said, and tried again only when somebody asks for it.
+#[test]
+fn a_player_past_its_days_that_can_t_be_renewed_says_so() {
+    let deck = Arc::new(Deck::default());
+    let (looks, there) = (Arc::new(Mutex::new(Vec::new())), finds(&deck, Some("a-key"), Vault::default(), open_gate()));
+    let looked = looks.clone();
+    let finder: Finder = Arc::new(move |client, expired, wake| {
+        looked.lock().unwrap().push(expired);
+        if expired { Err(Missing::Engine("There is no newer one (made up).")) } else { there(client, expired, wake) }
+    });
+    let mut host = Host::open(kitchen, chosen(), finder, Vault::default());
+    for _ in 0..2 {
+        host.until("it is started", |_| !deck.told().is_empty());
+        deck.says(CoreEvent::SoloistExpired);
+        host.until("that there is none", |host| host.state.engine.stage == Stage::NoEngine("There is no newer one (made up).".into()));
+        host.until("the looks go on", Host::settled);
+        assert_eq!(std::mem::take(&mut *looks.lock().unwrap()), [false, true]);
+        host.send(Intent::Reconnect);
+        assert_eq!(host.state.engine.stage, Stage::Starting);
+    }
 }
 
 #[test]

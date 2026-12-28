@@ -68,7 +68,7 @@ pub struct Fixture {
     /// When the answer to what was typed in the search field comes, and what that was.
     finds: Option<f64>,
     sought: String,
-    /// There is no Soloist on the made-up computer.
+    /// Spotify's player isn't on the made-up computer yet: it is downloaded before its first start.
     pub bare: bool,
     /// The library a made-up browser comes back with, and when it does.
     pub away: Option<(Library, Connect)>,
@@ -383,6 +383,9 @@ impl Fixture {
             state.entries(uri).unwrap_or_default().iter().map(|entry| entry.track.clone()).collect()
         };
         self.lined_up = 0;
+        if let Some(on) = state.player.shuffles(play.page(), play.shuffled()) {
+            state.player.transport.shuffle = Some(on);
+        }
         state.player.context = play.page().map(str::to_owned);
         match play {
             Play::Track(track) => {
@@ -397,16 +400,15 @@ impl Fixture {
                 // Play on a tile or a card starts what no page has loaded yet.
                 Fixture::show(state, &if uri == Library::SONGS { Route::Songs } else { Route::of(&uri).map_or(Route::Home, |(_, route)| route) });
                 self.queue = songs(state, &uri);
-                state.player.transport.shuffle = Some(shuffled);
                 self.start(state, if shuffled { self.queue.len() / 2 } else { 0 });
             }
             Play::InContext { context, track, index } => {
                 self.queue = songs(state, &context);
-                let at = index.or_else(|| self.queue.iter().position(|song| song.uri == track.uri));
-                match at.filter(|&at| at < self.queue.len()) {
-                    Some(at) => self.start(state, at),
-                    None => self.play(state, Play::Track(track)),
+                let at = index.or_else(|| self.queue.iter().position(|song| song.uri == track.uri)).filter(|&at| at < self.queue.len());
+                if at.is_none() {
+                    self.queue = vec![track];
                 }
+                self.start(state, at.unwrap_or(0));
             }
         }
     }
@@ -491,12 +493,23 @@ impl Fixture {
 /// How long the made-up browser has the listener, in seconds.
 const BROWSER: f64 = 2.5;
 
-/// How long the made-up player takes to be installed, to start, and to be picked in Spotify's menu.
-const INSTALLS: f64 = 2.5;
+/// How long the made-up player takes to be downloaded, to start, and to be picked in Spotify's menu.
+const FETCHES: f64 = 1.5;
 const STARTS: f64 = 1.5;
 const PICKED: f64 = 3.0;
 
 impl Fixture {
+    fn starts(&mut self, state: &mut State) {
+        if !std::mem::take(&mut self.bare) {
+            return self.pairs(state.now);
+        }
+        state.engine.fetching = true;
+        self.due.push((state.now + FETCHES, Box::new(|fixture, state| {
+            (state.engine.fetching, state.engine.found) = (false, Some("1.4.2".into()));
+            fixture.pairs(state.now);
+        })));
+    }
+
     /// A player with a key it hasn't had before. It goes on for as long as nobody calls it off.
     fn pairs(&mut self, now: f64) {
         self.due.push((now + STARTS, Box::new(|_, state| {
@@ -572,22 +585,11 @@ impl Backend for Fixture {
                 (state.engine.has_key, state.settings.plays_here) = (key.is_some(), key.is_some());
                 state.engine.stage = if key.is_some() && !nobody(state) { Stage::Starting } else { Stage::Off };
                 if state.engine.stage == Stage::Starting {
-                    self.pairs(state.now);
+                    self.starts(state);
                 }
             }
             Intent::HideArtist { uri, hidden } => self.hide(state, &uri, hidden),
             Intent::FindLyrics => state.player.lyrics = lyrics(),
-            Intent::FindEngine => state.engine.found = (!self.bare).then(|| "Soloist 1.4.2 (made up)".into()),
-            Intent::InstallEngine => {
-                state.engine.installing = true;
-                self.due.push((state.now + INSTALLS, Box::new(|fixture, state| {
-                    // Unless a test had it end some other way.
-                    if std::mem::take(&mut state.engine.installing) {
-                        fixture.bare = false;
-                        state.engine.found = Some("Soloist 1.4.2 (made up)".into());
-                    }
-                })));
-            }
             Intent::Open(_) => {}
             Intent::Genres(question) => {
                 let number = question.artists.first().and_then(|uri| uri.rsplit(':').next()?.parse::<usize>().ok());
@@ -720,7 +722,7 @@ pub fn app() -> Tint {
     app.settings.offers_here = false;
     app.connect.available = true;
     let output = Some("Made-up Headphones".into());
-    app.engine = Engine { stage: Stage::Off, homebrew: true, equalizer: true, output, ..Engine::default() };
+    app.engine = Engine { stage: Stage::Off, equalizer: true, output, ..Engine::default() };
     app.developer = DeveloperApp { id: Some("0123456789abcdef0123456789abcdef".into()), built_in: true, redirect: "http://127.0.0.1:8898/callback".into() };
     app.version = "0.0.0".into();
     for (index, (pixels, colors)) in catalog::artwork().iter().cloned().enumerate() {

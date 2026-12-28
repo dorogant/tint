@@ -267,8 +267,11 @@ fn a_release_and_each_of_its_songs_play_from_the_page() {
     tap(&mut runtime, &format!("{key}-play"));
     let whole = |shuffled| Intent::Play(Play::Context { uri: release.card.uri.clone(), shuffled });
     assert_eq!(log(&mut runtime), [whole(false)]);
-    tap(&mut runtime, &format!("{key}-shuffle"));
-    assert_eq!(log(&mut runtime), [whole(true)]);
+    // Shuffle starts it anew, and pressed again is off.
+    for sent in [whole(true), Intent::Transport(Command::Shuffle), whole(true)] {
+        tap(&mut runtime, &format!("{key}-shuffle"));
+        assert_eq!(log(&mut runtime), [sent]);
+    }
     let song = runtime.state.entries(&release.card.uri).unwrap()[2].track.clone();
     let [x, y, _, h] = rect(&runtime, &format!("{key}-2"));
     runtime.pointer_down(x + 18.0, y + h / 2.0);

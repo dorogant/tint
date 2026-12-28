@@ -383,7 +383,6 @@ mod tests {
         let reasons = [
             Disconnect::Pairing { device: "Made up".into() },
             Disconnect::Rejected { message: String::new() },
-            Disconnect::Expired,
             Disconnect::Lost,
         ];
         let mut missed = crate::words::untranslated(|| {

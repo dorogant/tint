@@ -163,7 +163,7 @@ fn every_section_fits_the_sheet_at_every_size() {
         ),
         (Section::Background, &["settings-unheard-open", "pick-beams", "preset-rainy", "reactivity", "strobe"]),
         (Section::Behind, &["behind-stage", "behind-prism", "behind-record", "behind-lands", "behind-knob-2", "behind-light", "behind-reset"]),
-        (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save"]),
+        (Section::Playback, &["plays-here", "soloist-dashboard", "soloist-key-save"]),
         (Section::Equalizer, &["equalizer-on", "equalizer-reset", "band-11", "equalizer-effect", "equalizer-view"]),
         (Section::Appearance, &["pick-23-0", "pick-23-5", "face-modern", "face-wide", "glass", "second-monitor", "pointer-tiles", "pointer-stats", "pick-24-2", "youtube-original", "accent-amber"]),
         (Section::Account, &["account-leave", "redirect-copy", "client-dashboard"]),
@@ -341,8 +341,7 @@ fn a_soloist_key_is_handed_over_once_and_never_left_in_the_field() {
     let mut runtime = open(SIZE, 1.0);
     runtime.update(|app, tx| app.open_settings(Some(Section::Playback), tx));
     runtime.frame(FRAME);
-    // Opening the section looks for Soloist by itself.
-    assert!(log(&mut runtime).contains(&Intent::FindEngine));
+    log(&mut runtime);
     tap(&mut runtime, "soloist-key-save");
     assert_eq!(log(&mut runtime), [], "there is no key to save yet");
     type_in(&mut runtime, "soloist-key", "made-up");
@@ -375,7 +374,7 @@ fn only_a_client_id_can_be_used_as_one() {
     tap(&mut runtime, "client-id-use");
     assert_eq!(log(&mut runtime), [Intent::ClientId(Some(id.into()))]);
     tap(&mut runtime, "client-dashboard");
-    assert_eq!(log(&mut runtime), [Intent::Open(Link::SpotifyDashboard)]);
+    assert_eq!(log(&mut runtime), [Intent::Open(Link::NewApp)]);
 }
 
 /// Ridge, Sand and the backgrounds show what Tint hears, and a Mac asks its owner once whether it may. Who said no then

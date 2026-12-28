@@ -53,7 +53,7 @@ impl Runs {
     }
 
     pub(super) fn start_with(&self, scope: &str, spotify: Spotify) -> Host {
-        Host::at(spotify, scope, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), self.vault.clone())
+        Host::at(spotify, scope, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), self.vault.clone())
     }
 
     /// So many days pass for what is kept.
@@ -364,6 +364,27 @@ fn the_song_on_the_bar_is_noted_as_it_changes_and_stops_and_goes_with_the_listen
 
     shelf::forget(&runs.vault);
     assert_eq!(noted(), None);
+}
+
+/// Tint was closed on an album that played shuffled. The first song of another list goes in order the next day too.
+#[test]
+fn a_pages_shuffle_is_over_with_its_list_in_the_next_run_as_well() {
+    let runs = Runs::new("shuffled");
+    let shuffled = Arc::new(AtomicBool::new(false));
+    let mut host = runs.first(shuffling(shuffled.clone()));
+    let album = |name: &str| format!("spotify:album:{}", id(name));
+    let starts = |host: &Host| host.to("PUT", "/v1/me/player/play").len();
+    host.until("the song", |host| bar(host).is_some() && host.settled());
+    host.send(Intent::Play(Play::Context { uri: album("Discovery"), shuffled: true }));
+    host.until("the album plays", |host| starts(host) == 1 && host.settled());
+    assert!(shuffled.load(SeqCst));
+    host.session.keep_song(&host.state, true);
+
+    let mut host = runs.next(host);
+    host.until("the song is there again", |host| host.state.player.transport.shuffle == Some(true) && host.settled());
+    host.send(Intent::Play(Play::InContext { context: album("Homework"), track: super::here::song("Alive"), index: None }));
+    host.until("the other one plays", |host| starts(host) == 1 && host.settled());
+    assert!(!shuffled.load(SeqCst));
 }
 
 // MARK: The library

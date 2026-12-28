@@ -183,7 +183,7 @@ pub(crate) fn section(app: &Tint) -> Option<El> {
     let note = if updates.installs {
         "Once a day Tint asks GitHub whether a newer version is out. Nothing about you or your music is sent. An update is only installed when you ask, and only if it carries Tint's own signature; playback stops while Tint reopens."
     } else {
-        "Once a day Tint asks GitHub whether a newer version is out. Nothing about you or your music is sent. Nothing is downloaded by itself: a newer version is yours to get from its page."
+        "Once a day Tint asks GitHub whether a newer version is out. Nothing about you or your music is sent. It isn't downloaded by itself: a newer version is yours to get from its page."
     };
     Some(group(app, "Updates", note, rows))
 }

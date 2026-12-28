@@ -19,7 +19,7 @@ mod playheads;
 mod sound;
 
 pub(crate) use about::is_client_id;
-pub(crate) use sound::{choose, standing};
+pub(crate) use sound::standing;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
@@ -131,9 +131,6 @@ impl Tint {
         (self.preferences.open, self.preferences.last) = (Some(section), section);
         if section != Section::Account {
             self.preferences.copied_until = None;
-        }
-        if section == Section::Playback {
-            self.send(tx, crate::app::Intent::FindEngine);
         }
     }
 
@@ -340,12 +337,11 @@ mod tests {
         let stages = [
             Stage::Off,
             Stage::Starting,
-            Stage::NoEngine,
+            Stage::NoEngine("Playback failed".into()),
             Stage::NoKey,
             Stage::Pairing("Made Up".into()),
             Stage::Ready,
             Stage::Failed("Playback failed".into()),
-            Stage::Expired,
         ];
         let accounts = [None, Some(Account::SignedOut(None)), Some(Account::Restoring), Some(Account::Authorizing), Some(Account::Connected)];
         let mut missed = crate::words::untranslated(|| {
@@ -356,10 +352,7 @@ mod tests {
                         stage: stage.clone(),
                         has_key: odd,
                         found: odd.then(|| "1.0 (made up)".into()),
-                        looking: index == 2,
-                        homebrew: index > 1,
-                        installing: index == 3,
-                        trouble: None,
+                        fetching: index > 3,
                         equalizer: true,
                         shaping: crate::model::Shaping::Waiting,
                         unheard: true,

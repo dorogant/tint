@@ -21,7 +21,7 @@ use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, 
 use crate::motion::{BOUNCE, KICK, answers, replaces};
 use crate::navigation::Route;
 use crate::theme::{BLACK, WHITE, accent, accent_hex, accent_ink, duration, selection};
-use crate::transport::{Command, Playback};
+use crate::transport::{self, Command, Playback};
 use crate::visualizer::sounding as sounding_bars;
 use crate::words::{self, fill, t};
 use rune::{Align, Color, Curve, Easing, El, GrowthSpec, PopupMenu, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
@@ -364,46 +364,31 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
         Some(collection) => !collection.entries.is_empty() || (kind == CollectionKind::Playlist && collection.note.is_some()),
         None => kind != CollectionKind::Songs,
     };
-    let start = |key: &'static str, name: &'static str, shuffled: bool, body: El| {
-        let body = body.key(key).role("button").label(t(name));
-        if !can_start {
-            return body.disabled(true).opacity(0.4);
-        }
-        let uri = uri.to_owned();
-        body.focusable(true).help(t(name)).press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
-            // The wave leaves the button that started the music.
-            app.ripple(tx, key);
-            if shuffled {
-                app.answer(tx, key);
-            }
-            app.send(tx, Intent::Play(Play::Context { uri: uri.clone(), shuffled }));
-        })
-    };
     // Play is the one thing to press here: a coin of the trim metal. While this is what plays it is the player's own
     // button, as on Spotify: it pauses, and goes on from there.
     let here = app.player.plays_from(uri);
     let plays = here == Some(true);
+    let name = t(if plays { "Pause" } else { "Play" });
     let play = coin(app, if plays { &PAUSE } else { &PLAY }, s.px(48.0), s.px(22.0)).hover_scale(1.05);
-    let play = if here.is_some() {
-        let name = t(if plays { "Pause" } else { "Play" });
-        let body = play.key("collection-play").role("button").label(name).help(name).focusable(true);
-        body.press_scale(0.93).on_press(|app: &mut Tint, tx: &mut Tx| {
-            if app.player.transport.playback != Playback::Playing {
+    let play = play.key("collection-play").role("button").label(name);
+    let play = if here.is_none() && !can_start {
+        play.disabled(true).opacity(0.4)
+    } else {
+        let start = here.is_none().then(|| uri.to_owned());
+        play.help(name).focusable(true).press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            // The wave leaves the button that started the music.
+            if start.is_some() || app.player.transport.playback != Playback::Playing {
                 app.ripple(tx, "collection-play");
             }
-            app.send(tx, Intent::Transport(Command::TogglePlayPause));
+            app.send(tx, match &start {
+                Some(uri) => Intent::Play(Play::Context { uri: uri.clone(), shuffled: false }),
+                None => Intent::Transport(Command::TogglePlayPause),
+            });
         })
-    } else {
-        start("collection-play", "Play", false, play)
     };
     let round = || el().size(s.px(36.0), s.px(36.0)).center().radius(s.px(18.0)).hover_fill(WHITE.alpha(0.09));
-    let shuffle = round().child(answers(app, "collection-shuffle", KICK, s.symbol(&SHUFFLE, 18.0, 0.78)));
-    let mut buttons = row()
-        .mt(s.px(16.0))
-        .gap(s.px(8.0))
-        .center_y()
-        .child(play)
-        .child(start("collection-shuffle", "Shuffle", true, shuffle).ml(s.px(4.0)));
+    let shuffle = shuffle(app, "collection-shuffle".into(), uri, can_start).ml(s.px(4.0));
+    let mut buttons = row().mt(s.px(16.0)).gap(s.px(8.0)).center_y().child(play).child(shuffle);
     // The plus and the tick that keep a song. An album is in one place alone, so the tick takes it out again.
     if let Some(saved) = super::saved(app, uri) {
         let name = t(if saved { "Remove from Library" } else { "Save to Library" });
@@ -433,6 +418,29 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
         }));
     }
     buttons
+}
+
+/// Shuffle for the whole list at `uri`. While that is what plays, and shuffled, the button is lit as the bar's is and turns
+/// it off: with nothing on the page to say so, a shuffle that was asked for here once passed for one that can't be ended.
+pub(super) fn shuffle(app: &Tint, key: String, uri: &str, can_start: bool) -> El {
+    let s = app.scale();
+    let lit = app.player.plays_from(uri).is_some() && app.player.transport.shuffle == Some(true);
+    let live = can_start || lit;
+    let mark = icon(&SHUFFLE, s.px(18.0)).color(if lit { accent() } else { WHITE.alpha(0.78) });
+    let button = transport::face(answers(app, &key, KICK, mark), s.px(36.0), lit, live);
+    let button = button.key(key.clone()).role("button").label(t("Shuffle")).checked(lit);
+    if !live {
+        return button.disabled(true).opacity(0.4);
+    }
+    let uri = uri.to_owned();
+    button.help(t("Shuffle")).focusable(true).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        app.answer(tx, &key);
+        if lit {
+            return app.send(tx, Intent::Transport(Command::Shuffle));
+        }
+        app.ripple(tx, &key);
+        app.send(tx, Intent::Play(Play::Context { uri: uri.clone(), shuffled: true }));
+    })
 }
 
 fn follow(app: &Tint, artist: String, followed: bool) -> El {

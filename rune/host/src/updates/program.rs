@@ -56,12 +56,7 @@ impl Program {
             return Err(Problem::NotNewer);
         }
         let new = self.beside("new");
-        let written = patiently(|| {
-            let mut file = File::create(&new)?;
-            file.write_all(&fresh)?;
-            file.sync_all()
-        });
-        let placed = written.map_err(Problem::writing).and_then(|()| self.exchange(|from, to| fs::rename(from, to)));
+        let placed = written(&new, &fresh).and_then(|()| self.exchange(|from, to| fs::rename(from, to)));
         // It is in the way now, unless it is the only one there is.
         if placed.is_err() && self.exe.exists() {
             let _ = fs::remove_file(new);
@@ -135,7 +130,18 @@ impl Install for Program {
     }
 }
 
-fn patiently(mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+/// Writes a program that is to take another's place, all of it on the disk before anything goes by its name.
+pub fn written(place: &Path, program: &[u8]) -> Result<(), Problem> {
+    let write = || {
+        let mut file = File::create(place)?;
+        file.write_all(program)?;
+        file.sync_all()
+    };
+    patiently(write).map_err(Problem::writing)
+}
+
+/// Does something to a file that a virus scanner may have open.
+pub fn patiently(mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     // Access denied is one of Windows' words for it. The other two have no kind of their own:
     // somebody else is using the file, and somebody else has locked a part of it.
     let held = |error: &io::Error| error.kind() == ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(32 | 33));

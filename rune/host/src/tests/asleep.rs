@@ -306,7 +306,7 @@ fn a_device_forgotten_since_the_last_look_is_woken_as_well() {
 #[test]
 fn a_tint_just_opened_offers_the_last_song_and_play_starts_it_where_music_played_last() {
     let folder = std::env::temp_dir().join(format!("tint-rune-asleep-{}", std::process::id()));
-    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Key)) };
     let desk = Desk::paused();
     // The run before saw where it played.
     let (vault, there) = (Vault::at(folder.clone()), desk.clone());
@@ -352,7 +352,7 @@ fn with_the_library_refused_a_tint_just_opened_offers_the_song_this_computer_rem
         }
     };
     let (folder, vault) = remembering("offers");
-    let mut host = Host::open(refuses(&desk), State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), vault.clone());
+    let mut host = Host::open(refuses(&desk), State::default(), Arc::new(|_, _, _| Err(Missing::Key)), vault.clone());
     host.until("the song that was played here last", |host| host.state.player.track.is_some() && host.settled());
     assert_eq!(bar(&host), (Some("Played 60 seconds ago"), Playback::Paused, 0.0));
     host.send(Intent::Transport(Command::TogglePlayPause));

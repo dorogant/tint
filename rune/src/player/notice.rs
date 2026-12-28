@@ -30,7 +30,6 @@ pub fn notice(app: &Tint, width: f32) -> Option<El> {
         Notice::Disconnected { reason } => match reason {
             Disconnect::Pairing { device } => (fill("Select \"%@\" in Spotify's Devices menu to pair playback.", &[device]), BLUE, true),
             Disconnect::Lost => (t("Playback connection lost. Tint will try to reconnect.").to_owned(), TROUBLE, true),
-            Disconnect::Expired => (t(crate::welcome::EXPIRED).to_owned(), TROUBLE, false),
             Disconnect::Rejected { message } if message.is_empty() => {
                 (t("Spotify didn't accept the saved login. Sign in again to keep playing.").to_owned(), TROUBLE, false)
             }
@@ -50,8 +49,6 @@ pub fn notice(app: &Tint, width: f32) -> Option<El> {
         .child(s.label(words, 13.0, 500.0, 0.92).shrink().min_w(0.0).max_lines(2))
         .child(spacer());
     let line = match notice {
-        // Neither a new connection nor a new sign-in makes it younger.
-        Notice::Disconnected { reason: Disconnect::Expired } => line.child(chief(app, "notice-update", "Update", true, crate::welcome::set_up)),
         Notice::Disconnected { .. } => line
             .child(push(app, "reconnect", "Reconnect now", true, sends(Intent::Reconnect)))
             .child(push(app, "sign-in", "Sign in again", true, sends(Intent::SignIn))),

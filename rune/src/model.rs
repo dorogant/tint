@@ -136,18 +136,16 @@ pub enum Stage {
     Unsupported,
     /// Not asked to. Another device plays and this window steers it.
     Off,
-    /// Soloist is being looked for, started or connected.
+    /// Soloist is being downloaded, started or connected.
     Starting,
-    /// Soloist isn't on this computer.
-    NoEngine,
-    /// Soloist is, and the listener's key for it isn't.
+    /// There is none to start, and why it couldn't be had.
+    NoEngine(String),
+    /// The listener's key for it isn't there.
     NoKey,
     /// It runs and waits to be picked, under this name, in a Spotify app's Devices menu.
     Pairing(String),
     Ready,
     Failed(String),
-    /// This build of Soloist is past the 90 days Spotify lets one run.
-    Expired,
 }
 
 /// Playback on this computer, by Spotify's Soloist, which Tint runs.
@@ -156,17 +154,10 @@ pub struct Engine {
     pub stage: Stage,
     /// A key is kept, whether or not it has been tried.
     pub has_key: bool,
-    /// The Soloist on this computer: its version, or where it is until it has
-    /// said so. None when none was found.
+    /// The version of the newest Soloist here. None before the first was downloaded.
     pub found: Option<String>,
-    /// It is being looked for, so that none was found says nothing yet.
-    pub looking: bool,
-    /// Homebrew is here to install it and keep it up to date.
-    pub homebrew: bool,
-    /// An install or an update is under way.
-    pub installing: bool,
-    /// Why the last one failed.
-    pub trouble: Option<String>,
+    /// One is on its way here from Spotify.
+    pub fetching: bool,
     /// What plays can be sent through the equalizer here.
     pub equalizer: bool,
     pub shaping: Shaping,
@@ -204,9 +195,10 @@ pub struct DeveloperApp {
 /// A page outside Tint. The host knows the addresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Link {
-    SoloistDownloads,
-    /// Where a Soloist key and a developer app are made.
-    SpotifyDashboard,
+    /// Where a developer app is made.
+    NewApp,
+    /// Where a key for Soloist is.
+    SoloistKey,
     AboutSoloist,
     AboutLyrics,
     /// Whose the equalizer is.
@@ -1120,6 +1112,12 @@ impl Play {
             Play::InContext { context: page, .. } | Play::Context { uri: page, .. } | Play::Among { page, .. } => Some(page),
             Play::Track(_) => None,
         }
+    }
+
+    /// What it says of shuffle: a page's own Play and Shuffle do, and a song that is picked doesn't.
+    pub fn shuffled(&self) -> Option<bool> {
+        let Play::Context { shuffled, .. } = self else { return None };
+        Some(*shuffled)
     }
 }
 

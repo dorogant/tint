@@ -772,6 +772,44 @@ fn the_large_button_of_a_page_that_plays_pauses_it_and_goes_on() {
     assert!(matches!(&pressed(&mut runtime)[..], [Intent::Play(Play::Context { .. })]));
 }
 
+/// An album was shuffled on its page, which said nothing of it and had no way back, and every list was from then on.
+#[test]
+fn shuffle_is_lit_on_the_page_whose_list_it_is_for_and_goes_off_there_or_with_the_list() {
+    let mut runtime = open(SIZE, 1.0);
+    let pressed = |runtime: &mut Runtime<Tint>, key: &str| {
+        log(runtime);
+        tap(runtime, key);
+        run(runtime, 0.4);
+        log(runtime)
+    };
+    // How many of the two say that they are on: the bar's and the page's.
+    let lit = |runtime: &Runtime<Tint>| {
+        let on = Some(rune::a11y::Toggled::True);
+        runtime.accessibility_tree().nodes.iter().filter(|(_, node)| node.label() == Some("Shuffle") && node.toggled() == on).count()
+    };
+    let whole = [Intent::Play(Play::Context { uri: PAGE.into(), shuffled: true })];
+    let off = [Intent::Transport(Command::Shuffle)];
+    turn(&mut runtime, "playlist-1");
+    assert_eq!((pressed(&mut runtime, "collection-shuffle"), lit(&runtime)), (whole.to_vec(), 2));
+    // The song goes on, and the next ones come in order.
+    let song = runtime.state.player.track.clone();
+    assert_eq!((pressed(&mut runtime, "collection-shuffle"), lit(&runtime)), (off.to_vec(), 0));
+    assert_eq!(runtime.state.player.track, song);
+    assert_eq!((pressed(&mut runtime, "collection-shuffle"), lit(&runtime)), (whole.to_vec(), 2));
+    // On another page it is that page's to press, and a song there is the end of it.
+    turn(&mut runtime, "playlist-3");
+    assert_eq!(lit(&runtime), 1);
+    let sent = pressed(&mut runtime, "row-302-number");
+    assert!(matches!(&sent[..], [Intent::Play(Play::InContext { index: Some(2), .. })]), "sent {sent:?}");
+    assert_eq!(lit(&runtime), 0);
+    // Turned on at the bar it stays, and each page that plays says so.
+    pressed(&mut runtime, "shuffle");
+    assert_eq!(lit(&runtime), 2);
+    turn(&mut runtime, "playlist-1");
+    pressed(&mut runtime, "row-102-number");
+    assert_eq!(lit(&runtime), 2);
+}
+
 #[test]
 fn library_motion_marks_following_without_scaling_the_words_or_waiting_on_keys() {
     let mut runtime = open(SIZE, 1.0);

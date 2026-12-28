@@ -48,6 +48,7 @@ mod releases;
 mod search;
 mod sound;
 mod stats;
+pub(crate) mod supply;
 mod updates;
 mod welcome;
 mod words;
@@ -346,6 +347,18 @@ fn playing(song: &str, is_playing: bool, progress_ms: u32) -> Option<Reply> {
     Reply::json(format!(r#"{{"device":{device},"is_playing":{is_playing},"shuffle_state":false,"repeat_state":"off","progress_ms":{progress_ms},"item":{song}}}"#))
 }
 
+/// The same device, which shuffles as it is told to (`on`).
+fn shuffling(on: Arc<AtomicBool>) -> impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static {
+    move |request| {
+        if request.is("PUT", "/v1/me/player/shuffle") {
+            on.store(request.param("state") == Some("true"), Ordering::SeqCst);
+        }
+        let reply = playing(&track("Voyager", "DaftPunk", "Discovery"), true, 12_000).filter(|_| request.is("GET", "/v1/me/player"))?;
+        let state = format!(r#""shuffle_state":{}"#, on.load(Ordering::SeqCst));
+        Some(Reply { body: reply.body.replace(r#""shuffle_state":false"#, &state), ..reply })
+    }
+}
+
 /// What `GET me/player/queue` answers while the song called `on` plays, by Daft Punk like the rest.
 fn queue(on: &str, next: &[&str]) -> Option<Reply> {
     let song = |name: &str| track(name, "DaftPunk", "Discovery");
@@ -461,7 +474,7 @@ impl Host {
     /// A session for a sign-in that already holds its grant, as after the browser
     /// came back, on a computer without Soloist.
     fn start(api: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> Host {
-        Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), Vault::default())
+        Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), Vault::default())
     }
 
     fn open(api: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static, state: State, finder: Finder, vault: Vault) -> Host {
@@ -495,7 +508,9 @@ impl Host {
     }
 
     fn send(&mut self, intent: Intent) {
-        self.session.send(&mut self.state, intent);
+        if self.state.steered(&intent) {
+            self.session.send(&mut self.state, intent);
+        }
     }
 
     fn show(&mut self, route: Route) {
@@ -599,7 +614,7 @@ fn the_library_fills_home_the_sidebar_and_the_albums() {
 fn an_artist_hidden_from_home_stays_hidden_until_they_are_taken_back() {
     let folder = std::env::temp_dir().join(format!("tint-rune-hidden-{}", std::process::id()));
     let vault = Vault::at(folder.clone());
-    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Key)) };
     let ranked = |host: &Host| -> Vec<String> {
         let home = host.state.library.home.ready().expect("Home");
         let shelf = home.shelves.iter().find(|shelf| shelf.title == "Your top artists");
@@ -679,7 +694,7 @@ fn a_home_spotify_refuses_has_the_songs_this_computer_played() {
     let up = Arc::new(AtomicBool::new(false));
     let serves = up.clone();
     let api = move |_: &Request| if serves.load(Ordering::SeqCst) { None } else { Reply::status(500) };
-    let mut host = Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), vault);
+    let mut host = Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), vault);
     let refused = Some("Spotify returned HTTP 500. Try again.");
     host.until("the songs played here", |host| host.state.library.home.ready().is_some());
     let home = host.state.library.home.ready().unwrap();
@@ -715,7 +730,7 @@ fn songs_spotify_wont_name_are_the_ones_this_computer_played_or_those_that_were_
     let up = Arc::new(AtomicBool::new(false));
     let serves = up.clone();
     let api = move |request: &Request| if request.path == "/v1/me/player/recently-played" && !serves.load(Ordering::SeqCst) { Reply::status(500) } else { None };
-    let mut host = Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), vault);
+    let mut host = Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), vault);
     let whole = |host: &Host| host.state.library.home.ready().is_some_and(|home| home.note.is_none() && home.shelves.len() == 2);
     host.until("Home is whole", whole);
     assert_eq!(lately(&host), ["Aerodynamic", "Voyager"]);
@@ -1534,6 +1549,9 @@ fn a_start_goes_to_the_active_device_at_once_and_shuffle_only_when_it_changes() 
         (list(true), vec![format!("{shuffle}true"), play.to_owned()]),
         (list(true), vec![play.to_owned()]),
         (list(false), vec![format!("{shuffle}false"), play.to_owned()]),
+        // A page's Shuffle is for its own list. The next one goes in order again.
+        (list(true), vec![format!("{shuffle}true"), play.to_owned()]),
+        (Play::Track(here::song("Aerodynamic")), vec![format!("{shuffle}false"), play.to_owned()]),
     ] {
         host.send(Intent::Play(pressed.clone()));
         host.until("the start is answered", |host| to_player(host).len() >= before + expected.len() && host.settled());
@@ -1542,6 +1560,26 @@ fn a_start_goes_to_the_active_device_at_once_and_shuffle_only_when_it_changes() 
         before += expected.len();
     }
     assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "uris": [song_uri("Aerodynamic")] }));
+}
+
+/// Spotify may refuse to end a page's shuffle along with the start that ends it. The next one ends it then.
+#[test]
+fn a_page_whose_shuffle_could_not_be_ended_is_remembered() {
+    let (shuffled, refuses) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (device, refused) = (shuffling(shuffled.clone()), refuses.clone());
+    let mut host = Host::start(move |request| if request.method == "PUT" && refused.load(Ordering::SeqCst) { Reply::status(500) } else { device(request) });
+    host.until("the song", |host| host.state.player.track.is_some() && host.settled());
+    let start = |host: &mut Host, play: Play| {
+        let before = host.to("PUT", "/v1/me/player/play").len();
+        host.send(Intent::Play(play));
+        host.until("the start is answered", |host| host.to("PUT", "/v1/me/player/play").len() > before && host.settled());
+        shuffled.load(Ordering::SeqCst)
+    };
+    assert!(start(&mut host, Play::Context { uri: format!("spotify:album:{}", id("Discovery")), shuffled: true }));
+    refuses.store(true, Ordering::SeqCst);
+    assert!(start(&mut host, Play::Track(here::song("Aerodynamic"))));
+    refuses.store(false, Ordering::SeqCst);
+    assert!(!start(&mut host, Play::Track(here::song("Aerodynamic"))));
 }
 
 /// A phone that was put away since the last look is woken for it, and told how to shuffle anew.

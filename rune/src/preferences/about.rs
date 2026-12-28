@@ -96,7 +96,7 @@ fn developer(app: &Tint) -> El {
             .gap(s.px(10.0))
             .child(field(app, "client-id", "Another Client ID", false, |app| &mut app.preferences.client, &app.preferences.client, use_client))
             .child(push(app, "client-id-use", "Use", is_client_id(&app.preferences.client.text), use_client))
-            .child(push(app, "client-dashboard", "Make an app", true, |app, tx| app.send(tx, Intent::Open(Link::SpotifyDashboard)))),
+            .child(push(app, "client-dashboard", "Make an app", true, |app, tx| app.send(tx, Intent::Open(Link::NewApp)))),
     ];
     if own && app.developer.built_in {
         rows.push(row().w_full().min_h(s.px(48.0)).center_y().child(push(app, "client-id-built-in", "Use the Built-in App", true, |app, tx| {

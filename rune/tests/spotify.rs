@@ -77,7 +77,8 @@ impl Engine for Deck {
     fn transfer_playback(&self) {
         self.note("transfer");
     }
-    fn add_to_queue(&self, _uri: &str) -> bool {
+    fn add_to_queue(&self, uri: &str) -> bool {
+        self.note(format!("queue {uri}"));
         true
     }
 }
@@ -512,18 +513,14 @@ fn a_session_that_drops_while_a_song_loads_starts_it_again() {
 fn an_expired_soloist_is_not_a_refused_login_and_is_not_tried_again() {
     let mut bench = open();
     bench.hear([CoreEvent::SoloistExpired]);
-    assert!(matches!(bench.shown().notice, Some(Notice::Disconnected { reason: Disconnect::Expired, .. })));
-    assert_eq!(bench.runtime.wake_deadline(), None);
+    assert_eq!((&bench.shown().notice, bench.runtime.wake_deadline()), (&None, None), "the host has it renewed");
 
     let mut bench = open();
     bench.hear(start("a", 0.0));
     bench.hear([CoreEvent::Disconnected]);
     assert!(bench.runtime.wake_deadline().is_some());
     bench.hear([CoreEvent::SoloistExpired]);
-    assert_eq!(
-        bench.shown().notice,
-        Some(Notice::Disconnected { reason: Disconnect::Expired })
-    );
+    assert_eq!(bench.shown().notice, Some(Notice::Disconnected { reason: Disconnect::Lost }));
     assert_eq!(bench.shown().transport.playback, Playback::Unavailable);
     assert_eq!(bench.runtime.wake_deadline(), None);
     bench.deck.told();
@@ -547,6 +544,27 @@ fn a_position_that_agrees_with_the_bar_builds_no_view() {
     }
     assert_eq!(builds() - before, 0, "views built for ten positions that agree");
     assert!(bench.shown().clock.running && bench.runtime.wake_deadline().is_some(), "the bar goes on by itself");
+}
+
+/// The next song of a list that Spotify wouldn't start is queued just before this one ends. When that is moves with every
+/// word of where the song is, and nothing of it is to be seen.
+#[test]
+fn going_on_in_a_list_that_spotify_would_not_start_builds_no_view() {
+    let mut bench = open();
+    bench.hear([connected()]);
+    let songs = ["a", "b"].map(|name| song(name).uri).to_vec();
+    let play = tint_ui::model::Play::Among { page: "spotify:playlist:p".into(), songs, at: 0, track: tint_ui::spotify::track(&song("a")) };
+    let now = bench.runtime.state.now;
+    bench.runtime.state.send_at(now, Intent::Play(play));
+    let begins = [CoreEvent::Alone { uri: song("a").uri }, CoreEvent::Track(song("a")), CoreEvent::Playing { position_ms: 175_000.0 }];
+    bench.hear(begins);
+    bench.run(0.5);
+    let (before, _) = (builds(), bench.deck.told());
+    for off in [30.0, -30.0, 30.0, -30.0, 30.0, -30.0] {
+        bench.places(off);
+        bench.run(1.0);
+    }
+    assert_eq!((bench.deck.told(), builds() - before), (vec![format!("queue {}", song("b").uri)], 0));
 }
 
 /// Each is near the one before it. What counts is how far the bar is, so that small steps never add up.

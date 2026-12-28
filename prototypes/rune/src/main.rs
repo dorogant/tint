@@ -142,7 +142,6 @@ const SCENES: &[app::Scene] = &[
     ("lyrics-failed", |app| without_timing(app, Lyrics::Failed("The lyrics service is busy. Try again later.".into()))),
     ("notice-lost", |app| troubled(app, Disconnect::Lost)),
     ("notice-pairing", |app| troubled(app, Disconnect::Pairing { device: "Tint on Mac".into() })),
-    ("notice-expired", |app| troubled(app, Disconnect::Expired)),
     // The playback controls in every state they have: over Home in the bar, and on Now Playing.
     ("controls-loading", |app| app.player.transport.playback = Playback::Loading),
     ("controls-off", |app| app.player.transport.playback = Playback::Unavailable),
@@ -213,6 +212,13 @@ const SCENES: &[app::Scene] = &[
     ("home-prism", |app| home(app, Backdrop::Prism)),
     ("playlist-playing", |app| {
         app.nav.select(Route::Playlist("0".into()));
+        play(app);
+    }),
+    // Shuffled from its page, which says so and ends it.
+    ("playlist-shuffled", |app| {
+        app.nav.select(Route::Playlist("0".into()));
+        app.player.context = Some("spotify:playlist:0".into());
+        app.player.transport.shuffle = Some(true);
         play(app);
     }),
     ("lyrics-playing", |app| {
@@ -457,6 +463,10 @@ const SCENES: &[app::Scene] = &[
         app.engine.stage = Stage::Pairing("Tint on Made-up Mac".into());
         app.toolbar.open = Some(ConnectSection::Devices);
     }),
+    ("devices-no-player", |app| {
+        lacks_player(app);
+        app.toolbar.open = Some(ConnectSection::Devices);
+    }),
     // Settings, a section at a time.
     ("settings", |app| settings(app, Section::Visualizer)),
     ("settings-unheard", |app| {
@@ -475,7 +485,16 @@ const SCENES: &[app::Scene] = &[
     }),
     ("settings-behind", |app| settings(app, Section::Behind)),
     ("settings-playback", |app| {
-        app.engine.found = Some("Soloist 1.4.2 (made up)".into());
+        app.engine.found = Some("1.4.2".into());
+        settings(app, Section::Playback);
+    }),
+    ("settings-playback-fetching", |app| {
+        (app.settings.plays_here, app.engine.has_key) = (true, true);
+        (app.engine.stage, app.engine.fetching) = (Stage::Starting, true);
+        settings(app, Section::Playback);
+    }),
+    ("settings-playback-no-player", |app| {
+        lacks_player(app);
         settings(app, Section::Playback);
     }),
     ("settings-equalizer", |app| equalizer(app, false, Effect::None)),
@@ -565,10 +584,13 @@ const SCENES: &[app::Scene] = &[
     // The first run: where the music is, in a copy with a developer app and in one without.
     ("welcome", |app| first_run(app, Account::SignedOut(None))),
     ("welcome-no-app", |app| without_an_app(app, None)),
-    // The three parts of making an app.
+    // The two parts of making an app, the second for who has one already and for who has just been sent to make it.
     ("welcome-make", |app| without_an_app(app, Some(Ask::Make))),
-    ("welcome-address", |app| without_an_app(app, Some(Ask::Address))),
     ("welcome-client", |app| without_an_app(app, Some(Ask::Client))),
+    ("welcome-client-copied", |app| {
+        without_an_app(app, Some(Ask::Client));
+        app.welcome.copied = true;
+    }),
     // The browser has the listener, sent them back with nothing, or with an account that Spotify doesn't let in.
     ("welcome-signing-in", |app| first_run(app, Account::Authorizing)),
     ("welcome-signing-in-own", |app| {
@@ -577,33 +599,25 @@ const SCENES: &[app::Scene] = &[
     }),
     ("welcome-refused", |app| first_run(app, Account::SignedOut(Some("Spotify sign-in timed out. Try again.".into())))),
     ("welcome-not-listed", |app| first_run(app, Account::SignedOut(Some(welcome::NOT_LISTED.into())))),
-    // Playing on this computer, offered on Home and where there is nothing to play on.
+    // Playing on this computer, offered on Home and where there is nothing to play on, and for who plays here
+    // already and lacks the player.
     ("welcome-offer", |app| app.settings.offers_here = true),
-    ("welcome-offer-expired", |app| app.engine.stage = Stage::Expired),
+    ("welcome-offer-no-player", lacks_player),
     ("welcome-no-device", |app| app.player.notice = Some(Notice::Message(NO_DEVICE.into()))),
-    // Its three parts, and what can come between them.
-    ("welcome-player", |app| here(app, Stage::Off, false)),
-    ("welcome-player-download", |app| {
-        here(app, Stage::Off, false);
-        (app.engine.homebrew, app.welcome.fetched) = (false, Some(Ask::Player));
-    }),
-    ("welcome-player-installing", |app| {
-        here(app, Stage::Off, false);
-        app.engine.installing = true;
-    }),
-    ("welcome-player-refused", |app| {
-        here(app, Stage::Off, false);
-        app.engine.trouble = Some("Homebrew couldn't install Spotify Soloist.".into());
-    }),
-    ("welcome-player-expired", |app| here(app, Stage::Expired, true)),
-    ("welcome-key", |app| here(app, Stage::Off, true)),
+    // Its two parts, and what can come between them.
+    ("welcome-key", |app| here(app, Stage::Off)),
     ("welcome-key-fetched", |app| {
-        here(app, Stage::Off, true);
-        app.welcome.fetched = Some(Ask::Key);
+        here(app, Stage::Off);
+        app.welcome.fetched = true;
     }),
-    ("welcome-device-starting", |app| here(app, Stage::Starting, true)),
-    ("welcome-device", |app| here(app, Stage::Pairing("Tint on Made-up Mac".into()), true)),
-    ("welcome-device-trouble", |app| here(app, Stage::Failed("Spotify Soloist didn't open its local WebSocket server.".into()), true)),
+    ("welcome-device-fetching", |app| {
+        here(app, Stage::Starting);
+        app.engine.fetching = true;
+    }),
+    ("welcome-device-starting", |app| here(app, Stage::Starting)),
+    ("welcome-device-no-player", |app| here(app, Stage::NoEngine(NO_PLAYER.into()))),
+    ("welcome-device", |app| here(app, Stage::Pairing("Tint on Made-up Mac".into()))),
+    ("welcome-device-trouble", |app| here(app, Stage::Failed("Spotify Soloist didn't open its local WebSocket server.".into()))),
     // A newer Tint: its line in the sidebar, and what Settings says of it, on its way too.
     ("update", |app| fixture::release(&mut app.updates)),
     ("update-offer", |app| released(app, |_| {})),
@@ -638,7 +652,7 @@ fn at_the_site(app: &mut Tint, stage: youtube::Stage, host: Option<&str>, change
     app.nav.show_service(Service::YouTubeMusic);
 }
 
-/// Nobody signed in, nothing of a library, nothing on, and no Soloist on the computer.
+/// Nobody signed in, nothing of a library, nothing on, and no player on the computer.
 /// Connecting brings the made-up library back.
 fn first_run(app: &mut Tint, account: Account) {
     let library = std::mem::replace(&mut app.library, Library { account: Some(account), ..Library::default() });
@@ -671,18 +685,21 @@ fn without_an_app(app: &mut Tint, ask: Option<Ask>) {
 
 /// Playing on this computer being set up, with the player as far as `stage`. Before it is asked to play it
 /// has no key.
-fn here(app: &mut Tint, stage: Stage, soloist: bool) {
-    if let Some(fixture) = app.backend::<fixture::Fixture>() {
-        fixture.bare = !soloist;
-    }
-    if soloist {
-        app.engine.found = Some("Soloist 1.4.2 (made up)".into());
-    }
+fn here(app: &mut Tint, stage: Stage) {
     let asked = stage != Stage::Off;
     (app.engine.has_key, app.settings.plays_here) = (asked, asked);
     app.engine.stage = stage;
     app.player.clear();
     welcome::open(app);
+}
+
+/// The longest there is to say of a player that isn't here.
+const NO_PLAYER: &str = "Spotify's player couldn't be saved. A virus scanner may be reading it: try again in a minute.";
+
+/// Songs play on this computer, or would.
+fn lacks_player(app: &mut Tint) {
+    (app.settings.plays_here, app.engine.has_key) = (true, true);
+    app.engine.stage = Stage::NoEngine(NO_PLAYER.into());
 }
 
 fn counted(app: &mut Tint, period: Period) {

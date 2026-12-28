@@ -840,7 +840,7 @@ fn the_panels_cover_of_the_sites_song_comes_of_the_windows_download() {
     let mut downloads = Vec::new();
     for signed_in in [true, false] {
         let (paper, sessions) = (Paper::default(), Pictures::default());
-        let finder: engine::Finder = Arc::new(|_, _, _| Err(engine::Missing::Engine));
+        let finder: engine::Finder = Arc::new(|_, _, _| Err(engine::Missing::Key));
         let spotify = Spotify::start(Arc::new(|_: &Request| None));
         let host = Host::covered(sessions.clone(), spotify, SCOPE, State::default(), finder, Vault::default());
         let mut window = Window::on(Arc::new(paper.clone()), "panel-cover", host);

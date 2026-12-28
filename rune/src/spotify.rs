@@ -87,14 +87,11 @@ pub fn info(track: &Track) -> TrackInfo {
 
 /// What to tell the listener when playback is not all right.
 fn notice(state: &PlayerState) -> Option<Notice> {
-    if !state.is_connected() && (state.has_connected || state.session == Session::SoloistExpired) {
+    if !state.is_connected() && state.has_connected {
         let reason = match &state.session {
             Session::AwaitingPairing { device_name } => Disconnect::Pairing { device: device_name.clone() },
             Session::Failed(message) => Disconnect::Rejected { message: message.clone() },
-            // Not a refused login: the Mac has no session case for it, and the empty
-            // rejection would say the saved key was turned down.
-            Session::SoloistExpired => Disconnect::Expired,
-            Session::LoggedOut | Session::Connecting | Session::Connected { .. } => Disconnect::Lost,
+            Session::SoloistExpired | Session::LoggedOut | Session::Connecting | Session::Connected { .. } => Disconnect::Lost,
         };
         return Some(Notice::Disconnected { reason });
     }
@@ -329,7 +326,9 @@ impl<E: Engine + 'static> Spotify<E> {
         if strays || self.restarted || !self.published {
             return true;
         }
-        !changes.is_empty() && !(changes == Changes::POSITION && self.agrees(state, now))
+        // When something is due next moves with the position, and shows nowhere.
+        let clocks = (Changes::POSITION | Changes::DEADLINE).contains(changes);
+        !changes.is_empty() && !(clocks && self.agrees(state, now))
     }
 
     /// Whether the song is of what was started here last. None where nobody can tell: a list says that a song isn't in
@@ -483,7 +482,7 @@ impl<E: Engine + 'static> Spotify<E> {
 
     fn play(&mut self, play: Play, now: Instant) {
         match play {
-            Play::Context { uri, shuffled } => self.player.play_context(&uri, shuffled, now),
+            Play::Context { uri, .. } => self.player.play(PlayRequest { context_uri: Some(uri), ..PlayRequest::default() }, None, now),
             Play::InContext { context, track, index } => {
                 let request = PlayRequest {
                     context_uri: Some(context),
@@ -541,6 +540,9 @@ impl<E: Engine + 'static> Backend for Spotify<E> {
             }
             Intent::Play(play) => {
                 self.begins(now);
+                if let Some(on) = state.player.shuffles(play.page(), play.shuffled()) {
+                    self.player.set_shuffle(on);
+                }
                 self.play(play, now);
             }
             Intent::Reconnect => {
@@ -575,8 +577,6 @@ impl<E: Engine + 'static> Backend for Spotify<E> {
             | Intent::LoadRanking
             | Intent::Library(_)
             | Intent::Sleep(_)
-            | Intent::FindEngine
-            | Intent::InstallEngine
             | Intent::Open(_)
             | Intent::YouTube(_)
             | Intent::Genres(_)

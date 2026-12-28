@@ -5,24 +5,14 @@
 use super::here::{Deck, finds, open_gate};
 use super::*;
 use crate::account::{self, Live};
-use crate::computer::Computer;
+use crate::computer::Bare;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::cell::RefCell;
-use std::path::PathBuf;
 use tint_ui::app::{self, Backend, Tint};
 use tint_ui::model::Stage;
 use tint_ui::preferences::Section;
 use tint_ui::settings::Settings;
 use tint_ui::welcome::{self, Ask};
-
-/// A computer that has Soloist and no Homebrew. It runs and opens nothing.
-struct Shelf;
-
-impl Computer for Shelf {
-    fn soloist(&self, _: Option<PathBuf>) -> Option<String> {
-        Some("Soloist 1.0 (made up)".into())
-    }
-}
 
 thread_local! {
     /// The folder of the test on this thread: a window is opened by a plain function.
@@ -30,7 +20,7 @@ thread_local! {
 }
 
 fn first_run() -> Tint {
-    account::window(VAULT.with_borrow(Vault::clone), Arc::new(Shelf))
+    account::window(VAULT.with_borrow(Vault::clone), Arc::new(Bare))
 }
 
 fn wait(runtime: &mut Runtime<Tint>, what: &str, done: impl Fn(&Runtime<Tint>) -> bool) {
@@ -72,7 +62,6 @@ fn a_key_given_before_there_is_an_account_is_kept_and_starts_the_player_for_it()
     assert_eq!(welcome::ask(&runtime.state), Some(Ask::Where));
 
     runtime.update(|app, tx| app.open_settings(Some(Section::Playback), tx));
-    wait(&mut runtime, "a look for Soloist", |runtime| runtime.state.engine.found.is_some());
     tap(&mut runtime, "soloist-key");
     for letter in "made-up-key".chars() {
         runtime.key(KeyEvent { key: Key::Text(letter.to_string()), mods: Mods::default() });

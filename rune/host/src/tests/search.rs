@@ -351,7 +351,7 @@ fn what_was_searched_for_is_kept_for_the_next_run_with_its_covers() {
     // One an other build wrote, which this one can't read, takes nothing with it.
     vault.save_later("searches.json", &serde_json::json!([{ "words": "rain" }, { "podcast": 1 }]));
     vault.flush();
-    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Key)) };
     let mut host = Host::open(|request| request.is("GET", "/v1/search").then(|| found("One", false)).flatten(), State::default(), nobody(), vault.clone());
     assert_eq!(before(&host.state), ["\"rain\""]);
     // Words that find something and are left.

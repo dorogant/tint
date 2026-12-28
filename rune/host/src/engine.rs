@@ -1,12 +1,13 @@
 //! Playback on this computer: Spotify's own headless player, Soloist, which Tint
-//! finds and runs but never ships. It needs an API key of the listener's.
+//! downloads (`supply`) and runs but never ships. It needs an API key of the listener's.
 //!
 //! The rules of playback are `tint-player`'s, on the interface's thread; here is
 //! only what stands behind it: which Soloist, whose key, the process and its end.
 
-#[cfg(any(windows, test))]
-mod unpacked;
+mod signed;
+pub mod supply;
 
+use crate::updates::Problem;
 use crate::vault::Vault;
 use rune::Waker;
 use std::path::PathBuf;
@@ -15,6 +16,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
+use supply::Supply;
 use tint_player::{CoreEvent, Engine, PlayRequest, playback_start};
 use tint_soloist::{Environment, RemoteStart, SoloistBackend, SoloistConfig};
 use tint_web::{Client, StartError};
@@ -37,13 +39,14 @@ pub struct Found {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
-    Engine,
+    /// The player, for this reason.
+    Engine(&'static str),
     Key,
 }
 
-/// Finds an engine for this account. It reads files, so it is never called on
-/// the interface's thread. Tests bring one that finds a made-up engine.
-pub type Finder = Arc<dyn Fn(&Client, Option<PathBuf>, Waker) -> Result<Found, Missing> + Send + Sync>;
+/// Finds an engine for this account, and a newer one where the last was past its days (`true`). It reads files and
+/// may download it, so it is never called on the interface's thread. Tests bring one that finds a made-up engine.
+pub type Finder = Arc<dyn Fn(&Client, bool, Waker) -> Result<Found, Missing> + Send + Sync>;
 
 /// How long an engine that was told to stop is given to be gone.
 const ENDING: Duration = Duration::from_secs(3);
@@ -117,16 +120,17 @@ fn home(vault: &Vault) -> Option<PathBuf> {
 
 const DATA: &str = "data";
 
-/// Finds the Soloist on this computer. Its login and downloaded audio are kept
+/// Finds Tint's Soloist. Its login and downloaded audio are kept
 /// in this app's folder: Soloist deletes that login when it is told to log out,
 /// so two apps must not share one.
-pub fn soloist(vault: Vault) -> Finder {
-    Arc::new(move |client, named, wake| {
-        let binary = binary(named).ok_or(Missing::Engine)?;
+pub fn soloist(vault: Vault, supply: Arc<Supply>) -> Finder {
+    Arc::new(move |client, expired, wake| {
         let key = env::var("FLOE_SOLOIST_API_KEY").ok().filter(|key| !key.trim().is_empty()).or_else(|| vault.soloist_key()).ok_or(Missing::Key)?;
-        let home = home(&vault).ok_or(Missing::Engine)?;
+        let none = |problem| Missing::Engine(supply::words(problem));
+        let home = home(&vault).ok_or(none(Problem::NotWritable))?;
+        let program = supply.ready(expired, tint_history::now(), &wake).map_err(none)?;
         let config = SoloistConfig {
-            binary: Some(binary),
+            binary: Some(program),
             data_dir: Some(home.join(DATA)),
             cache_dir: Some(home.join("cache")),
             environment: Environment::Fixed(Default::default()),
@@ -244,26 +248,6 @@ impl RemoteStart for Starts {
 /// Whether Soloist says it is the active device by now. It is given no time to become that.
 fn is_active(engine: &Weak<SoloistBackend>) -> bool {
     engine.upgrade().is_some_and(|engine| runtime().block_on(engine.become_active(Duration::ZERO)))
-}
-
-/// Everywhere Soloist may be: where the listener said, then where Homebrew and
-/// its installer put it. On Windows it has no installer: where it was unpacked.
-pub fn binary(named: Option<PathBuf>) -> Option<PathBuf> {
-    let variables = ["FLOE_SOLOIST_PATH", "TINT_SOLOIST_PATH"];
-    let mut places: Vec<PathBuf> = named.into_iter().chain(variables.into_iter().filter_map(env::var_os).map(PathBuf::from)).collect();
-    if cfg!(windows) {
-        #[cfg(windows)]
-        places.extend(unpacked::soloist());
-        places.extend(env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("Tint/Soloist")));
-    } else {
-        places.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-        let home = env::var_os("HOME").map(PathBuf::from);
-        places.extend(home.iter().flat_map(|home| ["Library/Application Support/Floe/Soloist/bin", ".local/bin"].map(|place| home.join(place))));
-    }
-    // A relative path would mean another file in every folder Tint is started from.
-    places.into_iter().filter(|place| place.is_absolute()).find_map(|place| {
-        SoloistConfig { binary: Some(place), environment: Environment::Fixed(Default::default()), ..SoloistConfig::default() }.find_binary()
-    })
 }
 
 /// The one runtime Soloist's process and socket are served on. It outlives every

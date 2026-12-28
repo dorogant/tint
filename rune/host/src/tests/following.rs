@@ -76,7 +76,7 @@ impl Account {
     fn host_where(&self, first: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> Host {
         let own = self.clone();
         let api = move |request: &Request| first(request).or_else(|| own.answer(request));
-        ready(Host::allowed(&follows_too(), api, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), Vault::default()))
+        ready(Host::allowed(&follows_too(), api, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), Vault::default()))
     }
 }
 
@@ -778,7 +778,7 @@ fn at_daft_punk(account: &Account, others: usize) -> Host {
         _ => own.answer(request),
     };
     let scope = format!("{SCOPE} user-follow-read");
-    let mut host = ready(Host::allowed(&scope, api, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), Vault::default()));
+    let mut host = ready(Host::allowed(&scope, api, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), Vault::default()));
     open(&mut host, Route::Artist(id("DaftPunk")));
     host.rest();
     host
@@ -833,7 +833,7 @@ fn pressed_at_daft_punk(account: &Account, first: impl Fn(&Request) -> Option<Re
     let (wake, woken) = waker();
     let (vault, mut state) = (Vault::default(), State::default());
     let client = Client::new(&Tokens::new(Endpoints::local(spotify.port), store.clone()));
-    let setup = Setup::among(client, Remote::local(spotify.port), Source::local(spotify.port), crate::alike::Source::local(spotify.port), Arc::new(|_, _, _| Err(Missing::Engine)), vault.clone(), Keeper::new(vault));
+    let setup = Setup::among(client, Remote::local(spotify.port), Source::local(spotify.port), crate::alike::Source::local(spotify.port), Arc::new(|_, _, _| Err(Missing::Key)), vault.clone(), Keeper::new(vault));
     let session = Session::open(setup, Covers::new(Pictures::default, wake.clone()), &mut state, wake);
     let mut host = ready(Host { spotify, session, state, woken });
     open(&mut host, Route::Artist(id("DaftPunk")));
@@ -1085,10 +1085,6 @@ fn the_press_reaches_the_computers_browser() {
     #[derive(Default)]
     struct Browser(Mutex<Vec<String>>);
     impl Computer for Browser {
-        fn soloist(&self, _: Option<std::path::PathBuf>) -> Option<String> {
-            None
-        }
-
         fn browse(&self, page: &str) -> bool {
             self.0.lock().unwrap().push(page.to_owned());
             true

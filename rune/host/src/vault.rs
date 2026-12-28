@@ -414,7 +414,7 @@ fn caches() -> Option<PathBuf> {
 
 /// Puts a file of a cache in its place, its owner's alone as all that is kept here is. Nothing
 /// waits for the disk to have it: one that a power cut leaves empty is had again. One at a time
-/// for a folder, so from `Vault::later`.
+/// for a folder: from `Vault::later`, or under a lock.
 pub fn stash(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     seal::folder(folder)?;
     let (path, fresh) = (folder.join(name), folder.join("new"));
@@ -716,7 +716,7 @@ pub(crate) mod tests {
         assert_eq!((settings.glass, settings.background.blur), (usual.glass, usual.background.blur));
         assert_eq!((settings.equalizer.on, settings.equalizer.tone), (true, Tone { pro: true, ..usual.equalizer.tone }));
         assert_eq!((settings.background.now.tuning.beams, settings.visualizer), (usual.background.now.tuning.beams, usual.visualizer));
-        assert_eq!((settings.volume, settings.equalizer.saved, settings.soloist), (usual.volume, usual.equalizer.saved, None));
+        assert_eq!((settings.volume, settings.equalizer.saved), (usual.volume, usual.equalizer.saved));
     }
 
     /// The listener's own presets are a list, and so is what each of their outputs sounds like.

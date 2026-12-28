@@ -88,7 +88,7 @@ fn rests(hands: &mut Hands) {
         // What is on its way for ever in the study would come, or give up.
         state.updates.activity = Default::default();
         state.connect.loading = false;
-        state.engine.installing = false;
+        state.engine.fetching = false;
         state.engine.stage = Stage::Ready;
         if state.library.account == Some(Account::Authorizing) || state.library.account == Some(Account::Restoring) {
             state.library.account = Some(Account::Connected);
@@ -216,12 +216,11 @@ const NEWS: &[News] = &[
         state.player.clock.running = playback == Playback::Playing;
     }),
     ("a notice", |state, other| {
-        state.player.notice = match other % 6 {
+        state.player.notice = match other % 5 {
             0 => Some(Notice::Disconnected { reason: Disconnect::Lost }),
-            1 => Some(Notice::Disconnected { reason: Disconnect::Expired }),
-            2 => Some(Notice::Disconnected { reason: Disconnect::Pairing { device: "Tint on a computer with a very long name indeed".into() } }),
-            3 => Some(Notice::Error("This song can't be played here. ".repeat(12))),
-            4 => Some(Notice::Message("Spotify asks to wait a while.".into())),
+            1 => Some(Notice::Disconnected { reason: Disconnect::Pairing { device: "Tint on a computer with a very long name indeed".into() } }),
+            2 => Some(Notice::Error("This song can't be played here. ".repeat(12))),
+            3 => Some(Notice::Message("Spotify asks to wait a while.".into())),
             _ => None,
         }
     }),
@@ -276,16 +275,16 @@ const NEWS: &[News] = &[
         }
     }),
     ("the player here", |state, other| {
-        state.engine.stage = match other % 9 {
+        state.engine.fetching = other & 512 == 0;
+        state.engine.stage = match other % 8 {
             0 => Stage::Unsupported,
             1 => Stage::Off,
             2 => Stage::Starting,
-            3 => Stage::NoEngine,
+            3 => Stage::NoEngine("It isn't there. ".repeat(10)),
             4 => Stage::NoKey,
             5 => Stage::Pairing("Tint on a computer with a very long name indeed".into()),
             6 => Stage::Ready,
-            7 => Stage::Failed("It stopped. ".repeat(10)),
-            _ => Stage::Expired,
+            _ => Stage::Failed("It stopped. ".repeat(10)),
         }
     }),
     ("the site", |state, other| {

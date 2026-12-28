@@ -87,10 +87,6 @@ pub enum Intent {
     Library(crate::library::Action),
     /// The computer is about to sleep (true), or has woken.
     Sleep(bool),
-    /// Look for Soloist on this computer again.
-    FindEngine,
-    /// Have Homebrew install Soloist, or bring the one there is up to date.
-    InstallEngine,
     /// Open a page in the browser.
     Open(Link),
     /// Something asked of YouTube Music's page.
@@ -260,8 +256,8 @@ pub struct State {
 }
 
 impl State {
-    /// Has the cover know which way it is to go for the song that `intent` brings. For the window's presses `send_at` says
-    /// so, and for those that come past it, as the media keys do, whoever hands them on.
+    /// Has the cover know which way it is to go for the song that `intent` brings, and shuffle whose it is. For the window's
+    /// presses `send_at` says so, and for those that come past it, as the media keys do, whoever hands them on.
     ///
     /// False where an advertisement plays to its end first: that has been said then, and `intent` is to go no further.
     pub fn steered(&mut self, intent: &Intent) -> bool {
@@ -272,6 +268,8 @@ impl State {
         match intent {
             Intent::Transport(Command::Previous) => self.turn.pressed(true, self.now),
             Intent::Transport(Command::Next) | Intent::Play(_) => self.turn.pressed(false, self.now),
+            // Turned by hand it is the listener's own, whatever page turned it on.
+            Intent::Transport(Command::Shuffle) if self.player.service == Service::Spotify => self.player.shuffled = None,
             _ => {}
         }
         true

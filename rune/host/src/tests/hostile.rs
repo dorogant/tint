@@ -304,7 +304,7 @@ fn host_in(mood: &Mood) -> Host {
         &all_of(),
         move |request| own.answer(request, &everything),
         State::default(),
-        Arc::new(|_, _, _| Err(Missing::Engine)),
+        Arc::new(|_, _, _| Err(Missing::Key)),
         Vault::default(),
     );
     host.until("the start", |host| host.session.rests() && host.settled() && host.state.library.home.ready().is_some());
@@ -645,7 +645,7 @@ fn a_change_to_the_library_whose_answer_was_lost_is_looked_up() {
                 _ => everything(request),
             }
         };
-        let mut host = Host::allowed(&all_of(), api, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), Vault::default());
+        let mut host = Host::allowed(&all_of(), api, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), Vault::default());
         host.until("the start", |host| host.session.rests() && host.settled() && host.state.library.home.ready().is_some());
         (edit.before)(&mut host);
         let was = (edit.shows)(&host);
@@ -874,7 +874,7 @@ fn nothing_goes_on_once_the_session_has_ended() {
         }));
         let (mut state, port, vault) = (State::default(), spotify.port, Vault::default());
         let (remote, lyrics, alike) = (Remote::local(port), Source::local(port), crate::alike::Source::local(port));
-        let finder: Finder = Arc::new(|_, _, _| Err(Missing::Engine));
+        let finder: Finder = Arc::new(|_, _, _| Err(Missing::Key));
         let (client, history) = (client(&spotify, &all_of()), Keeper::new(vault.clone()));
         let setup = Setup::among(client, remote, lyrics, alike, finder, vault, history);
         let session = Session::open(setup, Covers::new(Pictures::default, wake.clone()), &mut state, wake.clone());

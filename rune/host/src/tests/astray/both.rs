@@ -324,7 +324,7 @@ impl Two {
         }
         let web = Rc::new(RefCell::new(Web::new(seed)));
         note(format!("plays here {}, {} of 100 come to nothing, Windows {}", state.settings.plays_here, world.lock().unwrap().trouble, web.borrow().windows));
-        let finder: Finder = if state.settings.plays_here { soloist(world.clone()) } else { Arc::new(|_, _, _| Err(Missing::Engine)) };
+        let finder: Finder = if state.settings.plays_here { soloist(world.clone()) } else { Arc::new(|_, _, _| Err(Missing::Key)) };
         let Host { spotify, session, state, .. } = Host::allowed(SCOPE, over(world.clone()), state, finder, Vault::default());
         let page = web.clone();
         let make = move |place: Place| {

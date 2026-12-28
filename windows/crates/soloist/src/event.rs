@@ -86,6 +86,9 @@ pub enum CoreEvent {
     Paused { position_ms: f64 },
     Position { position_ms: f64 },
     Stopped { uri: Option<String> },
+    /// The list that was to start at `uri` couldn't be, and that song plays by itself. Whatever Spotify has come after
+    /// it is its own recommendation, and none of the list.
+    Alone { uri: String },
     /// This computer is the active Spotify Connect device: a phone may have handed its music over.
     DeviceActive,
     /// Another Spotify Connect device took over; distinct from a queue boundary.

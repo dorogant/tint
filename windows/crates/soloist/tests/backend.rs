@@ -912,6 +912,7 @@ async fn a_refused_start_plays_the_chosen_song_alone() {
     let mut expected = settings().to_vec();
     expected.push(with("play", json!({"uri": "spotify:track:chosen"})));
     assert_eq!(peer.commands(4).await, expected, "as on the Mac, Soloist then plays the song by itself");
+    assert_eq!(rig.event().await, CoreEvent::Alone { uri: "spotify:track:chosen".into() }, "and nobody else knows that the list doesn't");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

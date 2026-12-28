@@ -8,6 +8,7 @@
 //! | `player`  | PlayerModel.swift: the state machine over `CoreEvent`s and the transport  |
 //! | `engine`  | Sources/Floe/Core/FloeCore.swift: where commands go, here a trait         |
 //! | `remote`  | FloeCore.swift's `startRemotely`: lists and chosen songs via the Web API  |
+//! | `carried` | nothing: a list that Spotify wouldn't start, gone through song by song    |
 //! | `changes` | what SwiftUI's observation does on the Mac: which properties to redraw    |
 //!
 //! No interface toolkit and no clock: every call that depends on time is handed
@@ -38,11 +39,13 @@
 //!
 //! Tint on Windows plays beside a game. Nothing here runs by itself: there is no
 //! thread, no timer and no polling. `next_deadline` is `None` except while a
-//! dropped session waits to be tried again, so a player that is playing, paused
-//! or signed out needs no timer at all. `position_ms` is arithmetic on two
-//! numbers. Position, volume and the other small events, a volume drag and a seek
-//! allocate nothing in this crate (tests/no_alloc.rs).
+//! dropped session waits to be tried again or a list that Spotify wouldn't start
+//! is gone through here (`carried`), so a player that is playing, paused or signed
+//! out needs no timer at all. `position_ms` is arithmetic on two numbers.
+//! Position, volume and the other small events, a volume drag and a seek allocate
+//! nothing in this crate (tests/no_alloc.rs).
 
+mod carried;
 mod changes;
 mod engine;
 mod player;

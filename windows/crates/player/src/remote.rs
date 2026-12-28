@@ -16,8 +16,8 @@ pub fn playback_start(request: &PlayRequest) -> Option<PlaybackStart> {
 
 /// Starts on Tint's device through the Web API. Give it to the Soloist backend
 /// with `set_remote_start`. Without the playback scopes in the sign-in it
-/// refuses with `StartError::NotPermitted`, and Soloist then plays the chosen
-/// song alone, as on the Mac.
+/// refuses with `StartError::NotPermitted`. Soloist then plays the chosen song
+/// alone, and the `Player` queues the others of the list after it.
 pub struct WebStart {
     client: Client,
     starter: PlaybackStarter,

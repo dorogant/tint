@@ -150,7 +150,8 @@ pub trait RemoteStart: Send + Sync {
     fn takes(&self, request: &PlayRequest) -> bool;
 
     /// Starts `request` on the Connect device called `device_name`. Blocks;
-    /// it runs on a blocking thread. An error makes Soloist play the song alone.
+    /// it runs on a blocking thread. An error makes Soloist play the song alone,
+    /// and `CoreEvent::Alone` says so.
     /// The next start waits for this one, for a while from when `wanted` was asked
     /// last: that is to be before each question to Spotify, and again and again
     /// while Spotify has it wait. Once it says no, the start is best left.
@@ -680,6 +681,9 @@ async fn remote_start(shared: Arc<Shared>, load_generation: u64, request: PlayRe
                 alone.start_playing = false;
             }
             inner.load(&alone);
+            if let Some(uri) = alone.start_uri {
+                inner.emit(CoreEvent::Alone { uri });
+            }
         }
     }
     inner.remote_start = None;

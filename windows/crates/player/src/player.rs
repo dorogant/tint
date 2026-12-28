@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use tint_soloist::{CoreEvent, PlayRequest, RepeatMode, TrackInfo};
 
+use crate::carried::Carried;
 use crate::changes::Changes;
 use crate::engine::Engine;
 use crate::state::{Navigation, PlayerError, PlayerState, Session};
@@ -22,6 +23,11 @@ const RESTART_FROM_MS: f64 = 3000.0;
 
 /// How long after a Previous a stop of the same song is taken for its doing.
 const PREVIOUS_RESTART_WINDOW: Duration = Duration::from_secs(2);
+
+/// How much of a song is left when the next one of a list gone through here is
+/// queued. Soloist gives nothing back that is queued: a song that is there when
+/// something else is started comes up in the middle of that.
+const QUEUED_BEFORE_MS: f64 = 20_000.0;
 
 /// Soloist stops at an empty history. Recover only the just-issued local
 /// Previous for this exact track, without restarting after a Connect takeover.
@@ -98,6 +104,8 @@ pub struct Player<E: Engine> {
     pending_playback: Option<PlayRequest>,
     last_request: Option<PlayRequest>,
     previous_restart: Option<PreviousRestart>,
+    /// The list that plays, where Spotify wouldn't start it.
+    carried: Option<Carried>,
     /// When to start the engine again after a dropped session.
     reconnect_at: Option<Instant>,
     reconnect_attempt: u32,
@@ -119,6 +127,7 @@ impl<E: Engine> Player<E> {
             pending_playback: None,
             last_request: None,
             previous_restart: None,
+            carried: None,
             reconnect_at: None,
             reconnect_attempt: 0,
             is_active_device: false,
@@ -144,15 +153,27 @@ impl<E: Engine> Player<E> {
 
     /// When `tick` next has something to do, if ever. `None` whenever a session
     /// is up or nobody is signed in: the app then runs no timer for the player at
-    /// all. Only a dropped session sets one, for the next attempt to reconnect.
+    /// all. A dropped session sets one, for the next attempt to reconnect, and a
+    /// list that Spotify wouldn't start, for the song to queue next.
     /// `Changes::DEADLINE` says when the answer has changed.
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.reconnect_at
+        self.reconnect_at.into_iter().chain(self.queues_at()).min()
+    }
+
+    fn queues_at(&self) -> Option<Instant> {
+        let (carried, state) = (self.carried.as_ref()?, &self.state);
+        let waits = carried.on.is_some() && carried.queued.is_none() && state.repeat_mode != RepeatMode::Track;
+        let length = state.track.as_ref().filter(|_| waits && state.is_playing && self.is_active_device)?.duration_ms;
+        let left = (length - QUEUED_BEFORE_MS - state.anchor_ms).max(0.0);
+        Some(state.anchor + Duration::from_secs_f64(left / 1000.0))
     }
 
     /// Does what has come due. Calling it early or with nothing due does nothing.
     pub fn tick(&mut self, now: Instant) -> Changes {
         self.changing(|player| {
+            if player.queues_at().is_some_and(|due| due <= now) {
+                player.queue_next();
+            }
             if player.reconnect_at.is_none_or(|due| due > now) {
                 return;
             }
@@ -281,6 +302,11 @@ impl<E: Engine> Player<E> {
             player.set_pending_track(None);
             player.state.navigation = None;
             player.previous_restart = None;
+            // A skip alone would go to what Spotify recommends.
+            player.queue_next();
+            if let Some(carried) = &mut player.carried {
+                carried.goes_on();
+            }
             player.engine.next();
             // A skip can be ignored at a context boundary or on an inactive device.
             // Only engine events establish loading and stop the playback clock.
@@ -293,7 +319,19 @@ impl<E: Engine> Player<E> {
             if !player.state.is_connected() {
                 return;
             }
-            if player.state.position_ms(now) >= RESTART_FROM_MS || player.state.has_previous_track() == Some(false) {
+            let restarts = player.state.position_ms(now) >= RESTART_FROM_MS;
+            // Soloist's own history holds nothing of a list that is gone through here.
+            if let Some(carried) = player.carried.as_mut().filter(|_| !restarts) {
+                match carried.back(player.state.shuffle) {
+                    Some(song) => {
+                        player.engine.add_to_queue(song);
+                        player.engine.next();
+                    }
+                    None => player.seek_to(0.0, now),
+                }
+                return;
+            }
+            if restarts || player.state.has_previous_track() == Some(false) {
                 player.seek_to(0.0, now);
                 return;
             }
@@ -437,6 +475,7 @@ impl<E: Engine> Player<E> {
             }
             CoreEvent::Track(mut info) => {
                 self.previous_restart = None;
+                self.carried.take_if(|carried| !carried.hears(&info.uri));
                 // Preserve richer row/existing metadata if the engine sends a sparse
                 // update for the same URI.
                 let same = |known: &&TrackInfo| known.uri == info.uri;
@@ -472,6 +511,9 @@ impl<E: Engine> Player<E> {
                 self.is_active_device = true;
                 self.set_error(None);
                 self.set_anchor(position_ms, true, now);
+                if let (Some(carried), Some(track)) = (&mut self.carried, &self.state.track) {
+                    carried.on.get_or_insert_with(|| track.uri.clone());
+                }
             }
             CoreEvent::Paused { position_ms } => {
                 self.previous_restart = None;
@@ -506,6 +548,11 @@ impl<E: Engine> Player<E> {
                 self.set_pending_track(None);
                 self.set_anchor(self.state.position_ms(now), false, now);
             }
+            CoreEvent::Alone { uri } => {
+                // Something else may have been asked for since.
+                let refused = self.last_request.as_ref().filter(|request| request.start_uri.as_ref() == Some(&uri));
+                self.carried = refused.and_then(Carried::of);
+            }
             // For whoever shows whose player this is. A Play finds it out by itself.
             CoreEvent::DeviceActive => {}
             CoreEvent::DeviceInactive => {
@@ -533,13 +580,13 @@ impl<E: Engine> Player<E> {
     /// instead of at every place that touches one of those.
     fn changing(&mut self, change: impl FnOnce(&mut Self)) -> Changes {
         let history = self.state.has_previous_track();
-        let deadline = self.reconnect_at;
+        let deadline = self.next_deadline();
         self.changes = Changes::NONE;
         change(self);
         if self.state.has_previous_track() != history {
             self.changes |= Changes::HISTORY;
         }
-        if self.reconnect_at != deadline {
+        if self.next_deadline() != deadline {
             self.changes |= Changes::DEADLINE;
         }
         self.changes
@@ -578,12 +625,24 @@ impl<E: Engine> Player<E> {
             return;
         }
         self.state.navigation = None;
+        self.carried = None;
         self.set_context_uri(request.context_uri.clone());
         self.set_pending_track(selected_track);
         self.is_active_device = true;
         self.set_loading(true);
         self.set_anchor(f64::from(request.position_ms.unwrap_or(0)), false, now);
         self.last_request = Some(request);
+    }
+
+    /// Queues the next song of a list that is gone through here, unless it is
+    /// queued by now. After the last one there is no such list any more.
+    fn queue_next(&mut self) {
+        let around = self.state.repeat_mode == RepeatMode::Context;
+        let Some(carried) = self.carried.as_mut().filter(|carried| carried.queued.is_none()) else { return };
+        match carried.next(self.state.shuffle, around) {
+            Some(song) => _ = self.engine.add_to_queue(song),
+            None => self.carried = None,
+        }
     }
 
     fn stop_clock(&mut self, now: Instant) {

@@ -213,20 +213,24 @@ fn popular(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
     let s = app.scale();
     let all = app.browse.look(uri).is_some_and(|look| look.all);
     let count = if all { collection.entries.len() } else { collection.entries.len().min(POPULAR) };
-    let mut header = row().w(width).h(s.px(25.0)).center_y().child(s.label(t("Popular"), 20.0, 700.0, 0.88).role("heading")).child(spacer());
+    let title = s.label(t("Popular"), 20.0, 700.0, 0.88).role("heading");
+    let header = row().key("popular-header").size(width, s.px(25.0)).center_y().child(title);
+    let mut section = col().mt(s.section_gap).gap(s.header_gap).mount_whole().child(header).child(rows(app, uri, width, count));
     if count < collection.entries.len() || collection.more {
         let waits = all && collection.loading;
         let list = uri.to_owned();
-        header = header.child(form::push(app, "popular-more", if waits { "Loading…" } else { "Show more" }, !waits, move |app: &mut Tint, tx: &mut Tx| {
+        let name = if waits { "Loading…" } else { "Show more" };
+        let button = form::push(app, "popular-more", name, !waits, move |app: &mut Tint, tx: &mut Tx| {
             // What is here already is shown first, if there is more of it; the next press asks for more.
             let here = app.library.collection(&list).ready().map_or(0, |collection| collection.entries.len());
             let shown = std::mem::replace(&mut app.browse.look_mut(&list).all, true);
             if shown || here <= POPULAR {
                 app.send(tx, more(app, &list));
             }
-        }));
+        });
+        section = section.child(row().key("popular-footer").w(width).justify_end().child(button));
     }
-    col().mt(s.section_gap).gap(s.header_gap).mount_whole().child(header).child(rows(app, uri, width, count))
+    section
 }
 
 /// The songs' outline while they load.

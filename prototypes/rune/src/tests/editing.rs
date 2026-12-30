@@ -747,6 +747,10 @@ fn an_artists_page_opens_with_a_few_songs_and_shows_the_rest_when_asked() {
     let ids: Vec<u64> = runtime.state.entries("spotify:artist:0").unwrap().iter().map(|entry| entry.id).collect();
     let shown = |runtime: &Runtime<Tint>| ids.iter().filter(|id| runtime.find(&format!("row-{id}")).is_some()).count();
     assert_eq!((ids.len(), shown(&runtime)), (9, 5));
+    let [left, top, width, height] = rect(&runtime, &format!("row-{}", ids[4]));
+    let [button, below, wide, _] = rect(&runtime, "popular-more");
+    assert!(below >= top + height, "Show more should follow the last song");
+    assert!(close(button + wide, left + width), "Show more should line up with the right edge of the list");
     tap(&mut runtime, "popular-more");
     settle(&mut runtime);
     assert_eq!(shown(&runtime), 9);

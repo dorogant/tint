@@ -878,6 +878,7 @@ impl Session {
 
     /// Puts a song after the one that plays, wherever that is.
     fn line_up(&mut self, state: &mut State, song: String) {
+        self.mixing.queued.insert(song.clone());
         let idle = self.aside.is_none() && !self.playing_here;
         if idle {
             // Its answer says how that went.

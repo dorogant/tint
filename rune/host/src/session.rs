@@ -15,6 +15,7 @@ mod alike;
 mod covers;
 mod editing;
 mod following;
+mod mixing;
 mod pages;
 mod releases;
 
@@ -37,11 +38,11 @@ pub use ahead::Queued;
 use editing::{Edits, Made, unix_now};
 pub use following::Followed;
 use following::Following;
+use mixing::{Mixing, part, whole};
 use pages::{Known, Listed, Version};
 use releases::{Front, Sight};
 use rune::Waker;
 use std::collections::{HashMap, HashSet};
-use std::iter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -61,7 +62,7 @@ use tint_ui::welcome::{NOT_LISTED, OWNER_WITHOUT_PREMIUM};
 use tint_web::uri::{self, Kind};
 use tint_web::{
     Album, AlbumPage, AlbumRef, ApiError, Client, LibraryChanges, LibraryLoaded, Offset, PageRequest, Paging, PlaybackStart, PlaylistItem, PlaylistRef,
-    PopularSongs, SavedAlbum, SavedAlbumsState, SavedTrack, TopRange, play_rows,
+    PopularSongs, SavedAlbum, SavedAlbumsState, SavedTrack, TopRange,
 };
 
 #[path = "youtube/aside.rs"]
@@ -190,7 +191,7 @@ fn ending<Item>(page: Paging<Item>, asked: PageRequest) -> Paging<Item> {
 /// What a page asked for, as the engine takes it. Should Spotify refuse the list, Soloist
 /// plays the picked song alone and the player goes on from there: so that one goes along by
 /// name, and with an album or a playlist the songs around it on its page (`rows`).
-fn request_here(start: PlaybackStart, picked: Option<&Track>, rows: &[Entry]) -> PlayRequest {
+fn request_here(start: PlaybackStart, picked: Option<&Track>, rows: &[Entry], mixed: bool) -> PlayRequest {
     let (uri, position) = start.offset.map_or((None, None), |offset| (offset.uri, offset.position));
     let named = position.and_then(|position| start.uris.as_ref()?.get(position).cloned());
     let start_uri = picked.map(|track| track.uri.clone()).or(uri).or(named);
@@ -198,7 +199,7 @@ fn request_here(start: PlaybackStart, picked: Option<&Track>, rows: &[Entry]) ->
         let songs: Vec<&String> = rows.iter().filter(|row| row.track.playable).map(|row| &row.track.uri).collect();
         // A place says which of two copies it is, and counts in Spotify's list: beside songs it would count in those.
         let at = songs.iter().position(|song| Some(*song) == start_uri.as_ref()).filter(|_| position.is_none())?;
-        Some(PlaybackStart::window(&songs, at).0.iter().copied().cloned().collect())
+        Some(part(&songs, at, mixed).0.into_iter().cloned().collect())
     };
     PlayRequest {
         context_uri: start.context_uri,
@@ -260,6 +261,8 @@ enum Loaded {
     Releases(String, ReleaseKind, usize, Result<Paging<AlbumRef>, ApiError>),
     /// An artist, and one of their releases with its songs, both by address.
     Release(String, String, Result<AlbumPage, ApiError>),
+    /// Pages from anywhere in Liked Songs, to mix a song that was picked there with.
+    Strewn(Vec<(usize, Result<Paging<SavedTrack>, ApiError>)>),
     /// An artist's popular songs with the next of them.
     Popular(String, Result<PopularSongs, ApiError>),
     /// The same for a song that was picked among them, and albums of theirs by ID, to go on with.
@@ -316,8 +319,10 @@ struct Start {
 impl Start {
     /// Notes that it was pressed on `page`, which is all that is ever known of where a list of songs is from.
     /// What was found by Search, and the lists in Stats, are no pages to go on with another day.
-    fn come_from(&self, state: &mut State, page: Option<String>) {
-        let songs = self.start.uris.as_ref().or_else(|| self.fallback.as_ref()?.uris.as_ref());
+    /// `all` is the whole of a list that only a part of is sent.
+    fn come_from(&self, state: &mut State, page: Option<String>, all: Option<Vec<String>>) {
+        let sent = self.start.uris.as_ref().or_else(|| self.fallback.as_ref()?.uris.as_ref());
+        let songs = all.as_ref().or(sent);
         let page = page.filter(|page| page.starts_with("spotify:"));
         state.player.origin = page.zip(songs.cloned()).map(|(page, songs)| Arc::new(Origin { page, songs }));
     }
@@ -527,8 +532,9 @@ pub struct Session {
     /// Spotify is asked which song the account is on.
     asked_left: bool,
     /// A song picked before the ones to come after it were here, and until when it waits for
-    /// them: one near the end of what has loaded of Liked Songs, or one of an artist's.
+    /// them: one near the end of what has loaded of Liked Songs, or to be mixed with all of them, or one of an artist's.
     waiting: Option<(Play, f64)>,
+    mixing: Mixing,
     /// Another service has the sound, and the bar with it.
     aside: Option<Aside>,
     /// Loads begun, and answers taken in from them. An answer that is dropped
@@ -649,6 +655,7 @@ impl Session {
             undecided: None,
             asked_left: false,
             waiting: None,
+            mixing: Mixing::default(),
             aside: (state.player.service != Service::Spotify).then(|| Aside::since(state.now)),
             #[cfg(test)]
             begun: Default::default(),
@@ -888,10 +895,15 @@ impl Session {
                     self.go_ahead(state);
                 }
                 let early = !self.told && self.is_as_it_was(state);
+                let shuffled = state.player.transport.shuffle;
                 match &mut self.here {
                     Some(here) if self.playing_here => here.send(state, intent),
                     _ if early => self.hasten(state, &intent),
                     _ => self.control(state, &intent),
+                }
+                if shuffled == Some(false) && state.player.transport.shuffle == Some(true) {
+                    self.mixing.widen();
+                    self.widen(state);
                 }
             }
             Intent::SetLiked { uri, liked } => self.set_liked(state, &uri, liked),
@@ -920,24 +932,7 @@ impl Session {
                     self.commanded();
                 }
             }
-            Intent::PlayQueued { position } => match &mut self.here {
-                Some(here) if self.playing_here => {
-                    if let Some(start) = self.panel.start(state, position) {
-                        self.waiting = None;
-                        self.ahead.forget(state.now);
-                        let picked = state.connect.queue[position].clone();
-                        here.start(state, request_here(start, Some(&picked), &[]), Some(&picked), None);
-                    }
-                }
-                _ => {
-                    if self.panel.play(state, &self.worker, position, self.last.clone()) {
-                        self.waiting = None;
-                        self.ahead.forget(state.now);
-                        self.hushed = None;
-                        self.commanded();
-                    }
-                }
-            },
+            Intent::PlayQueued { position } => self.play_queued(state, position),
             Intent::DismissNotice => match &mut self.here {
                 Some(here) if self.playing_here => here.send(state, intent),
                 _ => state.player.notice = None,
@@ -1324,8 +1319,10 @@ impl Session {
         let shown = Session::shown(state).filter(|_| control == Control::Play).and_then(|play| {
             let track = play.song()?.clone();
             let page = play.page().map(str::to_owned);
+            let (all, mixed) = (whole(&play), state.player.goes_shuffled(&play));
             let mut start = self.resolve(state, play)?;
-            start.come_from(state, page);
+            start.come_from(state, page, all);
+            self.mixing.sent(mixed);
             start.start.position_ms = Some(state.player.position_ms(state.now) as u32).filter(|position| *position > 0);
             Some((track, start.start))
         });
@@ -1380,7 +1377,31 @@ impl Session {
 
     // MARK: Starting something
 
+    /// Starts a song of Queue, in the list it comes from where that is known.
+    fn play_queued(&mut self, state: &mut State, position: usize) {
+        let Some(queue) = self.panel.start(state, position) else { return };
+        if let Some(play) = self.of_its_list(state, position) {
+            return self.play_or(state, play, Some(queue));
+        }
+        if let Some(here) = self.here.as_mut().filter(|_| self.playing_here) {
+            let picked = state.connect.queue[position].clone();
+            here.start(state, request_here(queue, Some(&picked), &[], false), Some(&picked), None);
+        } else if self.panel.play(state, &self.worker, position, self.last.clone()) {
+            self.hushed = None;
+            self.commanded();
+        } else {
+            return;
+        }
+        self.waiting = None;
+        self.ahead.forget(state.now);
+    }
+
     fn play(&mut self, state: &mut State, play: Play) {
+        self.play_or(state, play, None);
+    }
+
+    /// `instead` is started where Spotify won't start `play`, which wasn't picked on its page and may be gone from it.
+    fn play_or(&mut self, state: &mut State, play: Play, instead: Option<PlaybackStart>) {
         self.take_back(state);
         (self.waiting, self.early) = (None, None);
         (self.undecided, state.connect.choosing) = (None, false);
@@ -1394,16 +1415,23 @@ impl Session {
         }
         // Liked Songs plays as the rows that are here, so with the last of them picked
         // the music would run out a few songs later: the next rows come first.
-        if self.lists.get(Shown::SONGS).is_some_and(|listed| listed.is_near_end(&play)) {
+        // Mixed, they are from all over the list.
+        let mixed = state.player.goes_shuffled(&play);
+        if !mixed && self.lists.get(Shown::SONGS).is_some_and(|listed| listed.is_near_end(&play)) {
             self.put_off(state, play, PICK_PATIENCE);
             self.load_more(state, Shown::SONGS, false);
             return;
         }
         // On Home such a song can be pressed before any of them are here.
         let lacks = |listed: &Listed| listed.list.entries().is_empty() && !listed.is_whole();
-        if matches!(&play, Play::InContext { context, .. } if context == Shown::SONGS) && self.lists.get(Shown::SONGS).is_none_or(lacks) {
+        let liked = matches!(&play, Play::InContext { context, .. } if context == Shown::SONGS);
+        if liked && self.lists.get(Shown::SONGS).is_none_or(lacks) {
             self.put_off(state, play, PICK_PATIENCE);
             self.expect(state, &Route::Songs);
+            return;
+        }
+        if liked && mixed && self.strew() {
+            self.put_off(state, play, COMPANY_PATIENCE);
             return;
         }
         // An artist's page does too, and has ten songs at first.
@@ -1412,7 +1440,7 @@ impl Session {
             self.find_company(state, &artist);
             return;
         }
-        self.begin(state, play);
+        self.begin(state, play, instead);
     }
 
     /// Shows what was picked and starts it once it is known what comes after it, or in
@@ -1430,23 +1458,25 @@ impl Session {
     /// What comes after a song that was picked in `list` is here, or won't come.
     fn follow_on(&mut self, state: &mut State, list: &str) {
         let Some((play, _)) = self.waiting.as_ref().filter(|(play, _)| play.page() == Some(list)) else { return };
-        if self.lists.get(list).is_some_and(|listed| listed.is_near_end(play)) {
+        let mixed = state.player.goes_shuffled(play);
+        if !mixed && self.lists.get(list).is_some_and(|listed| listed.is_near_end(play)) {
             self.load_more(state, list, false);
-        } else {
+        } else if !(mixed && list == Shown::SONGS && self.strew_on(state)) {
             self.go_ahead(state);
         }
     }
 
     fn go_ahead(&mut self, state: &mut State) {
         if let Some((play, _)) = self.waiting.take() {
-            self.begin(state, play);
+            self.begin(state, play, None);
         }
     }
 
-    fn begin(&mut self, state: &mut State, play: Play) {
+    fn begin(&mut self, state: &mut State, play: Play, instead: Option<PlaybackStart>) {
         let picked = play.song().cloned();
         let newest = (!self.playing_here).then(|| play.clone());
         let (page, asked) = (play.page().map(str::to_owned), play.shuffled());
+        let (all, mixed) = (whole(&play), state.player.goes_shuffled(&play));
         let Some(start) = self.resolve(state, play) else {
             // It may have been shown already, while the engine started.
             match &mut self.here {
@@ -1457,11 +1487,16 @@ impl Session {
             return;
         };
         let shuffle = state.player.shuffles(page.as_deref(), asked);
-        start.come_from(state, page);
+        start.come_from(state, page, all);
+        self.mixing.sent(mixed);
         let Start { start, fallback } = start;
+        let fallback = fallback.or(instead.filter(|_| start.context_uri.is_some()));
         if let Some(here) = self.here.as_mut().filter(|_| self.playing_here) {
             let rows = start.context_uri.as_deref().and_then(|list| state.entries(list)).unwrap_or_default();
-            let request = request_here(start, picked.as_ref(), rows);
+            let mut request = request_here(start, picked.as_ref(), rows, mixed);
+            if request.tracks.is_none() && picked.is_some() {
+                request.tracks = fallback.and_then(|queue| queue.uris);
+            }
             here.start(state, request, picked.as_ref(), shuffle);
             return;
         }
@@ -1503,6 +1538,7 @@ impl Session {
     }
 
     fn resolve(&self, state: &State, play: Play) -> Option<Start> {
+        let mixed = state.player.goes_shuffled(&play);
         let alone = |track: Track| Start { start: request(None, Some(vec![track.uri]), None), fallback: None };
         Some(match play {
             Play::Track(track) => alone(track),
@@ -1511,17 +1547,14 @@ impl Session {
                 if songs.len() < 2 || songs.get(place) != Some(&track.uri) {
                     return Some(alone(track));
                 }
-                let (window, position) = PlaybackStart::window(&songs, place);
-                Start { start: request(None, Some(window.to_vec()), at(position)), fallback: None }
+                let (songs, position) = part(&songs, place, mixed);
+                Start { start: request(None, Some(songs), at(position)), fallback: None }
             }
             Play::Context { uri, .. } if uri == Shown::SONGS => {
                 // Should Spotify not take the collection as a context, or not say whose it is: the songs
                 // loaded so far.
-                let loaded = self.lists.get(Shown::SONGS).map(|listed| listed.list.entries()).filter(|rows| !rows.is_empty());
-                let fallback = loaded.map(|rows| {
-                    let songs = rows.iter().filter(|entry| entry.track.is_catalog_track()).take(PlaybackStart::LIST_LIMIT);
-                    request(None, Some(songs.map(|entry| entry.track.uri.clone()).collect()), at(0))
-                });
+                let loaded = Some(self.liked_songs(mixed)).filter(|songs| !songs.is_empty());
+                let fallback = loaded.map(|songs| request(None, Some(part(&songs, 0, mixed).0), at(0)));
                 let (start, fallback) = match self.liked_context() {
                     Some(context) => (request(Some(context), None, None), fallback),
                     None => (fallback.filter(|_| self.parts == 0)?, None),
@@ -1529,24 +1562,19 @@ impl Session {
                 Start { start, fallback }
             }
             Play::Context { uri, .. } => Start { start: request(Some(uri), None, None), fallback: None },
-            // Liked Songs can't be started at a song as a context: the rows around the song go instead.
-            Play::InContext { context, track, index } if context == Shown::SONGS => {
-                let rows = self.lists.get(Shown::SONGS).map_or(&[][..], |listed| listed.list.entries());
-                let same = |entry: &&tint_web::TrackEntry| entry.track.uri == track.uri;
-                let Some(entry) = index.and_then(|index| rows.get(index)).filter(same).or_else(|| rows.iter().find(same)) else {
-                    if rows.is_empty() {
-                        return Some(alone(track));
-                    }
+            // Liked Songs can't be started at a song as a context: the songs around it go instead, or some of them all.
+            Play::InContext { context, track, .. } if context == Shown::SONGS => {
+                let mut songs = self.liked_songs(mixed);
+                let place = songs.iter().position(|song| *song == track.uri).unwrap_or_else(|| {
                     // Further down than the ones that are here, or unliked since: they come after it.
-                    let songs = rows.iter().filter(|entry| entry.track.is_catalog_track()).map(|entry| entry.track.uri.clone());
-                    let songs = iter::once(track.uri).chain(songs).take(PlaybackStart::LIST_LIMIT).collect();
-                    return Some(Start { start: request(None, Some(songs), at(0)), fallback: None });
-                };
-                let around = play_rows(rows, entry, "", false);
-                match around.start_index {
-                    Some(position) if around.tracks.len() > 1 => Start { start: request(None, Some(around.tracks), at(position)), fallback: None },
-                    _ => alone(track),
+                    songs.insert(0, track.uri.clone());
+                    0
+                });
+                if songs.len() < 2 {
+                    return Some(alone(track));
                 }
+                let (songs, position) = part(&songs, place, mixed);
+                Start { start: request(None, Some(songs), at(position)), fallback: None }
             }
             // An album and a playlist start at the song's address: a place is another song's as soon as the list
             // has been changed, here or on a phone. But where a playlist has the song twice, that is the first.
@@ -1571,8 +1599,8 @@ impl Session {
                 let album = track.album.as_ref().and_then(|album| album.uri.clone());
                 match (chosen, album) {
                     (Some(chosen), _) if songs.len() > 1 => {
-                        let (window, position) = PlaybackStart::window(&songs, chosen);
-                        Start { start: request(None, Some(window.iter().map(|(_, uri)| (*uri).to_owned()).collect()), at(position)), fallback: None }
+                        let (songs, position) = part(&songs, chosen, mixed);
+                        Start { start: request(None, Some(songs.into_iter().map(|(_, uri)| uri.to_owned()).collect()), at(position)), fallback: None }
                     }
                     // It isn't on their page, or that hasn't been here: the song's own album goes on after it.
                     (_, Some(album)) => {
@@ -1752,6 +1780,7 @@ impl Session {
             Loaded::Releases(artist, kind, from, answer) => return self.released(state, &artist, kind, from, answer),
             Loaded::Release(artist, release, page) => return self.sung(state, &artist, release, page),
             Loaded::Popular(key, found) => return self.popular(state, &key, found),
+            Loaded::Strewn(pages) => return self.strewn(state, pages),
             Loaded::Company(key, popular, albums) => return self.joined(state, &key, popular, albums),
             Loaded::Search(request, answer) => {
                 if let Err(error) = &answer { self.heard(error); }
@@ -1937,6 +1966,7 @@ impl Session {
         if state.visible || state.has_words() {
             changed |= self.words.poll(&mut state.player);
         }
+        changed |= self.widen(state);
         self.look_ahead(state);
         if self.undecided.is_some() && state.toolbar.open != Some(ConnectSection::Devices) {
             // The list was closed again without an answer.

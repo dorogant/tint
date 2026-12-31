@@ -47,6 +47,7 @@ mod packed;
 mod pages;
 mod releases;
 mod search;
+mod shuffle;
 mod sound;
 mod stats;
 pub(crate) mod supply;

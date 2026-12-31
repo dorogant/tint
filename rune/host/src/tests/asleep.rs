@@ -284,9 +284,13 @@ fn a_song_pressed_in_the_queue_of_a_sleeping_device_wakes_it() {
     host.until("the queue", |host| host.state.connect.queue.len() == 2 && !host.state.connect.loading);
     desk.active.store(false, Ordering::SeqCst);
     host.send(Intent::PlayQueued { position: 1 });
-    host.until("an answer", |host| !host.to("GET", "/v1/me/player/devices").is_empty() && !host.state.connect.loading && host.settled());
-    assert_eq!((told(&host), host.state.connect.error.as_deref()), (vec!["PUT /v1/me/player".to_owned(), format!("PUT /v1/me/player/play?{DESK}")], None));
-    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "uris": songs_of(&["Aerodynamic", "Teardrop"]), "offset": { "position": 1 } }));
+    host.until("an answer", |host| told(host).len() == 4 && !host.state.connect.loading && host.settled());
+    let play = format!("PUT /v1/me/player/play?{DESK}");
+    // The songs of the queue alone are for a list that can't be started, and not for a device that sleeps.
+    assert_eq!((told(&host), host.state.connect.error.as_deref()), (vec!["PUT /v1/me/player/play".to_owned(), play.clone(), "PUT /v1/me/player".to_owned(), play], None));
+    for start in host.to("PUT", "/v1/me/player/play") {
+        assert_eq!(start.json(), serde_json::json!({ "context_uri": mine(), "offset": { "uri": song_uri("Teardrop") } }));
+    }
 }
 
 /// A window that nobody sees looks at nothing, and media keys work all the same.

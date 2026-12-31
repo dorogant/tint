@@ -175,13 +175,13 @@ fn begin_there(client: &Client, remote: &mut Remote, start: &PlaybackStart, shuf
 }
 
 /// Starts something on a device found for it. Starting wakes one, and one that hears nothing
-/// before it is active is made so first.
-fn begin(client: &Client, remote: &mut Remote, last: Option<&str>, start: impl Fn(&mut Remote, &str) -> Result<(), ApiError>) -> Result<(), ApiError> {
+/// before it is active is made so first. `start` is told whether it is awake.
+fn begin(client: &Client, remote: &mut Remote, last: Option<&str>, start: impl Fn(&mut Remote, &str, bool) -> Result<(), ApiError>) -> Result<(), ApiError> {
     let (id, active) = target(client, last)?;
-    match start(remote, &id) {
+    match start(remote, &id, active) {
         Err(error) if !active && is_gone(&error) => {
             let (id, _) = wake(client, remote, Some(id))?;
-            start(remote, &id)
+            start(remote, &id, true)
         }
         answer => answer,
     }
@@ -268,12 +268,15 @@ impl Job {
                 let answer = match there.map(|there| begin_there(client, remote, &start, shuffle, there)) {
                     // No device was active, or none is any more. Or it can't start that. Or looking
                     // has been too much for Spotify, which `client` was not told.
-                    None | Some(Err(ApiError::Http { status: 400 | 404, .. } | ApiError::RateLimited { .. })) => begin(client, remote, last.as_deref(), |remote, id| {
+                    None | Some(Err(ApiError::Http { status: 400 | 404, .. } | ApiError::RateLimited { .. })) => begin(client, remote, last.as_deref(), |remote, id, awake| {
                         if let Some(shuffle) = shuffle {
                             let _ = remote.control(client, Some(id), Control::Shuffle(shuffle));
                         }
                         match (client.start_playback(&start, id), &fallback) {
-                            (Err(ApiError::Http { status: 400 | 404, .. }), Some(fallback)) => client.start_playback(fallback, id),
+                            // One that sleeps says 404 to everything.
+                            (Err(ApiError::Http { status, .. }), Some(fallback)) if status == 400 || status == 404 && awake => {
+                                client.start_playback(fallback, id)
+                            }
                             (result, _) => result,
                         }
                     }),
@@ -512,7 +515,7 @@ impl Panel {
         true
     }
 
-    /// The same start for the engine on this computer, which needs no answer from Spotify first.
+    /// The same start, for where no answer from Spotify is needed first.
     pub fn start(&self, state: &State, position: usize) -> Option<PlaybackStart> {
         self.current(state, state.connect.revision).then(|| Selection::new(state, position))?.map(Selection::start)
     }

@@ -142,7 +142,7 @@ pub(super) fn open_gate() -> Gate {
 }
 
 /// An engine that has just been started, at a Spotify that answers as `api` does.
-fn started(api: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> (Arc<Deck>, Host) {
+pub(super) fn started(api: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> (Arc<Deck>, Host) {
     let deck = Arc::new(Deck::default());
     let mut host = Host::open(api, chosen(), finds(&deck, Some("a-key"), Vault::default(), open_gate()), Vault::default());
     host.until("the engine is started", |_| !deck.told.lock().unwrap().is_empty());

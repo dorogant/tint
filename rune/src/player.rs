@@ -9,7 +9,7 @@ pub mod progress;
 pub mod volume;
 pub mod wave;
 
-use crate::model::{Library, Lyrics, Track};
+use crate::model::{Library, Lyrics, Play, Track};
 use crate::navigation::Service;
 use crate::transport::{Playback, Repeat, Transport};
 use std::sync::Arc;
@@ -82,6 +82,8 @@ pub struct Player {
     pub context: Option<String>,
     /// What a list was last started from here. Spotify names nothing its songs play from.
     pub origin: Option<Arc<Origin>>,
+    /// The song plays from that list, and from nothing Spotify has a name for.
+    pub listed: bool,
     /// The playlist, album or artist whose own Shuffle turned shuffle on. It is over with that list.
     pub shuffled: Option<String>,
     /// Which service the playing song comes from, whichever library is open.
@@ -103,6 +105,7 @@ impl Default for Player {
             liked: None,
             context: None,
             origin: None,
+            listed: false,
             shuffled: None,
             service: Service::Spotify,
             notice: None,
@@ -131,12 +134,19 @@ impl Player {
         Some(on)
     }
 
+    /// Whether `play` is to be mixed, before `shuffles` notes it.
+    pub fn goes_shuffled(&self, play: &Play) -> bool {
+        let stays = || self.transport.shuffle == Some(true) && self.shuffled.as_deref().is_none_or(|of| play.page() == Some(of));
+        play.shuffled().unwrap_or_else(stays)
+    }
+
     /// Notes what the song on the player plays from: `named` by Spotify, or else the page it was started from
     /// in a list.
     pub fn plays_in(&mut self, named: Option<&str>) {
         let on = |origin: &&Arc<Origin>| self.track.as_ref().is_some_and(|track| origin.songs.contains(&track.uri));
         let page = named.map(Library::named).or_else(|| self.origin.as_ref().filter(on).map(|origin| origin.page.as_str()));
         self.context = page.map(str::to_owned);
+        self.listed = named.is_none() && self.context.is_some();
     }
 
     pub fn duration_ms(&self) -> f64 {

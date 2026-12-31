@@ -857,6 +857,14 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   (`Player::origin`), and by that it is lit and Play goes on in it. A playlist Spotify won't list for
   a developer app has its heading, a note why, and a Play that works. Ask for the songs even when the playlist belongs
   to someone else: since December 2026 ownership and collaboration govern editing, not whether Spotify lists the songs.
+- **Shuffle has the whole list to choose from** (`session/mixing.rs`). Spotify mixes only what it is started with, and until
+  2026-12-31 a song pressed in Queue was started with the twenty songs that Queue shows: whatever came after it was one of
+  those. It is started in the list it comes from now, and Queue's songs go along for when Spotify refuses that. A song that
+  was put in the queue by hand, or isn't in the list, goes on with Queue as before. Where a list of songs has to be sent (Liked
+  Songs, a page that is sorted or searched) it is 200 from all over it while shuffle is on, and not the ones round the pressed
+  one. Liked Songs reads four more pages from anywhere for that at each such start, which waits 2 s for them at most.
+  Shuffle turned on at the bar while such a list plays in order (`widen`) starts the song again where it is with those 200,
+  once and only where more is known than was sent: a short gap in the sound, and a paused song waits for that until it plays.
 - **A page's Shuffle is for that page's list** (`Player::shuffles`). What is started anywhere else goes in order again, in the
   next run too, and pressed again the button ends it: it is lit while its list plays shuffled. Turned on at the bar, by its
   keys or on another device shuffle is the listener's own and stays. Until 2026-12-28 an album that was shuffled on its page

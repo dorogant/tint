@@ -151,7 +151,7 @@ pub fn fill(english: &str, parts: &[&str]) -> String {
 /// finished message with its numbers in place, sometimes two sentences in a row,
 /// so it is looked up whole, then with the numbers taken out, then by sentence.
 /// Words that came from another program are shown as they are.
-pub(crate) fn relay(message: &str) -> String {
+pub fn relay(message: &str) -> String {
     if !UKRAINIAN.get() {
         return message.to_owned();
     }

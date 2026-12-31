@@ -8,6 +8,7 @@
 
 mod alike;
 pub mod collection;
+pub(crate) mod cover_edit;
 pub(crate) mod gleam;
 pub mod home;
 pub mod order;
@@ -30,6 +31,22 @@ use crate::words::{relay, t};
 use order::Look;
 use rune::{Anim, Color, Curve, DragAutoScroll, Easing, El, Icon, PopupAnchor, PopupItem, PopupMenu, ScrollSpec, Spring, TextEdit, Transition, Tx, col, el, row};
 use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct CoverFile(pub Arc<rune::FileHandle>);
+
+impl PartialEq for CoverFile {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for CoverFile {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("CoverFile")
+    }
+}
 
 /// What the listener asked to change in their library, and what a page needs
 /// loaded before they can. A song and a playlist are named by their address.
@@ -38,6 +55,9 @@ pub enum Action {
     /// After the song that plays, and what was put there before.
     Queue { song: String },
     Pin { playlist: String, pinned: bool },
+    ChooseCover { playlist: String, file: CoverFile },
+    SaveCover,
+    CancelCover,
     /// Keep an album among the saved ones, or take it out.
     Save { album: String, saved: bool },
     /// Follow an artist, or no longer.
@@ -97,6 +117,7 @@ pub struct LibraryState {
     /// The open "Add to playlist" sheet, and what is typed in its field.
     sheet: Option<sheet::Sheet>,
     sheet_find: TextEdit,
+    over_cover: bool,
     /// Where the song that is being carried would land.
     landing: Option<Landing>,
     /// How far down the window it is held, over a list it can be put in.
@@ -438,10 +459,14 @@ pub(crate) fn answers(app: &Tint, tx: &mut Tx, uri: &str, at: impl Into<PopupAnc
 /// well while that is on its way, and for what has none a mesh gradient that
 /// belongs to its address, the same wherever the thing is drawn.
 pub(crate) fn picture(app: &Tint, art: Option<&ArtId>, uri: &str, side: f32, radius: f32) -> El {
-    if art.is_some() {
-        return cover(app, art, side, radius);
+    if let Some(id) = uploaded(app, uri).or(art) {
+        return cover(app, Some(id), side, radius);
     }
     badge(uri, if uri == Library::SONGS { &STAR } else { &MUSIC }, side, radius)
+}
+
+fn uploaded<'a>(app: &'a State, uri: &str) -> Option<&'a ArtId> {
+    app.library.uploaded.get(uri).filter(|id| app.art.side(id).is_some())
 }
 
 /// Whether `uri` is an artist's, whose portrait is round wherever it is drawn.

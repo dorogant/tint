@@ -12,6 +12,7 @@
 mod ahead;
 mod albums;
 mod alike;
+mod covers;
 mod editing;
 mod following;
 mod pages;
@@ -243,6 +244,8 @@ enum Loaded {
     Follows(String, Result<bool, ApiError>),
     /// What came of asking the listener whether Tint may change that, the time with this number.
     Allowed(u64, Result<(), String>),
+    CoverRead(u64, Option<rune::Pixels>),
+    CoverSaved(u64, Result<rune::Pixels, ApiError>),
     /// All the songs of a playlist, and the version they are of.
     Songs(String, Option<String>, Result<Vec<String>, ApiError>),
     /// A change to the library, what is said if it worked, and whether something
@@ -451,6 +454,7 @@ pub struct Session {
     albums: Albums,
     /// The artists the listener follows, which it doesn't know of either.
     following: Following,
+    cover_ticket: u64,
     /// When the saved albums were last asked about, on the app clock, and how many Spotify said
     /// there are where so many were shown.
     albums_seen: (f64, Option<(u32, usize)>),
@@ -571,6 +575,7 @@ impl Session {
             edits: Edits::new(client.apart(), versions.clone(), loads.clone(), wake.clone()),
             albums: Albums::default(),
             following: Following::recalling(artists),
+            cover_ticket: 0,
             albums_seen: (state.now, None),
             albums_moved: None,
             words: Words::new(lyrics, wake.clone()),
@@ -858,6 +863,12 @@ impl Session {
     // MARK: Commands
 
     pub fn send(&mut self, state: &mut State, intent: Intent) {
+        if let Intent::Show { service, route } = &intent
+            && let Some(edit) = &state.library.cover_edit
+            && (*service != Service::Spotify || !matches!(route, Route::Playlist(id) if uri::id(&edit.playlist, Kind::Playlist) == Some(id.as_str())))
+        {
+            self.cancel_cover(state);
+        }
         match intent {
             Intent::Show { service: Service::Spotify, route } => self.show(state, &route),
             Intent::Expect(route) => self.expect(state, &route),
@@ -1729,6 +1740,8 @@ impl Session {
             Loaded::Followed(artists) => self.artists_read(state, artists),
             Loaded::Follows(artist, followed) => return self.follows(state, &artist, followed),
             Loaded::Allowed(ticket, answer) => return self.allowed(state, ticket, answer),
+            Loaded::CoverRead(ticket, image) => return self.cover_read(state, ticket, image),
+            Loaded::CoverSaved(ticket, result) => return self.cover_saved(state, ticket, result),
             Loaded::Songs(id, version, songs) => return self.read(state, id, version, songs),
             Loaded::Made(made, said, together) => self.made(state, *made, said, &together),
             Loaded::Album(key, page) => return self.paged(state, key, page.as_ref().map(catalog::album)),
@@ -1805,6 +1818,9 @@ impl Session {
             let playlists = catalog::playlists(&self.library);
             let before: HashMap<_, _> = shown.playlists.ready().into_iter().flatten().map(|card| (&card.uri, &card.art)).collect();
             for card in &playlists {
+                if before.get(&card.uri).is_some_and(|old| **old != card.art) {
+                    shown.uploaded.remove(&card.uri);
+                }
                 if let (Some(Some(before)), Some(art)) = (before.get(&card.uri), &card.art) {
                     state.art.stand_in(before, art);
                 }

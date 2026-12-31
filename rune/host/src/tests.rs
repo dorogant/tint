@@ -35,6 +35,7 @@ mod ahead;
 mod alike;
 mod asleep;
 mod astray;
+mod covers;
 mod editing;
 mod following;
 mod here;

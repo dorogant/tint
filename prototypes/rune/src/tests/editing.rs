@@ -4,7 +4,7 @@
 use super::*;
 use rune::PopupItem;
 use tint_ui::library::Action;
-use tint_ui::model::{Collection, CollectionKind, Entry, Kept, Library};
+use tint_ui::model::{Collection, CollectionKind, CoverStage, Crop, Entry, Kept, Library};
 
 /// "On Repeat", a playlist the listener made.
 const OWN: &str = "spotify:playlist:3";
@@ -24,6 +24,123 @@ fn item<'a>(runtime: &'a Runtime<Tint>, id: &str) -> &'a PopupItem {
 
 fn songs(runtime: &Runtime<Tint>, list: &str) -> Vec<String> {
     runtime.state.entries(list).expect("the list").iter().map(|entry| entry.track.uri.clone()).collect()
+}
+
+#[test]
+fn the_playlist_cover_is_the_owners_even_when_somebody_else_can_edit_songs() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    assert_eq!(rect(&runtime, "change-cover"), rect(&runtime, "library-cover"));
+    runtime.update(|app, _| {
+        let Some(Loadable::Ready(page)) = app.library.collections.get_mut(OWN) else { panic!("the list") };
+        assert!(page.editable);
+        page.owned = false;
+    });
+    runtime.frame(FRAME);
+    assert!(runtime.find("change-cover").is_none());
+    tap(&mut runtime, "library-cover");
+    assert!(runtime.file_dialog().is_none());
+}
+
+#[test]
+fn the_playlist_cover_picker_accepts_a_handle_and_asks_once_before_saving() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "change-cover");
+    assert!(runtime.file_dialog_handles() && !runtime.file_dialog_multiple());
+    assert_eq!(runtime.file_dialog().unwrap().1.filters[0].1, ["jpg", "jpeg", "png"]);
+    runtime.resolve_file_dialog_handle(None).unwrap();
+    runtime.frame(FRAME);
+    assert!(edits(&mut runtime).is_empty());
+    runtime.update(|_, tx| tx.focus("change-cover", true));
+    runtime.frame(FRAME);
+    key(&mut runtime, Key::Enter);
+    runtime.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes("sky.png", vec![1]))).unwrap();
+    settle(&mut runtime);
+    assert!(matches!(&edits(&mut runtime)[..], [Action::ChooseCover { playlist, file }]
+        if playlist == OWN && file.0.name() == "sky.png"));
+    assert!(runtime.find("cover-note").is_some());
+    tap(&mut runtime, "cover-save");
+    assert_eq!(runtime.state.library.cover_edit.as_ref().unwrap().stage, CoverStage::Asking);
+    assert!(runtime.find("cover-zoom").is_none());
+    tap(&mut runtime, "cover-save");
+    key(&mut runtime, Key::Escape);
+    assert_eq!(edits(&mut runtime), [Action::SaveCover, Action::SaveCover, Action::CancelCover]);
+    assert!(runtime.state.library.cover_edit.is_none());
+    assert!(runtime.state.library.uploaded.is_empty());
+    assert_eq!(runtime.state.nav.current(), &Route::Playlist("3".into()));
+}
+
+#[test]
+fn a_dropped_playlist_cover_can_be_zoomed_moved_and_saved() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    log(&mut runtime);
+    let [left, top, width, height] = rect(&runtime, "change-cover");
+    let at = Some((left + width / 2.0, top + height / 2.0));
+    runtime.drop_file_handles(vec![rune::FileHandle::from_bytes("photo.txt", vec![1])], at);
+    runtime.frame(FRAME);
+    assert!(edits(&mut runtime).is_empty());
+    runtime.drop_file_handles(vec![rune::FileHandle::from_bytes("photo.JPG", vec![2])], at);
+    settle(&mut runtime);
+    assert!(matches!(&edits(&mut runtime)[..], [Action::ChooseCover { playlist, file }]
+        if playlist == OWN && file.0.name() == "photo.JPG"));
+    runtime.update(|app, _| app.library.cover_edit.as_mut().unwrap().needs_permission = false);
+    runtime.frame(FRAME);
+    assert!(runtime.find("cover-note").is_none());
+    tap(&mut runtime, "cover-zoom");
+    let crop = |runtime: &Runtime<Tint>| runtime.state.library.cover_edit.as_ref().unwrap().crop;
+    assert_eq!(crop(&runtime), Crop { zoom: 2.0, ..Crop::default() });
+    let [left, top, side, height] = rect(&runtime, "cover-preview");
+    assert_eq!(side, height);
+    carry(&mut runtime, "cover-preview", (left + 20.0 + side / 4.0, top - side));
+    assert_eq!(crop(&runtime), Crop { x: 0.25, y: 1.0, zoom: 2.0 });
+    let [across, down, wide, tall] = rect(&runtime, "cover-image");
+    assert!(close(across, left - side / 4.0) && close(down, top - side));
+    assert!(close(wide, side * 2.0) && close(tall, wide));
+    runtime.update(|_, tx| tx.focus("cover-preview", true));
+    runtime.frame(FRAME);
+    key(&mut runtime, Key::Down);
+    assert!(crop(&runtime).y < 1.0);
+    tap(&mut runtime, "cover-save");
+    assert_eq!(edits(&mut runtime), [Action::SaveCover]);
+    assert!(runtime.state.library.cover_edit.is_none());
+    assert!(runtime.state.library.uploaded.contains_key(OWN));
+}
+
+#[test]
+fn the_playlist_cover_stays_put_while_saving_and_can_be_retried_after_an_error() {
+    let mut runtime = open(MIN_SIZE, 1.0);
+    runtime.update(|app, _| {
+        app.settings.language = Language::Ukrainian;
+        app.settings.size = Size::Huge;
+        app.nav.select(Route::Playlist("3".into()));
+        let mut edit = fixture::cover(OWN.into());
+        edit.stage = CoverStage::Saving;
+        app.library.cover_edit = Some(edit);
+    });
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "cover-save");
+    tap(&mut runtime, "cover-cancel");
+    key(&mut runtime, Key::Escape);
+    assert!(edits(&mut runtime).is_empty());
+    assert!(runtime.find("cover-editor").is_some());
+    runtime.update(|app, _| {
+        let edit = app.library.cover_edit.as_mut().unwrap();
+        edit.stage = CoverStage::Ready;
+        edit.error = Some("Не вдалося зберегти обкладинку. Спробуйте ще раз.".into());
+    });
+    runtime.frame(FRAME);
+    assert!(runtime.find("cover-error").is_some());
+    let [left, top, width, height] = rect(&runtime, "cover-editor");
+    assert!(left >= 0.0 && top >= 0.0 && left + width <= MIN_SIZE.0 && top + height <= MIN_SIZE.1);
+    tap(&mut runtime, "cover-cancel");
+    assert_eq!(edits(&mut runtime), [Action::CancelCover]);
 }
 
 /// Carries the element keyed `key` to `(x, y)` and lets go there.

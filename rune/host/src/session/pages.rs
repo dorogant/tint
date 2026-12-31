@@ -789,7 +789,7 @@ impl Session {
             }
         };
         let mut page = match &listed.playlist {
-            Some(playlist) => catalog::playlist(playlist, rows, self.library.can_list_items(playlist), note),
+            Some(playlist) => catalog::playlist(&self.library, playlist, rows, note),
             None => {
                 let owner = self.library.profile().map(|profile| catalog::profile(profile).name);
                 catalog::liked_songs(&owner.unwrap_or_default(), rows, note)
@@ -822,8 +822,7 @@ impl Session {
             // Its version and its count are those of the songs that are here.
             *mine = PlaylistRef { snapshot_id: mine.snapshot_id.take(), item_count: mine.item_count, ..now.clone() };
             if let Some(Loadable::Ready(page)) = state.library.collections.get_mut(key) {
-                catalog::heading(page, mine);
-                page.editable = self.library.can_list_items(mine);
+                catalog::heading(page, &self.library, mine);
             }
         }
         if let Some(key) = changed {

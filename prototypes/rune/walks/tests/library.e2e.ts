@@ -28,6 +28,28 @@ describe('the library', () => {
     await expect(screen.getByRole('heading', 'Your Library')).toBeVisible();
   });
 
+  test('only the owner can change a playlist cover', async ({ screen }) => {
+    const change = screen.getByRole('button', 'Change cover');
+    await screen.getByRole('switch', /^On Repeat,/).tap();
+    await expect(change).toBeVisible();
+    await screen.getByRole('switch', /^Night Drive,/).tap();
+    await expect(screen.getByRole('heading', 'Night Drive').first()).toBeVisible();
+    // The cover flies to its place first, and has no button for the second that takes: hidden would hold for anybody.
+    await new Promise((landed) => setTimeout(landed, 2500));
+    await expect(change).toBeHidden();
+  });
+
+  // The tests answer for the system, which said no to every pick until Rune was built with its dialogs.
+  test('a press on the cover opens the system\'s own window for a picture', async ({ screen }) => {
+    await screen.getByRole('switch', /^On Repeat,/).tap();
+    await screen.getByRole('button', 'Change cover').tap();
+    const cancel = screen.getByRole('button', 'Cancel');
+    await expect(cancel).toBeVisible();
+    await expect(screen.getByText("Couldn't open the file picker.")).toBeHidden();
+    await cancel.tap();
+    await expect(cancel).toBeHidden();
+  });
+
   test('the library is narrowed down, looked through and sorted', async ({ screen }) => {
     await screen.getByTestId('library-albums').tap();
     await expect(screen.getByRole('switch', /^On Repeat,/)).toBeHidden();

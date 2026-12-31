@@ -34,6 +34,9 @@
 "Only links to Spotify songs can be added to a playlist." = "До плейлиста можна додати лише посилання на пісні зі Spotify.";
 "That playlist isn't there any more." = "Цього плейлиста більше немає.";
 "The playlist wasn't changed." = "Плейлист не змінено.";
+"Choose a JPEG or PNG image up to 24 MB and 32 megapixels." = "Виберіть зображення JPEG або PNG до 24 МБ і 32 мегапікселів.";
+"Playlist cover updated." = "Обкладинку плейлиста оновлено.";
+"Only the playlist owner can change its cover." = "Лише власник плейлиста може змінити обкладинку.";
 "Only %lld of %lld songs were added." = "Додано лише %lld пісень зі %lld.";
 "Your albums weren't changed." = "Ваші альбоми не змінено.";
 "The artists you follow weren't changed." = "Виконавців, за якими ви стежите, не змінено.";

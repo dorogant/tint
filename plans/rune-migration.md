@@ -378,6 +378,7 @@ CSS and matches none of them: don't write it from memory.
 | Playlists, albums, artists, Liked Songs | `CollectionPages`, `TrackList` | a page stands in the light of its cover, and the pointer carries a lamp over that; a list loads as far as it is looked at, and finding or sorting loads all of it |
 | An artist's Discography | `DiscoverPages`: one shelf, thirty releases at most | as in Spotify's own app, asked for on 2026-12-22: Popular releases, Albums, Singles and EPs and Compilations to choose from over the shelf, and behind "Show all" a page of every release, the newest first, each with its cover, its songs and Play, or as covers alone; narrowed to a kind, sorted by day or title, searched by name (`library/releases.rs`). Spotify's Plays column can't be had: no answer of its Web API has the number |
 | Followed artists | not there | since 2026-12-26: "Artists" in the sidebar, laid out as Albums is, and Follow, in words, on an artist's page |
+| A playlist's cover | not there | since 2026-12-31: whoever owns the playlist presses its cover, or drops a JPEG or PNG on it, places the square and saves (`library/cover_edit.rs`) |
 | Editing, Queue and Devices | `AddToPlaylistSheet`, `PlaylistEditing`, `ConnectViews` | the same |
 | Search | `SearchView` | what was found stays, dimmed, until the next answer is in |
 | Stats | `StatsView` | the same numbers; the chart is a board of dots, a row of them a round length of time |
@@ -753,7 +754,7 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
 `account::Live` is the window's `Backend`. It holds the session, the sound, the site, the media keys and the updates.
 
 - **Signing in** is `tint-web`'s, in the listener's browser, with `http://127.0.0.1:8898/callback` as the way back and every
-  permission asked for at once. The client ID is the environment's `FLOE_SPOTIFY_CLIENT_ID`, else the listener's own from
+  permission but the one for covers asked for at once. The client ID is the environment's `FLOE_SPOTIFY_CLIENT_ID`, else the listener's own from
   Settings, else the one built in, else a `.spotify-client-id` beside the program. Giving up in the browser goes back to the
   sign-in that was kept. A refused sign-in anywhere ends the session and says so. Soloist's pairing is apart from it.
 - **Leaving** is two things. Disconnect Library forgets the library's sign-in, and ends what plays here, which the Mac's
@@ -892,6 +893,10 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   has: Follow then sends nothing and offers to ask Spotify. That is a second sign-in beside the one in use (`Tokens::another`),
   which takes its place only once it has come, is the same account's and allows no less (`go_on_with`), so breaking it off costs
   nothing. Everybody pressed meanwhile is followed after it. None of this has met the real Spotify yet.
+- **A playlist's cover** (`session/covers.rs`) is its owner's to change, not a collaborator's. It needs `ugc-image-upload`, which
+  signing in doesn't ask for: the first Save does, as a second sign-in beside the one in use, the way Follow's does. What is
+  shown and what is sent are cut by one sum (`Crop::frame`), at most 640 px a side and 256 KB as Base64. The picture that was
+  sent stands in the list until Spotify lists another address for it, or Tint is closed. It hasn't met the real Spotify yet.
 - **What was searched for** (`search/history.rs`) is the Search page until something is typed: the 24 latest, each once. What
   was picked from the results stands there with its cover, not the half word it was found by. Words are kept when Return was
   pressed on them, or when what they found (or a refusal) was left with nothing picked. It costs Spotify no question until

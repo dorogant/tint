@@ -138,6 +138,17 @@ pub fn playlist(index: usize) -> Collection {
     editing::page(index, entries(index, editing::songs_of(index).into_iter()))
 }
 
+pub fn cover(playlist: String) -> tint_ui::model::CoverEdit {
+    tint_ui::model::CoverEdit {
+        playlist,
+        image: Some(catalog::artwork()[22].0.clone()),
+        crop: Default::default(),
+        stage: tint_ui::model::CoverStage::Ready,
+        needs_permission: true,
+        error: None,
+    }
+}
+
 fn liked_songs() -> Collection {
     Collection { entries: entries(50, LIKED.into_iter()), ..Collection::new(Library::SONGS, CollectionKind::Songs, "Liked Songs") }
 }

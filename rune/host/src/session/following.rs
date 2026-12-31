@@ -29,7 +29,7 @@ use tint_ui::model::{Card, Consent, Loadable};
 use tint_ui::navigation::Route;
 use tint_ui::words::{fill, t};
 use tint_web::uri::{self, Kind};
-use tint_web::{ApiError, Cancel, Client, ClientId};
+use tint_web::{Access, ApiError, Cancel, Client, ClientId};
 
 /// How long the list is good for, in seconds.
 const GOOD_FOR: f64 = 3600.0;
@@ -74,6 +74,7 @@ struct Changed {
 
 /// Spotify is asking the listener, in the browser.
 struct Browser {
+    cover: bool,
     /// Which time that is: what comes of an earlier one is nobody's any more.
     ticket: u64,
     /// Where the browser was sent, for a listener who closed it.
@@ -408,42 +409,57 @@ impl Session {
     /// Has Spotify ask the listener whether Tint may change whom they follow, where `browse` shows it. False
     /// gives that up. The sign-in in use goes on, whatever comes of it.
     pub fn allow(&mut self, state: &mut State, on: bool, browse: impl Fn(&str) -> bool + Send + 'static) {
+        if self.following.browser.as_ref().is_some_and(|browser| browser.cover) {
+            return;
+        }
         if !on {
             (self.following.browser, state.library.consent) = (None, None);
             self.following.wanted.clear();
             return;
         }
         let Some(consent) = &mut state.library.consent else { return };
+        consent.asking = self.request_permission(false, browse);
+    }
+
+    pub(super) fn cancel_cover_permission(&mut self) {
+        self.following.browser.take_if(|browser| browser.cover);
+    }
+
+    pub(super) fn request_permission(&mut self, cover: bool, browse: impl Fn(&str) -> bool + Send + 'static) -> bool {
         if let Some(browser) = &self.following.browser {
+            if browser.cover != cover {
+                return false;
+            }
             // The browser was closed, or is behind something: the same page once more.
             if let Some(address) = browser.address.lock().unwrap().clone() {
                 thread::spawn(move || browse(&address));
             }
-            return;
+            return true;
         }
         // Through the developer app of the sign-in there is, or it couldn't take its place.
-        let Some(id) = self.client.tokens().client_id().as_deref().and_then(ClientId::parse) else { return };
-        consent.asking = true;
+        let Some(id) = self.client.tokens().client_id().as_deref().and_then(ClientId::parse) else { return false };
         self.following.tickets += 1;
         let ticket = self.following.tickets;
         let (address, cancel) = (Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None)));
-        self.following.browser = Some(Browser { ticket, address: address.clone(), cancel: cancel.clone() });
+        self.following.browser = Some(Browser { cover, ticket, address: address.clone(), cancel: cancel.clone() });
         let account = self.library.profile().map(|profile| profile.id.clone());
+        let access = if cover || self.client.tokens().has_covers() { Access::WithCovers } else { Access::Everything };
         self.run(move |client| {
             let open = |page: &str| {
                 *address.lock().unwrap() = Some(page.to_owned());
                 browse(page)
             };
-            Loaded::Allowed(ticket, ask(client, account, &id, &cancel, open))
+            Loaded::Allowed(ticket, ask(client, account, &id, access, &cancel, open))
         });
+        true
     }
 
     /// The listener let Tint do it, or didn't.
     pub(super) fn allowed(&mut self, state: &mut State, ticket: u64, answer: Result<(), String>) -> bool {
-        if self.following.browser.as_ref().is_none_or(|browser| browser.ticket != ticket) {
-            return false;
+        let Some(browser) = self.following.browser.take_if(|browser| browser.ticket == ticket) else { return false };
+        if browser.cover {
+            return self.cover_allowed(state, answer);
         }
-        self.following.browser = None;
         // A token that was got since may allow less than the sign-in did.
         let allows = self.client.has_following_permission();
         if let Err(words) = answer.and_then(|()| if allows { Ok(()) } else { Err(NOT_GIVEN.into()) }) {
@@ -497,14 +513,16 @@ fn whose(client: &Client) -> Result<String, String> {
 }
 
 /// Signs in once more beside `client`, which then goes on with that. `account` is whose it is, if that is known.
-fn ask(client: &Client, account: Option<String>, id: &ClientId, cancel: &Arc<Mutex<Option<Cancel>>>, open: impl FnOnce(&str) -> bool) -> Result<(), String> {
+fn ask(client: &Client, account: Option<String>, id: &ClientId, access: Access,
+       cancel: &Arc<Mutex<Option<Cancel>>>, open: impl FnOnce(&str) -> bool) -> Result<(), String> {
     let tokens = client.tokens().another();
-    let new = authorize(tokens.clone(), id, cancel, open)?;
+    let new = authorize(tokens.clone(), id, access, cancel, open)?;
     // It takes the place of a sign-in that plays and edits, and must do both still.
     let gives = || {
         let old = client.tokens();
         let less = old.has_playback_controls() && !tokens.has_playback_controls() || old.has_playlist_editing() && !tokens.has_playlist_editing();
-        if tokens.has_following() && !less { Ok(()) } else { Err(NOT_GIVEN.to_owned()) }
+        let covers = access != Access::WithCovers || tokens.has_covers();
+        if tokens.has_following() && covers && !less { Ok(()) } else { Err(NOT_GIVEN.to_owned()) }
     };
     gives()?;
     let account = account.map_or_else(|| whose(client), Ok)?;

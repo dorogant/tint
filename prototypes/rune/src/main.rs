@@ -40,6 +40,12 @@ const SCENES: &[app::Scene] = &[
         app.settings.sidebar_folded = true;
     }),
     ("playlist", |app| app.nav.select(Route::Playlist("0".into()))),
+    ("cover-edit", |app| {
+        app.nav.select(Route::Playlist("3".into()));
+        let mut edit = fixture::cover("spotify:playlist:3".into());
+        edit.crop.zoom = 1.4;
+        app.library.cover_edit = Some(edit);
+    }),
     ("stats", |app| app.nav.select(Route::Stats)),
     ("stats-today", |app| counted(app, Period::Today)),
     ("stats-month", |app| counted(app, Period::Month)),

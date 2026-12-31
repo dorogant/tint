@@ -7,7 +7,7 @@ use crate::catalog::{PLAYLISTS, SONGS};
 use tint_ui::app::State;
 use tint_ui::library::Action;
 use tint_ui::library::order::natural;
-use tint_ui::model::{Card, Collection, CollectionKind, Entry, Kept, Library, Loadable, Place, Places, Track};
+use tint_ui::model::{Card, Collection, CollectionKind, CoverStage, Entry, Kept, Library, Loadable, Place, Places, Track};
 use tint_ui::navigation::Route;
 use tint_ui::words::{fill, t};
 
@@ -117,6 +117,17 @@ impl Fixture {
                     state.library.pinned.push(playlist);
                 }
             }
+            Action::ChooseCover { playlist, .. } => state.library.cover_edit = Some(super::cover(playlist)),
+            Action::CancelCover => state.library.cover_edit = None,
+            Action::SaveCover => {
+                let Some(edit) = &mut state.library.cover_edit else { return };
+                if edit.needs_permission {
+                    edit.stage = CoverStage::Asking;
+                } else {
+                    state.library.uploaded.insert(edit.playlist.clone(), super::art(22));
+                    state.library.cover_edit = None;
+                }
+            }
             Action::Save { album, saved } => {
                 let card = tint_ui::library::listed(state, &album);
                 let Loadable::Ready(albums) = &mut state.library.albums else { return };
@@ -186,7 +197,10 @@ impl Fixture {
                 let uri = format!("spotify:playlist:made-{}", self.made);
                 playlists.insert(0, Card { uri: uri.clone(), title: name.clone(), subtitle: Some("Alex".into()), art: None });
                 state.library.editable.insert(0, uri.clone());
-                let made = Collection { byline: "Alex".into(), editable: true, ..Collection::new(uri.clone(), CollectionKind::Playlist, name.clone()) };
+                let made = Collection {
+                    byline: "Alex".into(), editable: true, owned: true,
+                    ..Collection::new(uri.clone(), CollectionKind::Playlist, name.clone())
+                };
                 state.library.collections.insert(uri.clone(), Loadable::Ready(made));
                 self.uses(state, &uri);
                 let Some(song) = song else { return state.say(fill("Created “%@”", &[&name]), false) };
@@ -249,6 +263,7 @@ pub(super) fn page(index: usize, entries: Vec<Entry>) -> Collection {
         art: playlist_card(index).art,
         entries,
         editable: own,
+        owned: own,
         ..Collection::new(format!("spotify:playlist:{index}"), CollectionKind::Playlist, PLAYLISTS[index].0)
     }
 }

@@ -752,7 +752,7 @@ fn an_answer_from_before_a_change_doesnt_undo_it() {
 // MARK: A sign-in from before
 
 /// What the listener does in the browser, which goes on by itself: `answer` is what Spotify sends back with them.
-fn come_back(answer: &'static str) -> impl Fn(&str) -> bool + Send + 'static {
+pub(super) fn come_back(answer: &'static str) -> impl Fn(&str) -> bool + Send + 'static {
     move |page| {
         let page = url::Url::parse(page).unwrap();
         let param = |name: &str| page.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap();
@@ -815,11 +815,11 @@ fn an_old_sign_in_shows_whom_it_follows_and_asks_spotify_once_more_to_change_tha
 }
 
 /// What Spotify's answer to the browser's code may say, and to each new token after it.
-fn token(scope: &str, lasts: u32) -> Option<Reply> {
+pub(super) fn token(scope: &str, lasts: u32) -> Option<Reply> {
     Reply::json(format!(r#"{{"access_token":"access-2","token_type":"Bearer","expires_in":{lasts},"refresh_token":"another-made-up","scope":"{scope}"}}"#))
 }
 
-fn is_code(request: &Request) -> bool {
+pub(super) fn is_code(request: &Request) -> bool {
     request.path == "/api/token" && String::from_utf8_lossy(&request.body).contains("authorization_code")
 }
 

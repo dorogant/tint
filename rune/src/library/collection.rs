@@ -112,6 +112,9 @@ fn consent(app: &Tint, uri: &str, width: f32) -> Option<El> {
 /// The picture of the thing at `uri`: Some(None) for one that has no picture,
 /// None while nobody knows yet.
 pub(crate) fn art<'a>(app: &'a State, uri: &str) -> Option<Option<&'a ArtId>> {
+    if let Some(id) = super::uploaded(app, uri) {
+        return Some(Some(id));
+    }
     let loaded = app.library.collection(uri).ready().map(|collection| collection.art.as_ref());
     loaded.or_else(|| known(app, uri).map(|card| card.art.as_ref())).or((uri == Library::SONGS).then_some(None))
 }
@@ -277,6 +280,9 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     // An artist's goes on to the page of all they put out, however this one was opened.
     if let Some(source) = app.browse.origin(uri).or((kind == CollectionKind::Artist).then_some(releases::PORTRAIT)) {
         cover = flying(app, cover, flight(source, uri));
+    }
+    if kind == CollectionKind::Playlist && loaded.is_some_and(|page| page.owned) {
+        cover = cover.child(super::cover_edit::change(app, uri, art, radius));
     }
     let glow = el().absolute(0.0, 0.0).size(art, art).radius(radius).shadow(14.0, 68.0, tint.unwrap_or(BLACK).alpha(0.38));
     let cover = el().size(art, art).child(glow).child(gleam::leaning(app, cover, art));

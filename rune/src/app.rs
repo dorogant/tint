@@ -862,7 +862,7 @@ pub fn on_quit_cleanup(app: &mut Tint, cleanup: QuitCleanup, _: &mut Tx) {
 
 /// `AppSpec::on_key`: keys nothing with focus took.
 pub fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if app.browse.song_menu().is_some() {
+    if app.browse.song_menu().is_some() || app.library.cover_edit.is_some() {
         return true;
     }
     if crate::preferences::on_key(app, event, tx) || crate::search::on_key(app, event, tx) || crate::youtube::on_key(event, tx) {
@@ -883,7 +883,7 @@ pub fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
 /// keyboard to its first button and shows nothing of it: with Visuals open Space opened Settings,
 /// and with Queue open it asked for the queue again, where the music was meant.
 pub fn on_key_capture(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if app.browse.song_menu().is_some() {
+    if app.browse.song_menu().is_some() || app.library.cover_edit.is_some() {
         return false;
     }
     if crate::search::still_held(app, tx) {
@@ -1035,6 +1035,9 @@ pub fn view(app: &Tint, cx: &mut Cx<Tint>) -> El {
     }
     if let Some(sheet) = crate::library::sheet::sheet(app, width, height) {
         window = window.child(sheet);
+    }
+    if let Some(editor) = crate::library::cover_edit::editor(app, width, height) {
+        window = window.child(editor);
     }
     // Over the bar where there is one, and where it would be where there isn't.
     if let Some(said) = said::line(app, s.px(560.0).min(inside)) {

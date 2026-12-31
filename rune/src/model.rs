@@ -460,6 +460,7 @@ pub struct Collection {
     pub loading: bool,
     /// The listener may take songs out, put songs in and move them.
     pub editable: bool,
+    pub owned: bool,
     /// What an artist put out.
     pub releases: Discography,
     /// Something the page has to say about its list: that the service won't
@@ -487,6 +488,7 @@ impl Collection {
             more: false,
             loading: false,
             editable: false,
+            owned: false,
             releases: Discography::default(),
             note: None,
         }
@@ -529,6 +531,8 @@ pub struct Library {
     pub following: HashMap<String, bool>,
     /// What waits for Spotify to be asked once more.
     pub consent: Option<Consent>,
+    pub cover_edit: Option<CoverEdit>,
+    pub uploaded: HashMap<String, ArtId>,
     pub profile: Option<Profile>,
     /// The sidebar's playlists.
     pub playlists: Loadable<Vec<Card>>,
@@ -585,6 +589,44 @@ pub struct Consent {
     pub followed: bool,
     /// Spotify is asking, in the browser.
     pub asking: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CoverStage {
+    Reading,
+    Ready,
+    Asking,
+    Saving,
+}
+
+pub struct CoverEdit {
+    pub playlist: String,
+    pub image: Option<Pixels>,
+    pub crop: Crop,
+    pub stage: CoverStage,
+    pub needs_permission: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crop {
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+}
+
+impl Default for Crop {
+    fn default() -> Self {
+        Self { x: 0.5, y: 0.5, zoom: 1.0 }
+    }
+}
+
+impl Crop {
+    pub fn frame(self, (width, height): (u32, u32), side: f32) -> [f32; 4] {
+        let scale = side * self.zoom.clamp(1.0, 3.0) / width.min(height).max(1) as f32;
+        let (wide, tall) = (width as f32 * scale, height as f32 * scale);
+        [(side - wide) * self.x.clamp(0.0, 1.0), (side - tall) * self.y.clamp(0.0, 1.0), wide, tall]
+    }
 }
 
 /// Where one song is kept, and where it could be.

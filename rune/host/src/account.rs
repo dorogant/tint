@@ -204,6 +204,7 @@ const LETS_GO: Duration = Duration::from_millis(400);
 pub(crate) fn authorize(
     tokens: Tokens,
     id: &ClientId,
+    access: Access,
     cancel: &Arc<Mutex<Option<Cancel>>>,
     open: impl FnOnce(&str) -> bool,
 ) -> Result<Client, String> {
@@ -212,7 +213,7 @@ pub(crate) fn authorize(
     // would send the listener to the browser three times.
     let since = Instant::now();
     let begun = loop {
-        match tokens.begin_sign_in(id, Access::Everything) {
+        match tokens.begin_sign_in(id, access) {
             Err(SignInError::PortUnavailable { .. }) if since.elapsed() < LETS_GO => thread::sleep(LETS_GO / 10),
             begun => break begun,
         }
@@ -293,7 +294,7 @@ impl Login {
                 *sent.lock().unwrap() = Some(url.to_owned());
                 computer.browse(url)
             };
-            let client = authorize(Tokens::new(Endpoints::spotify(), kept), &id, cancel, browse)?;
+            let client = authorize(Tokens::new(Endpoints::spotify(), kept), &id, Access::Everything, cancel, browse)?;
             // It may be somebody else than the last time.
             shelf::forget(&vault);
             vault.flush();
@@ -698,6 +699,12 @@ impl Backend for Live {
             }
             Intent::Genres(question) => self.looks.ask(state, question, self.session.as_ref().map(Session::client), self.wake.as_ref()),
             Intent::Updates(action) => self.updates.send(state, action, tint_history::now()),
+            Intent::Library(Action::SaveCover) => {
+                let computer = self.computer.clone();
+                if let Some(session) = &mut self.session {
+                    session.save_cover(state, move |address| computer.browse(address));
+                }
+            }
             Intent::Library(Action::Allow(on)) => {
                 let computer = self.computer.clone();
                 if let Some(session) = &mut self.session {

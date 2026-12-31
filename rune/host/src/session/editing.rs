@@ -354,11 +354,13 @@ impl Session {
         match action {
             Action::Queue { song } => self.line_up(state, song),
             Action::Pin { playlist, pinned } => self.pin(state, &playlist, pinned),
+            Action::ChooseCover { playlist, file } => self.choose_cover(state, playlist, file),
+            Action::CancelCover => self.cancel_cover(state),
             Action::Save { album, saved } => self.save_album(state, &album, saved),
             Action::Follow { artist, followed } => self.follow_artist(state, &artist, followed),
             Action::Artists => self.open_artists(state, true),
             // The browser is the window's (`Live`).
-            Action::Allow(_) => {}
+            Action::Allow(_) | Action::SaveCover => {}
             Action::Add { playlist, song } => self.put(state, playlist, vec![song]),
             Action::AddLinks { playlist, text } => match catalog::songs_in(&text) {
                 songs if songs.is_empty() => state.say(NOT_SONGS, true),

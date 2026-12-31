@@ -219,14 +219,16 @@ pub fn progress(page: &mut Collection, serial: u64, list: &TrackList, total: Opt
 }
 
 /// A playlist's page with the songs loaded so far.
-pub fn playlist(playlist: &PlaylistRef, rows: &[TrackEntry], editable: bool, note: Option<String>) -> Collection {
-    let mut page = Collection { entries: entries(rows), editable, note, ..Collection::new(playlist.uri.clone(), CollectionKind::Playlist, "") };
-    heading(&mut page, playlist);
+pub fn playlist(library: &tint_web::Library, playlist: &PlaylistRef, rows: &[TrackEntry], note: Option<String>) -> Collection {
+    let mut page = Collection { entries: entries(rows), note, ..Collection::new(playlist.uri.clone(), CollectionKind::Playlist, "") };
+    heading(&mut page, library, playlist);
     page
 }
 
 /// What a playlist's page says over its songs.
-pub fn heading(page: &mut Collection, playlist: &PlaylistRef) {
+pub fn heading(page: &mut Collection, library: &tint_web::Library, playlist: &PlaylistRef) {
+    page.editable = library.can_list_items(playlist);
+    page.owned = library.profile().is_some_and(|profile| profile.id == playlist.owner.id);
     page.title.clone_from(&playlist.name);
     page.byline = playlist.owner.display_name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| playlist.owner.id.clone());
     page.about = plain_text(playlist.description.as_deref().unwrap_or_default());

@@ -6,6 +6,13 @@
 "Close" = "Закрити";
 "Open" = "Відкрити";
 "Loading…" = "Завантаження…";
+"Change cover" = "Змінити обкладинку";
+"JPG or PNG" = "JPG або PNG";
+"Couldn't open the file picker." = "Не вдалося відкрити вікно вибору файлу.";
+"Cover preview" = "Перегляд обкладинки";
+"Drag the picture or use the arrow keys to position it." = "Перетягніть зображення або перемістіть його клавішами зі стрілками.";
+"The first time you save a cover, Spotify will ask for permission in your browser." = "Коли ви вперше збережете обкладинку, Spotify попросить дозволу в браузері.";
+"Saving…" = "Збереження…";
 "Focus search" = "Перейти до пошуку";
 "Search (F)" = "Пошук (F)";
 "Clear search" = "Очистити пошук";

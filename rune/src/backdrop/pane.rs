@@ -8,6 +8,7 @@
 
 use super::frost::Window;
 use super::gpu::{self, Blit};
+use rune::render::unpack_fade;
 use rune_gpu as g;
 
 /// The least and the most a channel can be in a blurred picture: `down_fragment` in
@@ -18,7 +19,7 @@ const BEHIND: (f32, f32) = (0.06, 0.80);
 const THROUGH: f32 = 0.96;
 
 /// How dark the shadow round a pane is.
-const SHADOW: f32 = 0.25;
+pub(crate) const SHADOW: f32 = 0.25;
 
 /// One pane, in window pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,19 +35,45 @@ pub(crate) struct Pane {
     pub veil: f32,
     /// It looks through nothing: it only darkens what it is drawn over.
     pub film: bool,
+    /// How dark the shadow round it is (`SHADOW`).
+    pub shadow: f32,
 }
 
 /// `Pane` in pane.wgsl, float for float.
 type Numbers = [[f32; 4]; 7];
 
-/// The corner radius of what Rune cuts something to, from the four words it tells that with
-/// (`fade` in its `clip.wgsl`). None where an edge of it fades or its corners differ, which
-/// the shader here doesn't draw.
-pub(crate) fn cut(fade: [u32; 4]) -> Option<f32> {
-    /// Set in the last word when it holds the four corners one by one.
-    const EACH: u32 = 0x6000_0000;
-    let round = f32::from_bits(fade[3]);
-    (fade[..3] == [0; 3] && fade[3] & EACH != EACH && round >= 0.0).then_some(round)
+/// How the rectangle ends that something is cut to.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Cut {
+    /// Its corner radius in pixels.
+    pub round: f32,
+    /// Over how many pixels it fades out toward its left, top, right and bottom, none where that edge is sharp,
+    /// and how many of those lie past the edge.
+    pub soft: [f32; 4],
+    pub past: [f32; 4],
+}
+
+impl Cut {
+    /// From the four words Rune tells it with (`fade` in its `clip.wgsl`). None where its corners differ from each
+    /// other, or an edge fades by another curve than Rune's own: no shader here draws that.
+    pub fn of(fade: [u32; 4]) -> Option<Cut> {
+        /// Set in the last word when it holds the four corners one by one, and in the third for each edge that has a
+        /// curve of its own.
+        const EACH: u32 = 0x6000_0000;
+        const CURVED: u32 = 0x8080_8080;
+        let round = f32::from_bits(fade[3]);
+        let (wide, past) = unpack_fade(fade);
+        // A straight ramp is told as less than nothing, and so is Apple's continuous corner.
+        let plain = fade[3] & EACH != EACH && round >= 0.0 && fade[2] & CURVED == 0 && wide.iter().all(|wide| *wide >= 0.0);
+        // An edge that has all of it past itself is a sharp one.
+        let soft = [0, 1, 2, 3].map(|edge| if past[edge] < 1.0 { wide[edge] } else { 0.0 });
+        plain.then(|| Cut { round, soft, past: [0, 1, 2, 3].map(|edge| soft[edge] * past[edge]) })
+    }
+
+    /// The corner radius, if no edge of it fades.
+    pub fn sharp(self) -> Option<f32> {
+        (self.soft == [0.0; 4]).then_some(self.round)
+    }
 }
 
 /// A channel as the display takes it, from 0 to 1, as light.
@@ -112,7 +139,7 @@ impl Pane {
                 row[channel] = power;
             }
         }
-        (shown[0][3], shown[1][3], shown[2][3]) = (if self.film { self.veil } else { 1.0 }, SHADOW, self.cut);
+        (shown[0][3], shown[1][3], shown[2][3]) = (if self.film { self.veil } else { 1.0 }, self.shadow, self.cut);
         let [a, b, c, d] = shown;
         [self.rect, [width, height, self.radius, window.scale], self.clip, a, b, c, d]
     }
@@ -214,6 +241,7 @@ impl Panes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::render::pack_fade;
 
     #[test]
     fn a_pane_shows_what_the_lens_would() {
@@ -236,12 +264,23 @@ mod tests {
     }
 
     #[test]
-    fn only_a_cut_with_one_radius_and_no_soft_edge_is_drawn_here() {
-        assert_eq!(cut([0; 4]), Some(0.0));
-        assert_eq!(cut([0, 0, 0, 22.5f32.to_bits()]), Some(22.5));
-        // Apple's continuous corner is told as less than nothing, four corners by their sevens of bits.
-        for other in [[0, 0, 0, (-22.5f32).to_bits()], [0, 0, 0, 0x6000_0000 | 0x2d], [0x3c00, 0, 0, 0], [0, 0, 1, 0]] {
-            assert_eq!(cut(other), None, "{other:x?}");
+    fn a_cut_is_read_from_rune_s_words_unless_its_corners_differ() {
+        assert_eq!(Cut::of([0; 4]), Some(Cut::default()));
+        let round = Cut { round: 22.5, ..Cut::default() };
+        assert_eq!(Cut::of([0, 0, 0, 22.5f32.to_bits()]), Some(round));
+        assert_eq!(round.sharp(), Some(22.5));
+        // A strip that fades over 24 pixels to its left, a third of which the page it lies in cuts off, and over 32 to
+        // its right. The page ends it before it would begin to fade below.
+        let words = pack_fade([24.0, 0.0, 32.0, 8.0], [10.0, 0.0, 410.0, 300.0], [18.0, 0.0, 410.0, 260.0]);
+        let strip = Cut::of([words[0], words[1], words[2], 12.0f32.to_bits()]).expect("nothing in it is odd");
+        assert_eq!((strip.round, strip.soft), (12.0, [24.0, 0.0, 32.0, 0.0]));
+        assert!((strip.past[0] - 8.0).abs() < 0.1 && strip.past[1..] == [0.0; 3], "{strip:?}");
+        assert_eq!(strip.sharp(), None);
+        // Apple's continuous corner, four corners by their sevens of bits, a straight ramp, and an edge with a curve
+        // of its own.
+        let ramp = pack_fade([-24.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4]);
+        for other in [[0, 0, 0, (-22.5f32).to_bits()], [0, 0, 0, 0x6000_0000 | 0x2d], ramp, [words[0], words[1], 0x80, 0]] {
+            assert_eq!(Cut::of(other), None, "{other:x?}");
         }
     }
 
@@ -270,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_pane_hides_what_is_inside_its_corners_and_a_film_nothing() {
-        let pane = Pane { rect: [10.5, 20.0, 300.0, 200.0], radius: 20.0, clip: [0.0, 0.0, 200.0, 600.0], cut: 0.0, color: [0.1; 3], veil: 0.2, film: false };
+        let pane = Pane { rect: [10.5, 20.0, 300.0, 200.0], radius: 20.0, clip: [0.0, 0.0, 200.0, 600.0], cut: 0.0, color: [0.1; 3], veil: 0.2, film: false, shadow: SHADOW };
         // A corner of 20 pixels reaches 5.9 of them in from both its sides.
         assert_eq!(pane.hides(), Some([18, 27, 193, 213]));
         assert_eq!(Pane { film: true, ..pane }.hides(), None);
@@ -280,11 +319,11 @@ mod tests {
     #[test]
     fn a_film_is_its_veil_and_looks_through_nothing() {
         let window = Window { size: [1000, 600], scale: 2.0 };
-        let pane = Pane { rect: [10.0, 20.0, 300.0, 200.0], radius: 24.0, clip: [0.0, 0.0, 1000.0, 600.0], cut: 12.0, color: [0.1, 0.2, 0.3], veil: 0.2, film: true };
+        let pane = Pane { rect: [10.0, 20.0, 300.0, 200.0], radius: 24.0, clip: [0.0, 0.0, 1000.0, 600.0], cut: 12.0, color: [0.1, 0.2, 0.3], veil: 0.2, film: true, shadow: 0.1 };
         let numbers = pane.numbers(window, false);
         assert_eq!(numbers[..3], [[10.0, 20.0, 300.0, 200.0], [1000.0, 600.0, 24.0, 2.0], [0.0, 0.0, 1000.0, 600.0]]);
         assert_eq!(numbers[3], [0.1, 0.2, 0.3, 0.2]);
-        assert_eq!(numbers[4..], [[0.0, 0.0, 0.0, SHADOW], [0.0, 0.0, 0.0, 12.0], [0.0; 4]]);
+        assert_eq!(numbers[4..], [[0.0, 0.0, 0.0, 0.1], [0.0, 0.0, 0.0, 12.0], [0.0; 4]]);
         // A pane that looks through something hides all of what it is drawn over.
         assert_eq!(Pane { film: false, ..pane }.numbers(window, false)[3][3], 1.0);
     }

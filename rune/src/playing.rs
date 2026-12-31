@@ -20,6 +20,7 @@ use crate::fx;
 use crate::library::song::answering;
 use crate::model::Track;
 use crate::motion::names;
+use crate::player::advert;
 use crate::player::bar::{like, link};
 use crate::player::progress::progress;
 use crate::player::volume::{self, volume};
@@ -29,7 +30,7 @@ use crate::theme::{SECONDARY, Scale, WHITE, label};
 use crate::transport::Placement;
 use crate::visualizer;
 use crate::words::t;
-use rune::{Color, El, Side, Transition, col, el, row, spacer};
+use rune::{Color, El, PointerEvent, Transition, Tx, col, el, row, spacer};
 
 /// The playing cover's three lights (0xRRGGBB): its palette with each colour's
 /// strongest channel raised to full, as the light round the disc shows them.
@@ -55,19 +56,14 @@ pub fn ground(app: &Tint, width: f32, height: f32) -> Option<El> {
     if app.settings.background.now.kind.is_live() || app.away() {
         return None;
     }
-    let ground = app.scale().panel().key("ground").size(width, height);
-    Some(match depth(app, width, height) {
-        Some(depth) => ground.child(depth),
-        None => ground,
-    })
-}
-
-/// A large, soft, dim copy of the playing cover. Nothing while the cover is not decoded.
-fn depth(app: &Tint, width: f32, height: f32) -> Option<El> {
-    let (art, s) = (app.cover()?, app.scale());
-    // Any cover will do for it, and the bar's is there whatever page came before.
-    app.art.get(art, s.px(96.0))?;
-    Some(fx::depth().key("stage-depth").absolute(0.0, 0.0).size(width, height).radius(s.corner).a11y_hidden())
+    let s = app.scale();
+    if let Some(art) = app.cover() {
+        // Any cover will do for its copy, and the bar's is there whatever page came before.
+        app.art.get(art, s.px(96.0));
+    }
+    // The copy is there without a cover too: it fades to nothing by itself, and the next one out of that.
+    let depth = fx::depth().absolute(0.0, 0.0).size(width, height).radius(s.corner).a11y_hidden();
+    Some(s.panel().key("ground").size(width, height).child(depth))
 }
 
 pub fn lyrics_page(app: &Tint, width: f32, height: f32) -> El {
@@ -80,7 +76,8 @@ pub fn lyrics_page(app: &Tint, width: f32, height: f32) -> El {
 
 /// The page these sizes are for, in points, and how much less and more of them another one gets: all
 /// of it grows with the window, as a picture on a wall does. When nothing did, a large window was a
-/// phone's column of small controls with the night round it.
+/// phone's column of small controls with the night round it. On a large screen, where the ruler has
+/// grown (`growth`), it is a page as much larger.
 const PAGE: (f32, f32) = (1344.0, 800.0);
 const LEAST: f32 = 0.84;
 const MOST: f32 = 1.3;
@@ -149,7 +146,7 @@ impl Plan {
     /// `away`: without the controls, as large as it all can be there.
     fn made(app: &Tint, width: f32, height: f32, away: bool) -> Plan {
         let own = app.scale();
-        let s = own.by((width / PAGE.0).min(height / PAGE.1).clamp(LEAST, MOST));
+        let s = own.by(((width / PAGE.0).min(height / PAGE.1) / app.growth.get()).clamp(LEAST, MOST));
         let pad = own.px(PAD);
         let words = if app.settings.split_lyrics { (width * 0.42).max(own.px(330.0)).round() } else { 0.0 };
         let player = width - pad * 2.0 - if words > 0.0 { words + pad } else { 0.0 };
@@ -218,10 +215,25 @@ fn player(app: &Tint, plan: &Plan, height: f32, still: bool) -> El {
     let s = plan.s;
     let column = col().key("stage-player").size(plan.player, height).center().child(cover::stand(app, plan.cover, still));
     if !app.away() {
-        return column;
+        return if still || !app.settings.pointer.ring { column } else { felt(column) };
     }
     let widest = (plan.player - app.scale().px(40.0)).max(0.0);
     column.child(song(app, s, widest, true).mt(under_cover(app, s)))
+}
+
+/// `column`, in which the ring round the disc and the light on its rim reach out for the pointer.
+fn felt(column: El) -> El {
+    column
+        .on_pointer_move_local(|app: &mut Tint, at: PointerEvent, tx: &mut Tx| {
+            tx.live_only();
+            app.meter.hand((!at.touch()).then_some([at.window_x, at.window_y]));
+        })
+        .on_hover_change(|app: &mut Tint, over: bool, tx: &mut Tx| {
+            tx.live_only();
+            if !over {
+                app.meter.hand(None);
+            }
+        })
 }
 
 /// The page's foot, `width` wide: the playhead, and under it one row, as on a desk and not in a hand.
@@ -234,8 +246,8 @@ fn deck(app: &Tint, s: Scale, width: f32, still: bool) -> El {
     let tools = row()
         .center_y()
         .gap(s.px(BETWEEN))
-        .children(queue_tool(app, s, TOOL, Side::Top))
-        .children(devices_tool(app, s, TOOL, Side::Top));
+        .children(queue_tool(app, s, TOOL))
+        .children(devices_tool(app, s, TOOL));
     let sound = beside_the_panel(app, volume(app, s, Placement::Stage, volume::longest(s, room), still));
     let controls = row()
         .key("stage-row")
@@ -283,7 +295,13 @@ fn song(app: &Tint, s: Scale, width: f32, alone: bool) -> El {
 }
 
 /// Who it is by and what it is on: one after the other, or one under the other with the song `alone`.
+/// Of an advertisement it says what it is.
 fn credits(app: &Tint, s: Scale, track: &Track, width: f32, alone: bool) -> El {
+    if app.advert() {
+        // Fit to read, as the names are, in a window that has them small.
+        let size = 12.5_f32.max(11.5 * app.scale().factor / s.factor);
+        return row().h(s.px(CREDITS)).center_y().child(advert::mark("stage-advert", s, 20.0, size));
+    }
     let ink = tint(app);
     // The title may shrink a long way; these begin small, and stay fit to read.
     let words = |value: &str, size: f32, least: f32, weight: f32, opacity: f32| {
@@ -334,15 +352,9 @@ fn slab(app: &Tint, width: f32, height: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Backend, Intent, State};
+    use crate::app::tests::Nobody;
     use crate::model::{AlbumRef, ArtistRef, Line, Lyrics};
     use crate::player::{Disconnect, Notice};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     /// The stage, the lyrics, the bar and every notice, asked for in Ukrainian.
     #[test]
@@ -371,7 +383,6 @@ mod tests {
         let reasons = [
             Disconnect::Pairing { device: "Made up".into() },
             Disconnect::Rejected { message: String::new() },
-            Disconnect::Expired,
             Disconnect::Lost,
         ];
         let mut missed = crate::words::untranslated(|| {
@@ -392,7 +403,7 @@ mod tests {
                 }
                 drop(cover::options(&app));
             }
-            for notice in reasons.map(|reason| Notice::Disconnected { reason, signing_in: false }).into_iter().chain([Notice::Error("x".into()), Notice::Message("x".into())]) {
+            for notice in reasons.map(|reason| Notice::Disconnected { reason }).into_iter().chain([Notice::Error("x".into()), Notice::Message("x".into())]) {
                 app.player.notice = Some(notice);
                 drop(crate::player::notice::notice(&app, 1200.0));
             }

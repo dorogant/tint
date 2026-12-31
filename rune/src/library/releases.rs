@@ -5,22 +5,21 @@
 //! Spotify counts requests, tells ten releases at a time and the songs of one. Both load as far as
 //! they are looked at. Finding a release and sorting by name need all of them, and ask for them.
 
-use super::collection::{ALBUM_ROW, again, track_row};
+use super::collection::{ALBUM_ROW, again, shuffle, sorter, track_row};
 use super::home::{all, arrows, blank, card_size, lines, play, ranks, saying, sideways};
 use super::order::{natural, plain};
 use super::song::way;
-use super::{Action, answers, flight, flying, ghost, leads, open, picture, place, pressed, remark, remark_on, waiting};
+use super::{Action, answers, flight, flying, ghost, leads, open, picture, place, remark, remark_on, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::components::{swapped, waits};
 use crate::controls::{Kit, Segment, segmented};
 use crate::form;
-use crate::icons::{ALERT, DOWN, GRID, MUSIC, QUEUE, SHUFFLE, SORT};
-use crate::model::{Collection, Discography, Loadable, Play, Release, ReleaseKind, Releases, ShelfKind};
-use crate::motion::{KICK, answers as answering};
+use crate::icons::{ALERT, GRID, MUSIC, QUEUE};
+use crate::model::{Collection, Discography, Loadable, Release, ReleaseKind, Releases, ShelfKind};
 use crate::navigation::Route;
-use crate::theme::{Scale, WHITE, accent, choice};
+use crate::theme::{Scale, WHITE, choice, snappy};
 use crate::words::{self, fill, t};
-use rune::{El, GrowthSpec, Icon, PopupMenu, TextEdit, Tx, col, el, icon, row, spacer};
+use rune::{Curve, Easing, El, GrowthSpec, Icon, PopupMenu, TextEdit, Transition, Tx, col, el, row, spacer};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -238,7 +237,7 @@ pub(super) fn shelf(app: &Tint, artist: &Collection, uri: &str, width: f32) -> E
         }
     };
     if let Some(switch) = switch(app, SHELVES, releases, ["Popular releases", "Popular"], shown, width, set) {
-        shelf = shelf.child(row().child(switch));
+        shelf = shelf.child(row().key("releases-kinds").child(switch));
     }
     if here > 0 || trouble.is_none() {
         let whose = uri.to_owned();
@@ -258,7 +257,7 @@ pub(super) fn shelf(app: &Tint, artist: &Collection, uri: &str, width: f32) -> E
                         let (words, card, play) = (under(release, newest), format!("{key}-card-{index}"), format!("{key}-play-{index}"));
                         saying(app, &release.card, Some(words), ShelfKind::Covers, card, play)
                     }
-                    _ => blank(app.scale()),
+                    _ => blank(app.scale(), ShelfKind::Covers),
                 }
             },
         );
@@ -270,7 +269,7 @@ pub(super) fn shelf(app: &Tint, artist: &Collection, uri: &str, width: f32) -> E
         let strip = sideways(app, key.to_owned(), strip, width, height, |_, _| false).child(cards);
         // Another strip comes in its place: by a press, and as one section for another does.
         let strip = swapped(app, el().key(format!("{key}-strip")).size(width, height).child(strip));
-        shelf = shelf.child(el().size(width, height).mount_whole().child(strip));
+        shelf = shelf.child(el().key("releases-shelf").size(width, height).mount_whole().child(strip));
     }
     if let (Some(words), Some(kind)) = (trouble, shown) {
         shelf = shelf.child(remark_on(app, "releases", &ALERT, words, Some(load(uri, Some(kind), here + MORE)), width));
@@ -330,7 +329,7 @@ pub(super) fn page(app: &Tint, artist: &str, width: f32) -> El {
     let halt = halt(loaded, browse, waits);
     let on = |halt| halted(app, artist, loaded, browse, halt, listed.len(), width);
     if listed.is_empty() && (waits.is_none() || halt.is_some() || browse.needs_all()) {
-        let nothing = |words: String| s.label(words, 13.0, 400.0, 0.62).key("releases-nothing");
+        let nothing = |words: String| s.line(&words, 13.0, 400.0, 0.62, width).key("releases-nothing");
         // While the rest loads nobody can say yet that it isn't there.
         return page.child(match (halt, waits) {
             (Some(halt), _) => on(halt),
@@ -411,7 +410,7 @@ fn heading(app: &Tint, artist: &str, data: &Loadable<Collection>, browse: &Brows
             app.nav.open(&home);
         })
         .child(portrait);
-    let portrait = pressed(app, portrait, 0.96);
+    let portrait = portrait.press_scale(0.96);
 
     let narrow = width < s.px(620.0);
     let tools = row().gap(s.px(8.0)).center_y().child(sorting(app, artist, browse)).child(views(app));
@@ -436,7 +435,8 @@ fn heading(app: &Tint, artist: &str, data: &Loadable<Collection>, browse: &Brows
     let count = row().key("releases-count").h(s.px(17.0)).center_y().child(count);
     let words = col().grow(1.0).shrink().min_w(0.0).gap(s.px(2.0)).child(row().w_full().child(name)).child(count);
     let mut top = row().key("releases-heading").w(width).gap(s.px(16.0)).center_y().child(portrait).child(words);
-    let Some(page) = data.ready() else { return top };
+    let all = col().gap(s.px(18.0));
+    let Some(page) = data.ready() else { return all.child(top) };
     if !narrow {
         top = top.child(tools);
     }
@@ -450,9 +450,9 @@ fn heading(app: &Tint, artist: &str, data: &Loadable<Collection>, browse: &Brows
     };
     let kinds = switch(app, KINDS, &page.releases, ["All"; 2], browse.kind, width, set).map(|switch| row().child(switch));
     let find = finder(app, artist, browse, if narrow { width * 0.4 } else { s.px(220.0) });
-    let far = row().gap(s.px(8.0)).center_y().children(progress(app, &page.releases, browse));
+    let far = row().key("releases-far").gap(s.px(8.0)).center_y().children(progress(app, &page.releases, browse));
     let below = if narrow {
-        let looking = row().w(width).center_y().gap(s.px(12.0)).child(find).child(far).child(spacer());
+        let looking = row().key("releases-looking").w(width).center_y().gap(s.px(12.0)).child(find).child(far).child(spacer());
         col().gap(s.px(12.0)).children(kinds).child(looking.child(sorting(app, artist, browse)).child(views(app)))
     } else {
         row().w(width).center_y().gap(s.px(12.0)).children(kinds).child(spacer()).child(far).child(find)
@@ -463,7 +463,7 @@ fn heading(app: &Tint, artist: &str, data: &Loadable<Collection>, browse: &Brows
     let below = below.key("releases-tools").on_mount(move |app: &mut Tint, tx: &mut Tx| {
         if self::browse(app, &back).is_some_and(Browse::needs_all) { looked(app, tx, &back) } else { tx.live_only() }
     });
-    col().gap(s.px(18.0)).child(top).child(below)
+    all.child(top).child(below)
 }
 
 /// How many releases the service says there are of a kind, or of every kind. None while it hasn't
@@ -511,26 +511,8 @@ fn finder(app: &Tint, artist: &str, browse: &Browse, width: f32) -> El {
 
 /// The order they are in, which opens a menu of the two there are.
 fn sorting(app: &Tint, artist: &str, browse: &Browse) -> El {
-    let s = app.scale();
-    let sorted = browse.by != By::Date;
-    let ink = if sorted { accent() } else { WHITE.alpha(0.66) };
     let artist = artist.to_owned();
-    let order = row()
-        .key("releases-sort")
-        .h(s.px(28.0))
-        .px(s.px(10.0))
-        .gap(s.px(6.0))
-        .center_y()
-        .radius(s.px(14.0))
-        .role("button")
-        .label(format!("{}: {}", t("Sort by"), t(browse.by.label())))
-        .help(t("Sort by"))
-        .focusable(true)
-        .hover_fill(WHITE.alpha(0.08))
-        .child(icon(&SORT, s.px(16.0)).color(ink))
-        .child(s.label(t(browse.by.label()), 12.0, 600.0, 1.0).color(ink))
-        .child(icon(&DOWN, s.px(11.0)).color(ink));
-    pressed(app, order, 0.97).on_press(move |app: &mut Tint, tx: &mut Tx| {
+    sorter(app, "releases-sort", browse.by.label(), browse.by != By::Date).on_press(move |app: &mut Tint, tx: &mut Tx| {
         let now = self::browse(app, &artist).map_or(By::Date, |browse| browse.by);
         let artist = artist.clone();
         let orders = By::ALL.map(|by| (by.label(), t(by.label())));
@@ -546,12 +528,28 @@ fn sorting(app: &Tint, artist: &str, browse: &Browse) -> El {
 fn views(app: &Tint) -> El {
     let s = app.scale();
     let side = s.px(28.0);
+    let gap = s.px(2.0);
+    let still = app.still.get();
+    let plate = || el().key("releases-selection").size(side, side).radius(side / 2.0).fill(choice()).inert();
+    let mut buttons = row().gap(gap).center_y();
+    if !still {
+        let left = if app.settings.releases_as_covers { side + gap } else { 0.0 };
+        buttons = buttons.child(plate().absolute(left, 0.0).motion(snappy()));
+    }
     let view = |key: &'static str, name: &'static str, glyph: &'static Icon, covers: bool| {
         let chosen = app.settings.releases_as_covers == covers;
         let view = el().key(key).size(side, side).radius(side / 2.0).center().role("button").label(t(name)).help(t(name));
-        let view = view.focusable(true).checked(chosen);
-        let view = if chosen { view.fill(choice()) } else { view.hover_fill(WHITE.alpha(0.08)) };
-        pressed(app, view, 0.93).child(s.symbol(glyph, 15.0, if chosen { 1.0 } else { 0.62 })).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        let mut view = view.focusable(true).checked(chosen);
+        if chosen && still {
+            let fade = Curve::tween(0.1, Easing::EASE_OUT);
+            view = view.child(plate().absolute(0.0, 0.0).transition(Transition::opacity()).transition_motion(fade, fade));
+        } else if !chosen {
+            view = view.hover_fill(WHITE.alpha(0.08));
+        }
+        view.press_scale(0.93).child(s.symbol(glyph, 15.0, if chosen { 1.0 } else { 0.62 })).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            if tx.by_keys() {
+                tx.instant();
+            }
             app.settings.releases_as_covers = covers;
             let artist = app.nav.current().source(app.nav.service());
             if let Some(artist) = artist.filter(|_| covers) {
@@ -562,7 +560,7 @@ fn views(app: &Tint) -> El {
         })
     };
     let (list, covers) = (view("releases-list", "With songs", &QUEUE, false), view("releases-covers", "Covers only", &GRID, true));
-    row().gap(s.px(2.0)).center_y().child(list).child(covers)
+    buttons.child(list).child(covers)
 }
 
 /// The listener changed how the releases are looked through, or came back to them so.
@@ -581,8 +579,8 @@ fn looked(app: &mut Tint, tx: &mut Tx, artist: &str) {
 fn outline(app: &Tint, covers: bool, width: f32) -> El {
     let s = app.scale();
     if covers {
-        let (columns, pitch, line) = ranks(s, width);
-        let line = || row().h(line).children((0..columns).map(|_| el().w(pitch).child(blank(s))));
+        let (columns, pitch, line) = ranks(s, ShelfKind::Covers, width);
+        let line = || row().h(line).children((0..columns).map(|_| el().w(pitch).child(blank(s, ShelfKind::Covers))));
         return col().child(line()).child(line());
     }
     (0..5).fold(col().child(outlined(app, width, true)), |list, number| list.child(song_to_come(app, number, width)))
@@ -591,7 +589,7 @@ fn outline(app: &Tint, covers: bool, width: f32) -> El {
 // MARK: As covers
 
 fn grid(app: &Tint, artist: &str, listed: &Rc<[Place]>, more: bool, width: f32) -> El {
-    let (columns, ..) = ranks(app.scale(), width);
+    let (columns, ..) = ranks(app.scale(), ShelfKind::Covers, width);
     let here = listed.len();
     // The last line is filled up with the places of what is to come.
     let count = if more { (here + 1).next_multiple_of(columns) } else { here };
@@ -600,9 +598,9 @@ fn grid(app: &Tint, artist: &str, listed: &Rc<[Place]>, more: bool, width: f32) 
         let (whose, places) = (whose.clone(), places.clone());
         move |app: &Tint, index: usize| discography(app, &whose)?.get(*places.get(index)?)?.card.art.clone()
     };
-    let grid = lines(app, "releases-grid", "release-cover", width, count, art, move |app: &Tint, index| {
+    let grid = lines(app, "releases-grid", "release-cover", ShelfKind::Covers, width, count, art, move |app: &Tint, index| {
         let release = places.get(index).and_then(|place| discography(app, &whose)?.get(*place));
-        let Some(release) = release else { return blank(app.scale()) };
+        let Some(release) = release else { return blank(app.scale(), ShelfKind::Covers) };
         let (words, card, play) = (under(release, false), format!("release-cover-{index}"), format!("release-cover-play-{index}"));
         saying(app, &release.card, Some(words), ShelfKind::Covers, card, play)
     });
@@ -775,7 +773,7 @@ fn head(app: &Tint, release: &Release, first: bool, width: f32) -> El {
         let uri = uri.clone();
         move |app: &mut Tint| open(app, &uri, &source)
     };
-    let art = if app.still.get() { el().size(side, side).child(art) } else { el().size(side, side).group_scale(1.02).child(art) };
+    let art = el().size(side, side).group_scale(1.02).child(art);
     let cover = el()
         .key(format!("{key}-open"))
         .size(side, side)
@@ -786,7 +784,7 @@ fn head(app: &Tint, release: &Release, first: bool, width: f32) -> El {
         .focusable(true)
         .on_press(opens(source.clone()))
         .child(art);
-    let cover = pressed(app, leads(cover, uri), 0.97);
+    let cover = leads(cover, uri).press_scale(0.97);
 
     let room = width - side - s.px(22.0);
     let (name, size, weight, lines) = (&release.card.title, 24.0, 800.0, 2);
@@ -797,16 +795,9 @@ fn head(app: &Tint, release: &Release, first: bool, width: f32) -> El {
     let facts = [t(release.noun()).to_owned(), release.year().to_owned(), songs];
     let facts = facts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
 
-    let shuffle = format!("{key}-shuffle");
-    let (shuffled, own) = (uri.clone(), shuffle.clone());
-    let round = el().key(shuffle.clone()).size(s.px(36.0), s.px(36.0)).center().radius(s.px(18.0)).hover_fill(WHITE.alpha(0.09));
-    let round = round.role("button").label(t("Shuffle")).help(t("Shuffle")).focusable(true);
-    let round = round.child(answering(app, &shuffle, KICK, s.symbol(&SHUFFLE, 18.0, 0.78))).on_press(move |app: &mut Tint, tx: &mut Tx| {
-        app.answer(tx, &own);
-        app.send(tx, Intent::Play(Play::Context { uri: shuffled.clone(), shuffled: true }));
-    });
     let start = play(app, format!("{key}-play"), &release.card, s.px(38.0));
-    let buttons = row().gap(s.px(8.0)).center_y().mt(s.px(14.0)).child(start).child(pressed(app, round, 0.93));
+    let shuffle = shuffle(app, format!("{key}-shuffle"), uri, true);
+    let buttons = row().gap(s.px(8.0)).center_y().mt(s.px(14.0)).child(start).child(shuffle);
 
     // As tall as the cover and no taller: the buttons stand on its lower edge.
     let facts = s.label(facts, 12.5, 500.0, 0.68).mt(s.px(5.0)).truncate();

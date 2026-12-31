@@ -1,9 +1,8 @@
 # Build output
 /build/
+# Left by the Swift app (tag v0.4.13) in checkouts that once built it
 /.build/
 /core/target/
-/.swiftpm/
-Package.resolved
 
 # Secrets never belong in the repo (PKCE needs no client secret; tokens live in
 # ~/Library/Application Support/Floe/Credentials)
@@ -12,7 +11,7 @@ Package.resolved
 .env
 credentials.json
 
-# Per-machine build settings, see docs/REFERENCE.md: signing certificate (name or SHA-1) and
+# Per-machine build settings, see scripts/build-rune-app.sh: signing certificate (name or SHA-1) and
 # the Spotify Web API client ID built into the app
 /.signing-identity
 .spotify-client-id
@@ -24,6 +23,3 @@ credentials.json
 /.claude/
 AGENTS.md
 CLAUDE.md
-
-# Python's compiled copy of the YouTube Music helper, written when a test imports it
-__pycache__/

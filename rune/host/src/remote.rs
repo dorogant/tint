@@ -2,17 +2,25 @@
 //! into the player, and the commands sent back the same way.
 
 use crate::catalog;
+use base64::prelude::{BASE64_STANDARD, Engine};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tint_ui::app::{Intent, State};
 use tint_ui::player::Clock;
 use tint_ui::spotify::Left;
 use tint_ui::transport::{Command, Playback, Repeat, Transport};
-use tint_web::{ApiError, Client, ConnectDevice, PlaybackStart, Track};
+use tint_web::{ApiError, Client, ConnectDevice, PlaybackStart, Track, Wait};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use url::Url;
+
+/// How many changes a playlist had seen when it had this version, which begins with that number. None for a version that
+/// isn't written the way Spotify writes them, as seen on 2026-12-28.
+pub fn changes(version: &str) -> Option<u32> {
+    let bytes: [u8; 24] = BASE64_STANDARD.decode(version).ok()?.try_into().ok()?;
+    bytes.first_chunk().map(|changes| u32::from_be_bytes(*changes))
+}
 
 /// What `GET me/player` says is playing, and where.
 #[derive(Deserialize)]
@@ -22,7 +30,6 @@ pub struct Snapshot {
     shuffle_state: Option<bool>,
     repeat_state: Option<String>,
     progress_ms: Option<u32>,
-    #[serde(default)]
     context: Option<Context>,
     /// None for an episode, an advertisement and anything else that isn't a song.
     #[serde(default, deserialize_with = "song")]
@@ -99,7 +106,7 @@ impl Snapshot {
             player.lyrics = Default::default();
         }
         player.track = track;
-        player.context = self.context.map(|context| context.uri);
+        player.plays_in(self.context.as_ref().map(|context| context.uri.as_str()));
         let running = self.is_playing && player.track.is_some();
         if fresh || player.clock.running != running || (player.position_ms(now) - position_ms).abs() > CLOCK_SLACK_MS {
             player.clock = Clock { position_ms, running, at: now };
@@ -180,9 +187,9 @@ impl Control {
 pub struct Remote {
     agent: ureq::Agent,
     base: Url,
-    /// When Spotify may be asked again after it turned something away. It counts all
-    /// requests together, so every copy of this keeps to it.
-    retry: Arc<Mutex<Option<Instant>>>,
+    /// When Spotify may be asked again after it turned something away. Every copy of this
+    /// keeps to it, and only one made by `apart` has a wait of its own.
+    retry: Arc<Mutex<Option<Wait>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -196,14 +203,25 @@ impl Remote {
     pub fn spotify() -> Self {
         let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
         let config = ureq::Agent::config_builder().tls_config(tls).https_only(true).max_redirects(0)
-            .max_redirects_will_error(false).http_status_as_error(false).timeout_global(Some(Duration::from_secs(15)));
+            .max_redirects_will_error(false).http_status_as_error(false).timeout_global(Some(Duration::from_secs(15)))
+            // Nothing says that the answers may come packed: they are tiny, most of them are empty, and an
+            // empty one that is marked as packed counts as broken.
+            .accept_encoding("");
         Self { agent: config.build().into(), base: Url::parse("https://api.spotify.com/v1/").unwrap(), retry: Arc::default() }
     }
 
     #[cfg(test)]
     pub fn local(port: u16) -> Self {
-        let config = ureq::Agent::config_builder().proxy(None).max_redirects(0).http_status_as_error(false);
+        let config = ureq::Agent::config_builder().proxy(None).max_redirects(0).http_status_as_error(false)
+            .accept_encoding("");
         Self { agent: config.build().into(), base: Url::parse(&format!("http://127.0.0.1:{port}/v1/")).unwrap(), retry: Arc::default() }
+    }
+
+    /// Another one with a wait of its own, as each of `connect`'s `Clients` has. Spotify can refuse
+    /// to say anything of a playlist for hours and still tell what plays and take commands: with
+    /// one wait for all of it, opening a playlist left the other device out of reach for as long.
+    pub fn apart(&self) -> Self {
+        Self { retry: Arc::default(), ..self.clone() }
     }
 
     fn player(&self) -> Url {
@@ -216,9 +234,9 @@ impl Remote {
         serde_json::from_slice(&bytes).map(Some).map_err(|_| ApiError::Decode("playback state".into()))
     }
 
-    /// Which version of a playlist Spotify has now. A change to it counts the places
-    /// of its songs in the version it names.
-    pub fn version(&mut self, client: &Client, playlist: &str) -> Result<String, ApiError> {
+    /// Which version of a playlist Spotify has now, where `known` is the last that was heard of. After a change Spotify goes
+    /// on naming the one from before for up to minutes, though the songs are right at once: an older one is no news.
+    pub fn version(&mut self, client: &Client, playlist: &str, known: Option<&str>) -> Result<String, ApiError> {
         #[derive(Deserialize)]
         struct Version {
             snapshot_id: String,
@@ -227,7 +245,9 @@ impl Remote {
         url.path_segments_mut().unwrap().push(playlist);
         url.query_pairs_mut().append_pair("fields", "snapshot_id");
         let bytes = self.request(client, Verb::Get, &url, None)?;
-        serde_json::from_slice::<Version>(&bytes).map(|version| version.snapshot_id).map_err(|_| ApiError::Decode("playlist version".into()))
+        let Version { snapshot_id: named } = serde_json::from_slice(&bytes).map_err(|_| ApiError::Decode("playlist version".into()))?;
+        let older = |known: &&str| changes(&named).zip(changes(known)).is_some_and(|(named, known)| named < known);
+        Ok(known.filter(older).map(str::to_owned).unwrap_or(named))
     }
 
     /// Starts something on the device that is active now, whichever that is by now. Spotify
@@ -265,9 +285,8 @@ impl Remote {
     }
 
     fn request(&mut self, client: &Client, verb: Verb, url: &Url, body: Option<&[u8]>) -> Result<Vec<u8>, ApiError> {
-        let due = *self.retry.lock().unwrap();
-        if let Some(wait) = due.and_then(|due| due.checked_duration_since(Instant::now())) {
-            return Err(ApiError::RateLimited { retry_after: wait.as_secs_f64() });
+        if let Some(left) = self.retry.lock().unwrap().and_then(|wait| wait.left()) {
+            return Err(ApiError::RateLimited { retry_after: left.as_secs_f64() });
         }
         let tokens = client.tokens();
         for attempt in 0..2 {
@@ -287,7 +306,7 @@ impl Remote {
                 429 => {
                     let seconds = response.headers().get("Retry-After").and_then(|header| header.to_str().ok())
                         .and_then(|text| text.parse::<u64>().ok()).unwrap_or(30).max(1);
-                    *self.retry.lock().unwrap() = Instant::now().checked_add(Duration::from_secs(seconds));
+                    *self.retry.lock().unwrap() = Some(Wait::new(Duration::from_secs(seconds)));
                     return Err(ApiError::RateLimited { retry_after: seconds as f64 });
                 }
                 status => {
@@ -297,5 +316,19 @@ impl Remote {
             }
         }
         Err(ApiError::NotAuthorized)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_asks_for_no_packed_answer() {
+        let packing = crate::tests::packing_of(|address| {
+            // The agent the app uses, let through to a server on this machine.
+            Remote::spotify().agent.put(address).config().https_only(false).proxy(None).build().send_empty().unwrap();
+        });
+        assert_eq!(packing, None);
     }
 }

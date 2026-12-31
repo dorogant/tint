@@ -7,7 +7,7 @@
 // Two passes, as on the Mac: the haze into a texture a quarter of the size
 // each way (`haze_fragment`), then the light over it (`beams_fragment`).
 //
-// motion: haze clock, haze fill (mids), strobe flash, glow. size: width, height, heads, floor heads.
+// motion: haze clock, haze fill (the lead), strobe flash, glow. size: width, height, heads, floor heads.
 // haze: haze colour, neutral cover. average: palette average rgb, blur (1 as designed, 0 clearest, 2 a wash).
 // heads: angle, intensity, spread, glint. tints: head colour, sin(angle).
 // geometry: precomputed source x, dir x, dir y, spare.
@@ -172,7 +172,8 @@ fn floor_head(p: vec2<f32>, f: vec4<f32>, tint: vec4<f32>, aspect: f32, near_flo
     return light;
 }
 
-fn beams(in: Vertex) -> vec4<f32> {
+@fragment
+fn beams_fragment(in: Vertex) -> @location(0) vec4<f32> {
     let aspect = u.size.x / max(u.size.y, 1.0);
     let pixel = 1.0 / max(u.size.y, 1.0);
     let p = vec2<f32>(in.uv.x * aspect, in.uv.y);
@@ -246,9 +247,4 @@ fn beams(in: Vertex) -> vec4<f32> {
     let alpha = clamp(0.86 + dot(color, vec3<f32>(0.33)) * 0.3, 0.0, 0.97);
     // Premultiplied, to lie over the cover backdrop.
     return vec4<f32>(color * alpha + dither(in.position.xy), alpha);
-}
-
-@fragment
-fn beams_fragment(in: Vertex) -> @location(0) vec4<f32> {
-    return beams(in);
 }

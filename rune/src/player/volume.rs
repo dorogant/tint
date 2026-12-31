@@ -21,23 +21,47 @@ pub struct Volume {
     pub(crate) held: Option<f32>,
     /// What unmuting returns to.
     audible: f32,
+    /// When it was last changed.
+    changed: f64,
 }
 
 impl Default for Volume {
     fn default() -> Volume {
-        Volume { level: Live::new(0.0), knob: Live::new([0.0; 2]), held: None, audible: 0.6 }
+        Volume { level: Live::new(0.0), knob: Live::new([0.0; 2]), held: None, audible: 0.6, changed: f64::NEG_INFINITY }
     }
 }
 
+/// What follows sooner than so many seconds belongs to the same turn.
+const TURN: f64 = 1.0;
+
+impl Volume {
+    /// The listener changes it from `level`, and may turn it off by that. A wheel and the arrows do so a step at a time:
+    /// how loud it was is what it was before the first of them.
+    fn leaves(&mut self, level: f32, now: f64) {
+        if level > 0.0 && now - self.changed > TURN {
+            self.audible = level;
+        }
+        self.changed = now;
+    }
+}
+
+/// What it can be turned to. Under half a per cent, which is what some steps leave, there is no sound.
+fn within(level: f32) -> f32 {
+    if level < 0.005 { 0.0 } else { level.min(1.0) }
+}
+
 fn drag(app: &mut Tint, drag: &mut Drag, tx: &mut Tx) {
-    let level = (drag.x / drag.w.max(1.0)).clamp(0.0, 1.0);
+    let (level, before) = (within(drag.x / drag.w.max(1.0)), app.player.volume);
     let volume = &mut app.bar.volume;
     match drag.phase {
         Phase::Up => {
             volume.held = None;
             return;
         }
-        Phase::Down => volume.held = Some(level),
+        Phase::Down => {
+            volume.leaves(before, tx.clock());
+            volume.held = Some(level);
+        }
         Phase::Move => {
             volume.held = Some(level);
             tx.live_only();
@@ -56,24 +80,37 @@ const STEP: f32 = 0.05;
 const NOTCH: f32 = 20.0;
 
 fn step(app: &mut Tint, steps: i32, tx: &mut Tx) {
-    let level = (app.player.volume + steps as f32 * STEP).clamp(0.0, 1.0);
-    app.send(tx, Intent::Volume(level));
+    louder(app, steps as f32 * STEP, tx);
+}
+
+pub(crate) fn louder(app: &mut Tint, by: f32, tx: &mut Tx) {
+    if app.player.volume_available {
+        set(app, app.player.volume + by, tx);
+    }
+}
+
+fn set(app: &mut Tint, level: f32, tx: &mut Tx) {
+    let before = app.player.volume;
+    app.bar.volume.leaves(before, tx.clock());
+    app.send(tx, Intent::Volume(within(level)));
 }
 
 /// The wheel over the speaker or its slider, `width` points long: up is louder.
 fn turn(app: &mut Tint, wheel: WheelEvent, width: f32, tx: &mut Tx) -> bool {
-    let volume = &app.bar.volume;
+    let along = app.scrolls_along;
+    let volume = &mut app.bar.volume;
     // What a flick goes on by after the fingers have left would only end at one of the ends.
     if wheel.momentum || volume.held.is_some() {
         return true;
     }
     let notches = wheel.ticks.unwrap_or(wheel.dy / NOTCH);
-    let up = if app.scrolls_along { -notches } else { notches };
+    let up = if along { -notches } else { notches };
     // From what the slider shows, and not from what the player has said: it says so late, and
     // the notches of one turn come faster.
     let before = volume.level.get();
-    let level = (before + up * STEP).clamp(0.0, 1.0);
+    let level = within(before + up * STEP);
     if level != before {
+        volume.leaves(before, tx.clock());
         volume.level.set(level);
         volume.knob.set([level * width, 0.0]);
         // The speaker is another one only where there is no sound.
@@ -86,14 +123,12 @@ fn turn(app: &mut Tint, wheel: WheelEvent, width: f32, tx: &mut Tx) -> bool {
 }
 
 fn toggle_mute(app: &mut Tint, tx: &mut Tx) {
-    let level = app.player.volume;
-    if level > 0.0 {
-        app.bar.volume.audible = level;
-        app.send(tx, Intent::Volume(0.0));
-    } else {
-        let audible = app.bar.volume.audible;
-        app.send(tx, Intent::Volume(audible));
+    let before = app.player.volume;
+    if before > 0.0 {
+        // This is no step of a turn, however soon it comes after one.
+        app.bar.volume.audible = before;
     }
+    app.send(tx, Intent::Volume(if before > 0.0 { 0.0 } else { app.bar.volume.audible }));
 }
 
 /// The slider's length in Compact points: in the bar with room for it and without, and on Now Playing.
@@ -193,6 +228,7 @@ pub fn volume(app: &Tint, s: Scale, placement: Placement, width: f32, still: boo
         .hover_group_pointer()
         .on_drag(drag)
         .on_step(step)
+        .on_set_value(|app: &mut Tint, value: f64, tx: &mut Tx| set(app, (value / 100.0) as f32, tx))
         .child(groove(width, look.groove.0, hit))
         .child(reveal(groove(width, look.groove.1, hit)))
         .child(fill(look.groove.0))

@@ -25,8 +25,8 @@ pub(super) fn stage(app: &Tint, width: f32) -> El {
     let track = app.player.track.as_ref();
     let uri = track.and_then(|track| track.album.as_ref()?.uri.as_deref()).unwrap_or("spotify:album:none");
     let art = app.cover();
-    let wide = if app.settings.heading.behind.uncovers() { width } else { COVER };
-    let light = match art.filter(|art| app.art.get(art, s.px(wide)).is_some()) {
+    let wide = if app.settings.heading.behind.uncovers() { width } else { side };
+    let light = match art.filter(|art| app.art.get(art, wide).is_some()) {
         Some(art) => fx::band(art),
         None => {
             let (colors, seed) = face(uri);
@@ -58,7 +58,7 @@ pub(super) fn stage(app: &Tint, width: f32) -> El {
             .child(spacer());
         stage = stage.child(said);
     }
-    gleam::lit(app, stage, gleam::Over::Heading, tall)
+    gleam::lit(app, stage, tall)
 }
 
 /// What stands for a version: the thing it is made of, in a few lines.

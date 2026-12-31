@@ -7,8 +7,10 @@
 //! sign-in goes back to the one that was there before.
 
 use crate::artwork::{self, Covers};
-use crate::computer::{Computer, Errands, News};
+use crate::computer::{self, Computer};
+use crate::engine::supply::Supply;
 use crate::history::{Keeper, Recorder};
+use crate::lamps::Lamps;
 use crate::looks::{self, Looks};
 use crate::lyrics::{self, Words};
 use crate::media::Media;
@@ -16,22 +18,24 @@ use crate::place::Place;
 use crate::relief::Reliefs;
 use crate::session::{Session, Setup, forget_searches};
 use crate::shelf;
-use crate::sound::{Ears, Sound, Source, Wants};
+use crate::sound::{Ears, Hush, Sound, Source, Wants};
 use crate::updates::Updates;
 use crate::vault::{Vault, Wanted};
 use crate::youtube::YouTube;
 use rune::{Tx, WakeKey, Waker, WindowPlacement};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fs, thread};
-use tint_ui::app::{Backend, Farewell, Intent, State, Tint};
+use tint_artwork::Fetch;
+use tint_ui::app::{Backend, Farewell, Intent, Keyboard, State, Tint};
+use tint_ui::library::Action;
 use tint_ui::model::{Account, Connect, DeveloperApp, Library, Secret, Stage};
 use tint_ui::navigation::{Route, Service};
 use tint_ui::preferences::Section;
 use tint_ui::settings::Settings;
 use tint_ui::stats::{Calendar, Own};
-use tint_ui::transport::Playback;
+use tint_ui::transport::{Command, Playback};
 use tint_web::{Access, Cancel, Client, ClientId, Endpoints, GrantStore, SIGN_IN_TIMEOUT, SignInError, Tokens};
 
 const SETTINGS: &str = "settings.json";
@@ -98,7 +102,9 @@ pub type Company = (Covers, Words);
 
 pub struct Live {
     vault: Vault,
-    errands: Errands,
+    computer: Arc<dyn Computer>,
+    /// The player for this computer.
+    supply: Arc<Supply>,
     wake: Option<Waker>,
     login: Option<Login>,
     session: Option<Session>,
@@ -109,12 +115,16 @@ pub struct Live {
     find_company: Box<dyn Fn(&Waker) -> Company>,
     /// What hears the player here, on a computer where it can.
     sound: Option<Sound>,
+    /// Where the site's page has to be quiet by itself for the equalizer.
+    hush: Option<Arc<Hush>>,
     /// What the look that picks itself has to be told.
     looks: Looks,
     /// What was found out about how loud the parts of songs are.
     reliefs: Reliefs,
     /// What the system shows of the song here, and its media keys.
     media: Option<Media>,
+    /// The keyboard's, on a computer that lets them be changed.
+    lamps: Option<Box<dyn Lamps>>,
     /// Whether a newer Tint is out.
     updates: Updates,
     /// What was played in Tint on this computer, whoever was signed in.
@@ -137,6 +147,12 @@ pub struct Live {
     moved: Option<(WindowPlacement, f64)>,
 }
 
+/// Has the listener's browser show a page.
+fn show(computer: &Arc<dyn Computer>, address: String) {
+    let computer = computer.clone();
+    thread::spawn(move || computer.browse(&address));
+}
+
 /// What a helper thread brings: the account it can open, if any.
 struct Arrived {
     setup: Option<(Setup, Covers)>,
@@ -145,6 +161,8 @@ struct Arrived {
 
 struct Login {
     result: mpsc::Receiver<Result<Arrived, String>>,
+    /// Where the browser was sent, for a listener who closed it.
+    address: Arc<Mutex<Option<String>>>,
     cancel: Arc<Mutex<Option<Cancel>>>,
     /// What it brings is not to be kept any more.
     given_up: Arc<AtomicBool>,
@@ -178,11 +196,29 @@ fn developer(chosen: Option<&str>) -> DeveloperApp {
     }
 }
 
-fn authorize(tokens: Tokens, id: &ClientId, cancel: &Arc<Mutex<Option<Cancel>>>, open: impl FnOnce(&str) -> bool) -> Result<Client, String> {
+/// Another sign-in that was just given up lets go of the port it listened on within a few hundredths of a second.
+const LETS_GO: Duration = Duration::from_millis(400);
+
+/// Has the listener sign in in the browser, where `open` shows them the page. `cancel` is held by whoever waits
+/// for it: once nobody does, it is over.
+pub(crate) fn authorize(
+    tokens: Tokens,
+    id: &ClientId,
+    access: Access,
+    cancel: &Arc<Mutex<Option<Cancel>>>,
+    open: impl FnOnce(&str) -> bool,
+) -> Result<Client, String> {
     // Everything at once: a song started inside a playlist, Queue and Devices,
     // and changing a playlist each need a scope, and asking for them one by one
     // would send the listener to the browser three times.
-    let sign_in = tokens.begin_sign_in(id, Access::Everything).map_err(|error| match error {
+    let since = Instant::now();
+    let begun = loop {
+        match tokens.begin_sign_in(id, access) {
+            Err(SignInError::PortUnavailable { .. }) if since.elapsed() < LETS_GO => thread::sleep(LETS_GO / 10),
+            begun => break begun,
+        }
+    };
+    let sign_in = begun.map_err(|error| match error {
         SignInError::PortUnavailable { .. } => "The Spotify callback port is in use. Finish the other sign-in and try again.",
         _ => "Could not begin Spotify sign-in.",
     })?;
@@ -224,6 +260,7 @@ fn wants(state: &State, source: Option<Source>) -> Wants {
         sounding,
         seen: state.moves_with_music(),
         song: player.generation,
+        returns: state.returns,
         lacks: ours && sounding && player.track.as_ref().is_some_and(|track| lacks(&track.uri)),
         remembers: state.remembers_songs(),
         equalizer: equalizer.voice(),
@@ -243,34 +280,41 @@ impl Login {
                 wake();
             }
         });
-        Login { result, cancel, given_up: Arc::default(), asked }
+        Login { result, address: Arc::default(), cancel, given_up: Arc::default(), asked }
     }
 
     /// Signs in through the browser.
-    fn begin(wake: Waker, vault: Vault, history: Keeper, computer: Arc<dyn Computer>, id: ClientId) -> Login {
+    fn begin(wake: Waker, vault: Vault, history: Keeper, supply: Arc<Supply>, computer: Arc<dyn Computer>, id: ClientId) -> Login {
         let given_up = Arc::<AtomicBool>::default();
         let kept = Wanted { vault: vault.clone(), given_up: given_up.clone() };
+        let address = Arc::<Mutex<Option<String>>>::default();
+        let sent = address.clone();
         let mut login = Login::on_a_thread(wake.clone(), true, move |cancel| {
-            let client = authorize(Tokens::new(Endpoints::spotify(), kept), &id, cancel, |url| computer.browse(url))?;
+            let browse = |url: &str| {
+                *sent.lock().unwrap() = Some(url.to_owned());
+                computer.browse(url)
+            };
+            let client = authorize(Tokens::new(Endpoints::spotify(), kept), &id, Access::Everything, cancel, browse)?;
             // It may be somebody else than the last time.
             shelf::forget(&vault);
             vault.flush();
             let covers = Covers::kept(&vault, wake);
-            Ok(Arrived { has_key: vault.soloist_key().is_some(), setup: Some((Setup::new(client, vault, history), covers)) })
+            Ok(Arrived { has_key: vault.soloist_key().is_some(), setup: Some((Setup::new(client, vault, history, supply), covers)) })
         });
-        login.given_up = given_up;
+        (login.given_up, login.address) = (given_up, address);
         login
     }
 
     /// Picks up the sign-in this computer remembers. It asks Spotify nothing:
     /// the library's first requests find out whether it still holds.
-    fn restore(wake: Waker, vault: Vault, history: Keeper) -> Login {
+    fn restore(wake: Waker, vault: Vault, history: Keeper, supply: Arc<Supply>) -> Login {
         Login::on_a_thread(wake.clone(), false, move |_| {
             let signed_in = GrantStore::load(&vault).is_some();
             let setup = signed_in.then(|| {
                 // First: they are decoded while the library is read and the window made.
                 let covers = Covers::kept(&vault, wake);
-                (Setup::new(Client::new(&Tokens::new(Endpoints::spotify(), vault.clone())), vault.clone(), history), covers)
+                let client = Client::new(&Tokens::new(Endpoints::spotify(), vault.clone()));
+                (Setup::new(client, vault.clone(), history, supply), covers)
             });
             Ok(Arrived { has_key: vault.soloist_key().is_some(), setup })
         })
@@ -280,10 +324,7 @@ impl Login {
 impl Live {
     fn new(vault: Vault, computer: Arc<dyn Computer>, settings: Settings) -> Live {
         let browser = computer.clone();
-        let youtube = YouTube::new(vault.clone(), Box::new(move |url| {
-            let (browser, url) = (browser.clone(), url.to_owned());
-            thread::spawn(move || browser.browse(&url));
-        }));
+        let youtube = YouTube::new(vault.clone(), Box::new(move |url| show(&browser, url.to_owned())));
         let covers = vault.clone();
         let company = move |wake: &Waker| {
             let vault = covers.clone();
@@ -295,8 +336,9 @@ impl Live {
             reliefs: Reliefs::new(vault.clone()),
             updates: Updates::new(vault.clone(), computer.clone()),
             place: place(&vault),
+            supply: Arc::new(Supply::new(&vault, computer.players())),
             vault,
-            errands: Errands::new(computer),
+            computer,
             wake: None,
             login: None,
             session: None,
@@ -304,7 +346,9 @@ impl Live {
             company: None,
             find_company: Box::new(company),
             sound: None,
+            hush: None,
             media: None,
+            lamps: None,
             recorder: Recorder::default(),
             counts_at: None,
             turns_at: None,
@@ -335,6 +379,12 @@ impl Live {
         Live { youtube, find_company, ..self }
     }
 
+    /// Nothing that Spotify was asked is on its way.
+    #[cfg(test)]
+    pub fn at_rest(&self) -> bool {
+        self.session.as_ref().is_none_or(|session| session.rests() && !session.is_reading())
+    }
+
     /// Gives the sound to the service last started, as the Mac does: the other one
     /// stops, and the bar shows what the one that has it plays.
     fn settle(&mut self, state: &mut State) -> bool {
@@ -355,7 +405,9 @@ impl Live {
     fn accompany(&mut self, state: &mut State) -> bool {
         let Some(wake) = self.wake.as_ref().filter(|_| self.youtube.sounds()) else { return false };
         let (covers, words) = self.company.get_or_insert_with(|| (self.find_company)(wake));
-        words.poll(&mut state.player) | covers.poll(state)
+        // As in the session: nobody reads the words behind a hidden window.
+        let read = state.visible || state.has_words();
+        (read && words.poll(&mut state.player)) | covers.poll(state)
     }
 
     fn clear(&mut self, state: &mut State, error: Option<String>) {
@@ -373,6 +425,7 @@ impl Live {
         } else {
             state.player.clear();
         }
+        (state.player.origin, state.player.shuffled) = (None, None);
         state.toolbar.open = None;
         state.connect = Connect::default();
         state.search = Default::default();
@@ -399,29 +452,7 @@ impl Live {
         let Some(wake) = self.wake.clone().filter(|_| self.vault.is_open()) else { return };
         state.library.account = Some(Account::Restoring);
         self.after = after;
-        self.login = Some(Login::restore(wake, self.vault.clone(), self.history.clone()));
-    }
-
-    fn look_for_soloist(&mut self, state: &mut State) {
-        if let Some(wake) = &self.wake {
-            self.errands.look(state.settings.soloist.clone().map(Into::into), &mut state.engine, wake);
-        }
-    }
-
-    /// A Soloist that wasn't there, or was past its days, can be started once
-    /// one is.
-    fn heard(&mut self, state: &mut State, news: News) {
-        if news == News::Installed {
-            self.look_for_soloist(state);
-        }
-        let ready = match state.engine.stage {
-            Stage::NoEngine => news == News::Looked && state.engine.found.is_some(),
-            Stage::Expired => news == News::Installed,
-            _ => false,
-        };
-        if ready && state.settings.plays_here && let Some(session) = &mut self.session {
-            session.send(state, Intent::Reconnect);
-        }
+        self.login = Some(Login::restore(wake, self.vault.clone(), self.history.clone(), self.supply.clone()));
     }
 
     /// What can be got ready before there is an account to play for.
@@ -452,13 +483,22 @@ impl Live {
         self.youtube.sounds() || self.session.as_ref().is_some_and(Session::plays_here)
     }
 
+    /// Where the window has the cover of the song on the bar from, the site's too: `catch_up` leaves it to
+    /// the session while there is one. Asked for anew each time, for a sign-in brings another.
+    fn cover_source(&self) -> Option<Arc<dyn Fetch>> {
+        let beside = || self.company.as_ref().map(|(covers, _)| covers.source());
+        self.session.as_ref().map(Session::cover_source).or_else(beside)
+    }
+
     /// Follows what plays on this computer into its listening history. What another
     /// device plays is Spotify's to count. `now` is the time of day, in seconds since 1970.
     pub fn record(&mut self, state: &State, now: f64) {
         let song = state.player.track.as_ref().filter(|_| self.plays_here());
         // The clock on the wall goes on while the computer sleeps, and the song doesn't.
         let playing = state.player.transport.playback == Playback::Playing && !self.asleep;
-        if let Some(play) = self.recorder.follow(song, playing, now) {
+        let position = state.player.position_ms(state.now) / 1000.0;
+        let play = if state.advert() { self.recorder.rest(now) } else { self.recorder.follow(song, playing, position, now) };
+        if let Some(play) = play {
             self.history.keep(play);
             if state.nav.current() == &Route::Stats {
                 self.count(state.now, now);
@@ -481,6 +521,12 @@ impl Live {
     /// Tells the sound's thread what is wanted of it.
     fn listen(&mut self, state: &mut State) -> bool {
         let source = self.source();
+        if let Some(hush) = &self.hush {
+            if let Some((question, turned)) = self.youtube.hushed() {
+                hush.answer(question, turned);
+            }
+            self.youtube.hush(hush.order(self.youtube.process()));
+        }
         let Some(sound) = &mut self.sound else { return false };
         let (jumps, spot) = sound.follow(&state.player, state.now);
         let moved = sound.moved();
@@ -502,8 +548,9 @@ impl Live {
     fn keys(&mut self, state: &mut State) -> bool {
         let mut pressed = false;
         while let Some(intent) = self.media.as_mut().and_then(|media| media.pressed(state)) {
-            state.steered(&intent);
-            self.send(state, intent);
+            if state.steered(&intent) {
+                self.send(state, intent);
+            }
             pressed = true;
         }
         pressed
@@ -538,8 +585,9 @@ impl Live {
 impl Backend for Live {
     fn start(&mut self, state: &mut State, wake: Waker) {
         self.youtube.start(wake.clone());
-        if let Some(desk) = self.errands.computer.desk() {
+        if let Some(desk) = self.computer.desk() {
             state.engine.equalizer = desk.takes_over();
+            self.hush = desk.hush().inspect(|hush| hush.wakes(wake.clone()));
             let (hearing, vault) = (state.hearing.clone(), self.vault.clone());
             self.sound = Some(Sound::new(desk, Ears {
                 hear: Box::new(move |frame| hearing.hear(frame)),
@@ -549,7 +597,9 @@ impl Backend for Live {
                 wake: wake.clone(),
             }));
         }
-        self.media = Some(Media::new(self.errands.computer.clone(), wake.clone()));
+        self.media = Some(Media::new(self.computer.clone(), wake.clone()));
+        self.lamps = self.computer.lamps(wake.clone());
+        state.keyboard = if self.lamps.is_some() { Keyboard::Unknown } else { Keyboard::Dark };
         self.updates.start(state, wake.clone());
         self.wake = Some(wake);
         self.restore(state, None);
@@ -560,7 +610,13 @@ impl Backend for Live {
             self.settle(state);
             return;
         };
-        if matches!(intent, Intent::Play(_)) && self.session.is_some() && self.youtube.sounds() {
+        // The site may be about to sound: a song pressed there is on its way for a while, and would stop this one.
+        let starts = match intent {
+            Intent::Play(_) | Intent::PlayQueued { .. } => true,
+            Intent::Transport(Command::TogglePlayPause | Command::Resume) => state.player.transport.playback == Playback::Paused,
+            _ => false,
+        };
+        if starts && self.session.is_some() {
             self.youtube.stop();
             self.settle(state);
         }
@@ -579,13 +635,20 @@ impl Backend for Live {
                 if !asleep && self.turns_at.is_some() {
                     self.count(state.now, tint_history::now());
                 }
+                if let Some(media) = self.media.as_mut().filter(|_| !asleep) {
+                    media.woke();
+                }
                 if let Some(session) = &mut self.session {
                     session.send(state, Intent::Sleep(asleep));
                 }
             }
             Intent::GrantConnect => {
                 let Some(wake) = self.wake.clone() else { return };
-                if self.login.is_some() {
+                if let Some(login) = &self.login {
+                    // The browser was closed, or is behind something: the same page once more.
+                    if let Some(address) = login.address.lock().unwrap().clone() {
+                        show(&self.computer, address);
+                    }
                     return;
                 }
                 let Some(id) = client_id(state.settings.client_id.as_deref()) else {
@@ -600,19 +663,15 @@ impl Backend for Live {
                 state.connect.available = true;
                 state.connect.loading = true;
                 state.toolbar.open = section;
-                self.login = Some(Login::begin(wake, self.vault.clone(), self.history.clone(), self.errands.computer.clone(), id));
+                self.login = Some(Login::begin(wake, self.vault.clone(), self.history.clone(), self.supply.clone(), self.computer.clone(), id));
             }
             Intent::DisconnectAccount => {
-                let gave_up = self.login.as_ref().is_some_and(|login| login.asked);
-                if let Some(session) = &self.session {
-                    session.sign_out();
-                }
-                self.clear(state, None);
-                if gave_up {
+                // Giving up on the browser brings back the sign-in from before it.
+                if self.login.as_ref().is_some_and(|login| login.asked) {
+                    self.clear(state, None);
                     self.restore(state, None);
                 } else {
-                    forget_searches(&self.vault);
-                    shelf::forget(&self.vault);
+                    self.forget(state);
                 }
             }
             Intent::ClientId(id) => {
@@ -631,21 +690,27 @@ impl Backend for Live {
                 crate::engine::forget(self.session.as_mut().and_then(Session::part), &self.vault);
                 self.forget(state);
             }
-            Intent::FindEngine => self.look_for_soloist(state),
-            Intent::InstallEngine => {
-                if let Some(wake) = &self.wake {
-                    self.errands.install(&mut state.engine, wake);
-                }
-            }
-            Intent::Open(link) => self.errands.open(link),
-            // The site's songs have their words from beside the session.
-            Intent::FindLyrics if self.youtube.sounds() => {
+            Intent::Open(link) => show(&self.computer, computer::address(link).to_owned()),
+            // Signed out, the site's songs have their words from beside the session.
+            Intent::FindLyrics if self.session.is_none() => {
                 if let Some((_, words)) = &mut self.company {
                     words.again(&mut state.player);
                 }
             }
             Intent::Genres(question) => self.looks.ask(state, question, self.session.as_ref().map(Session::client), self.wake.as_ref()),
             Intent::Updates(action) => self.updates.send(state, action, tint_history::now()),
+            Intent::Library(Action::SaveCover) => {
+                let computer = self.computer.clone();
+                if let Some(session) = &mut self.session {
+                    session.save_cover(state, move |address| computer.browse(address));
+                }
+            }
+            Intent::Library(Action::Allow(on)) => {
+                let computer = self.computer.clone();
+                if let Some(session) = &mut self.session {
+                    session.allow(state, on, move |address| computer.browse(address));
+                }
+            }
             other => match &mut self.session {
                 Some(session) => session.send(state, other),
                 None => self.prepare(state, other),
@@ -656,13 +721,16 @@ impl Backend for Live {
     fn poll(&mut self, state: &mut State) -> bool {
         let now = tint_history::now();
         state.leads = crate::front::leads();
-        let changed = self.keys(state) | self.catch_up(state) | self.updates.poll(state, now);
-        // Last, so that all three are told of a song that has just started.
+        state.screen = crate::place::screen();
+        let supplied = self.wake.as_ref().is_some_and(|wake| self.supply.follow(state, now, wake));
+        let changed = supplied | self.keys(state) | self.catch_up(state) | self.updates.poll(state, now);
+        // After `catch_up`, so that all of these are told of a song that has just started.
         self.record(state, now);
-        let here = self.plays_here();
+        let (here, covers) = (self.plays_here(), self.cover_source());
         if let Some(media) = &mut self.media {
-            media.follow(state, here);
+            media.follow_from(state, here, covers);
         }
+        let changed = changed | self.light(state);
         self.looks.poll(state);
         self.reliefs.follow(state, self.wake.as_ref());
         self.listen(state) | changed
@@ -683,6 +751,7 @@ impl Backend for Live {
         self.sound = None;
         self.reliefs.close();
         self.media = None;
+        self.lamps = None;
         self.youtube.close(state);
         if self.keep_at.take().is_some() || self.seen != state.settings {
             self.vault.save_later(SETTINGS, &state.settings);
@@ -695,29 +764,39 @@ impl Backend for Live {
         }
         self.vault.flush();
         // The song that is on ends with the program.
-        if let Some(play) = self.recorder.follow(None, false, tint_history::now()) {
+        if let Some(play) = self.recorder.follow(None, false, 0.0, tint_history::now()) {
             self.history.keep(play);
         }
         self.history.flush();
         if let Some(session) = &mut self.session {
             session.silence();
         }
-        self.updates.quit();
+        let placed = self.updates.quit(state);
         // An engine doesn't outlive the program that runs it, and a playlist changed a
         // moment ago is changed at Spotify too.
         let edits = self.session.as_mut().and_then(Session::unfinished);
-        (edits.is_some() || crate::engine::leaving()).then(|| {
+        (edits.is_some() || placed.is_some() || crate::engine::leaving()).then(|| {
             Box::new(move || {
                 if let Some(edits) = edits {
                     let _ = edits.recv_timeout(LAST_EDITS);
                 }
                 crate::engine::see_out();
+                if let Some(placed) = placed {
+                    placed();
+                }
             }) as Farewell
         })
     }
 }
 
 impl Live {
+    /// Has the keyboard lit in the cover's colour, where there is a way to it.
+    fn light(&mut self, state: &mut State) -> bool {
+        let Some(lamps) = &mut self.lamps else { return false };
+        let known = lamps.show(state.lamp(), state.leads);
+        std::mem::replace(&mut state.keyboard, known) != known
+    }
+
     /// Takes in what other threads brought.
     fn catch_up(&mut self, state: &mut State) -> bool {
         self.keep(state);
@@ -725,15 +804,18 @@ impl Live {
         if self.turns_at.is_some_and(|turns| state.now >= turns) {
             self.count(state.now, tint_history::now());
         }
-        let heard = self.youtube.hear(state);
+        let mut heard = self.youtube.hear(state);
+        // The window's own keys, pressed while the site's page had the keyboard. They are for whoever plays.
+        while let Some(intent) = self.youtube.pressed() {
+            if state.steered(&intent) {
+                self.send(state, intent);
+            }
+            heard = true;
+        }
         let mut changed = self.settle(state) | heard;
         if let Some(own) = self.counted.as_ref().and_then(|counted| counted.try_recv().ok()) {
             self.counted = None;
             state.stats.own = Some(own);
-            changed = true;
-        }
-        while let Some(news) = self.errands.poll(&mut state.engine) {
-            self.heard(state, news);
             changed = true;
         }
         if let Some(login) = &self.login {
@@ -774,6 +856,12 @@ impl Live {
             return true;
         }
         changed |= session.poll(state);
+        // There is no library to open, and what to do about that is said where they signed in. The sign-in
+        // is kept: once they are let in, the next start opens it.
+        if let Some(why) = session.shut_out() {
+            self.clear(state, Some(why.into()));
+            return true;
+        }
         if self.youtube.sounds() && session.called() {
             self.youtube.stop();
             changed |= self.settle(state);
@@ -787,31 +875,12 @@ impl Live {
 mod tests {
     use super::*;
     use crate::computer::Bare;
+    use crate::engine::supply;
     use crate::session::searches;
-    use std::time::Instant;
-    use tint_ui::model::Track;
+    use crate::tests::tune as song;
+    use crate::vault::tests::Folder;
     use tint_ui::search::Past;
     use tint_web::Grant;
-
-    struct Folder(std::path::PathBuf);
-
-    impl Folder {
-        fn new(name: &str) -> Folder {
-            let folder = env::temp_dir().join(format!("tint-rune-account-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            Folder(folder)
-        }
-
-        fn vault(&self) -> Vault {
-            Vault::at(self.0.join("Rune"))
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     /// The window's backend, polled as its frames would.
     struct Bench {
@@ -862,35 +931,18 @@ mod tests {
         }
     }
 
-    /// A computer Homebrew can put a Soloist on, or can't. It runs nothing.
+    /// A computer with a browser, which notes what it is to show, and with a player to be had for it.
     #[derive(Default)]
-    struct Shelf {
-        soloist: Mutex<Option<String>>,
-        refuses: Option<&'static str>,
-        asked: Mutex<Vec<String>>,
-    }
+    struct Shelf(Mutex<Vec<String>>);
 
     impl Computer for Shelf {
-        fn soloist(&self, named: Option<std::path::PathBuf>) -> Option<String> {
-            named.map(|path| path.display().to_string()).or_else(|| self.soloist.lock().unwrap().clone())
-        }
-
-        fn homebrew(&self) -> bool {
-            true
-        }
-
-        fn install(&self, upgrade: bool) -> Result<(), String> {
-            self.asked.lock().unwrap().push(if upgrade { "upgrade" } else { "install" }.into());
-            if let Some(why) = self.refuses {
-                return Err(why.into());
-            }
-            *self.soloist.lock().unwrap() = Some(if upgrade { "2.0 (made up)" } else { "1.0 (made up)" }.into());
-            Ok(())
-        }
-
         fn browse(&self, address: &str) -> bool {
-            self.asked.lock().unwrap().push(address.into());
+            self.0.lock().unwrap().push(address.into());
             true
+        }
+
+        fn players(&self) -> Option<supply::Source> {
+            Some(crate::tests::supply::source("1.0"))
         }
     }
 
@@ -944,18 +996,6 @@ mod tests {
         bench.until(&Account::SignedOut(None));
         // And one with nowhere to look doesn't look.
         assert_eq!(Bench::open(Vault::default()).state.library.account, Some(Account::SignedOut(None)));
-    }
-
-    #[test]
-    fn a_retired_page_opens_at_home_without_resetting_other_choices() {
-        let folder = Folder::new("retired-page");
-        let vault = folder.vault();
-        vault.save_later(SETTINGS, &serde_json::json!({"last_page": "Mix", "mix": {"mood": "happy"}, "glass": 0.49}));
-        vault.flush();
-        let app = window(vault, Arc::new(Bare));
-        assert_eq!(app.nav.current(), &Route::Home);
-        assert_eq!(app.settings.glass, 0.49);
-        assert!(serde_json::to_value(&app.settings).unwrap().get("mix").is_none());
     }
 
     #[test]
@@ -1041,7 +1081,7 @@ mod tests {
         vault.save_later("searches.json", &searched);
         // A browser sign-in under way, as `GrantConnect` leaves it.
         let (_sender, result) = mpsc::channel();
-        bench.live.login = Some(Login { result, cancel: Default::default(), given_up: Arc::default(), asked: true });
+        bench.live.login = Some(Login { result, address: Arc::default(), cancel: Default::default(), given_up: Arc::default(), asked: true });
         bench.state.library.account = Some(Account::Authorizing);
         bench.live.send(&mut bench.state, Intent::DisconnectAccount);
         assert_eq!(bench.state.library.account, Some(Account::Restoring));
@@ -1053,42 +1093,40 @@ mod tests {
     }
 
     #[test]
-    fn a_soloist_is_found_installed_and_brought_up_to_date() {
+    fn a_browser_that_was_closed_is_sent_to_the_same_sign_in_again() {
         let shelf = Arc::new(Shelf::default());
         let mut bench = Bench::on(Vault::default(), shelf.clone());
-        bench.send(Intent::FindEngine);
-        // Until it has looked, nothing may say that there is none.
-        assert!(bench.state.engine.looking);
-        bench.wait("a look at the computer", |bench| bench.state.engine.homebrew);
-        assert_eq!((bench.state.engine.found.as_ref(), bench.state.engine.looking), (None, false));
-        for (asked, version) in [("install", "1.0 (made up)"), ("upgrade", "2.0 (made up)")] {
-            bench.send(Intent::InstallEngine);
-            assert!(bench.state.engine.installing);
-            // A second press while it works asks for nothing.
-            bench.send(Intent::InstallEngine);
-            bench.wait(version, |bench| bench.state.engine.found.as_deref() == Some(version));
-            assert_eq!((bench.state.engine.installing, &bench.state.engine.trouble), (false, &None));
-            assert_eq!(std::mem::take(&mut *shelf.asked.lock().unwrap()), [asked]);
-        }
-        // One pointed at is looked for where it is.
-        bench.state.settings.soloist = Some("/made/up/soloist".into());
-        bench.send(Intent::FindEngine);
-        bench.wait("the one chosen", |bench| bench.state.engine.found.as_deref() == Some("/made/up/soloist"));
-        bench.send(Intent::Open(tint_ui::model::Link::AboutLyrics));
-        bench.wait("the browser", |_| *shelf.asked.lock().unwrap() == ["https://lrclib.net"]);
+        let (_sender, result) = mpsc::channel();
+        let address = Arc::new(Mutex::new(Some("https://accounts.made.up/sign-in".to_owned())));
+        bench.live.login = Some(Login { result, address, cancel: Default::default(), given_up: Arc::default(), asked: true });
+        bench.state.library.account = Some(Account::Authorizing);
+        bench.send(Intent::GrantConnect);
+        bench.wait("the browser", |_| !shelf.0.lock().unwrap().is_empty());
+        assert_eq!(*shelf.0.lock().unwrap(), ["https://accounts.made.up/sign-in"]);
+        assert!(bench.live.login.is_some() && bench.state.library.account == Some(Account::Authorizing), "the sign-in was begun anew");
     }
 
     #[test]
-    fn an_install_that_fails_says_why() {
-        let shelf = Shelf { refuses: Some("No room left (made up)"), ..Shelf::default() };
-        let mut bench = Bench::on(Vault::default(), Arc::new(shelf));
-        bench.send(Intent::InstallEngine);
-        bench.wait("the reason", |bench| bench.state.engine.trouble.is_some());
-        assert_eq!(bench.state.engine.trouble.as_deref(), Some("No room left (made up)"));
-        assert_eq!((bench.state.engine.installing, &bench.state.engine.found), (false, &None));
-        // The next try starts clean.
-        bench.send(Intent::InstallEngine);
-        assert_eq!((bench.state.engine.installing, &bench.state.engine.trouble), (true, &None));
+    fn a_link_opens_its_page() {
+        use tint_ui::model::Link;
+        let shelf = Arc::new(Shelf::default());
+        let mut bench = Bench::on(Vault::default(), shelf.clone());
+        for link in [Link::AboutLyrics, Link::Hearing] {
+            bench.send(Intent::Open(link));
+            bench.wait("the page", |_| shelf.0.lock().unwrap().pop().is_some_and(|page| page == computer::address(link)));
+        }
+    }
+
+    /// It is there by the time they have their key.
+    #[test]
+    fn the_player_comes_by_itself_once_playing_here_is_being_set_up() {
+        let folder = Folder::new("player");
+        let mut bench = Bench::on(folder.vault(), Arc::new(Shelf::default()));
+        bench.until(&Account::SignedOut(None));
+        assert_eq!(bench.state.engine.found, None);
+        bench.state.welcome.here = true;
+        bench.wait("the player", |bench| bench.state.engine.found.as_deref() == Some("1.0") && !bench.state.engine.fetching);
+        assert_eq!(fs::read_dir(folder.0.join("Rune/Caches/Soloist")).unwrap().count(), 2, "the player, and what is known of it");
     }
 
     /// Each look at the sound costs something, so it is taken only for a song
@@ -1178,19 +1216,6 @@ mod tests {
         assert!(!wants(&state, here).lacks, "all that comes yet is known");
         state.player.track = Some(song("b"));
         assert!(!wants(&state, here).lacks, "what is known is another song's");
-    }
-
-    fn song(uri: &str) -> Track {
-        Track {
-            uri: uri.into(),
-            name: "Song".into(),
-            artists: Vec::new(),
-            album: None,
-            duration_ms: 200_000.0,
-            explicit: false,
-            art: None,
-            playable: true,
-        }
     }
 
     /// What was heard of a song is there when it plays again, in another run as well.
@@ -1349,9 +1374,8 @@ mod tests {
     }
 
     #[test]
-    fn another_developer_app_ends_the_sign_in_the_last_one_gave() {
+    fn a_developer_apps_id_is_kept_tidied_and_a_wrong_one_isnt_kept() {
         let mut bench = Bench::open(Vault::default());
-        bench.state.developer = developer(None);
         let other = "FEDCBA9876543210fedcba9876543210";
         bench.live.send(&mut bench.state, Intent::ClientId(Some(format!(" {other}\n"))));
         assert_eq!(bench.state.settings.client_id.as_deref(), Some("fedcba9876543210fedcba9876543210"));

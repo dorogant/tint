@@ -38,13 +38,6 @@ fn quad_vertex(@builtin(vertex_index) id: u32) -> Corner {
     return Corner(vec4<f32>(clip.x, -clip.y, 0.0, 1.0), at);
 }
 
-// Pixels from the edge of a box round its middle, less than nothing inside it.
-fn past(from: vec2<f32>, half: vec2<f32>, round: f32) -> f32 {
-    let radius = min(round, min(half.x, half.y));
-    let corner = abs(from) - (half - radius);
-    return length(max(corner, vec2<f32>(0.0))) + min(max(corner.x, corner.y), 0.0) - radius;
-}
-
 @fragment
 fn quad_fragment(in: Corner) -> @location(0) vec4<f32> {
     let half = pane.rect.zw * 0.5;

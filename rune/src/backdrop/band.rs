@@ -188,21 +188,21 @@ struct Painter {
 
 impl Painter {
     /// `None` as well on a card that can't draw it.
-    fn new(card: &Card, behind: Behind, gone: Gone<'_>) -> Option<Painter> {
+    fn new(card: &Card, behind: Behind, gone: Gone<'_>) -> Option<Box<Painter>> {
         let (behind::Look { label, source, field }, clear) = (behind::look(behind), behind.uncovers());
         gpu::sound(&card.device, label, || {
             let mut quads = (!gone()).then(|| Blit::among(&card.device, label, &source, size_of::<Numbers>() as u64, 1 + u32::from(clear)))?;
             for format in card.fit.formats {
                 quads.ready(&card.device, format, card.cache.as_ref());
             }
-            Some(Painter { quads, field, clear })
+            Some(Box::new(Painter { quads, field, clear }))
         })
     }
 }
 
 enum Made {
     NotYet,
-    Ready(Painter),
+    Ready(Box<Painter>),
     /// Its shader can't be made on this card. The version that was there before stays.
     Never,
 }
@@ -249,7 +249,7 @@ pub(crate) struct Bands {
     card: Card,
     /// By `Behind::ALL`. One is made with all that the window opens with, and the others as they are chosen.
     looks: [Made; Behind::ALL.len()],
-    making: Option<Making<Painter>>,
+    making: Option<Making<Box<Painter>>>,
     /// A shader was made since the compositor asked.
     fresh: bool,
     /// The one that is drawn: the chosen one as soon as its shader is there.
@@ -366,7 +366,11 @@ impl Bands {
             on.cover = there.map(f32::round);
         }
         let Some(front) = bands.last().filter(|_| !still) else {
-            self.on.iter_mut().for_each(|on| on.play.calm());
+            for on in &mut self.on {
+                on.play.calm();
+                // Another version is there at once.
+                on.come = 1.0;
+            }
             (self.flight, self.pace) = (None, [0.0; 2]);
             return waits;
         };
@@ -772,17 +776,16 @@ mod tests {
         let Some(mut rig) = Rig::new() else { return };
         let (one, other) = (band(rig.cover("one", |_, _| [60; 3])), band(rig.cover("other", |_, _| [60; 3])));
         let scrolled = Band { rect: [BAND[0], BAND[1] - 70.0, BAND[2], BAND[3]], ..one };
-        let stir = |rig: &mut Rig, bands: &[Band], lamp, still| rig.stir(bands, lamp, still);
         let near = || lamp([120.0, 120.0], false);
-        assert!(!stir(&mut rig, &[one], lamp([120.0, 120.0], true), false));
-        assert!(!stir(&mut rig, &[one], near(), false), "it stands still");
-        assert!(!stir(&mut rig, &[scrolled], near(), false), "the page went by under it");
-        assert!(!stir(&mut rig, &[one], lamp([300.0, 60.0], true), false), "it was put elsewhere");
+        assert!(!rig.stir(&[one], lamp([120.0, 120.0], true), false));
+        assert!(!rig.stir(&[one], near(), false), "it stands still");
+        assert!(!rig.stir(&[scrolled], near(), false), "the page went by under it");
+        assert!(!rig.stir(&[one], lamp([300.0, 60.0], true), false), "it was put elsewhere");
         for (calms, still, why) in [(&[other][..], false, "another page came"), (&[], false, "the page went"), (&[one], true, "motion is off")] {
-            stir(&mut rig, &[one], lamp([300.0, 60.0], true), false);
-            assert!(stir(&mut rig, &[one], near(), false) && rig.lights.stirred());
-            assert!(!stir(&mut rig, calms, near(), still) && !rig.lights.stirred(), "{why}, and it goes on");
-            assert!(!stir(&mut rig, &[one], near(), false), "{why}, and it was there again afterwards");
+            rig.stir(&[one], lamp([300.0, 60.0], true), false);
+            assert!(rig.stir(&[one], near(), false) && rig.lights.stirred());
+            assert!(!rig.stir(calms, near(), still) && !rig.lights.stirred(), "{why}, and it goes on");
+            assert!(!rig.stir(&[one], near(), false), "{why}, and it was there again afterwards");
         }
     }
 
@@ -826,6 +829,24 @@ mod tests {
                 assert_eq!([left, right], [0.0; 2], "{behind:?} shows past the glass");
             }
         }
+    }
+
+    /// Nothing comes in where nothing may move.
+    #[test]
+    fn a_version_chosen_with_motion_off_is_there_at_once() {
+        let Some(mut rig) = Rig::new() else { return };
+        let glass = [band(Of::Mesh([0x103060, 0x2060c0, 0x4080ff, 0x102040], 3))];
+        rig.lights.ready(Behind::Blocks);
+        let mut shown = |behind| {
+            let mut heading = Heading::default();
+            heading.behind = behind;
+            rig.lights.stir(&glass, heading, None, None, FRAME, true);
+            let first = rig.draw(&glass, 0.0).0;
+            (0..60).for_each(|_| _ = rig.lights.stir(&glass, heading, None, None, FRAME, true));
+            assert!(rig.draw(&glass, 0.0).0 == first, "{behind:?} is still coming in");
+            first
+        };
+        assert!(shown(Behind::Wave) != shown(Behind::Blocks), "the version before is still there");
     }
 
     /// A page is seen going as the next one comes.

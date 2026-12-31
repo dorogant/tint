@@ -56,14 +56,7 @@ impl Program {
             return Err(Problem::NotNewer);
         }
         let new = self.beside("new");
-        let written = patiently(|| {
-            let mut file = File::create(&new)?;
-            file.write_all(&fresh)?;
-            file.sync_all()
-        });
-        let full = |error: io::Error| matches!(error.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded);
-        let written = written.map_err(|error| if full(error) { Problem::NoRoom } else { Problem::NotWritable });
-        let placed = written.and_then(|()| self.exchange(|from, to| patiently(|| fs::rename(from, to))));
+        let placed = written(&new, &fresh).and_then(|()| self.exchange(|from, to| fs::rename(from, to)));
         // It is in the way now, unless it is the only one there is.
         if placed.is_err() && self.exe.exists() {
             let _ = fs::remove_file(new);
@@ -71,15 +64,15 @@ impl Program {
         placed
     }
 
-    /// Has the new file take this one's name, once that is free. If it can't, this one gets it
-    /// back: whatever stops this, there is a Tint where the listener looks for it.
+    /// Has the new file take this one's name, once that is free. While something holds one of the two this one has its
+    /// name back: Tint may be closed meanwhile, and whatever stops this, there is a Tint where the listener looks for it.
     pub fn exchange(&self, rename: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), Problem> {
-        let old = self.beside("old");
-        rename(&self.exe, &old).map_err(|_| Problem::Refused)?;
-        rename(&self.beside("new"), &self.exe).map_err(|_| {
-            let _ = rename(&old, &self.exe);
-            Problem::Refused
-        })
+        let (old, new) = (self.beside("old"), self.beside("new"));
+        let exchanged = patiently(|| {
+            rename(&self.exe, &old)?;
+            rename(&new, &self.exe).inspect_err(|_| _ = patiently(|| rename(&old, &self.exe)))
+        });
+        exchanged.map_err(|_| Problem::Refused)
     }
 
     /// A name in the same folder that is nobody else's: `Tint.exe.old-4242`. With this process's
@@ -115,7 +108,7 @@ impl Install for Program {
         // Found out by doing it. A folder's own list of who may do what says nothing of a
         // scanner, or of the folders Windows guards against ransomware.
         let trial = self.beside("new");
-        File::create(&trial).map_err(|_| Problem::NotWritable)?;
+        File::create(&trial).map_err(Problem::writing)?;
         let _ = fs::remove_file(trial);
         Ok(())
     }
@@ -137,7 +130,18 @@ impl Install for Program {
     }
 }
 
-fn patiently(mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+/// Writes a program that is to take another's place, all of it on the disk before anything goes by its name.
+pub fn written(place: &Path, program: &[u8]) -> Result<(), Problem> {
+    let write = || {
+        let mut file = File::create(place)?;
+        file.write_all(program)?;
+        file.sync_all()
+    };
+    patiently(write).map_err(Problem::writing)
+}
+
+/// Does something to a file that a virus scanner may have open.
+pub fn patiently(mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     // Access denied is one of Windows' words for it. The other two have no kind of their own:
     // somebody else is using the file, and somebody else has locked a part of it.
     let held = |error: &io::Error| error.kind() == ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(32 | 33));

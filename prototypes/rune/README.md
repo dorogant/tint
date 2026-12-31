@@ -17,12 +17,12 @@ A scene is the window in one state; `src/main.rs` lists them. `--at` is the seco
 
 | Environment | What it does |
 |---|---|
-| `TINT_SIZE=standard` or `large` | the interface's size, which is Compact otherwise |
+| `TINT_SIZE=standard` | the interface's size: also `small`, `large`, `larger` and `huge`, and Compact otherwise |
 | `TINT_LANGUAGE=uk` | Ukrainian instead of English |
 | `TINT_BOARD=1` | every material on one page instead of Tint |
-| `TINT_FACE=serif`, `TINT_LINES=words.txt` | what the lyrics are set in (also `classic`, `rounded` and `wide`), and other words for them |
+| `TINT_FACE=serif`, `TINT_LINES=words.txt` | what the lyrics are set in (also `modern`, `classic` and `wide`, and rounded otherwise), and other words for them |
 | `TINT_PLAYHEAD=ridge` | what the song's line on Now Playing is: also `sand`, `string`, `prism` and `mercury`, and `dots` otherwise |
-| `TINT_BACKDROP=mercury` | one background alone: also `prism`, `fluid`, `beams`, `rain`, `highway`, `chladni` and `gradient` |
+| `TINT_BACKDROP=mercury` | one background alone: also `prism`, `fluid`, `beams`, `side-window`, `train`, `chladni` and `gradient` |
 | `TINT_SONG=3`, `TINT_STILL=1` | with `TINT_BACKDROP`: the colours of the fourth song's cover, and Reduce Motion |
 
 A picture has glass, metal and backgrounds in it as this computer's GPU draws them. It can't show motion, what that costs, the window's frame, or what Windows makes of any of it.

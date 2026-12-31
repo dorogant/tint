@@ -226,7 +226,7 @@ fn weight(power: f32, pitch: f32, fundamental: f32) -> f32 {
 }
 
 /// The plate as the song has it moving.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Musical {
     /// The tones ringing now, in Hz, and how much of the plate's motion each has.
     pub pitch: [f32; VOICES],
@@ -253,35 +253,8 @@ pub(crate) struct Musical {
     pub glint: f32,
     pub energy: f32,
     loudness: f32,
-    since_throw: f32,
-}
-
-impl Default for Musical {
-    fn default() -> Musical {
-        Musical {
-            pitch: [0.0; VOICES],
-            power: [0.0; VOICES],
-            notes: PitchHistory::default(),
-            focus: [0.0; VOICES],
-            heard: [0.0; VOICES],
-            rest: 0.0,
-            rest_heard: 0.0,
-            drive: 0.0,
-            hop: 0.0,
-            pressure: Spring::default(),
-            scatter: 0.0,
-            wash: 0.0,
-            hiss: 0.0,
-            dynamics: Dynamics::default(),
-            burst: 0.0,
-            melody: 0.0,
-            harmony: 0.0,
-            glint: 0.0,
-            energy: 0.0,
-            loudness: 0.0,
-            since_throw: 10.0,
-        }
-    }
+    /// None before the first throw, which may come at once.
+    since_throw: Option<f32>,
 }
 
 impl Musical {
@@ -358,9 +331,9 @@ impl Musical {
         let tones: f32 = partials.amplitude.iter().map(|amplitude| amplitude * amplitude).sum();
         self.hiss = BeatDetector::smoothstep(0.25, 0.85, pulse.high) * noise / (noise + tones).max(1e-10) * react.min(1.0);
         let returned = self.dynamics.update(pulse, self.loudness);
-        let thrown = returned && react > 0.0 && self.since_throw >= THROW_INTERVAL;
+        let thrown = returned && react > 0.0 && self.since_throw.is_none_or(|since| since >= THROW_INTERVAL);
         if thrown {
-            self.since_throw = 0.0;
+            self.since_throw = Some(0.0);
             self.burst = react.min(1.5);
             self.hop = self.hop.max(1.8 * self.burst);
         }
@@ -414,7 +387,7 @@ impl Musical {
         self.wash += (self.hiss - self.wash) * BeatDetector::rate(dt, if self.hiss > self.wash { 0.11 } else { 0.32 });
         self.hop *= (-dt / 0.07).exp();
         self.glint *= (-dt / 0.06).exp();
-        self.since_throw += dt;
+        self.since_throw = self.since_throw.map(|since| since + dt);
     }
 
     /// Each voice's share of the plate's motion, and the share that has no figure.

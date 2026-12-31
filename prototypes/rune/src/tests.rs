@@ -4,13 +4,17 @@ use super::*;
 use crate::fixture::Fixture;
 use rune::{App, AppSpec, Cx, El, Env, Key, KeyEvent, Mods, PopupEntry, Runtime};
 use std::cell::Cell;
-use tint_ui::app::{Intent, MIN_SIZE, SIZE};
+use tint_ui::app::{Intent, MIN_SIZE, SIZE, State};
 use tint_ui::model::{Loadable, Play};
 use tint_ui::navigation::Service;
 use tint_ui::stats::Period;
 use tint_ui::transport::Playback;
 
 // One file per part of the interface, so each can grow without the others.
+mod advert;
+mod aloud;
+mod alike;
+mod astray;
 mod backdrop;
 mod bar;
 mod controls;
@@ -18,6 +22,7 @@ mod editing;
 mod equalizer;
 mod evening;
 mod gleam;
+mod hands;
 mod keys;
 mod library;
 mod names;
@@ -27,6 +32,8 @@ mod releases;
 mod search;
 mod settings;
 mod shed;
+mod sidebar;
+mod size;
 mod stage;
 mod stats;
 mod toolbar;
@@ -43,10 +50,32 @@ fn open(size: (f32, f32), scale: f32) -> Runtime<Tint> {
     runtime
 }
 
-fn tap(runtime: &mut Runtime<Tint>, key: &str) {
+fn tap<S>(runtime: &mut Runtime<S>, key: &str) {
     let ([x, y, w, h], _) = runtime.presented(key).unwrap_or_else(|| panic!("missing {key}"));
     runtime.pointer_down(x + w / 2.0, y + h / 2.0);
     runtime.pointer_up(x + w / 2.0, y + h / 2.0);
+    runtime.frame(FRAME);
+}
+
+fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
+    runtime.key(KeyEvent { key, mods });
+    runtime.frame(FRAME);
+}
+
+/// The same with nothing held.
+fn key(runtime: &mut Runtime<Tint>, key: Key) {
+    press(runtime, key, Mods::default());
+}
+
+fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
+    for _ in 0..(seconds / FRAME).round() as usize {
+        runtime.frame(FRAME);
+    }
+}
+
+/// What the next poll brings, as another thread's answer would.
+fn arrives(runtime: &mut Runtime<Tint>, news: impl FnOnce(&mut State) + 'static) {
+    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(news));
     runtime.frame(FRAME);
 }
 
@@ -60,12 +89,16 @@ fn right(runtime: &mut Runtime<Tint>, key: &str) {
 
 /// What the open menu offers, by id. Nothing where none is open.
 fn offered(runtime: &Runtime<Tint>) -> Vec<String> {
-    let entries = runtime.popup_menu().map_or(&[][..], |menu| menu.entries());
+    let entries = runtime.state.browse.song_menu().or_else(|| runtime.popup_menu()).map_or(&[][..], |menu| menu.entries());
     entries.iter().filter_map(|entry| if let PopupEntry::Item(item) = entry { Some(item.id().to_owned()) } else { None }).collect()
 }
 
 /// Picks from the open menu.
 fn pick(runtime: &mut Runtime<Tint>, id: &str) {
+    if runtime.state.browse.song_menu().is_some() {
+        tap(runtime, &format!("song-action-{id}"));
+        return;
+    }
     runtime.resolve_popup(Some(id)).unwrap_or_else(|_| panic!("{id} can't be picked from {:?}", offered(runtime)));
     runtime.frame(FRAME);
 }

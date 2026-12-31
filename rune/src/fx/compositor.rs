@@ -7,8 +7,8 @@
 //! for any of it: a slot that Rune moves on a spring or a `Tween` carries its material along.
 
 use super::{
-    BACKDROP, BAND, CLEAR, CRYSTAL, DEPTH, EDGED, FLIP, FROSTED, GLASS, GLIMPSE, GLOSS, GLOW, Glow, MESH, METAL,
-    MISTED, OWN_PALETTE, PLAYHEAD, PULSE, RIBS, RIPPLE, RIPPLE_LIFE, SHED, SHEER, Scene, VEIL, both, channels, flow_of, hex, layer,
+    BACKDROP, BAND, BARS, CLEAR, CRYSTAL, DEPTH, EDGED, FLIP, FROSTED, GLASS, GLIMPSE, GLOSS, GLOW, MESH, METAL,
+    MISTED, OWN_PALETTE, PILL, PLAYHEAD, PULSE, RIBS, RIPPLE, RIPPLE_LIFE, SHED, SHEER, Scene, VEIL, both, channels, flow_of, hex, layer,
     metal_of, packed, plate,
 };
 use crate::app::{State, Tint};
@@ -20,25 +20,33 @@ use crate::backdrop::flip::{self, Flips};
 use crate::backdrop::frost::{self, Frost};
 use crate::backdrop::gloss::{Gloss, Glosses};
 use crate::backdrop::gpu::{self, Blit, Canvas, Part, Place};
+use crate::backdrop::bars::{Bars, Sounds};
 use crate::backdrop::halo::{self, Halo, Halos};
 use crate::backdrop::making::Making;
 use crate::backdrop::mesh::{Flow, Mesh, Meshes};
-use crate::backdrop::pane::{self, Pane, Panes};
+use crate::backdrop::pane::{self, Cut, Pane, Panes};
+use crate::backdrop::pill::{self, Pill, Pills};
 use crate::backdrop::playhead::{self, Line, Of, Playheads};
 use crate::backdrop::shed::{Drops, Row};
-use crate::backdrop::tiles::{Tile, Tiles};
+use crate::backdrop::tiles::{Cast, Tile, Tiles};
 use crate::backdrop::{self, Backdrop, SpectrumFrame, Stage};
 use crate::library::gleam;
+use crate::stats::DOTS;
 use crate::navigation::Surface;
 use crate::pace::Pace;
 use crate::player::wave;
 use crate::playing::{strip, turn};
 use crate::settings::{Behind, CoverShape, Heading};
-use crate::transport::Playback;
 use rune::compose::{CacheTrim, Compositor, CpuFrame, Frame};
 use rune::render::{EffectPhase, EffectSite, Instance, KIND_EFFECT};
 use rune_fx::{DistortParams, Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, Shape};
 use std::thread::{self, JoinHandle};
+
+/// Lit by less than this the lamp the pointer carries isn't seen, for the pointer has gone elsewhere.
+const DARK: f32 = 0.02;
+
+/// Seconds that what `rune-fx` draws takes to come in, in a window that was there before its shaders.
+const COMING: f32 = 0.28;
 
 /// The compositor: every effect slot in the frame gets its material.
 /// `app::window` attaches it; nothing else needs to know it exists.
@@ -56,6 +64,8 @@ pub struct Gfx {
     /// It is wanted as soon as the display takes one. Otherwise `pace` says when.
     hurried: bool,
     pace: Pace,
+    /// What a hand stirred up settles, with the hand gone.
+    settles: bool,
     /// Whether it draws with slow graphics, once it has looked.
     slow: Option<bool>,
     /// The processor has painted the window's first picture.
@@ -65,6 +75,7 @@ pub struct Gfx {
     /// The live backgrounds, and how much the window darkens its own.
     stage: Stage,
     dusk: backdrop::Dusk,
+    waited_for: usize,
 }
 
 /// Whether these graphics are slow: the ones in the processor of a laptop with Windows, which
@@ -90,6 +101,11 @@ impl Gfx {
         self.stage.behind_size()
     }
 
+    /// How many pictures the live backgrounds have been given so far.
+    pub fn backdrops_drawn(&self) -> u64 {
+        self.stage.drawn_so_far()
+    }
+
     /// The live backgrounds something is kept on the GPU for now, besides their shaders.
     pub fn backdrops_kept(&self) -> Vec<backdrop::Backdrop> {
         self.stage.kept()
@@ -105,6 +121,12 @@ impl Gfx {
         self.cache.is_some()
     }
 
+    /// How many shaders the window's own thread has made in the middle of a picture since the materials were there. It
+    /// stands still for each, and for up to a second where the graphics card's driver has never seen it.
+    pub fn shaders_waited_for(&self) -> usize {
+        self.waited_for
+    }
+
     /// Sees to it that there is what the materials are drawn with. False while it is made: a window
     /// that is there already doesn't stand still for the second Direct3D may take over it.
     fn make_ready(&mut self, f: &mut Frame<'_, Tint>, fit: gpu::Fit, plan: &Plan, behind: Option<Backdrop>) -> bool {
@@ -118,7 +140,7 @@ impl Gfx {
         let opens = Opens { line, heading: f.rt.state.settings.heading.behind, first: First::of(plan) };
         if self.opened {
             let warming = self.warming.take().filter(|warming| warming.fit == fit);
-            match warming.or_else(|| Warming::start(card.clone(), plan.layers.clone(), opens, behind.and_then(Backdrop::live))) {
+            match warming.or_else(|| Warming::start(card.clone(), opens, behind.and_then(Backdrop::live))) {
                 Some(warming) if !warming.is_through() => {
                     self.warming = Some(warming);
                     return false;
@@ -134,7 +156,7 @@ impl Gfx {
         }
         if self.cache.is_none() {
             // Whoever waits for the first picture has all of it.
-            self.cache = Some(Cache::new(&card, f.encoder, &plan.layers, Opens { first: First::ALL, ..opens }));
+            self.cache = Some(Cache::new(&card, f.encoder, Opens { first: First::ALL, ..opens }));
         }
         f.note_pipeline_compiled();
         true
@@ -148,7 +170,7 @@ impl Gfx {
         let state: &State = &f.rt.state;
         let (visible, still) = (state.visible, state.still.get());
         let watched = state.watched();
-        let alive = watched && state.player.transport.playback == Playback::Playing;
+        let alive = state.flows();
         if alive {
             self.phase += step;
         }
@@ -159,6 +181,8 @@ impl Gfx {
         self.pace.draws(state.is_show(), slow);
         // What the analyzer said since the last frame moves the visualizer and the live backgrounds.
         let heard = state.hearing.take();
+        let disc = f.rt.presented("disc").filter(|_| state.nav.surface() == Surface::NowPlaying);
+        state.meter.stands_round(disc.map(|([x, y, w, h], _)| ([x + w / 2.0, y + h / 2.0], w / 2.0)));
         let sounding = state.meter.step(&heard, step as f32, alive, still) && visible;
         let settings = &state.settings;
         let swaying = alive && state.nav.surface() == Surface::NowPlaying && settings.cover == CoverShape::Card && settings.cover_motion;
@@ -184,7 +208,7 @@ impl Gfx {
         }
         // A wave crosses the whole window in a second, on whichever page it was sent.
         let ripple = state.ripple.clone();
-        self.hurried = state.hurries() || ripple.is_some() || walking || sheds || dealing || coin.is_some() || self.cache.as_ref().is_some_and(|cache| cache.bands.stirred());
+        self.hurried = state.hurries() || ripple.is_some() || walking || sheds || dealing || coin.is_some() || state.meter.leans() || !self.settles && self.cache.as_ref().is_some_and(|cache| cache.bands.stirred());
         // At this page's own pace they wait for the picture that `Pace` asks for: shown now, they
         // would ask for one at the next refresh. What has come to rest is shown at rest.
         if self.hurried || !(sounding || swaying) {
@@ -204,6 +228,7 @@ impl Gfx {
         let feed = backdrop::Feed {
             dt: step as f32,
             refresh: self.pace.refresh(),
+            asked: self.pace.asked(),
             alive,
             still,
             wanted: wanted.map(|color| color.map(|channel| channel / 255.0)),
@@ -218,7 +243,9 @@ impl Gfx {
             clear: false,
             dusk: [0.0; 4],
             slow,
+            gradient: None,
         };
+        let there = |kind: Backdrop| f.rt.presented(&format!("backdrop-{}", kind.name())).map(|(_, there)| there);
         let moment = Moment {
             now,
             step,
@@ -233,12 +260,14 @@ impl Gfx {
             heading: settings.heading,
             // Settings lies over the page, and the heading in small there over that one's.
             cover: f.rt.presented(gleam::TRIED).or_else(|| f.rt.presented("library-cover")).map(|(place, _)| place),
-            lamp: f.rt.presented(gleam::LAMP).map(|([x, y, ..], lit)| band::Lamp { at: [x, y], lit, put: state.browse.gleam.was_put() }),
-            over: [gleam::Over::Heading, gleam::Over::Tiles].map(|over| state.browse.gleam.is_over(over)),
-            tile: state.browse.gleam.pointer(gleam::Over::Tiles),
+            lamps: [gleam::Over::Heading, gleam::Over::Tiles]
+                .map(|over| f.rt.presented(over.key()).map(|([x, y, ..], lit)| band::Lamp { at: [x, y], lit, put: state.browse.gleam.was_put(over) })),
+            hand: state.browse.gleam.hand(),
             coin,
             row,
             chosen: settings.background.now.kind,
+            come: there(settings.background.now.kind).unwrap_or(1.0),
+            gradient: there(Backdrop::Gradient).unwrap_or(0.0),
             scene: Scene { phase: self.phase as f32, waiting: self.waiting as f32, palette: shown.map(packed) },
             ripple: ripple.and_then(|(key, began)| {
                 let age = now - began;
@@ -246,6 +275,9 @@ impl Gfx {
                 (0.0..RIPPLE_LIFE).contains(&age).then_some(([x + w / 2.0, y + h / 2.0], age as f32))
             }),
         };
+        let dots = f.rt.presented(DOTS).map(|(place, _)| place);
+        let lamp = moment.lamps[1].filter(|_| !still).zip(dots);
+        state.walk.lamp(lamp.map(|(lamp, [x, y, ..])| ([lamp.at[0] - x, lamp.at[1] - y], lamp.lit)));
         (moment, feed)
     }
 }
@@ -277,15 +309,21 @@ impl Compositor<Tint> for Gfx {
         let _ = f.draw_ui_with(&mut plate::paint);
     }
 
-    /// Nobody can see the window. What is as large as it goes: 3 to 25 MB of the live background's.
+    /// Rune lets go of its copy of the window once that has rested for two seconds, and so must what has read it: 29 MB at
+    /// 3420x2146. Where nobody can see the window (`all`), what is as large as it goes too: 3 to 25 MB of the live
+    /// background's.
     fn trim_caches(&mut self, trim: CacheTrim) -> bool {
-        if !matches!(trim, CacheTrim::Rest { all: true } | CacheTrim::MemoryWarning { all: true }) {
-            return false;
+        let (CacheTrim::Rest { all } | CacheTrim::MemoryWarning { all }) = trim else { return false };
+        if let Some(cache) = &mut self.cache {
+            cache.forget();
+            if all {
+                cache.rest();
+            }
+        }
+        if !all {
+            return true;
         }
         self.stage.rest();
-        if let Some(cache) = &mut self.cache {
-            cache.rest();
-        }
         for clock in [&mut self.phase, &mut self.waiting] {
             if *clock > backdrop::HOUR {
                 *clock = 0.0;
@@ -320,36 +358,57 @@ impl Compositor<Tint> for Gfx {
             (self.flowing, self.hurried) = (true, true);
             return draw_flat(f, f.target);
         }
+        let made = gpu::MADE_HERE.get();
         self.dawn = self.dawn.take().filter(|dawn| dawn.left > 0.0 && dawn.canvas.size == plan.layers.window && !still);
         if let Some(dawn) = &mut self.dawn {
             dawn.follow(f);
         }
         self.hurried |= self.dawn.is_some();
         let mut moving = plan.moving || darkening || self.dawn.is_some();
-        moving |= self.stage.prepare(f, &plan.behind, &feed, &moment.heard);
         let cache = self.cache.as_mut().expect("made above");
-        let through = cache.late.take_if(|late| late.is_through(step)).and_then(Making::take).is_some();
+        feed.gradient = cache.frost.gradient().map(|(view, _, size)| (Canvas { size, view: view.clone() }, moment.come));
+        moving |= self.stage.prepare(f, &cache.whole, &plan.behind, &feed, &moment.heard);
+        let late = cache.late.take_if(|late| late.is_through(step));
+        let through = late.is_some();
+        if let Some(fx) = late.and_then(Making::take) {
+            (cache.compiled, cache.fx) = (fx.compiled_pipeline_count(), Some(fx));
+        }
         // Nothing but a frame looks whether they are there.
-        moving |= cache.late.is_some() && First::of(&plan).has_some();
+        moving |= cache.late.is_some() && (First::of(&plan).has_some() || !plan.layers.made.is_empty());
+        let coming = cache.comes(&mut plan, step, still);
+        self.hurried |= coming;
+        moving |= coming;
         // The disc isn't there while it turns over: without what draws that it would be gone.
         f.rt.state.turn.can(!slow && cache.late.is_none());
         // What a hand stirs up is drawn as often as the display refreshes, like all that it moves.
-        let lamp = moment.lamp.map(|lamp| band::Lamp { at: lamp.at.map(|side| side * plan.scale), ..lamp });
+        let [lamp, light] = moment.lamps.map(|lamp| lamp.map(|lamp| band::Lamp { at: lamp.at.map(|side| side * plan.scale), ..lamp }));
         let cover = moment.cover.map(|place| place.map(|side| side * plan.scale));
-        let stirred = cache.bands.stir(&plan.bands, moment.heading, lamp.filter(|_| moment.over[0]), cover, step, still) && moment.visible;
-        let tile = moment.tile.map(|at| at.map(|side| side * plan.scale));
-        let stirred = stirred | (cache.tiles.follow(&plan.tiles, tile, step) && moment.visible);
-        self.hurried |= stirred;
+        let stirred = cache.bands.stir(&plan.bands, moment.heading, lamp, cover, step, still) && moment.visible;
+        let hand = moment.hand.map(|at| at.map(|side| side * plan.scale));
+        let lights = cache.tiles.follow(&plan.tiles, hand, step) && moment.visible;
+        // The dots on Stats are drawn by Rune, and only the lamp is ours.
+        let dots = f.rt.presented(DOTS).filter(|_| f.rt.state.settings.pointer.stats).map(|([x, y, w, h], _)| [x, y, x + w, y + h]);
+        f.rt.state.browse.gleam.shows(plan.tiles.iter().map(|tile| tile.seen().map(|side| side / plan.scale)).chain(dots));
+        // Once the hand has gone it settles for a second or more, and goes by the pace of a page that is there to be
+        // watched. A display of 144 had the whole window drawn 144 times a second for it, over the pointer's next errand.
+        self.settles = stirred && !lights && lamp.is_none_or(|lamp| lamp.lit < DARK) && !self.pace.has_every_refresh();
+        let stirred = stirred || lights;
+        if self.settles {
+            self.pace.draws(true, slow);
+        }
+        self.hurried |= stirred && !self.settles;
         moving |= stirred;
-        moving |= cache.prepare(f, &mut plan, &self.stage, &moment, lamp.filter(|_| moment.over[1]), feed.dusk);
+        moving |= cache.prepare(f, &mut plan, &self.stage, &moment, light, feed.dusk);
         moving |= cache.draw(f, &plan, &self.stage, step, still) && moment.visible;
         self.flowing = moving || moment.stirring;
-        self.pace.drawn(moment.now, self.flowing && !self.hurried, self.flowing && self.hurried);
+        self.pace.drawn(moment.now, self.flowing && !self.hurried, self.flowing && self.hurried, f64::from(self.stage.since()));
         if let Some(dawn) = &mut self.dawn {
             dawn.lay(f, &mut cache.whole, step);
         }
-        let compiled = cache.fx.compiled_pipeline_count();
-        if std::mem::replace(&mut cache.compiled, compiled) != compiled || through || cache.playheads.is_fresh() || cache.bands.is_fresh() {
+        let compiled = cache.fx.as_ref().map_or(0, FxRenderer::compiled_pipeline_count);
+        let more = compiled - std::mem::replace(&mut cache.compiled, compiled);
+        self.waited_for += gpu::MADE_HERE.get() - made + more;
+        if more > 0 || through || cache.playheads.is_fresh() || cache.bands.is_fresh() {
             f.note_pipeline_compiled();
         }
     }
@@ -369,22 +428,24 @@ struct Moment {
     heard: Vec<SpectrumFrame>,
     /// Something moves that no slot shows: the visualizer, the card, the dots on Stats, the window's colours.
     stirring: bool,
-    /// How large a point of the smallest interface is here, how wide a rib of the light behind a heading, the lamp
-    /// the pointer carries behind it, and where the cover on it is, all in points.
+    /// How large a point of the smallest interface is here, how wide a rib of the light behind a heading, the lamps
+    /// the pointer carries behind it and over the rest of the library, and where the cover on it is, all in points.
     unit: f32,
     rib: f32,
-    lamp: Option<band::Lamp>,
-    /// Whether that is behind a heading or behind Home's tiles, and where the pointer is on those.
-    over: [bool; 2],
-    tile: Option<[f32; 2]>,
+    lamps: [Option<band::Lamp>; 2],
+    /// Where the pointer is in the library.
+    hand: Option<[f32; 2]>,
     cover: Option<[f32; 4]>,
     /// The playing disc, while it turns over.
     coin: Option<turn::Side>,
     /// The row of Songs in the sidebar, in points, if it is in sight.
     row: Option<[f32; 4]>,
     heading: Heading,
-    /// The background the listener chose.
+    /// The background the listener chose, and how much of it is there, 0 to 1, as it takes the place of the last.
     chosen: Backdrop,
+    come: f32,
+    /// How much of the gradient is there, whether it comes, stays or leaves.
+    gradient: f32,
     scene: Scene,
     /// The wave on its way across the window: where it began, and how long ago.
     ripple: Option<([f32; 2], f32)>,
@@ -407,8 +468,10 @@ struct Slot {
     clip: [f32; 4],
     radius: f32,
     scale: f32,
-    /// The corner radius of what it is cut to, where that is no more than round.
-    cut: Option<f32>,
+    /// How what it is cut to ends, where the shaders here can draw that.
+    cut: Option<Cut>,
+    /// How much of it is there, where it fades by itself (`fx::live`).
+    share: f32,
 }
 
 impl Slot {
@@ -418,10 +481,10 @@ impl Slot {
 
     /// The light round a disc in the cover's colours, if that is what this is.
     fn halo(&self) -> Option<Halo> {
-        let [style, color, strength, reach] = self.data;
+        let [color, strength, reach, _] = self.data;
         let round = self.radius * 2.0 > self.rect[2].max(self.rect[3]) - 1.0;
-        let own = style == Glow::Aura as u32 as f32 && color < 0.0;
-        (own && round).then_some(Halo { rect: self.rect, clip: self.clip, cut: self.cut?, scale: self.scale, wide: 1.0, strength, reach })
+        let cut = self.cut?.sharp()?;
+        (color < 0.0 && round).then_some(Halo { rect: self.rect, clip: self.clip, cut, scale: self.scale, wide: 1.0, strength, reach, side: [0.0; 3] })
     }
 }
 
@@ -444,7 +507,8 @@ fn painted(f: &mut Frame<'_, Tint>) -> Vec<Slot> {
             clip: instance.clip,
             radius: radius * scale,
             scale,
-            cut: pane::cut(instance.fade),
+            cut: Cut::of(instance.fade),
+            share: instance.fill[3],
         }
     };
     paint.instances.iter().enumerate().filter(|(_, instance)| instance.params[1] == KIND_EFFECT).map(slot).collect()
@@ -475,6 +539,8 @@ enum Piece {
     Layer(usize),
     /// One of the plain panes, by its own.
     Pane(usize),
+    /// The glass of a small control.
+    Pill(usize),
     /// The playing cover's copy on one of the pages it lies on.
     Depth(usize),
     /// The light behind a page's heading.
@@ -493,7 +559,9 @@ enum Piece {
     Line(usize),
     /// The light round the playing disc.
     Halo(usize),
-    /// The light of a cover in its tile on Home.
+    /// The bars beside what plays.
+    Bars(usize),
+    /// The light of what the pointer is on.
     Ribs(usize),
     /// The playing disc as it turns over.
     Flip,
@@ -505,7 +573,7 @@ enum Piece {
 #[derive(Clone, Copy)]
 enum Ground {
     Live(Backdrop),
-    Mesh(Flow),
+    Mesh,
 }
 
 impl Ground {
@@ -513,7 +581,7 @@ impl Ground {
     fn pictured<'a>(self, stage: &'a Stage, frost: &'a Frost) -> Option<(&'a rune_gpu::TextureView, u64, [u32; 2])> {
         match self {
             Ground::Live(kind) => stage.picture(kind),
-            Ground::Mesh(_) => frost.gradient(),
+            Ground::Mesh => frost.gradient(),
         }
     }
 }
@@ -522,7 +590,7 @@ impl Ground {
 const COVERED: f32 = 0.75;
 
 /// The layers of `rune-fx` a frame has in it, and where in a window of so many pixels.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Layers {
     window: [u32; 2],
     made: Vec<FxLayer>,
@@ -543,6 +611,7 @@ struct Plan {
     /// The plain panes, and what each looks through.
     panes: Vec<Pane>,
     through: Vec<u32>,
+    pills: Vec<Pill>,
     pages: Vec<frost::Page>,
     bands: Vec<Band>,
     meshes: Vec<Mesh>,
@@ -552,11 +621,14 @@ struct Plan {
     tiles: Vec<Tile>,
     lines: Vec<Line>,
     halos: Vec<Halo>,
+    sounds: Vec<Bars>,
     /// Where the disc is that turns over, and what it is cut to.
     coin: Option<([f32; 4], [f32; 4])>,
     layers: Layers,
-    /// For each layer that is glass, what it looks through and where it is.
-    glass: Vec<Option<(u32, [f32; 4])>>,
+    /// For each layer that is glass, what it looks through and the plain pane that is as dark, and while that stands
+    /// in for it (`stands_in`) its number among `panes`.
+    glass: Vec<Option<(u32, Pane)>>,
+    films: Vec<Option<usize>>,
     clears: Vec<clear::Glass>,
     /// The live backgrounds' slots: the window's own, and the small ones Visuals shows.
     behind: Vec<backdrop::Slot>,
@@ -564,6 +636,11 @@ struct Plan {
     /// as some of it is still seen.
     ground: Option<Ground>,
     leaving: Option<Ground>,
+    /// The shares of all that fills the window, as far as `stand` was told of it, added up.
+    there: f32,
+    /// The window's gradient and how strong it is laid, whether it is there to stay or leaves, and whatever else
+    /// leaves with it.
+    gradient: Option<(Flow, f32)>,
     /// The slot that fills the window with the first, and the pixels in a point there.
     widest: Option<u32>,
     scale: f32,
@@ -587,14 +664,16 @@ impl Plan {
     }
 
     fn add(&mut self, slot: Slot, moment: &Moment, blob: &dyn Fn(u32) -> Option<[f32; 4]>) {
-        let Slot { index, kind, variant, data, rect, clip, radius, scale, .. } = slot;
+        let Slot { index, kind, variant, data, rect, clip, radius, scale, share, .. } = slot;
+        let round = slot.cut.map_or(0.0, |cut| cut.round);
         match kind {
             BACKDROP => {
                 let kind = Backdrop::of(data[0]);
+                let mut share = share;
                 if slot.fills(self.window()) {
-                    self.stand(Ground::Live(kind), kind == moment.chosen, scale, index);
+                    share = self.stand(Ground::Live(kind), kind == moment.chosen, scale, (index, share));
                 }
-                self.behind.push(backdrop::Slot { index, kind, rect, radius });
+                self.behind.push(backdrop::Slot { index, kind, rect, radius, share });
             }
             DEPTH => {
                 self.at.push((index, Piece::Depth(self.pages.len())));
@@ -604,12 +683,13 @@ impl Plan {
                 let of = if variant == 0 { band::Of::Cover([data[0], data[1]]) } else { band::Of::Mesh(data.map(hex), variant - 1) };
                 self.at.push((index, Piece::Band(self.bands.len())));
                 // Rune cuts it to the page, whose corners are as round as each other.
-                self.bands.push(Band { rect, clip, cut: slot.cut.unwrap_or(0.0), rib: moment.rib * scale, unit: moment.unit * scale, of });
+                self.bands.push(Band { rect, clip, cut: round, rib: moment.rib * scale, unit: moment.unit * scale, of });
             }
             RIBS => {
-                let of = if variant == 0 { band::Of::Cover([data[0], data[1]]) } else { band::Of::Mesh(data.map(hex), variant - 1) };
+                let (seed, cast) = (variant & 0x1ff, Cast::numbered(variant >> 9));
+                let of = if seed == 0 { band::Of::Cover([data[0], data[1]]) } else { band::Of::Mesh(data.map(hex), seed - 1) };
                 self.at.push((index, Piece::Ribs(self.tiles.len())));
-                self.tiles.push(Tile { rect, clip, radius, rib: moment.rib * scale, unit: moment.unit * scale, of });
+                self.tiles.push(Tile { rect, clip, radius, rib: moment.rib * scale, unit: moment.unit * scale, cast, of });
             }
             GLOSS => {
                 self.at.push((index, Piece::Gloss(self.glosses.len())));
@@ -620,10 +700,19 @@ impl Plan {
                 let of = Of::numbered(variant, data[0]);
                 self.lines.push(Line { rect, unit: rect[3] / if of == Of::Caret { wave::BARE } else { playhead::TALL }, of });
             }
+            PILL => {
+                let on = match variant {
+                    CLEAR => pill::Ground::Background,
+                    SHEER => pill::Ground::Pane { veil: data[0] },
+                    _ => pill::Ground::Drawn,
+                };
+                self.at.push((index, Piece::Pill(self.pills.len())));
+                self.pills.push(Pill { rect, radius, clip, cut: round, on });
+            }
             GLASS if variant == CRYSTAL => {
                 let looks = data[0] > 0.5;
                 self.at.push((index, Piece::Crystal(self.crystals.len())));
-                self.crystals.push(Crystal { rect, radius, clip, cut: slot.cut.unwrap_or(0.0), looks });
+                self.crystals.push(Crystal { rect, radius, clip, cut: round, looks });
                 if looks {
                     self.clears.push(clear::Glass { rect, radius, second: None });
                 }
@@ -631,7 +720,8 @@ impl Plan {
             MESH if let Some(cut) = slot.cut => {
                 let flow = flow_of(variant, data, &moment.scene);
                 if data[0] < 0.0 && slot.fills(self.window()) {
-                    self.stand(Ground::Mesh(flow), moment.chosen == Backdrop::Gradient, scale, index);
+                    let strength = self.stand(Ground::Mesh, moment.chosen == Backdrop::Gradient, scale, (index, share));
+                    self.gradient = Some((flow, strength));
                     self.at.push((index, Piece::Ground));
                 } else {
                     self.at.push((index, Piece::Mesh(self.meshes.len())));
@@ -640,7 +730,7 @@ impl Plan {
                 self.moving |= moment.alive;
             }
             // Metal as its slot wears it, wherever that is.
-            METAL if let Some(cut) = slot.cut && data[1] <= 0.0 && data[3] > 0.5 => {
+            METAL if let Some(cut) = slot.cut => {
                 self.at.push((index, Piece::Coin(self.coins.len())));
                 self.coins.push(Coin { rect, radius, clip, cut, scale, metal: metal_of(data, slot.least) });
                 self.moving |= moment.alive;
@@ -650,6 +740,10 @@ impl Plan {
                 self.halos.push(halo);
                 self.moving |= moment.alive;
             }
+            BARS => {
+                self.at.push((index, Piece::Bars(self.sounds.len())));
+                self.sounds.push(Bars { rect, ink: channels(hex(data[0])).map(|channel| channel / 255.0) });
+            }
             FLIP if moment.coin.is_some() => {
                 self.at.push((index, Piece::Flip));
                 self.coin = Some((rect, clip));
@@ -657,9 +751,9 @@ impl Plan {
             SHED => self.at.push((index, Piece::Shed)),
             FLIP => {}
             // Glass without a lit edge or a blob, over something blurred.
-            GLASS if let Some(cut) = slot.cut && data[2] >= 1.0 && data[0] < 1.0 && matches!(variant, MISTED | FROSTED | SHEER) => {
+            GLASS if let Some(cut) = slot.cut.and_then(Cut::sharp) && data[2] >= 1.0 && data[0] < 1.0 && matches!(variant, MISTED | FROSTED | SHEER) => {
                 self.at.push((index, Piece::Pane(self.panes.len())));
-                self.panes.push(Pane { rect, radius, clip, cut, color: veil(), veil: data[1], film: false });
+                self.panes.push(Pane { rect, radius, clip, cut, color: veil(), veil: data[1], film: false, shadow: pane::SHADOW });
                 self.through.push(variant);
             }
             _ => self.add_layer(slot, moment, blob),
@@ -668,7 +762,7 @@ impl Plan {
 
     /// Everything else is `rune-fx`'s to draw.
     fn add_layer(&mut self, slot: Slot, moment: &Moment, blob: &dyn Fn(u32) -> Option<[f32; 4]>) {
-        let Slot { index, kind, variant, data, rect, .. } = slot;
+        let Slot { index, kind, variant, data, rect, clip, radius, .. } = slot;
         let made = if kind == RIPPLE {
             moment.ripple.map(|(from, age)| {
                 let wave = DistortParams::Shockwave {
@@ -684,10 +778,6 @@ impl Plan {
             })
         } else {
             let second = if kind == GLASS && data[0] >= 1.0 { blob(data[0] as u32) } else { None };
-            if kind == GLASS && variant == CLEAR {
-                let second = second.map(|at| at.map(|value| value * slot.scale));
-                self.clears.push(clear::Glass { rect, radius: slot.radius, second });
-            }
             let second = second.map(|[x, y, w, h]| Shape::rounded(x, y, w, h, w.min(h) / 2.0));
             layer(kind, variant, data, slot.shape, slot.least, second, &moment.scene)
         };
@@ -697,28 +787,45 @@ impl Plan {
         let number = self.layers.made.len();
         // The pictures of the window's background, and the blurred ones, are in display
         // values. What Rune hands over is in whatever the frame blends in.
-        let pictured = kind == GLASS && matches!(variant, CLEAR | MISTED | FROSTED | EDGED | SHEER);
-        self.glass.push((kind == GLASS).then_some((variant, rect)));
+        let pictured = kind == GLASS && matches!(variant, MISTED | FROSTED | EDGED | SHEER);
+        let round = slot.cut.map_or(0.0, |cut| cut.round);
+        let film = Pane { rect, radius, clip, cut: round, color: veil(), veil: data[1], film: true, shadow: pane::SHADOW };
+        self.glass.push((kind == GLASS).then_some((variant, film)));
         self.at.push((index, Piece::Layer(number)));
         self.layers.made.push(made);
         self.layers.slots.push(if pictured { slot.place.backdrop_srgb(true) } else { slot.place });
     }
 
+    /// So much of what `rune-fx` draws is seen, 0 to 1. For the rest of its glass a plain pane stands in, drawn under
+    /// it: the two together are as dark as the glass is alone, and only the light at its edge comes and goes.
+    fn stands_in(&mut self, come: f32) {
+        self.layers.made.iter_mut().for_each(|layer| layer.opacity = come);
+        for glass in &self.glass {
+            self.films.push(glass.map(|_| self.panes.len()));
+            if let Some((looks, film)) = *glass {
+                let veil = film.veil * (1.0 - come) / (1.0 - film.veil * come);
+                self.panes.push(Pane { veil, shadow: film.shadow * (1.0 - come), ..film });
+                self.through.push(looks);
+            }
+        }
+    }
+
     /// Notes what fills the window. Two backgrounds do while one gives way to the next, the one
     /// that leaves painted over the other. The glass goes with the one that was chosen from the
     /// start: it went with the last, and turned a third of a second after everything beside it.
-    fn stand(&mut self, ground: Ground, chosen: bool, scale: f32, index: u32) {
+    ///
+    /// Says how strong to lay it where a `share` of it is there: by how much that is of all there is so far, so that the
+    /// lowest hides the window's own dark. Laid each at its share they let a quarter of it through half way: the window
+    /// went dark and came back while the next one's shaders were made and both showed the same picture.
+    fn stand(&mut self, ground: Ground, chosen: bool, scale: f32, (index, share): (u32, f32)) -> f32 {
+        self.there += share;
         if self.ground.is_some() && !chosen {
             self.leaving = Some(ground);
-            return;
+        } else {
+            self.leaving = self.ground.replace(ground).or(self.leaving);
+            (self.scale, self.widest) = (scale, Some(index));
         }
-        self.leaving = self.ground.replace(ground).or(self.leaving);
-        (self.scale, self.widest) = (scale, Some(index));
-    }
-
-    /// The window's gradient, whether it is there to stay or leaves.
-    fn mesh(&self) -> Option<Flow> {
-        [self.ground, self.leaving].into_iter().flatten().find_map(|ground| if let Ground::Mesh(flow) = ground { Some(flow) } else { None })
+        share / self.there
     }
 
     fn window(&self) -> [f32; 2] {
@@ -733,7 +840,12 @@ impl Plan {
 
     /// Whether any glass in it looks through one of these.
     fn looks_through(&self, these: &[u32]) -> bool {
-        self.through.iter().chain(self.glass.iter().flatten().map(|(looks, _)| looks)).any(|looks| these.contains(looks))
+        let small = self.pills.iter().filter_map(|pill| match pill.on {
+            pill::Ground::Background => Some(&MISTED),
+            pill::Ground::Pane { .. } => Some(&SHEER),
+            pill::Ground::Drawn => None,
+        });
+        self.through.iter().chain(self.glass.iter().flatten().map(|(looks, _)| looks)).chain(small).any(|looks| these.contains(looks))
     }
 
     /// What is drawn at the slot of that index.
@@ -745,10 +857,10 @@ impl Plan {
     /// Where something that shows what is drawn under it is, if `piece` is that.
     fn frosted(&self, piece: Piece) -> Option<[f32; 4]> {
         match piece {
-            Piece::Layer(layer) => self.glass[layer].filter(|(looks, _)| *looks == FROSTED).map(|(_, rect)| rect),
+            Piece::Layer(layer) => self.glass[layer].filter(|(looks, _)| *looks == FROSTED).map(|(_, film)| film.rect),
             Piece::Pane(number) => (self.through[number] == FROSTED && !self.panes[number].film).then(|| self.panes[number].rect),
             Piece::Depth(_) | Piece::Band(_) | Piece::Ground | Piece::Mesh(_) => None,
-            Piece::Coin(_) | Piece::Crystal(_) | Piece::Gloss(_) | Piece::Line(_) | Piece::Halo(_) | Piece::Ribs(_) | Piece::Flip | Piece::Shed => None,
+            Piece::Pill(_) | Piece::Coin(_) | Piece::Crystal(_) | Piece::Gloss(_) | Piece::Line(_) | Piece::Halo(_) | Piece::Bars(_) | Piece::Ribs(_) | Piece::Flip | Piece::Shed => None,
         }
     }
 
@@ -766,10 +878,14 @@ struct Cache {
     fit: gpu::Fit,
     /// What it is all made on, for what is let go of between two frames.
     on: (rune_gpu::Device, rune_gpu::Queue),
-    fx: FxRenderer,
+    /// What draws the lit edge of a switch, light round a shape and rings, once its shaders are there, and how far that
+    /// has come in, 0 to 1.
+    fx: Option<FxRenderer>,
+    come: f32,
     frost: Frost,
     clear: Clear,
     panes: Panes,
+    pills: Pills,
     bands: Bands,
     meshes: Meshes,
     coins: Coins,
@@ -778,10 +894,11 @@ struct Cache {
     tiles: Tiles,
     playheads: Playheads,
     halos: Halos,
+    sounds: Sounds,
     flips: Flips,
     drops: Drops,
-    /// The shaders of what the window didn't open with (`First`), on their way.
-    late: Option<Making<()>>,
+    /// The shaders of what the window didn't open with (`First`), on their way, and `rune-fx` with its own.
+    late: Option<Making<FxRenderer>>,
     /// What lays a picture of the whole window over it.
     whole: Blit,
     /// What `EDGED` glass is given to look through: one pixel of the glass's own dark.
@@ -808,6 +925,7 @@ struct First {
     lines: bool,
     bands: bool,
     halos: bool,
+    sounds: bool,
     tiles: bool,
     coin: bool,
     glosses: bool,
@@ -815,41 +933,78 @@ struct First {
     drops: bool,
     /// A gradient in a small picture: behind the window, or behind the heading of a list without a cover.
     fills: bool,
+    /// What lays the window's own over it.
+    ground: bool,
+    /// What `rune-fx` draws. No window that is there waits for that: `Plan::stands_in`.
+    layers: bool,
 }
 
 impl First {
-    const ALL: First = First { lines: true, bands: true, halos: true, tiles: true, coin: true, glosses: true, crystals: true, drops: true, fills: true };
+    const ALL: First = First { lines: true, bands: true, halos: true, sounds: true, tiles: true, coin: true, glosses: true, crystals: true, drops: true, fills: true, ground: true, layers: true };
 
     fn of(plan: &Plan) -> First {
         First {
             lines: !plan.lines.is_empty(),
             bands: !plan.bands.is_empty(),
             halos: !plan.halos.is_empty(),
+            sounds: !plan.sounds.is_empty(),
             tiles: !plan.tiles.is_empty(),
             coin: plan.coin.is_some(),
             glosses: !plan.glosses.is_empty(),
             crystals: !plan.crystals.is_empty(),
             drops: plan.at.iter().any(|(_, piece)| matches!(piece, Piece::Shed)),
-            fills: plan.mesh().is_some() || !plan.bands.is_empty(),
+            fills: plan.gradient.is_some() || !plan.bands.is_empty(),
+            ground: plan.gradient.is_some(),
+            layers: false,
         }
     }
 
     /// Whether anything isn't drawn before its shader is there. What is filled waits for its own.
     fn has_some(self) -> bool {
-        self.lines || self.bands || self.halos || self.tiles || self.coin || self.glosses || self.crystals || self.drops
+        self.lines || self.bands || self.halos || self.sounds || self.tiles || self.coin || self.glosses || self.crystals || self.drops
     }
+}
+
+/// One of each kind of layer that Tint has `rune-fx` draw. The wave of a ripple is drawn by the glass's shader.
+fn samples() -> [FxLayer; 3] {
+    let (scene, shape) = (Scene { phase: 0.0, waiting: 0.5, palette: OWN_PALETTE }, Shape::rounded(0.0, 0.0, 1.0, 1.0, 0.5));
+    let one = |(kind, data)| layer(kind, EDGED, data, shape, 1.0, None, &scene).expect("it draws all of these");
+    [(GLASS, [0.0, 0.5, 0.9, 0.0]), (GLOW, [0.0, 1.0, 1.0, 0.0]), (PULSE, [0.0, 0.0, 1.0, 1.0])].map(one)
+}
+
+/// `rune-fx` with the shaders for all of those there, for both formats, so many kinds of them made `together`. By itself
+/// it makes a shader as something is first drawn with it, and the window stood still for that: for 0.2 s as the page of
+/// lyrics was opened, and for 0.7 s in Settings, on an i7-10510U that had never seen them. So each kind is drawn here once,
+/// where nobody looks. `None` once nobody waits for it.
+fn shaded(card: &gpu::Card, together: usize, gone: gpu::Gone<'_>) -> Option<FxRenderer> {
+    let (device, gpu::Fit { formats, linear, .. }) = (&card.device, card.fit);
+    let mut fx = FxRenderer::with_pipeline_cache(device, formats[0], FxOptions { dither: true }, card.cache.as_ref());
+    fx.add_format(device, formats[1]);
+    fx.set_srgb_blend(!linear);
+    for layers in samples().chunks(together) {
+        if gone() {
+            return None;
+        }
+        // This makes those for the window, and drawing them the ones for a layer in it.
+        fx.prepare(device, &card.queue, &FxFrame { viewport: [1, 1], scale: 1.0, layers, backdrop: None, sources: &[] });
+        if gone() {
+            return None;
+        }
+        let draw = |layer| {
+            let (apart, nothing) = (Canvas::new(device, "fx", [1, 1], formats[1]), rune_gpu::LoadOp::Clear(rune_gpu::Color::TRANSPARENT));
+            card.handing(|encoder| fx.draw_layer_in(&mut gpu::begin(encoder, &apart.view, nothing), formats[1], [0.0; 2], layer));
+        };
+        thread::scope(|threads| (0..layers.len()).for_each(|layer| _ = threads.spawn(move || draw(layer))));
+    }
+    Some(fx)
 }
 
 impl Cache {
     /// Makes the shaders at once, each part's on a thread of its own, since a driver takes tens of
-    /// milliseconds over one: Tint's, and those of `rune-fx` that `layers` need. Of the playhead's that is the one
-    /// that draws the line, and of what is behind a page's heading the version that was chosen. What isn't
-    /// `first` follows by itself.
-    fn new(card: &gpu::Card, encoder: &mut rune_gpu::CommandEncoder, layers: &Layers, Opens { line, heading, first }: Opens) -> Cache {
-        let (device, cache, gpu::Fit { formats, linear, .. }) = (&card.device, card.cache.as_ref(), card.fit);
-        let mut fx = FxRenderer::with_pipeline_cache(device, formats[0], FxOptions { dither: true }, cache);
-        fx.add_format(device, formats[1]);
-        fx.set_srgb_blend(!linear);
+    /// milliseconds over one. Of the playhead's that is the one that draws the line, and of what is behind
+    /// a page's heading the version that was chosen. What isn't `first` follows by itself.
+    fn new(card: &gpu::Card, encoder: &mut rune_gpu::CommandEncoder, Opens { line, heading, first }: Opens) -> Cache {
+        let (device, cache, formats) = (&card.device, card.cache.as_ref(), card.fit.formats);
         let rune_gpu::Color { r, g, b, .. } = gpu::shown(VEIL);
         let dark = rune_gpu::Color { r: r * GLIMPSE, g: g * GLIMPSE, b: b * GLIMPSE, a: GLIMPSE };
         let glimpse = gpu::pixel(device, encoder, "glimpse", dark);
@@ -857,10 +1012,20 @@ impl Cache {
         let (mut crystals, mut glosses, mut meshes) = (Crystals::new(device, encoder), Glosses::new(device, encoder), Meshes::new(device, encoder));
         let (mut playheads, mut halos, mut whole) = (Playheads::new(card), Halos::new(device, encoder), Blit::new(device));
         let (mut tiles, mut flips, mut drops) = (Tiles::new(device), Flips::new(device), Drops::new(device, encoder));
+        let (mut sounds, mut pills) = (Sounds::new(device, encoder), Pills::new(device, encoder));
         let mut later: Vec<gpu::Later> = Vec::new();
-        let (frost, clear) = thread::scope(|threads| {
-            let (frost, clear) = (threads.spawn(|| Frost::new(device, cache)), threads.spawn(|| Clear::new(device, cache)));
+        let (mut frost, clear, fx) = thread::scope(|threads| {
+            let frost = threads.spawn(|| {
+                let mut frost = Frost::new(device, cache);
+                if first.ground {
+                    frost.ready(device, formats, cache);
+                }
+                frost
+            });
+            let clear = threads.spawn(|| Clear::new(device, cache));
+            let fx = first.layers.then(|| threads.spawn(|| shaded(card, samples().len(), &|| false)));
             threads.spawn(|| panes.ready(device, formats, cache));
+            threads.spawn(|| pills.ready(device, formats, cache));
             if first.bands {
                 threads.spawn(|| bands.ready(heading));
             }
@@ -875,8 +1040,9 @@ impl Cache {
             if first.lines {
                 threads.spawn(|| playheads.ready(line));
             }
-            let parts: [(bool, &mut (dyn Part + Send)); 6] = [
+            let parts: [(bool, &mut (dyn Part + Send)); 7] = [
                 (first.halos, &mut halos),
+                (first.sounds, &mut sounds),
                 (first.tiles, &mut tiles),
                 (first.glosses, &mut glosses),
                 (first.crystals, &mut crystals),
@@ -890,46 +1056,74 @@ impl Cache {
                     later.extend(part.later(formats));
                 }
             }
+            // A live background is laid with these, unless the window opened with one.
+            let live = whole.whole_later(formats[0]);
+            if first.layers {
+                threads.spawn(|| live.into_iter().for_each(|make| make(card)));
+            } else {
+                later.extend(live);
+            }
             threads.spawn(|| whole.ready(device, formats[0], cache));
-            fx.prepare_with_slots(device, &card.queue, &layers.frame(), &layers.slots);
-            (frost.join().expect("frost"), clear.join().expect("clear glass"))
+            (frost.join().expect("frost"), clear.join().expect("clear glass"), fx.and_then(|fx| fx.join().expect("rune-fx")))
         });
+        if !first.ground {
+            later.extend(frost.later(formats));
+        }
         if !first.bands {
             bands.soon(heading);
         }
         if !first.lines {
             playheads.soon(line);
         }
-        let nothing = later.is_empty();
         // Asked for together as well: one after another they took 2.9 to 3.1 s after the glass there, like this 1.2 to 1.3.
+        // `rune-fx`'s come behind them, for a page has all but the light at an edge without them, and one by one, for a
+        // window that is closed waits for the one that is being made.
         let make = |card: &gpu::Card, gone: gpu::Gone<'_>| {
             thread::scope(|threads| later.into_iter().for_each(|make| _ = threads.spawn(move || (!gone()).then(|| make(card)))));
-            Some(())
+            shaded(card, 1, gone)
         };
-        let late = if nothing { None } else { Making::start(card.clone(), 0, make) };
-        let (on, compiled) = ((device.clone(), card.queue.clone()), fx.compiled_pipeline_count());
-        Cache { fit: card.fit, on, fx, frost, clear, panes, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, flips, drops, late, whole, glimpse, compiled }
+        // Whoever waits for these waits for all of them.
+        let late = if first.layers { None } else { Making::start(card.clone(), 0, make) };
+        let on = (device.clone(), card.queue.clone());
+        let (come, compiled) = if let Some(fx) = &fx { (1.0, fx.compiled_pipeline_count()) } else { (0.0, 0) };
+        Cache { fit: card.fit, on, fx, come, frost, clear, panes, pills, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, sounds, flips, drops, late, whole, glimpse, compiled }
+    }
+
+    /// Goes on by `step` seconds with what `rune-fx` draws coming in, once that can. True while it does.
+    fn comes(&mut self, plan: &mut Plan, step: f32, still: bool) -> bool {
+        self.come = match self.fx {
+            None => 0.0,
+            // Nobody saw a page without it, or it is there at once with motion off.
+            Some(_) if plan.layers.made.is_empty() || still => 1.0,
+            Some(_) => (self.come + step / COMING).min(1.0),
+        };
+        if self.come < 1.0 {
+            plan.stands_in(self.come * self.come * (3.0 - 2.0 * self.come));
+        }
+        self.fx.is_some() && self.come < 1.0
     }
 
     /// Makes the pictures that what is in the plan looks through, and tells the graphics card of
     /// each piece. True while any of that moves by itself.
-    fn prepare(&mut self, f: &mut Frame<'_, Tint>, plan: &mut Plan, stage: &Stage, moment: &Moment, tile: Option<band::Lamp>, dusk: [f32; 4]) -> bool {
-        let Cache { fit: gpu::Fit { formats, linear, .. }, fx, frost, clear, panes, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, flips, drops, glimpse, .. } = self;
+    fn prepare(&mut self, f: &mut Frame<'_, Tint>, plan: &mut Plan, stage: &Stage, moment: &Moment, light: Option<band::Lamp>, dusk: [f32; 4]) -> bool {
+        let Cache { fit: gpu::Fit { formats, linear, .. }, fx, frost, clear, panes, pills, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, sounds, flips, drops, glimpse, .. } = self;
         let (device, queue, pipelines, linear) = (f.device, f.queue, f.pipeline_cache(), *linear);
         let Moment { visible, still, alive, ref scene, .. } = *moment;
         let (step, mut moving) = (moment.step as f32, false);
         let window = frost::Window { size: plan.layers.window, scale: plan.scale };
-        fx.prepare_with_encoder(device, queue, f.encoder, &plan.layers.frame(), &plan.layers.slots);
+        if let Some(fx) = fx {
+            fx.prepare_with_encoder(device, queue, f.encoder, &plan.layers.frame(), &plan.layers.slots);
+        }
 
         // The background as the glass on it is given it: blurred only when something wants it so.
         let mut work = frost::Work { device, queue, encoder: f.encoder, cache: pipelines.as_ref() };
         meshes.prepare(&mut work, window, linear, &plan.meshes);
-        if let Some(flow) = plan.mesh() {
-            moving |= frost.mesh(&mut work, window, (linear, *formats), flow, meshes, step) && visible;
+        if let Some(gradient) = plan.gradient {
+            moving |= frost.mesh(&mut work, window, (linear, *formats), gradient, meshes, step) && visible;
         }
         let background = match plan.ground {
             Some(Ground::Live(kind)) => stage.picture(kind).map(|(view, version, _)| (kind, version, view.clone())),
-            Some(Ground::Mesh(_)) => frost.gradient().map(|(view, drawn, _)| (Backdrop::Gradient, drawn, view.clone())),
+            Some(Ground::Mesh) => frost.gradient().map(|(view, drawn, _)| (Backdrop::Gradient, drawn, view.clone())),
             None => None,
         };
         let state: &State = &f.rt.state;
@@ -937,7 +1131,7 @@ impl Cache {
         moving |= frost.deepen(&mut work, linear, &plan.pages, playing, step, still) && visible;
         moving |= bands.prepare(&mut work, window, linear, &plan.bands, scene.phase, &state.art, meshes) && alive;
         glosses.prepare(&mut work, window, linear, &plan.glosses, bands);
-        tiles.prepare(&mut work, window, linear, &plan.tiles, tile, &state.art);
+        moving |= tiles.prepare(&mut work, window, linear, &plan.tiles, light, scene.phase, &state.art, meshes) && alive;
         // Where the song is right now, unless its caret is on its way there.
         let caret = plan.lines.iter().find(|line| !matches!(line.of, Of::Sample(..))).and_then(|line| {
             let [x, y, w, h] = f.rt.presented(playhead::CARET)?.0.map(|side| side * plan.scale);
@@ -969,19 +1163,29 @@ impl Cache {
         let pictured = |ground: Ground| ground.pictured(stage, frost);
         // While one background gives way to the next clear glass has them both behind it, as the
         // window beside it does: whatever is still seen of the last.
-        let last = plan.leaving.and_then(|last| {
-            let (_, come) = f.rt.presented(&format!("backdrop-{}", moment.chosen.name()))?;
-            Some((pictured(last)?, 1.0 - come)).filter(|(_, left)| *left > 0.0)
-        });
+        let last = plan.leaving.and_then(|last| Some((pictured(last)?, 1.0 - moment.come))).filter(|(_, left)| *left > 0.0);
         // The gradient is dark enough for words on clear glass as it is.
         let lit = plan.ground.filter(|ground| !plan.clears.is_empty() && (last.is_some() || matches!(ground, Ground::Live(_))));
         let seen = match lit.and_then(pictured) {
             Some(picture) => Some(clear.through(&mut work, window, picture, last, dusk, &plan.clears).clone()),
             None => {
                 clear.rest();
-                background.map(|(.., view)| view)
+                background.as_ref().map(|(.., view)| view.clone())
             }
         };
+        // The blurred picture goes from one background to the next by itself. The sharp one has only the next in it.
+        let come = last.map_or(1.0, |(_, left)| 1.0 - left);
+        // A page has the window darken what is live, and not the gradient: so do they, for as much as there is of each.
+        let [r, g, b, dark] = dusk;
+        let dusk = [r, g, b, dark * (1.0 - moment.gradient)];
+        pills.prepare(&mut work, window, linear, dusk, &plan.pills, |on| {
+            let (sharp, soft) = (background.as_ref().map(|(.., view)| view), frost.background());
+            match on {
+                pill::Ground::Background => Some(pill::Through { soft: soft?, sharp: (sharp?, come) }),
+                pill::Ground::Pane { .. } => frost.sheer().map(|soft| pill::Through { soft, sharp: (soft, 0.0) }),
+                pill::Ground::Drawn => None,
+            }
+        });
         panes.prepare(&mut work, window, linear, &plan.panes);
         coins.prepare(&mut work, window, linear, &plan.coins, scene.phase);
         let coin = moment.coin.as_ref().zip(plan.coin).map(|(coin, (rect, clip))| (coin, rect, clip));
@@ -995,7 +1199,11 @@ impl Cache {
         let place = moment.row.map(|row| Row { rect: row.map(|side| side * plan.scale), radius: 10.0 * moment.unit * plan.scale, unit: moment.unit * plan.scale });
         drops.prepare(&mut work, window, linear, &state.sheds.drops(), place);
         flips.prepare(&mut work, window, linear, coin, scene.palette[2], &state.art);
+        for halo in &mut plan.halos {
+            halo.side = state.meter.side();
+        }
         halos.prepare(&mut work, window, linear, &plan.halos, scene.rim().map(|color| color.0), scene.phase * halo::ROUNDS);
+        sounds.prepare(&mut work, window, linear, &plan.sounds, state.meter.bars());
         crystals.prepare(&mut work, window, linear, &plan.crystals, seen.as_ref());
         for (number, pane) in plan.panes.iter().enumerate().filter(|(_, pane)| !pane.film) {
             let behind = match plan.through[number] {
@@ -1009,13 +1217,12 @@ impl Cache {
         }
         for (layer, glass) in plan.glass.iter().enumerate() {
             let picture = match glass.map(|(looks, _)| looks) {
-                Some(CLEAR) => seen.as_ref(),
                 Some(MISTED) => frost.background(),
                 Some(SHEER) => frost.sheer(),
                 Some(EDGED) => Some(&*glimpse),
                 _ => None,
             };
-            if let Some(picture) = picture {
+            if let Some((picture, fx)) = picture.zip(fx.as_mut()) {
                 fx.set_layer_backdrop(device, picture, layer);
             }
         }
@@ -1025,7 +1232,7 @@ impl Cache {
     /// Draws the window, `step` seconds after the last time, and at each slot in it what the
     /// plan has for it. True while some of its glass still changes by itself.
     fn draw(&mut self, f: &mut Frame<'_, Tint>, plan: &Plan, stage: &Stage, step: f32, still: bool) -> bool {
-        let Cache { fit: gpu::Fit { linear, .. }, fx, frost, panes, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, flips, drops, .. } = self;
+        let Cache { fit: gpu::Fit { linear, .. }, fx, frost, panes, pills, bands, meshes, coins, crystals, glosses, tiles, playheads, halos, sounds, flips, drops, .. } = self;
         let (device, queue, linear) = (f.device, f.queue, *linear);
         let window = frost::Window { size: plan.layers.window, scale: plan.scale };
         let clear = f.rt.clear_color();
@@ -1057,7 +1264,7 @@ impl Cache {
                 EffectPhase::Backdrop(encoder) => {
                     let Some(drawn) = site.backdrop else { return };
                     let Some(rect) = plan.frosted(piece) else {
-                        if let Piece::Layer(layer) = piece {
+                        if let (Piece::Layer(layer), Some(fx)) = (piece, fx.as_mut()) {
                             fx.blur_backdrop(device, queue, encoder, drawn, layer);
                         }
                         return;
@@ -1071,17 +1278,25 @@ impl Cache {
                         let drawn = frost::Drawn { view: drawn, linear, held: site.scissor };
                         Some(frost.under(&mut work, window, &drawn, rect, step, still))
                     };
-                    match (behind, piece) {
-                        (Some(behind), Piece::Layer(layer)) => fx.set_layer_backdrop(device, behind, layer),
-                        (Some(behind), Piece::Pane(number)) => panes.look(device, number, behind),
+                    match (behind, piece, fx.as_mut()) {
+                        (Some(behind), Piece::Layer(layer), Some(fx)) => fx.set_layer_backdrop(device, behind, layer),
+                        (Some(behind), Piece::Pane(number), _) => panes.look(device, number, behind),
                         _ => {}
                     }
                 }
                 EffectPhase::Draw(pass) => match piece {
-                    Piece::Layer(layer) => fx.draw_layer_in(pass, site.format, site.origin, layer),
+                    Piece::Layer(layer) => {
+                        if let Some(Some(film)) = plan.films.get(layer) {
+                            panes.draw(pass, site.format, site.origin, *film);
+                        }
+                        if let Some(fx) = &*fx {
+                            fx.draw_layer_in(pass, site.format, site.origin, layer);
+                        }
+                    }
                     Piece::Ground => lay(pass, &|pass| frost.fill(pass, site.format, site.origin)),
                     Piece::Mesh(number) => meshes.draw(pass, site.format, site.origin, number),
                     Piece::Pane(number) => panes.draw(pass, site.format, site.origin, number),
+                    Piece::Pill(number) => pills.draw(pass, site.format, site.origin, number),
                     Piece::Depth(page) => frost.lay(pass, site.format, site.origin, page),
                     Piece::Band(number) => bands.draw(pass, site.format, site.origin, number),
                     Piece::Coin(number) => coins.draw(pass, site.format, site.origin, number),
@@ -1089,25 +1304,32 @@ impl Cache {
                     Piece::Gloss(number) => glosses.draw(pass, site.format, site.origin, number),
                     Piece::Line(number) => playheads.draw(pass, site.format, site.origin, number),
                     Piece::Halo(number) => halos.draw(pass, site.format, site.origin, number),
+                    Piece::Bars(number) => sounds.draw(pass, site.format, site.origin, number),
                     Piece::Ribs(number) => tiles.draw(pass, site.format, site.origin, number),
                     Piece::Flip => flips.draw(pass, site.format, site.origin),
                     Piece::Shed => drops.draw(pass, site.format, site.origin),
                 },
             }
         });
-        frost.done(plan.mesh().is_some())
+        frost.done(plan.gradient.is_some())
     }
 
     /// Lets go of what a window nobody sees doesn't need.
     fn rest(&mut self) {
         self.clear.rest();
         self.crystals.rest();
-        self.frost.rest();
+        self.pills.rest();
         self.playheads.rest();
-        // `rune-fx` keeps what the layers of the last two frames looked at, and Rune's copy of the
-        // whole window with it.
+    }
+
+    /// And of what it has read of Rune's: the copy of the whole window.
+    fn forget(&mut self) {
+        self.frost.rest();
+        // `rune-fx` keeps what the layers of the last two frames looked at.
         let ((device, queue), nothing) = (&self.on, Layers { window: [1, 1], ..Layers::default() });
-        (0..2).for_each(|_| _ = self.fx.prepare(device, queue, &nothing.frame()));
+        if let Some(fx) = &mut self.fx {
+            (0..2).for_each(|_| _ = fx.prepare(device, queue, &nothing.frame()));
+        }
     }
 }
 
@@ -1119,12 +1341,12 @@ struct Warming {
 
 impl Warming {
     /// `behind` is the live background that fills the window. `None` when there is no thread to be had.
-    fn start(card: gpu::Card, layers: Layers, opens: Opens, behind: Option<usize>) -> Option<Warming> {
+    fn start(card: gpu::Card, opens: Opens, behind: Option<usize>) -> Option<Warming> {
         let fit = card.fit;
         let make = move || {
             thread::scope(|threads| {
                 let behind = behind.map(|kind| threads.spawn({ let card = &card; move || backdrop::Gpu::ready(card, kind) }));
-                let cache = card.handing(|encoder| Cache::new(&card, encoder, &layers, opens));
+                let cache = card.handing(|encoder| Cache::new(&card, encoder, opens));
                 (cache, behind.map(|behind| behind.join().expect("a background")))
             })
         };
@@ -1210,5 +1432,113 @@ impl Dawn {
         f.write_buffer(&buffer, 0, bytemuck::cast_slice(&place.floats(size, false)));
         whole.draw(&mut gpu::onto(f.encoder, f.target), f.format, [0.0; 2], 0, &self.picture);
         self.left -= step;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::render::OFFSCREEN_FORMAT;
+
+    const SCENE: Scene = Scene { phase: 0.0, waiting: 0.5, palette: OWN_PALETTE };
+
+    /// A shader for each kind of layer and each of the two formats, and none left for whatever is then drawn.
+    #[test]
+    fn everything_rune_fx_draws_for_a_page_has_its_shader_before_that_page_is_there() {
+        let Some(chip) = rune::render::Gpu::test_headless() else { return };
+        let fit = gpu::Fit { formats: [OFFSCREEN_FORMAT, rune_gpu::TextureFormat::Rgba16Float], ..gpu::Card::testing(&chip).fit };
+        let card = gpu::Card { fit, ..gpu::Card::testing(&chip) };
+        assert!(shaded(&card, 1, &|| true).is_none(), "nobody waits for it any more");
+        for together in [1, 3] {
+            let mut fx = shaded(&card, together, &|| false).expect("somebody waits for it");
+            let made = fx.compiled_pipeline_count();
+            assert_eq!(made, 6, "{together} at a time");
+            let (shape, merged) = (Shape::rounded(20.0, 20.0, 200.0, 40.0, 20.0), Shape::rounded(60.0, 18.0, 60.0, 44.0, 22.0));
+            let slot = |kind, variant, data, second| layer(kind, variant, data, shape, 40.0, second, &SCENE).expect("a layer");
+            let wave = DistortParams::Shockwave { at: [90.0, 40.0], reach: 900.0, width: 70.0, amount: 7.0, chroma: 0.5, t0: 0.0, duration: 1.0 };
+            let layers = [
+                slot(GLASS, EDGED, [2.0, 0.35, 0.9, 48.0], Some(merged)),
+                slot(GLASS, MISTED, [0.0, 0.35, 0.9, 48.0], None),
+                slot(GLASS, FROSTED, [0.0, 0.35, 0.9, 48.0], None),
+                slot(GLASS, SHEER, [0.0, 0.35, 0.9, 48.0], None),
+                slot(GLOW, 0, [0x56aaff as f32, 1.0, 14.0, 0.0], None),
+                slot(GLOW, 0, [-1.0, 1.0, 14.0, 0.0], None),
+                slot(PULSE, 0, [0.0, 0x56aaff as f32, 2.4, 34.0], None),
+                Fx::distort(wave).on(shape).at(0.4),
+            ];
+            let size = [320, 120];
+            let stats = fx.prepare(&card.device, &card.queue, &FxFrame { viewport: size, scale: 1.0, layers: &layers, backdrop: None, sources: &[] });
+            assert_eq!(stats.drawn as usize, layers.len(), "all of them are seen");
+            for format in card.fit.formats {
+                let canvas = Canvas::new(&card.device, "page", size, format);
+                card.handing(|encoder| {
+                    let mut pass = gpu::begin(encoder, &canvas.view, rune_gpu::LoadOp::Clear(rune_gpu::Color::BLACK));
+                    (0..layers.len()).for_each(|layer| fx.draw_layer_in(&mut pass, format, [0.0; 2], layer));
+                });
+            }
+            assert_eq!(fx.compiled_pipeline_count(), made, "another shader was made as they were drawn");
+        }
+    }
+
+    /// Whoever saw a page without the light at its edges sees it come, a little with each picture. For everybody else, and
+    /// with motion off, it is there.
+    #[test]
+    fn what_rune_fx_draws_comes_in_a_little_at_a_time() {
+        let Some(chip) = rune::render::Gpu::test_headless() else { return };
+        let card = gpu::Card::testing(&chip);
+        let opens = Opens { line: Of::Song(Default::default()), heading: Behind::default(), first: First::ALL };
+        let mut cache = card.handing(|encoder| Cache::new(&card, encoder, opens));
+        let seen = |cache: &mut Cache, lit: bool, still: bool| {
+            let mut plan = Plan::default();
+            if lit {
+                plan.layers.made.push(layer(PULSE, 0, [0.0, 0.0, 1.0, 1.0], Shape::rounded(0.0, 0.0, 200.0, 40.0, 20.0), 40.0, None, &SCENE).expect("a layer"));
+                plan.glass.push(None);
+            }
+            let goes_on = cache.comes(&mut plan, 1.0 / 60.0, still);
+            (plan.layers.made.first().map_or(1.0, |layer| layer.opacity), goes_on)
+        };
+        assert_eq!(seen(&mut cache, true, false), (1.0, false), "the window opened with it");
+        let fx = cache.fx.take();
+        for _ in 0..3 {
+            assert_eq!(seen(&mut cache, true, false), (0.0, false), "its shaders aren't there");
+        }
+        cache.fx = fx;
+        let (mut last, mut pictures) = (0.0, 0);
+        loop {
+            let (now, goes_on) = seen(&mut cache, true, false);
+            assert!(now > last && now - last < 0.1, "from {last} to {now} in one picture");
+            (last, pictures) = (now, pictures + 1);
+            if !goes_on {
+                break;
+            }
+        }
+        assert!(last == 1.0 && (16..=18).contains(&pictures), "{last} after {pictures} pictures");
+        for (lit, still, why) in [(true, true, "motion is off"), (false, false, "there is none on the page")] {
+            cache.come = 0.0;
+            assert_eq!(seen(&mut cache, lit, still), (1.0, false), "{why}");
+            assert_eq!(seen(&mut cache, true, false), (1.0, false), "{why}, and it was there before");
+        }
+    }
+
+    /// However far the glass has come out of the pane that stands in for it, the two let as much light through as the
+    /// glass does alone.
+    #[test]
+    fn glass_that_comes_is_never_lighter_or_darker_than_it_will_be() {
+        let film = Pane { rect: [0.0, 0.0, 200.0, 40.0], radius: 20.0, clip: [0.0, 0.0, 320.0, 120.0], cut: 0.0, color: veil(), veil: 0.35, film: true, shadow: pane::SHADOW };
+        for come in [0.0, 0.1, 0.5, 0.9, 1.0] {
+            let mut plan = Plan::default();
+            // A light comes and goes by itself.
+            for (kind, glass) in [(GLASS, Some((EDGED, film))), (PULSE, None)] {
+                plan.layers.made.push(layer(kind, EDGED, [0.0, 0.35, 0.9, 48.0], Shape::rounded(0.0, 0.0, 200.0, 40.0, 20.0), 40.0, None, &SCENE).expect("a layer"));
+                plan.glass.push(glass);
+            }
+            plan.stands_in(come);
+            assert_eq!((plan.films.as_slice(), plan.panes.len(), plan.through.as_slice()), (&[Some(0), None][..], 1, &[EDGED][..]));
+            assert!(plan.layers.made.iter().all(|layer| layer.opacity == come));
+            for (part, whole) in [(plan.panes[0].veil, film.veil), (plan.panes[0].shadow, film.shadow)] {
+                let through = (1.0 - part) * (1.0 - whole * come);
+                assert!((through - (1.0 - whole)).abs() < 0.02, "at {come} it lets {through} through, and {} by itself", 1.0 - whole);
+            }
+        }
     }
 }

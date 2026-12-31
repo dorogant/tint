@@ -1,6 +1,7 @@
 //! The song that comes next: known before it does, on the bar as soon as it is asked for, and its
 //! words there already.
 
+use super::here::{CONNECTED, Deck, chosen, finds, open_gate, words};
 use super::*;
 
 /// A device called desk with a song on, which plays `next` one after the other. Its answers may
@@ -51,13 +52,6 @@ fn shown(host: &Host) -> (&str, Playback) {
     (player.track.as_ref().map_or("", |track| track.name.as_str()), player.transport.playback)
 }
 
-fn words(host: &Host) -> Option<&str> {
-    match &host.state.player.lyrics {
-        Lyrics::Synced(lines) => lines.first().map(|line| line.text.as_str()),
-        _ => None,
-    }
-}
-
 fn looked_for(host: &Host) -> Vec<String> {
     let mut songs: Vec<String> = host.to("GET", "/api/get").iter().map(|request| request.param("track_name").unwrap().to_owned()).collect();
     songs.sort();
@@ -69,7 +63,7 @@ fn asked(host: &Host) -> usize {
 }
 
 /// Looks again once that is due, and at nothing before.
-fn look(host: &mut Host) {
+pub(super) fn look(host: &mut Host) {
     let looks = host.to("GET", "/v1/me/player").len();
     while host.to("GET", "/v1/me/player").len() == looks {
         host.state.now = host.session.wake_at().expect("a next look");
@@ -116,6 +110,27 @@ fn a_press_on_next_shows_the_next_song_with_its_words_before_spotify_has_it() {
     assert_eq!((shown(&host), words(&host)), (("Teardrop", Playback::Playing), Some("Teardrop")));
     assert_eq!(looked_for(&host).iter().filter(|song| *song == "Teardrop").count(), 1);
     assert_eq!(asked(&host), 1, "it was all in the first answer");
+}
+
+/// The app's own clock stands still while the computer sleeps. A question that Spotify had refused for hours in the
+/// evening was left unasked for as many hours of the next day.
+#[test]
+fn what_comes_next_is_asked_again_once_the_computer_has_slept() {
+    let refuses = Arc::new(AtomicBool::new(true));
+    let busy = refuses.clone();
+    let mut host = Host::start(move |request| match request.path.as_str() {
+        "/v1/me/player" => playing(&track("Voyager", "DaftPunk", "Discovery"), true, 1_000),
+        "/v1/me/player/queue" if busy.load(Ordering::SeqCst) => Reply::status(500),
+        "/v1/me/player/queue" => queue("Voyager", &["Aerodynamic"]),
+        _ => None,
+    });
+    host.until("the song", |host| shown(host).0 == "Voyager" && host.settled());
+    host.state.now = 1.5;
+    host.until("it is refused", |host| asked(host) == 1 && host.session.asks_at().is_some());
+    refuses.store(false, Ordering::SeqCst);
+    host.send(Intent::Sleep(true));
+    host.send(Intent::Sleep(false));
+    host.until("what comes next", |host| looked_for(host).contains(&"Aerodynamic".into()));
 }
 
 /// Somebody queued a song on the phone since Spotify was asked.
@@ -199,4 +214,47 @@ fn what_changes_the_queue_has_it_asked_for_again() {
         host.state.now = now;
         host.until("what comes next now", |host| asked(host) == times && host.session.asks_at().is_none());
     }
+}
+
+/// Soloist names the album of its song without an address, and Spotify's queue has that.
+#[test]
+fn the_album_of_the_song_that_plays_here_opens_at_once() {
+    let deck = Arc::new(Deck::default());
+    let api = |request: &Request| match request.path.as_str() {
+        "/v1/me/player/queue" => queue("Nightvision", &["Aerodynamic", "Teardrop"]),
+        _ => None,
+    };
+    let mut host = Host::open(api, chosen(), finds(&deck, Some("key"), Vault::default(), open_gate()), Vault::default());
+    host.until("the engine", |_| !deck.told().is_empty());
+    deck.says(CONNECTED);
+    deck.plays("Nightvision");
+    host.until("the song", |host| shown(host) == ("Nightvision", Playback::Playing));
+    host.state.now = 1.5;
+    host.until("what comes next", |host| looked_for(host).contains(&"Aerodynamic".into()));
+    assert_eq!(host.state.player.track.as_ref().and_then(|track| track.album.as_ref()?.uri.as_deref()), None);
+
+    host.send(Intent::OpenAlbumOf(song_uri("Nightvision")));
+    let opened = host.state.nav.current().clone();
+    host.rest();
+    let questions = host.to("GET", &format!("/v1/tracks/{}", id("Nightvision"))).len();
+    assert_eq!((opened, questions), (Route::Album(id("Discovery")), 0));
+}
+
+/// It is played from another of its addresses than the queue names, which may be on another album.
+#[test]
+fn the_album_of_a_song_of_the_same_name_is_asked_for() {
+    let moved = |name: &str| track(name, "DaftPunk", "Homework").replace(&id(name), &id("Moved"));
+    let mut host = Host::start(move |request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me/player") => playing(&moved("Nightvision"), true, 1_000),
+        ("GET", "/v1/me/player/queue") => queue("Nightvision", &["Aerodynamic", "Teardrop"]),
+        ("GET", path) if path == format!("/v1/tracks/{}", id("Moved")) => Reply::json(moved("Nightvision")),
+        _ => None,
+    });
+    host.until("the song", |host| shown(host).0 == "Nightvision" && host.settled());
+    host.state.now = 1.5;
+    host.until("what comes next", |host| looked_for(host).contains(&"Aerodynamic".into()));
+    host.send(Intent::OpenAlbumOf(song_uri("Moved")));
+    host.rest();
+    let questions = host.to("GET", &format!("/v1/tracks/{}", id("Moved"))).len();
+    assert_eq!((host.state.nav.current(), questions), (&Route::Album(id("Homework")), 1));
 }

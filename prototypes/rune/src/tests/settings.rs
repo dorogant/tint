@@ -1,33 +1,116 @@
 //! The Settings sheet and this computer in Devices, clicked through over the
 //! made-up session.
 
-use super::{FRAME, close, log, open, rect, settle, tap};
-use rune::{Key, KeyEvent, Mods, Runtime};
+use super::{FRAME, centre, close, log, open, press, rect, run, settle, tap, turn};
+use rune::{Key, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, TOOLBAR, Tint};
 use tint_ui::backdrop::Backdrop;
 use tint_ui::faces::Face;
-use tint_ui::model::{Account, Link, Secret, Stage};
+use tint_ui::model::{Account, Artwork, Link, Secret, Stage};
 use tint_ui::navigation::Route;
 use tint_ui::preferences::Section;
-use tint_ui::settings::{Behind, CoverShape, Heading, Language, Playhead, Preset, Size, Style};
+use tint_ui::settings::{Behind, CoverShape, Heading, Language, Playhead, Pointer, Preset, Size, Style};
 use tint_ui::transport::Command;
-
-const COMMAND: Mods = Mods::CMD;
-
-fn key(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
-    runtime.key(KeyEvent { key, mods });
-    runtime.frame(FRAME);
-}
 
 fn type_in(runtime: &mut Runtime<Tint>, field: &str, text: &str) {
     tap(runtime, field);
     for letter in text.chars() {
-        key(runtime, Key::Text(letter.to_string()), Mods::default());
+        press(runtime, Key::Text(letter.to_string()), Mods::default());
     }
 }
 
 fn section(runtime: &Runtime<Tint>) -> Option<Section> {
     runtime.state.preferences.open
+}
+
+#[test]
+fn feedback_copy_keeps_its_width_and_only_the_latest_deadline() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "tool-settings");
+    turn(&mut runtime, "settings-account");
+    let before = rect(&runtime, "redirect-copy");
+    let clipboard = rune::clipboard::memory();
+    runtime.use_clipboard(&clipboard);
+    tap(&mut runtime, "redirect-copy");
+    assert_eq!(clipboard.text().as_deref(), Some(&runtime.state.developer.redirect));
+    runtime.frame(0.04);
+    let strength = runtime.presented("redirect-copied").unwrap().1;
+    assert!(strength > 0.0 && strength < 1.0);
+    run(&mut runtime, 1.0);
+    assert!(runtime.find("redirect-copied").is_some());
+    assert_eq!(rect(&runtime, "redirect-copy"), before);
+    tap(&mut runtime, "redirect-copy");
+    run(&mut runtime, 0.8);
+    assert!(runtime.find("redirect-copied").is_some());
+    run(&mut runtime, 0.9);
+    assert!(runtime.find("redirect-copied").is_none());
+    tap(&mut runtime, "redirect-copy");
+    turn(&mut runtime, "settings-about");
+    turn(&mut runtime, "settings-account");
+    assert!(runtime.find("redirect-copied").is_none());
+}
+
+#[test]
+fn feedback_accent_moves_only_the_ring_between_fixed_colours() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| app.settings.accent_from_cover = true);
+    turn(&mut runtime, "tool-settings");
+    turn(&mut runtime, "settings-appearance");
+    let ring = "accent-ring";
+    let first = centre(&runtime, "accent-green");
+    let last = centre(&runtime, "accent-amber");
+    assert!(runtime.find(ring).is_none());
+    tap(&mut runtime, "accent-green");
+    assert!(close(centre(&runtime, ring), first));
+    settle(&mut runtime);
+    tap(&mut runtime, "accent-amber");
+    runtime.frame(0.05);
+    let middle = centre(&runtime, ring);
+    assert!(first < middle && middle < last);
+    assert!(close(centre(&runtime, "accent-amber"), last));
+    settle(&mut runtime);
+    assert!(close(centre(&runtime, ring), last));
+    runtime.update(|_, tx| tx.focus("accent-green", true));
+    runtime.frame(FRAME);
+    press(&mut runtime, Key::Enter, Mods::NONE);
+    assert!(close(centre(&runtime, ring), first));
+    runtime.update(|app, _| app.settings.reduce_motion = true);
+    settle(&mut runtime);
+    tap(&mut runtime, "accent-amber");
+    assert!(close(centre(&runtime, ring), last));
+}
+
+#[test]
+fn settings_move_one_highlight_but_never_the_tabs() {
+    for equalizer in [false, true] {
+        let mut runtime = open(MIN_SIZE, 1.0);
+        runtime.update(move |app, _| {
+            app.engine.equalizer = equalizer;
+            app.settings.size = Size::Large;
+        });
+        settle(&mut runtime);
+        tap(&mut runtime, "tool-settings");
+        settle(&mut runtime);
+        let marker = "settings-selection";
+        let start = rect(&runtime, "settings-visualizer");
+        let end = rect(&runtime, "settings-appearance");
+        assert_eq!(rect(&runtime, marker), start);
+        tap(&mut runtime, "settings-appearance");
+        runtime.frame(0.05);
+        let top = rect(&runtime, marker)[1];
+        assert!(start[1] < top && top < end[1]);
+        assert_eq!(rect(&runtime, "settings-appearance"), end);
+        settle(&mut runtime);
+        assert_eq!(rect(&runtime, marker), end);
+        runtime.update(|_, tx| tx.focus("settings-visualizer", true));
+        runtime.frame(FRAME);
+        press(&mut runtime, Key::Enter, Mods::NONE);
+        assert_eq!(rect(&runtime, marker), start);
+        runtime.update(|app, _| app.settings.reduce_motion = true);
+        settle(&mut runtime);
+        tap(&mut runtime, "settings-appearance");
+        assert_eq!(rect(&runtime, marker), end);
+    }
 }
 
 #[test]
@@ -39,14 +122,14 @@ fn settings_open_from_the_toolbar_and_the_comma_and_close_every_way_there_is() {
     assert_eq!((section(&runtime), runtime.state.toolbar.is_open()), (Some(Section::Visualizer), false));
     tap(&mut runtime, "settings-close");
     assert!(runtime.find("settings").is_none());
-    key(&mut runtime, Key::Command(','), COMMAND);
+    press(&mut runtime, Key::Command(','), Mods::CMD);
     tap(&mut runtime, "settings-about");
-    key(&mut runtime, Key::Escape, Mods::default());
+    press(&mut runtime, Key::Escape, Mods::default());
     assert_eq!(section(&runtime), None);
     // It opens again where it was left.
-    key(&mut runtime, Key::Command(','), COMMAND);
+    press(&mut runtime, Key::Command(','), Mods::CMD);
     assert_eq!(section(&runtime), Some(Section::About));
-    key(&mut runtime, Key::Command(','), COMMAND);
+    press(&mut runtime, Key::Command(','), Mods::CMD);
     assert_eq!(section(&runtime), None);
     // A press beside it closes it and presses nothing else.
     tap(&mut runtime, "tool-settings");
@@ -62,11 +145,11 @@ fn the_window_behind_settings_hears_no_key_but_the_musics() {
     tap(&mut runtime, "playlist-3");
     tap(&mut runtime, "tool-settings");
     log(&mut runtime);
-    key(&mut runtime, Key::Command('['), COMMAND);
-    key(&mut runtime, Key::Command('2'), COMMAND);
+    press(&mut runtime, Key::Command('['), Mods::CMD);
+    press(&mut runtime, Key::Command('2'), Mods::CMD);
     assert_eq!(log(&mut runtime), []);
     assert_eq!(runtime.state.nav.current(), &Route::Playlist("3".into()));
-    key(&mut runtime, Key::Text(" ".into()), Mods::default());
+    press(&mut runtime, Key::Text(" ".into()), Mods::default());
     assert_eq!(log(&mut runtime), [Intent::Transport(Command::TogglePlayPause)]);
 }
 
@@ -74,12 +157,15 @@ fn the_window_behind_settings_hears_no_key_but_the_musics() {
 fn every_section_fits_the_sheet_at_every_size() {
     // The last control of each section's widest rows.
     let ends: [(Section, &[&str]); 8] = [
-        (Section::Visualizer, &["show-visualizer", "pick-20-1", "pick-21-2", "sensitivity", "playhead-string", "playhead-mercury", "pick-22-1", "cover-motion"]),
-        (Section::Background, &["pick-beams", "preset-rainy", "reactivity", "strobe"]),
+        (
+            Section::Visualizer,
+            &["settings-unheard-open", "show-visualizer", "pick-20-1", "pick-21-2", "sensitivity", "playhead-string", "playhead-mercury", "pick-22-1", "cover-motion"],
+        ),
+        (Section::Background, &["settings-unheard-open", "pick-beams", "preset-rainy", "reactivity", "strobe"]),
         (Section::Behind, &["behind-stage", "behind-prism", "behind-record", "behind-lands", "behind-knob-2", "behind-light", "behind-reset"]),
-        (Section::Playback, &["plays-here", "engine-look", "soloist-dashboard", "soloist-key-save"]),
+        (Section::Playback, &["plays-here", "soloist-dashboard", "soloist-key-save"]),
         (Section::Equalizer, &["equalizer-on", "equalizer-reset", "band-11", "equalizer-effect", "equalizer-view"]),
-        (Section::Appearance, &["pick-23-2", "face-modern", "face-wide", "glass", "second-monitor", "pick-24-2", "youtube-original", "accent-amber"]),
+        (Section::Appearance, &["pick-23-0", "pick-23-5", "face-modern", "face-wide", "glass", "second-monitor", "pointer-tiles", "pointer-stats", "pick-24-2", "youtube-original", "accent-amber"]),
         (Section::Account, &["account-leave", "redirect-copy", "client-dashboard"]),
         (Section::About, &["about-soloist"]),
     ];
@@ -87,13 +173,16 @@ fn every_section_fits_the_sheet_at_every_size() {
     for (size, language) in [(MIN_SIZE, English), (MIN_SIZE, Ukrainian), (SIZE, English), (SIZE, Ukrainian)] {
         for interface in Size::ALL {
             let mut runtime = open(size, 1.0);
-            runtime.update(|app, _| (app.settings.size, app.settings.language) = (*interface, language));
+            runtime.update(|app, _| {
+                (app.settings.size, app.settings.language) = (*interface, language);
+                app.engine.unheard = true;
+            });
             for (section, keys) in ends {
                 runtime.update(|app, tx| app.open_settings(Some(section), tx));
                 settle(&mut runtime);
                 let [left, top, width, height] = rect(&runtime, "settings");
                 // The window's own buttons stand in the toolbar, and are drawn over the sheet too.
-                let strip = interface.scale().px(TOOLBAR);
+                let strip = runtime.state.scale().px(TOOLBAR);
                 assert!(left >= 0.0 && top >= strip && left + width <= size.0 && top + height <= size.1, "{interface:?} at {size:?}");
                 let within = |runtime: &Runtime<Tint>, key: &str| {
                     let ([x, _, w, _], _) = runtime.presented(key).unwrap_or_else(|| panic!("{section:?} has no {key}"));
@@ -168,8 +257,37 @@ fn a_setting_takes_effect_at_once() {
     tap(&mut runtime, "settings-reduce-motion");
     tap(&mut runtime, "second-monitor");
     assert!(!runtime.state.settings.reduce_motion && runtime.state.settings.second_monitor);
-    tap(&mut runtime, "pick-23-2");
-    assert_eq!(runtime.state.settings.size, Size::Large);
+    // What answers the pointer goes off one by one, and all of it while motion is.
+    let answers = |runtime: &Runtime<Tint>| {
+        let Pointer { tiles, songs, sidebar, covers, ring, stats } = runtime.state.settings.pointer;
+        [tiles, songs, sidebar, covers, ring, stats]
+    };
+    let switches = ["tiles", "songs", "sidebar", "covers", "ring", "stats"].map(|name| format!("pointer-{name}"));
+    let show = |runtime: &mut Runtime<Tint>, key: &str| {
+        let key = key.to_owned();
+        runtime.update(move |_, tx| tx.scroll_into_view(key.as_str()));
+        settle(runtime);
+    };
+    // The card has no ring round it, and there is none to turn off.
+    show(&mut runtime, "pointer-ring");
+    tap(&mut runtime, "pointer-ring");
+    assert_eq!(answers(&runtime), [true; 6]);
+    runtime.update(|app, _| app.settings.cover = CoverShape::Disc);
+    for (at, switch) in switches.iter().enumerate() {
+        show(&mut runtime, switch);
+        tap(&mut runtime, switch);
+        assert_eq!(answers(&runtime), std::array::from_fn(|other| other > at), "{switch}");
+    }
+    runtime.update(|app, _| app.settings.reduce_motion = true);
+    settle(&mut runtime);
+    tap(&mut runtime, "pointer-stats");
+    assert_eq!(answers(&runtime), [false; 6]);
+    runtime.update(|app, _| app.settings.reduce_motion = false);
+    show(&mut runtime, "pick-23-0");
+    for (at, &size) in Size::ALL.iter().enumerate() {
+        tap(&mut runtime, &format!("pick-23-{at}"));
+        assert_eq!(runtime.state.settings.size, size);
+    }
 }
 
 #[test]
@@ -184,6 +302,17 @@ fn what_is_behind_an_album_is_chosen_tried_and_set_on_one_page() {
         assert_eq!(runtime.state.settings.heading.behind, behind);
         assert!(runtime.find("behind-stage").is_some() && runtime.find("behind-knob-2").is_some());
     }
+    // The cover fills the glass there, and is asked for as large as that is, whatever the interface's size.
+    runtime.update(|app, _| (app.settings.size, app.settings.heading.behind) = (Size::ALL[0], Behind::Blocks));
+    settle(&mut runtime);
+    runtime.state.art.take_wanted();
+    runtime.update(|app, _| app.art = Artwork::default());
+    runtime.frame(FRAME);
+    let ([_, _, across, _], wanted) = (rect(&runtime, "behind-stage"), runtime.state.art.take_wanted());
+    let cover = runtime.state.player.track.as_ref().and_then(|track| track.art.clone()).expect("a cover");
+    let side = wanted.iter().filter(|(art, _)| *art == cover).map(|(_, side)| *side).max();
+    assert_eq!(side, Some(across.ceil() as u32), "of {wanted:?}");
+    runtime.update(|app, _| app.settings.size = Size::default());
     tap(&mut runtime, "behind-koi");
     settle(&mut runtime);
     let stands = rect(&runtime, "behind-stage");
@@ -212,8 +341,7 @@ fn a_soloist_key_is_handed_over_once_and_never_left_in_the_field() {
     let mut runtime = open(SIZE, 1.0);
     runtime.update(|app, tx| app.open_settings(Some(Section::Playback), tx));
     runtime.frame(FRAME);
-    // Opening the section looks for Soloist by itself.
-    assert!(log(&mut runtime).contains(&Intent::FindEngine));
+    log(&mut runtime);
     tap(&mut runtime, "soloist-key-save");
     assert_eq!(log(&mut runtime), [], "there is no key to save yet");
     type_in(&mut runtime, "soloist-key", "made-up");
@@ -236,7 +364,7 @@ fn only_a_client_id_can_be_used_as_one() {
     log(&mut runtime);
     type_in(&mut runtime, "client-id", "not an ID");
     tap(&mut runtime, "client-id-use");
-    key(&mut runtime, Key::Enter, Mods::default());
+    press(&mut runtime, Key::Enter, Mods::default());
     assert_eq!(log(&mut runtime), []);
     tap(&mut runtime, "settings-close");
     runtime.update(|app, tx| app.open_settings(Some(Section::Account), tx));
@@ -246,7 +374,45 @@ fn only_a_client_id_can_be_used_as_one() {
     tap(&mut runtime, "client-id-use");
     assert_eq!(log(&mut runtime), [Intent::ClientId(Some(id.into()))]);
     tap(&mut runtime, "client-dashboard");
-    assert_eq!(log(&mut runtime), [Intent::Open(Link::SpotifyDashboard)]);
+    assert_eq!(log(&mut runtime), [Intent::Open(Link::NewApp)]);
+}
+
+/// Ridge, Sand and the backgrounds show what Tint hears, and a Mac asks its owner once whether it may. Who said no then
+/// sees nothing move, and is told of it wherever one of them is chosen, and taken to where it is allowed.
+#[test]
+fn who_doesnt_let_tint_hear_the_music_is_told_where_what_moves_with_it_is_chosen() {
+    let mut runtime = open((SIZE.0, MIN_SIZE.1), 1.0);
+    runtime.update(|app, tx| app.open_settings(Some(Section::Visualizer), tx));
+    settle(&mut runtime);
+    assert!(runtime.presented("settings-unheard").is_none(), "it says so while Tint hears everything");
+    runtime.update(|app, tx| {
+        app.engine.unheard = true;
+        // All the way down to the designs, in a window that is too low for them and what is over them.
+        tx.scroll_into_view("playhead-ridge");
+    });
+    settle(&mut runtime);
+    tap(&mut runtime, "playhead-ridge");
+    assert_eq!(runtime.state.settings.playhead, Playhead::Ridge);
+    // Under the page's head and over the designs, which is where it is seen.
+    let [head, notice, tile] = ["settings-close", "settings-unheard", "playhead-ridge"].map(|key| rect(&runtime, key));
+    assert!(notice[1] >= head[1] + head[3] && notice[1] + notice[3] <= tile[1], "{notice:?} is out of sight between {head:?} and {tile:?}");
+    log(&mut runtime);
+    tap(&mut runtime, "settings-unheard-open");
+    assert_eq!(log(&mut runtime), [Intent::Open(Link::Hearing)]);
+    runtime.update(|app, tx| app.open_settings(Some(Section::Playback), tx));
+    settle(&mut runtime);
+    assert!(runtime.presented("settings-unheard").is_none(), "nothing on that page moves with the music");
+    tap(&mut runtime, "settings-close");
+    // The toolbar's choice of a background has it too.
+    tap(&mut runtime, "tool-visuals");
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "visuals-unheard-open");
+    assert_eq!(log(&mut runtime), [Intent::Open(Link::Hearing)]);
+    // It is allowed, and something is heard.
+    runtime.update(|app, _| app.engine.unheard = false);
+    settle(&mut runtime);
+    assert!(runtime.presented("visuals-unheard").is_none());
 }
 
 #[test]
@@ -271,6 +437,8 @@ fn a_hidden_artist_leaves_home_and_can_be_shown_again() {
 #[test]
 fn this_computer_is_offered_in_devices_until_it_plays() {
     let mut runtime = open(SIZE, 1.0);
+    // Whoever has played here before has its key.
+    runtime.update(|app, _| app.engine.has_key = true);
     tap(&mut runtime, "tool-devices");
     log(&mut runtime);
     let press = |runtime: &mut Runtime<Tint>, stage: Stage| {
@@ -296,7 +464,7 @@ fn this_computer_is_offered_in_devices_until_it_plays() {
     assert!(runtime.find("play-here").is_none());
     tap(&mut runtime, "stop-here");
     assert_eq!(log(&mut runtime), [Intent::PlayHere(false)]);
-    // What is missing is set up in Settings.
+    // What is missing is set up on a page of its own.
     press(&mut runtime, Stage::NoKey);
-    assert_eq!((section(&runtime), runtime.state.toolbar.open), (Some(Section::Playback), None));
+    assert!(runtime.find("welcome-key-get").is_some() && runtime.state.toolbar.open.is_none());
 }

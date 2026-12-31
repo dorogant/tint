@@ -129,8 +129,9 @@ pub(crate) struct Stands {
     pub colours: Option<ArtId>,
     /// The playing song's cover while something of it is missing, and when to stop waiting.
     waits: Option<(ArtId, f64)>,
-    /// The song the cover was last there for.
+    /// The song the cover was last there for, and which of the player's songs that was.
     song: Option<String>,
+    generation: u64,
     /// When a cover last took another's place, on the app clock.
     turned: Option<f64>,
     /// How large it was last drawn, in points.
@@ -157,7 +158,9 @@ pub(crate) fn follow(app: &mut State, now: f64, tx: &mut Tx) -> bool {
         // Songs of one album wear one cover, and the disc turns over for each of them all the same.
         let song = app.player.track.as_ref().map(|track| &track.uri);
         if held && stands.song.as_ref() != song {
-            next = stands.song.replace(song.cloned().unwrap_or_default()).and(last).map(|last| (last, playing.clone()));
+            // Its address may be found out in the middle of a song (YouTube Music), which is no other for it.
+            let same = std::mem::replace(&mut stands.generation, app.player.generation) == app.player.generation;
+            next = stands.song.replace(song.cloned().unwrap_or_default()).and(last).filter(|_| !same).map(|last| (last, playing.clone()));
         }
         if read && stands.colours.as_ref() != Some(playing) {
             stands.colours = Some(playing.clone());
@@ -300,7 +303,11 @@ pub(super) fn stand(app: &Tint, size: f32, still: bool) -> El {
         // With the sheet of playlists open a press here closes that and no more, as on a tool of the toolbar.
         .modal_exempt(app.toolbar.is_open())
         .hover_group_pointer()
-        .on_press(|app: &mut Tint| app.toolbar.cover ^= true)
+        .on_press(|app: &mut Tint| {
+            let opens = !app.toolbar.cover;
+            app.toolbar.close();
+            app.toolbar.cover = opens;
+        })
         .child(picture)
         .children(coin)
         .child(badge);
@@ -308,10 +315,7 @@ pub(super) fn stand(app: &Tint, size: f32, still: bool) -> El {
         // Over the badge, on the cover itself: under the cover is the song's name.
         press = press.help(name).help_anchor("cover-badge").help_above();
     }
-    if !still {
-        press = press.hover_scale(1.02).press_scale(0.985);
-    }
-    stage.child(press)
+    stage.child(press.hover_scale(1.02).press_scale(0.985))
 }
 
 /// What dips as another song's cover arrives on it.
@@ -407,7 +411,7 @@ fn card(app: &Tint, size: f32, still: bool) -> El {
         .child(own("card"))
         .child(glare(app, side))
         .children(deal.shadow(side, corner))
-        .child(el().absolute(0.0, 0.0).size(side, side).radius(corner).border(1.0, WHITE.alpha(0.28)));
+        .child(el().key("card-edge").absolute(0.0, 0.0).size(side, side).radius(corner).border(1.0, WHITE.alpha(0.28)));
     let mirror = own("mirror");
     let face = flying(app, face).matched_in_place();
     el().size(size, size * (1.0 + FOOT)).child(deal.next(turning(size, &sway.turn, Some(deal.floor(mirror)), face)))
@@ -461,9 +465,9 @@ pub(crate) fn options(app: &Tint) -> El {
         .px(s.px(18.0))
         .py(s.px(16.0))
         .child(s.label(t("Cover and visualizer"), 18.0, 700.0, 1.0))
-        .children(crate::visuals::unheard(app, "cover-unheard"))
-        .child(group(app, "", "", looks::cover(app)))
-        .child(group(app, "", note, looks::drawing(app)))
+        .children(crate::visuals::unheard(app, "cover-unheard", false))
+        .child(group(app, "", "", looks::cover(app)).key("cover-shape"))
+        .child(group(app, "", note, looks::drawing(app)).key("cover-drawing"))
         .anchored_fit("cover", Side::Right, Align::Center, s.px(12.0))
         .modal(true, |app: &mut Tint| app.toolbar.cover = false)
 }
@@ -471,16 +475,9 @@ pub(crate) fn options(app: &Tint) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{self, Backend, Intent};
+    use crate::app::{self, tests::Nobody};
     use crate::model::{Palette, Track};
     use rune::{Env, Runtime};
-
-    /// Brings nothing by itself: a test does, as a poll would.
-    struct Shelf;
-
-    impl Backend for Shelf {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     const FRAME: f64 = 1.0 / 60.0;
 
@@ -521,7 +518,7 @@ mod tests {
 
     /// Now Playing, with the first of two songs on it.
     fn open() -> Runtime<Tint> {
-        let window = app::window("test", || Tint::new(Shelf), &[]);
+        let window = app::window("test", || Tint::new(Nobody), &[]);
         let mut window = window.headless_runtime(app::SIZE, Env { system_dark: true, scale: 1.0 });
         window.update(|app, _| {
             app.settings.cover = CoverShape::Disc;
@@ -607,6 +604,28 @@ mod tests {
         // Another song of the same record shows the same cover.
         window.update(|app, _| app.player.track = Some(Track { art: Some("two".into()), ..song("three") }));
         assert!(least(&mut window) > 0.999);
+    }
+
+    /// YouTube Music's page doesn't always say which song it plays, and may say so in the middle of it.
+    #[test]
+    fn the_disc_turns_over_for_another_song_and_not_for_another_address_of_the_same() {
+        let mut window = open();
+        let mut turns = |uri: &str, generation: u64| {
+            window.update(|app, tx| {
+                app.turn.can(true);
+                app.player.generation = generation;
+                app.player.track = Some(Track { uri: uri.into(), ..song("one") });
+                let now = app.now;
+                follow(app, now, tx);
+            });
+            let turns = window.state.turn.step(0.0, true).is_some();
+            window.state.turn.step(0.0, false);
+            turns
+        };
+        assert!(turns("ytmusic:player:one", 1));
+        assert!(turns("ytmusic:player:two", 2));
+        assert!(!turns("ytmusic:track:two", 2));
+        assert!(turns("ytmusic:track:three", 3));
     }
 
     #[test]

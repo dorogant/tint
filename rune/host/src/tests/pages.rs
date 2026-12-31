@@ -15,16 +15,25 @@ pub(super) struct Stored {
 struct Held {
     /// None for an entry Spotify has no song for any more.
     songs: Vec<Option<String>>,
-    version: usize,
+    /// How many changes there have been.
+    version: u32,
+    /// The version that is named whoever asks, though there have been changes since.
+    named: Option<u32>,
     /// How every change is answered instead of being made.
     refuses: Option<u16>,
+}
+
+/// A version as Spotify writes one: the number of changes there have been, in front of twenty bytes that say nothing here.
+pub(super) fn version(changes: u32) -> String {
+    use base64::Engine;
+    base64::prelude::BASE64_STANDARD.encode([changes.to_be_bytes().as_slice(), &[7; 20]].concat())
 }
 
 impl Stored {
     /// `songs` in their order. A song without a name is one Spotify hasn't got any more.
     pub(super) fn of(name: &str, songs: &[&str]) -> Stored {
         let songs = songs.iter().map(|song| (!song.is_empty()).then(|| (*song).to_owned())).collect();
-        Stored { name: name.into(), held: Arc::new(Mutex::new(Held { songs, version: 0, refuses: None })) }
+        Stored { name: name.into(), held: Arc::new(Mutex::new(Held { songs, version: 0, named: None, refuses: None })) }
     }
 
     /// Song0, Song1 and so on.
@@ -61,11 +70,18 @@ impl Stored {
         self.held.lock().unwrap().refuses = status;
     }
 
+    /// From now on it names the version it has now, whatever is changed: on 2026-12-28 Spotify did for half a minute and
+    /// more after two changes of three. Its songs and the answer to a change are right at once.
+    pub(super) fn trail(&self) {
+        let mut held = self.held.lock().unwrap();
+        held.named = Some(held.version);
+    }
+
     /// As the account's list of playlists has it.
     fn listed(&self) -> String {
         let held = self.held.lock().unwrap();
         let mut listed: Value = serde_json::from_str(&playlist(&self.name, "me")).unwrap();
-        listed["snapshot_id"] = format!("v{}", held.version).into();
+        listed["snapshot_id"] = version(held.named.unwrap_or(held.version)).into();
         listed["items"]["total"] = held.songs.len().into();
         listed.to_string()
     }
@@ -73,7 +89,8 @@ impl Stored {
     pub(super) fn answer(&self, request: &Request) -> Option<Reply> {
         if request.is("GET", &self.path()) {
             if request.param("fields") == Some("snapshot_id") {
-                return self.version();
+                let held = self.held.lock().unwrap();
+                return named(held.named.unwrap_or(held.version));
             }
             // By its address: everything about it but its version, which isn't asked for.
             let mut about: Value = serde_json::from_str(&self.listed()).unwrap();
@@ -94,18 +111,15 @@ impl Stored {
             return Reply::status(status);
         }
         let body = request.json();
-        let named = |uri: &Value| uri.as_str().and_then(|uri| uri.strip_prefix("spotify:track:")).unwrap().trim_start_matches('0').to_owned();
+        let song = |uri: &Value| uri.as_str().and_then(|uri| uri.strip_prefix("spotify:track:")).unwrap().trim_start_matches('0').to_owned();
         match request.method.as_str() {
-            "POST" => held.songs.extend(body["uris"].as_array().unwrap().iter().map(|uri| Some(named(uri)))),
+            "POST" => held.songs.extend(body["uris"].as_array().unwrap().iter().map(|uri| Some(song(uri)))),
             "DELETE" => {
-                let out: Vec<String> = body["items"].as_array().unwrap().iter().map(|item| named(&item["uri"])).collect();
+                let out: Vec<String> = body["items"].as_array().unwrap().iter().map(|item| song(&item["uri"])).collect();
                 held.songs.retain(|song| song.as_ref().is_none_or(|song| !out.contains(song)));
             }
             _ => {
-                // Places counted in another version would move another song.
-                if body["snapshot_id"] != format!("v{}", held.version) {
-                    return Reply::status(400);
-                }
+                // The places are those of the songs it has now, whatever version comes with them.
                 let place = |name: &str| body[name].as_u64().unwrap() as usize;
                 let (from, to) = (place("range_start"), place("insert_before"));
                 let song = held.songs.remove(from);
@@ -113,13 +127,12 @@ impl Stored {
             }
         }
         held.version += 1;
-        drop(held);
-        self.version()
+        named(held.version)
     }
+}
 
-    fn version(&self) -> Option<Reply> {
-        Reply::json(format!(r#"{{"snapshot_id":"v{}"}}"#, self.held.lock().unwrap().version))
-    }
+fn named(changes: u32) -> Option<Reply> {
+    Reply::json(format!(r#"{{"snapshot_id":"{}"}}"#, version(changes)))
 }
 
 /// An account with these playlists and one of Spotify's, that answers the rest as `also` says.
@@ -192,6 +205,57 @@ fn a_question_that_is_refused_for_hours_takes_no_other_with_it() {
     assert_eq!((host.to("GET", "/v1/me/player/recently-played").len(), host.to("GET", "/v1/me/playlists").len()), (1, 2));
 }
 
+/// Which version of a playlist Spotify has is asked when its page is opened and before it is changed. Being
+/// refused that for hours says nothing of what plays on another device, which is looked at and paused as before.
+fn the_other_device_stays_in_reach(asks: impl Fn(&mut Host, &Stored)) {
+    let list = Stored::of("Mine", &["One"]);
+    let address = list.path();
+    let mut host = Host::start(account(&[&list], move |request| match request.path.as_str() {
+        "/v1/me/player" if request.method == "GET" => playing(&track("Voyager", "DaftPunk", "Discovery"), true, 30_000),
+        path if path == address => Reply::in_hours(10),
+        _ => None,
+    }));
+    host.until("the song", |host| host.state.player.track.is_some() && host.settled());
+    host.rest();
+    asks(&mut host, &list);
+    assert_eq!((host.to("GET", &list.path()).len(), host.to("GET", "/v1/me/player").len()), (1, 1));
+
+    host.state.now = 6.0;
+    host.until("the next look is answered", Host::settled);
+    let looks = host.to("GET", "/v1/me/player").len();
+    host.send(Intent::Transport(Command::TogglePlayPause));
+    host.until("the pause is answered", Host::settled);
+    let pauses = host.to("PUT", "/v1/me/player/pause").len();
+    assert_eq!((looks, pauses, host.message()), (2, 1, None), "looks, pauses and what is said");
+
+    // Pages and changes keep to the one refusal: it isn't asked for again until then.
+    adds(&mut host, &list, "Two");
+    opens(&mut host, &list);
+    assert_eq!(host.to("GET", &list.path()).len(), 1);
+}
+
+fn adds(host: &mut Host, list: &Stored, name: &str) {
+    host.act(Action::Add { playlist: list.uri(), song: song_uri(name) });
+    host.rest();
+    assert_eq!(list.songs().last().unwrap(), name);
+}
+
+fn opens(host: &mut Host, list: &Stored) {
+    host.show(Route::Playlist(list.uri().rsplit(':').next().unwrap().into()));
+    host.rest();
+    assert_eq!(rows(host, &list.uri()), list.songs());
+}
+
+#[test]
+fn a_playlist_opened_while_its_version_is_refused_for_hours_leaves_the_other_device_in_reach() {
+    the_other_device_stays_in_reach(opens);
+}
+
+#[test]
+fn a_playlist_changed_while_its_version_is_refused_for_hours_leaves_the_other_device_in_reach() {
+    the_other_device_stays_in_reach(|host, list| adds(host, list, "Three"));
+}
+
 // MARK: As far as it is looked at
 
 #[test]
@@ -250,45 +314,146 @@ fn a_song_picked_among_the_last_of_liked_songs_that_are_here_waits_for_the_next(
     });
     host.show(Route::Songs);
     host.until("the first rows", |host| host.collection(Library::SONGS).is_some());
-    let pick = |host: &mut Host, index: usize| {
-        let track = host.collection(Library::SONGS).unwrap().entries[index].track.clone();
-        host.send(Intent::Play(Play::InContext { context: Library::SONGS.into(), track, index: Some(index) }));
-    };
-    let started = |host: &Host| -> Vec<(usize, Value)> {
-        let bodies = host.to("PUT", "/v1/me/player/play").into_iter().map(|request| request.json());
-        bodies.map(|body| (body["uris"].as_array().unwrap().len(), body["offset"]["position"].clone())).collect()
-    };
-    pick(&mut host, 45);
+    pick(&mut host, Library::SONGS, 45);
     // It is on the bar at once. The music would run out after five songs, so the next come first.
     assert_eq!((shown(&host), host.state.player.transport.playback), (Some("Liked45"), Playback::Loading));
     host.until("the next are asked for", |host| host.to("GET", "/v1/me/tracks").len() == 2);
-    assert!(started(&host).is_empty());
+    assert!(starts(&host).is_empty());
     gate.open();
-    host.until("the start", |host| started(host).len() == 1);
-    assert_eq!(started(&host), [(100, 45.into())]);
+    host.until("the start", |host| starts(host).len() == 1);
+    assert_eq!((starts(&host)[0].0.len(), starts(&host)[0].1), (100, 45));
     host.until("its answer", |host| host.session.rests() && host.settled());
 
     // Should they not come, it plays with what is here.
     fails.store(true, Ordering::SeqCst);
-    pick(&mut host, 95);
-    host.until("the second start", |host| started(host).len() == 2);
-    assert_eq!(started(&host)[1], (100, 95.into()));
+    pick(&mut host, Library::SONGS, 95);
+    host.until("the second start", |host| starts(host).len() == 2);
+    assert_eq!((starts(&host)[1].0.len(), starts(&host)[1].1), (100, 95));
     // With nothing more to come nothing is waited for.
     host.until("its answer", |host| host.session.rests() && host.settled());
-    pick(&mut host, 99);
-    host.until("the third start", |host| started(host).len() == 3);
+    pick(&mut host, Library::SONGS, 99);
+    host.until("the third start", |host| starts(host).len() == 3);
     assert_eq!(host.to("GET", "/v1/me/tracks").len(), 3);
+}
+
+/// Of a song played from Liked Songs Spotify names a list with another address than Tint's own. Pressed on
+/// Home it played alone, and then the music stopped. The page need not have been opened in this run.
+#[test]
+fn a_song_on_home_that_was_played_from_liked_songs_goes_on_with_them() {
+    let refuses = Arc::new(AtomicBool::new(false));
+    let away = refuses.clone();
+    let account = move |request: &Request| match request.path.as_str() {
+        "/v1/me/player/devices" => devices(&[device("desk", true, false)]),
+        "/v1/me/player/recently-played" => {
+            let from = || Some(("collection", "spotify:user:me:collection".to_owned()));
+            let last = [("Liked3", "Discovery"), ("Voyager", "Homework")].map(|(name, album)| played(&track(name, "DaftPunk", album), from()));
+            Reply::json(page(&last, 2, 0, false))
+        }
+        "/v1/me/tracks" if away.load(Ordering::SeqCst) => Reply::status(500),
+        "/v1/me/tracks" => liked(request),
+        _ => None,
+    };
+    let resume = |host: &mut Host, name: &str| {
+        let recent = host.state.library.home.ready().unwrap().recent.iter().find(|recent| recent.track.name == name).expect("it is on Home").clone();
+        let context = recent.context.expect("where it was played from");
+        host.send(Intent::Play(Play::InContext { context, track: recent.track, index: None }));
+        // It is on the bar at once, whatever has to be asked first.
+        assert_eq!((shown(host), host.state.player.transport.playback), (Some(name), Playback::Loading));
+        let before = starts(host).len();
+        host.until("the start", |host| starts(host).len() > before);
+        starts(host).pop().unwrap()
+    };
+    let mut host = Host::start(account.clone());
+    host.until("the library", |host| host.state.library.home.ready().is_some());
+    let (songs, at) = resume(&mut host, "Liked3");
+    assert_eq!((songs.len(), at, &songs[3]), (50, 3, &song_uri("Liked3")));
+    assert_eq!(host.to("GET", "/v1/me/tracks").len(), 1);
+    // One that isn't among those that are here goes before them.
+    let (songs, at) = resume(&mut host, "Voyager");
+    assert_eq!((songs.len(), at, &songs[..2]), (51, 0, &songs_of(&["Voyager", "Liked0"])[..]));
+    assert_eq!(host.to("GET", "/v1/me/tracks").len(), 1);
+
+    // Should they not come, it plays all the same.
+    refuses.store(true, Ordering::SeqCst);
+    let mut host = Host::start(account);
+    host.until("the library", |host| host.state.library.home.ready().is_some());
+    assert_eq!(resume(&mut host, "Liked3"), (songs_of(&["Liked3"]), 0));
+}
+
+/// Spotify takes no place to start at in an artist, and the page that knows their songs hasn't been opened.
+#[test]
+fn a_song_on_home_that_was_played_from_an_artist_goes_on_with_its_album() {
+    let mut host = Host::start(|request| if request.path == "/v1/me/player/devices" { devices(&[device("desk", true, false)]) } else { None });
+    host.until("the library", |host| host.state.library.home.ready().is_some());
+    let recent = host.state.library.home.ready().unwrap().recent[0].clone();
+    assert_eq!(recent.context, Some(format!("spotify:artist:{}", id("AphexTwin"))));
+    host.send(Intent::Play(Play::InContext { context: recent.context.unwrap(), track: recent.track, index: None }));
+    host.until("the start", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
+    let album = format!("spotify:album:{}", id("WindowlickerEP"));
+    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "context_uri": album, "offset": { "uri": song_uri("Windowlicker") } }));
+}
+
+/// The page shows the songs a search finds, and the artist plays in an order of Spotify's own. One that isn't on the page
+/// played alone.
+#[test]
+fn a_song_of_an_artist_that_is_not_on_their_page_goes_on_with_its_album_too() {
+    let mut host = Host::start(|request| match request.path.as_str() {
+        "/v1/me/player/devices" => devices(&[device("desk", true, false)]),
+        path if path == format!("/v1/artists/{}", id("AphexTwin")) => Reply::json(artist("AphexTwin")),
+        "/v1/search" => Reply::json(format!(r#"{{"tracks":{}}}"#, page(&["Xtal", "Film"].map(|name| track(name, "AphexTwin", "Selected")), 2, 0, false))),
+        _ => None,
+    });
+    let uri = format!("spotify:artist:{}", id("AphexTwin"));
+    host.show(Route::Artist(id("AphexTwin")));
+    host.rest();
+    assert_eq!(rows(&host, &uri), ["Xtal", "Film"]);
+    let recent = host.state.library.home.ready().unwrap().recent[0].clone();
+    host.send(Intent::Play(Play::InContext { context: uri, track: recent.track, index: None }));
+    host.until("the start", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
+    let album = format!("spotify:album:{}", id("WindowlickerEP"));
+    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "context_uri": album, "offset": { "uri": song_uri("Windowlicker") } }));
+}
+
+/// A playlist is changed on a phone while its page is open here, or a song is taken out of it here and Spotify has yet to
+/// do so. By its place in the list of before, the song that was pressed made way for the one beside it.
+#[test]
+fn a_song_pressed_in_a_playlist_that_has_changed_since_is_the_one_that_starts() {
+    let list = Stored::of("Mine", &["Voyager", "Aerodynamic", "Teardrop", "Angel"]);
+    let mut host = Host::start(account(&[&list], |request| if request.path == "/v1/me/player/devices" { devices(&[device("desk", true, false)]) } else { None }));
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    list.change(|songs| drop(songs.remove(0)));
+    let page = host.collection(&list.uri()).unwrap().entries.clone();
+    for (index, row) in page.iter().enumerate().skip(1) {
+        let before = host.to("PUT", "/v1/me/player/play").len();
+        host.send(Intent::Play(Play::InContext { context: list.uri(), track: row.track.clone(), index: Some(index) }));
+        host.until("the start", |host| host.to("PUT", "/v1/me/player/play").len() > before && host.settled());
+        let start = host.to("PUT", "/v1/me/player/play")[before].json();
+        assert_eq!(start["context_uri"], list.uri());
+        let there = |place: u64| list.songs().get(place as usize).map(|name| song_uri(name));
+        let plays = start["offset"]["uri"].as_str().map(str::to_owned).or_else(|| there(start["offset"]["position"].as_u64()?));
+        assert_eq!(plays.as_ref(), Some(&row.track.uri), "row {index}: {start}");
+    }
 }
 
 #[test]
 fn a_list_in_an_order_of_its_own_starts_as_those_songs() {
-    let mut host = Host::start(|request| if request.path == "/v1/me/player/devices" { devices(&[device("desk", true, false)]) } else { None });
+    let mut host = Host::start(|request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me/player/devices") => devices(&[device("desk", true, false)]),
+        ("GET", "/v1/me/player") => playing(&track("Two", "DaftPunk", "Discovery"), true, 1_000),
+        _ => None,
+    });
     host.rest();
     let songs = songs_of(&["One", "Two", "Three"]);
-    host.send(Intent::Play(Play::Among { songs: songs.clone(), at: 1, track: song("Two") }));
-    host.until("the start", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
+    let page = format!("spotify:playlist:{}", id("Mine"));
+    host.send(Intent::Play(Play::Among { page: page.clone(), songs: songs.clone(), at: 1, track: song("Two") }));
+    host.until("the start", |host| host.to("PUT", "/v1/me/player/play").len() == 1 && host.settled());
+    // The page they are from is lit all the same: its button pauses them.
+    host.state.now += 1.0;
+    host.until("it plays", |host| host.state.player.transport.playback == Playback::Playing && host.settled());
+    assert_eq!((shown(&host), host.state.player.plays_from(&page)), (Some("Two"), Some(true)));
     // One that has changed since the row was pressed no longer says where the song is.
-    host.send(Intent::Play(Play::Among { songs: songs.clone(), at: 0, track: song("Two") }));
+    host.send(Intent::Play(Play::Among { page, songs: songs.clone(), at: 0, track: song("Two") }));
     host.until("the second start", |host| host.to("PUT", "/v1/me/player/play").len() == 2);
     let starts: Vec<Value> = host.to("PUT", "/v1/me/player/play").iter().map(Request::json).collect();
     assert_eq!(starts[0], serde_json::json!({ "uris": songs, "offset": { "position": 1 } }));
@@ -666,6 +831,73 @@ fn an_artists_page_that_came_in_part_is_asked_for_the_rest() {
     assert_eq!(host.lines().len(), asked);
 }
 
+/// Home's top artists come with what Spotify says of them by themselves. It was asked for all the same.
+#[test]
+fn a_top_artist_is_not_asked_for_on_their_page() {
+    let itself = || format!("/v1/artists/{}", id("DaftPunk"));
+    let open = |ranked: bool| {
+        let who = |name: &str| artist(name).replacen(r#""genres":[]"#, r#""genres":["house"]"#, 1);
+        let mut host = Host::start(move |request| match request.path.as_str() {
+            // Somebody else has the same name.
+            "/v1/me/top/artists" if !ranked => Reply::json(page(&[who("DaftPunk").replace(&id("DaftPunk"), &id("Namesake"))], 1, 0, false)),
+            "/v1/me/top/artists" => Reply::json(page(&[who("MassiveAttack"), who("DaftPunk")], 2, 0, false)),
+            path if path == itself() => Reply::json(who("DaftPunk")),
+            _ => discography(request, 20),
+        });
+        host.until("home", |host| host.state.library.home.ready().is_some() && host.settled());
+        let before = host.lines().len();
+        let uri = meet(&mut host);
+        let asked = host.lines().split_off(before).into_iter().filter(|line| line.contains("/v1/artists/") || line.contains("/v1/search")).count();
+        (asked, host.to("GET", &itself()).len(), host.collection(&uri).unwrap().clone())
+    };
+    let (asked, alone, stranger) = open(false);
+    assert_eq!((asked, alone, stranger.genres.len(), stranger.entries.len()), (6, 1, 1, 10));
+    let (asked, alone, shown) = open(true);
+    assert_eq!((asked, alone), (5, 0));
+    assert_eq!(shown, stranger);
+}
+
+/// Their songs were asked for only once Spotify had said who they are.
+#[test]
+fn the_page_of_a_top_artist_waits_for_no_word_of_them() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let mut host = Host::start(move |request| {
+        if request.path == format!("/v1/artists/{}", id("DaftPunk")) {
+            held.wait();
+        }
+        discography(request, 20)
+    });
+    host.until("home", |host| host.state.library.home.ready().is_some() && host.settled());
+    host.show(Route::Artist(id("DaftPunk")));
+    let uri = format!("spotify:artist:{}", id("DaftPunk"));
+    host.until("the page", |host| host.collection(&uri).is_some_and(|page| page.entries.len() == 10));
+    gate.open();
+}
+
+/// Who they are is known without an answer. That none came is said all the same, and not an empty page shown.
+#[test]
+fn a_top_artist_has_no_page_while_spotify_refuses_all_of_it() {
+    let refuses = Arc::new(AtomicUsize::new(2));
+    let refusing = refuses.clone();
+    let mut host = Host::start(move |request| {
+        let (songs, releases) = (request.path == "/v1/search", request.path.contains("/v1/artists/"));
+        match refusing.load(Ordering::SeqCst) {
+            2 if songs || releases => Reply::status(500),
+            1 if songs => Reply::status(500),
+            _ => discography(request, 20),
+        }
+    });
+    host.until("home", |host| host.state.library.home.ready().is_some() && host.settled());
+    let uri = meet(&mut host);
+    assert_eq!(host.state.library.collection(&uri), &Loadable::Failed("Spotify returned HTTP 500. Try again.".into()));
+    // Opened again it is asked for again, and what comes of it is shown.
+    refuses.store(1, Ordering::SeqCst);
+    meet(&mut host);
+    let page = host.collection(&uri).unwrap();
+    assert_eq!((page.title.as_str(), page.entries.len(), page.note.is_some(), page.releases.kinds[0].items.len()), ("DaftPunk", 0, true, 2));
+}
+
 /// A playlist Spotify makes is hidden from developer apps, its name with it. It plays all the same.
 #[test]
 fn a_playlist_spotify_wont_tell_of_can_still_be_played() {
@@ -715,6 +947,21 @@ fn a_page_of_a_list_that_fails_leaves_the_rest_in_place_and_can_be_asked_for_aga
     more(&mut host, &uri, true);
     host.rest();
     assert_eq!(rows(&host, &uri), list.songs());
+}
+
+/// Spotify lists what is no song any more as well, a hundred entries at a time.
+#[test]
+fn a_playlist_whose_first_hundred_songs_are_gone_is_not_an_empty_one() {
+    let list = Stored::long("Mine", 230);
+    list.change(|songs| songs[..200].fill(None));
+    let mut host = Host::start(account(&[&list], |_| None));
+    host.rest();
+    host.show(Route::Playlist(id("Mine")));
+    host.until("its songs", |host| {
+        assert!(host.collection(&list.uri()).is_none_or(|page| !page.entries.is_empty()), "the page says that the playlist is empty");
+        host.session.rests()
+    });
+    assert_eq!(rows(&host, &list.uri()), list.songs());
 }
 
 // MARK: Changed meanwhile
@@ -821,6 +1068,75 @@ fn liked_songs_opened_again_have_what_was_liked_and_unliked_on_a_phone() {
     assert_eq!(rows(&host, Library::SONGS), liked.lock().unwrap()[..100]);
 }
 
+/// Only their number says that one further down is gone. It was held against the last number heard, and not against the
+/// one the songs on the page were read at: a like here in between, or the next songs of the list, and it stayed for good.
+#[test]
+fn a_song_unliked_on_a_phone_leaves_whatever_is_liked_or_read_here_in_between() {
+    for liking in [true, false] {
+        let liked = Arc::new(Mutex::new((0..120).map(|place| format!("Liked{place}")).collect::<Vec<String>>()));
+        let kept = liked.clone();
+        let mut host = Host::start(move |request| {
+            let mut kept = kept.lock().unwrap();
+            match (request.method.as_str(), request.path.as_str()) {
+                ("GET", "/v1/me/tracks") => slice(request, kept.len(), 50, |place| format!(r#"{{"added_at":"2026-01-01T00:00:00Z","track":{}}}"#, track(&kept[place], "DaftPunk", "Discovery"))),
+                ("PUT", "/v1/me/library") => {
+                    kept.insert(0, "New".into());
+                    None
+                }
+                _ => None,
+            }
+        });
+        host.show(Route::Songs);
+        host.rest();
+        liked.lock().unwrap().remove(30);
+        if liking {
+            host.send(Intent::SetLiked { uri: song_uri("New"), liked: true });
+        } else {
+            more(&mut host, Library::SONGS, false);
+        }
+        host.rest();
+        host.show(Route::Home);
+        host.show(Route::Songs);
+        host.rest();
+        let shown = rows(&host, Library::SONGS);
+        assert!(shown.len() >= 50, "{} songs are here", shown.len());
+        assert_eq!(shown, liked.lock().unwrap()[..shown.len()], "with one liked here in between: {liking}");
+        // Nothing has changed since, and it isn't read again at every visit.
+        let asked = host.to("GET", "/v1/me/tracks").len();
+        host.show(Route::Home);
+        host.show(Route::Songs);
+        host.rest();
+        assert_eq!(host.to("GET", "/v1/me/tracks").len(), asked + 1);
+    }
+}
+
+#[test]
+fn an_unliked_song_leaves_and_the_next_page_goes_on_where_the_list_ends() {
+    let liked = Arc::new(Mutex::new((0..120).map(|place| format!("Liked{place}")).collect::<Vec<String>>()));
+    let kept = liked.clone();
+    let mut host = Host::start(move |request| {
+        let mut kept = kept.lock().unwrap();
+        match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/v1/me/tracks") => slice(request, kept.len(), 50, |place| format!(r#"{{"added_at":"2026-01-01T00:00:00Z","track":{}}}"#, track(&kept[place], "DaftPunk", "Discovery"))),
+            ("DELETE", "/v1/me/library") => {
+                kept.retain(|name| name != "Liked3");
+                None
+            }
+            _ => None,
+        }
+    });
+    host.show(Route::Songs);
+    host.rest();
+    host.send(Intent::SetLiked { uri: song_uri("Liked3"), liked: false });
+    host.rest();
+    assert_eq!(rows(&host, Library::SONGS), liked.lock().unwrap()[..49]);
+
+    more(&mut host, Library::SONGS, false);
+    host.rest();
+    assert_eq!(rows(&host, Library::SONGS), liked.lock().unwrap()[..99]);
+    assert_eq!(offsets(&host, "/v1/me/tracks"), [0, 0, 49]);
+}
+
 // MARK: Before it is open
 
 /// Every album has one song.
@@ -914,6 +1230,45 @@ fn a_press_that_ends_elsewhere_leaves_the_open_page_alone() {
 // MARK: Whose it is
 
 #[test]
+fn a_followed_playlist_loads_every_page_without_becoming_editable() {
+    let list = Stored::long("Theirs", 168);
+    let mut host = Host::start(account(&[&list], |request| {
+        if request.path == "/v1/me/playlists" {
+            return Reply::json(page(&[playlist("Theirs", "friend")], 1, 0, false));
+        }
+        None
+    }));
+    host.rest();
+    host.show(Route::Playlist(id("Theirs")));
+    host.rest();
+    assert_eq!(offsets(&host, &list.items()), [0]);
+    more(&mut host, &list.uri(), true);
+    host.rest();
+    assert_eq!(offsets(&host, &list.items()), [0, 100]);
+    assert_eq!(rows(&host, &list.uri()), list.songs());
+    let shown = host.collection(&list.uri()).unwrap();
+    assert!(!shown.editable && shown.note.is_none());
+    host.show(Route::Home);
+    list.change(|songs| songs.clear());
+    host.show(Route::Playlist(id("Theirs")));
+    host.rest();
+    let empty = host.collection(&list.uri()).unwrap();
+    assert!(empty.entries.is_empty() && empty.note.is_none() && !empty.editable);
+}
+
+#[test]
+fn saved_albums_and_their_tracks_open_without_a_player() {
+    let mut host = Host::start(one_song);
+    host.rest();
+    host.show(Route::Albums);
+    assert_eq!(titles(host.state.library.albums.ready().unwrap()), ["Discovery", "Homework"]);
+    host.show(Route::Album(id("Homework")));
+    host.rest();
+    assert_eq!(rows(&host, &format!("spotify:album:{}", id("Homework"))), ["Only"]);
+    assert!(host.to("PUT", "/v1/me/player/play").is_empty());
+}
+
+#[test]
 fn a_playlist_opened_before_the_account_is_known_is_asked_for_before_it_is_called_closed() {
     let (gate, list) = (Gate::default(), Stored::of("Mine", &["One", "Two"]));
     let held = gate.clone();
@@ -966,7 +1321,92 @@ fn the_album_of_a_song_opens_unless_the_listener_has_gone_on() {
     host.rest();
     assert_eq!((host.state.nav.current(), host.state.saying()), (&Route::Albums, Some("Spotify returned HTTP 500. Try again.")));
 
-    host.send(Intent::OpenAlbumOf(song_uri("Voyager")));
+    host.send(Intent::OpenAlbumOf(song_uri("Orbit")));
     host.rest();
     assert_eq!(host.state.nav.current(), &Route::Album(id("Homework")));
+}
+
+/// Songs that were read with a list, whose album came with them.
+#[test]
+fn the_album_of_a_song_that_was_listed_opens_without_a_question() {
+    let gate = Gate::default();
+    let held = gate.clone();
+    let mut host = Host::start(move |request| {
+        if request.path == format!("/v1/tracks/{}", id("Slow")) {
+            held.wait();
+            return Reply::json(track("Slow", "DaftPunk", "Homework"));
+        }
+        if request.path == format!("/v1/tracks/{}", id("Only")) {
+            return Reply::json(track("Only", "DaftPunk", "Discovery"));
+        }
+        one_song(request)
+    });
+    host.rest();
+    let asked = |host: &Host, song: &str| host.to("GET", &format!("/v1/tracks/{}", id(song))).len();
+    let home = host.state.nav.current().clone();
+
+    // The answer about the one pressed before it comes late, and is no longer wanted.
+    host.send(Intent::OpenAlbumOf(song_uri("Slow")));
+    host.send(Intent::OpenAlbumOf(song_uri("Teardrop")));
+    let opened = host.state.nav.current().clone();
+    host.state.nav.back();
+    gate.open();
+    host.rest();
+    assert_eq!((opened, asked(&host, "Teardrop")), (Route::Album(id("Mezzanine")), 0));
+    assert_eq!((host.state.nav.current(), asked(&host, "Slow")), (&home, 1));
+
+    // An album's own songs come without it.
+    host.show(Route::Album(id("Homework")));
+    host.rest();
+    host.send(Intent::OpenAlbumOf(song_uri("Only")));
+    host.rest();
+    assert_eq!((host.state.nav.current(), asked(&host, "Only")), (&Route::Album(id("Discovery")), 1));
+
+    // Nobody is taken out of YouTube Music's pages.
+    host.state.nav.show_service(Service::YouTubeMusic);
+    let site = host.state.nav.current().clone();
+    host.send(Intent::OpenAlbumOf(song_uri("Teardrop")));
+    host.rest();
+    assert_eq!((host.state.nav.service(), host.state.nav.current()), (Service::YouTubeMusic, &site));
+}
+
+/// Spotify named one more page behind each, and nothing was on them.
+#[test]
+fn a_list_that_always_names_another_page_ends_where_its_songs_do() {
+    let list = Stored::of("Mine", &[]);
+    for (route, path, uri, named) in [(Route::Playlist(id("Mine")), list.items(), list.uri(), "item"), (Route::Songs, "/v1/me/tracks".to_owned(), tint_ui::model::Library::SONGS.to_owned(), "track")] {
+        let asked = path.clone();
+        let mut host = Host::start(move |request| {
+            let song = |place: usize| format!(r#"{{"added_at":null,"{named}":{}}}"#, track(&format!("Song{place}"), "DaftPunk", "Discovery"));
+            let songs = (request.offset()..3).map(song).collect::<Vec<_>>();
+            (request.path == asked).then(|| Reply::json(page(&songs, 3, request.offset(), true))).flatten()
+        });
+        host.rest();
+        host.show(route);
+        host.rest();
+        more(&mut host, &uri, true);
+        host.until("the end of it", |host| host.session.rests() || offsets(host, &path).len() > 50);
+        assert!(offsets(&host, &path).len() < 5, "{path}: {:?}", offsets(&host, &path).len());
+        assert_eq!((rows(&host, &uri).len(), host.collection(&uri).unwrap().more), (3, false), "{path}");
+    }
+}
+
+/// Their songs were on the page, and Play said each time that the library was still loading.
+#[test]
+fn liked_songs_play_though_spotify_wont_say_whose_they_are() {
+    let mut host = Host::start(|request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me") => Reply::status(500),
+        ("GET", "/v1/me/player") => playing(&track("Voyager", "DaftPunk", "Discovery"), true, 1_000),
+        ("GET", "/v1/me/tracks") => slice(request, 3, 50, |place| format!(r#"{{"added_at":null,"track":{}}}"#, track(&format!("Song{place}"), "DaftPunk", "Discovery"))),
+        _ => None,
+    });
+    host.rest();
+    host.show(Route::Songs);
+    host.rest();
+    host.until("the device", |host| host.state.player.track.is_some() && host.settled());
+    host.send(Intent::Play(Play::Context { uri: tint_ui::model::Library::SONGS.into(), shuffled: false }));
+    host.until("the answer", |host| host.settled());
+    assert_eq!(host.message(), None);
+    let starts: Vec<Value> = host.to("PUT", "/v1/me/player/play").iter().map(Request::json).collect();
+    assert_eq!(starts, [serde_json::json!({ "uris": songs_of(&["Song0", "Song1", "Song2"]), "offset": { "position": 0 } })]);
 }

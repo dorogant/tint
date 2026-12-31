@@ -4,14 +4,14 @@
 
 #[cfg(target_os = "macos")]
 mod bundles;
-mod programs;
+pub(super) mod programs;
 
 use super::{Duration, Instant};
 use crate::account::{self, Live};
 use crate::computer::{Bare, Computer};
 use crate::updates::feed::{self, Address, Feed, Files, LARGEST_ARCHIVE, LONGEST_ANSWER, LONGEST_SIGNATURE, Release, Reply, Transport, Version};
 use crate::updates::{DAY, Install, Problem, RETRY, STEP, Source, Updates};
-use crate::vault::Vault;
+use crate::vault::{Vault, tests::Folder};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use rune::{Env, Runtime, Shell};
 use std::cell::RefCell;
@@ -20,7 +20,7 @@ use std::io::{self, Cursor, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tint_ui::app::{self, Backend, Farewell, State, Tint};
+use tint_ui::app::{self, Backend, Farewell, Intent, State, Tint};
 use tint_ui::updates::{Action, Activity, Offer};
 
 const FEED: &str = "https://releases.test/latest";
@@ -43,23 +43,6 @@ fn https(address: &str) -> Address {
     Address::parse(address).unwrap_or_else(|| panic!("{address:?} is an https address"))
 }
 
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(name: &str) -> Folder {
-        let folder = std::env::temp_dir().join(format!("tint-rune-updates-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        fs::create_dir_all(&folder).expect("a folder for the test");
-        Folder(folder)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Where the release that is out is looked for: where every copy made for others looks, or, for one
 /// that nobody is offered yet, the address given as `TINT_TEST_FEED`.
 fn released() -> String {
@@ -75,7 +58,7 @@ type Answers = Box<dyn Fn(&str) -> Answer + Send>;
 
 fn said(status: u16, body: impl Into<Vec<u8>>) -> Answer {
     let body = body.into();
-    Ok(Reply { status, length: Some(body.len() as u64), body: Box::new(Cursor::new(body)) })
+    Ok(Reply { status, length: Some(body.len() as u64), tag: None, body: Box::new(Cursor::new(body)) })
 }
 
 /// What GitHub says of a release, trimmed to what matters.
@@ -215,7 +198,7 @@ impl Read for BreaksOff {
 }
 
 fn half(kind: ErrorKind) -> Answer {
-    Ok(Reply { status: 200, length: Some(8), body: Box::new(Cursor::new("half").chain(BreaksOff(kind))) })
+    Ok(Reply { status: 200, length: Some(8), tag: None, body: Box::new(Cursor::new("half").chain(BreaksOff(kind))) })
 }
 
 #[test]
@@ -254,8 +237,19 @@ fn a_release_s_files_are_only_taken_whole() {
     let again = feed.download(&https(ZIP[1]), &file, &mut |_, _| true);
     assert_eq!(again, Err(Problem::NotWritable), "it wrote over a file that was there");
     // One that is no Tint is turned away for what it says it is, before any of it is fetched.
-    let huge = || Ok(Reply { status: 200, length: Some(LARGEST_ARCHIVE + 1), body: Box::new(BreaksOff(ErrorKind::Other)) });
+    let huge = || Ok(Reply { status: 200, length: Some(LARGEST_ARCHIVE + 1), tag: None, body: Box::new(BreaksOff(ErrorKind::Other)) });
     assert_eq!(take(huge), Err(Problem::Damaged));
+}
+
+/// A full disk takes no empty folder either, and moving Tint to another one would help nobody.
+#[test]
+fn a_disk_that_takes_no_folder_for_the_download_is_called_full() {
+    for full in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+        assert_eq!(Problem::writing(full.into()), Problem::NoRoom);
+    }
+    for other in [ErrorKind::PermissionDenied, ErrorKind::ReadOnlyFilesystem] {
+        assert_eq!(Problem::writing(other.into()), Problem::NotWritable);
+    }
 }
 
 // MARK: One run of Tint
@@ -265,6 +259,8 @@ fn a_release_s_files_are_only_taken_whole() {
 struct Hands {
     /// Before the download, and after it.
     refuses: [Mutex<Option<Problem>>; 2],
+    /// It waits for a word, or for the end of whoever would send it.
+    held: Mutex<Option<Receiver<()>>>,
     did: Mutex<Vec<String>>,
 }
 
@@ -285,6 +281,9 @@ impl Install for Arc<Hands> {
 
     fn install(&self, archive: &Path, signature: &str) -> Result<Farewell, Problem> {
         self.answer(1)?;
+        if let Some(held) = self.held.lock().unwrap().take() {
+            let _ = held.recv();
+        }
         let zip = fs::read_to_string(archive).expect("the archive");
         self.did.lock().unwrap().extend([format!("install {zip} {signature}"), archive.display().to_string()]);
         let hands = self.clone();
@@ -384,7 +383,6 @@ fn offer(version: &str, installs: bool) -> Offer {
     Offer { version: version.into(), installs }
 }
 
-/// As every build is today: the owner hasn't said where this Tint is released.
 #[test]
 fn a_build_that_wasnt_told_where_its_releases_are_says_nothing_of_them() {
     assert!(Source::built_in().is_none(), "a build is told by the script that makes a release, and never here");
@@ -547,8 +545,7 @@ fn an_offer_is_taken_from_the_download_to_the_new_copy() {
         assert_eq!(run.settle(), [Activity::Reopening]);
     }
     assert!(github.asked().is_empty() && hands().did().is_empty());
-    run.updates.quit();
-    run.updates.quit();
+    assert!(run.updates.quit(&run.state).is_none() && run.updates.quit(&run.state).is_none());
     assert_eq!(hands().did(), ["clear"]);
 }
 
@@ -581,7 +578,7 @@ fn trickling(length: Option<u64>, times: usize) -> (Arc<GitHub>, Vec<Sender<Vec<
         FEED => release("v0.4.1", &[ZIP, SIGNATURE]),
         _ if address == ZIP[1] => {
             let pieces = bodies.lock().unwrap().next().expect("the archive was asked for once too often");
-            Ok(Reply { status: 200, length, body: Box::new(Trickle { pieces, left: Cursor::default() }) })
+            Ok(Reply { status: 200, length, tag: None, body: Box::new(Trickle { pieces, left: Cursor::default() }) })
         }
         _ => said(200, signature.clone()),
     });
@@ -750,4 +747,33 @@ fn the_window_goes_from_the_line_in_the_sidebar_to_the_new_copy() {
     assert!(hands().did()[0].starts_with("install zip"));
     runtime.state.backend::<Live>().expect("this computer's backend").quit(&mut State::default());
     assert_eq!(hands().did(), ["clear"], "the old copy is cleared away as Tint ends");
+}
+
+/// On Windows no file has Tint's name for a part of that.
+#[test]
+fn a_tint_closed_while_the_new_copy_is_put_in_place_ends_after_that() {
+    let _alone = alone();
+    HERE.set(Here::new("0.4.0", &GitHub::with_a_release(b"zip".to_vec(), BASE64_STANDARD.encode([7; 64]))));
+    let mut runtime = open();
+    until(&mut runtime, "the offer", |runtime| runtime.state.updates.offer.is_some());
+    let (go_on, held) = mpsc::channel();
+    *hands().held.lock().unwrap() = Some(held);
+    let mut state: State = std::mem::take(&mut runtime.state);
+    let live = runtime.state.backend::<Live>().expect("this computer's backend");
+    live.send(&mut state, Intent::Updates(Action::Install));
+    wait("the download", || {
+        live.poll(&mut state);
+        state.updates.activity == Activity::Installing
+    });
+    let farewell = live.quit(&mut state).expect("something to wait for");
+    let (over, ended) = mpsc::channel();
+    std::thread::spawn(move || {
+        farewell();
+        let _ = over.send(());
+    });
+    assert!(ended.recv_timeout(Duration::from_millis(200)).is_err(), "it ended in the middle of it");
+    go_on.send(()).unwrap();
+    ended.recv_timeout(Duration::from_secs(10)).expect("an end to it");
+    let did = hands().did();
+    assert!(did[0].starts_with("install zip") && did.last().unwrap() == "clear", "{did:?}");
 }

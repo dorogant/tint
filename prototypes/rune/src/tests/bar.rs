@@ -1,11 +1,12 @@
 //! The song's bar is the player folded up: a press on it opens Now Playing, and Back, which says where it
 //! leads, folds it up again.
 
-use super::{FRAME, close, log, open, rect, settle, tap, to_words, turn};
-use rune::{Key, KeyEvent, Mods, Runtime};
+use super::{FRAME, close, log, open, press, rect, settle, tap, to_words, turn};
+use rune::{Key, Mods, Runtime};
 use tint_ui::app::{Intent, MIN_SIZE, SIZE, State, Tint};
 use tint_ui::model::Loadable;
 use tint_ui::navigation::{Route, Surface};
+use tint_ui::settings::Size;
 use tint_ui::transport::Command;
 
 /// What on the bar has a press of its own, and round it a little room where a press that just missed it does nothing.
@@ -16,11 +17,6 @@ const NAMES: [&str; 2] = ["bar-title", "bar-artist-0"];
 fn click(runtime: &mut Runtime<Tint>, x: f32, y: f32) {
     runtime.pointer_down(x, y);
     runtime.pointer_up(x, y);
-    runtime.frame(FRAME);
-}
-
-fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
-    runtime.key(KeyEvent { key, mods });
     runtime.frame(FRAME);
 }
 
@@ -353,10 +349,11 @@ fn back_says_where_it_leads_from_the_player_and_leads_there() {
         assert!(shown > 0.99 && x >= left && x + w <= left + wide, "{name}: its words are at {x}, {w} wide, on a button at {left}, {wide} wide");
         assert!(named(runtime).contains(&format!("Back to {name}")), "{name}: {:?}", named(runtime));
     };
-    let pages: [Page; 6] = [
+    let pages: [Page; 7] = [
         ("Home", |app| app.nav.select(Route::Home)),
         ("Liked Songs", |app| app.nav.select(Route::Songs)),
         ("Albums", |app| app.nav.select(Route::Albums)),
+        ("Artists", |app| app.nav.select(Route::Artists)),
         ("Stats", |app| app.nav.select(Route::Stats)),
         ("Search", |app| app.nav.select(Route::Search)),
         ("On Repeat", |app| app.nav.select(Route::Playlist("3".into()))),
@@ -434,6 +431,27 @@ fn a_panel_goes_with_the_player_it_was_opened_in() {
             frames(&mut runtime, 40);
             assert_eq!(runtime.state.nav.surface(), Surface::Library, "{tool}");
             assert!(runtime.find(panel).is_none(), "{panel} was left over the page, from ⌘{way}");
+        }
+    }
+}
+
+/// A mix of ten hours: "\u{2212}598:55" ran out of its place at the end of the bar's playhead.
+#[test]
+fn the_times_of_a_long_mix_have_room_beside_the_playhead() {
+    for (surface, size) in [(Surface::Library, Size::Small), (Surface::Library, Size::Huge), (Surface::NowPlaying, Size::Small), (Surface::NowPlaying, Size::Huge)] {
+        let mut runtime = open(MIN_SIZE, 1.0);
+        runtime.update(move |app, _| {
+            app.settings.reduce_motion = true;
+            app.settings.size = size;
+            app.player.track.as_mut().unwrap().duration_ms = 35_999_000.0;
+            app.nav.show(surface);
+        });
+        settle(&mut runtime);
+        let elements = runtime.elements();
+        let times: Vec<_> = elements.iter().filter(|element| element.text.as_deref().is_some_and(|text| text.contains("598:"))).collect();
+        assert!(!times.is_empty(), "no time on {surface:?}");
+        for time in times {
+            assert!(time.text_size.unwrap()[0] <= time.rect[2], "{:?} on {surface:?} at {size:?} in {:?}", time.text, time.rect);
         }
     }
 }

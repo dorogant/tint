@@ -15,6 +15,7 @@
 // flow: the size of a ripple in points, how far they have flowed, and the studio's tilt (cosine
 //       and sine).
 // frame: 1 where it blends in linear light.
+// soft, gone: how it fades out toward the edges of `clip` (`faded`).
 struct Coin {
     rect: vec4<f32>,
     window: vec4<f32>,
@@ -24,11 +25,11 @@ struct Coin {
     face: vec4<f32>,
     flow: vec4<f32>,
     frame: vec4<f32>,
+    soft: vec4<f32>,
+    gone: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> coin: Coin;
-@group(1) @binding(0) var nothing: texture_2d<f32>;
-@group(1) @binding(1) var smoothing: sampler;
 
 struct Corner {
     @builtin(position) position: vec4<f32>,
@@ -43,13 +44,6 @@ fn quad_vertex(@builtin(vertex_index) id: u32) -> Corner {
     let at = mix(from, to, vec2<f32>(f32(id & 1u), f32(id >> 1u)));
     let clip = at / coin.window.xy * 2.0 - 1.0;
     return Corner(vec4<f32>(clip.x, -clip.y, 0.0, 1.0), at);
-}
-
-// Pixels from the edge of a box round its middle, less than nothing inside it.
-fn past(from: vec2<f32>, half: vec2<f32>, round: f32) -> f32 {
-    let radius = min(round, min(half.x, half.y));
-    let corner = abs(from) - (half - radius);
-    return length(max(corner, vec2<f32>(0.0))) + min(max(corner.x, corner.y), 0.0) - radius;
 }
 
 // The arrangement `rune-fx` gives every coin, hashed: the two that bend the ripples, the broad
@@ -163,7 +157,7 @@ fn quad_fragment(in: Corner) -> @location(0) vec4<f32> {
     if coin.frame.x < 0.5 {
         color = select(1.055 * pow(color, vec3<f32>(1.0 / 2.4)) - 0.055, color * 12.92, color <= vec3<f32>(0.0031308));
     }
-    var kept = clamp(0.5 - edge, 0.0, 1.0);
+    var kept = clamp(0.5 - edge, 0.0, 1.0) * faded(in.at, coin.clip, coin.soft, coin.gone);
     if coin.window.w > 0.0 {
         let cut = (coin.clip.zw - coin.clip.xy) * 0.5;
         kept *= clamp(0.5 - past(in.at - coin.clip.xy - cut, cut, coin.window.w), 0.0, 1.0);

@@ -69,10 +69,12 @@ jobs:
         shell: powershell
         run: |
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
-          Add-Type -Namespace Win -Name User -MemberDefinition @'
+          Add-Type -Namespace Win -Name User -ReferencedAssemblies System.Drawing -UsingNamespace System.Drawing -MemberDefinition @'
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint what, uint x, uint y, uint data, UIntPtr extra);
             [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(System.Drawing.Point at);
+            [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint what);
             [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
           '@
           # The screen starts smaller than the window.
@@ -154,6 +156,24 @@ jobs:
             $front = Get-Front
             if ($front.Id -ne $newer.Id) { throw "It came back behind another window, one of $($front.Name)." }
             if (Find-Named $newer "Update to $env:TINT_NEW" 1) { throw 'The new copy still offers the version it is.' }
+
+            # F11 fills the screen, over the taskbar, and F11 again brings the window back as it was.
+            $window = [Windows.Automation.AutomationElement]::FromHandle($newer.MainWindowHandle)
+            $screen = [Windows.Forms.Screen]::PrimaryScreen
+            $before = "$($window.Current.BoundingRectangle)"
+            [Windows.Forms.SendKeys]::SendWait('{F11}')
+            Start-Sleep -Seconds 8
+            Save-Screen 'Full screen'
+            $full = $window.Current.BoundingRectangle
+            "The screen is $($screen.Bounds), without its taskbar $($screen.WorkingArea). The window went from $before to $full"
+            if ($full.Width -ne $screen.Bounds.Width -or $full.Height -ne $screen.Bounds.Height) { throw 'F11 does not fill the screen.' }
+            $foot = New-Object Drawing.Point ([int]($full.Width / 2)), ([int]$full.Height - 4)
+            if ([Win.User]::GetAncestor([Win.User]::WindowFromPoint($foot), 2) -ne $newer.MainWindowHandle) { throw 'The taskbar is over it.' }
+            [Windows.Forms.SendKeys]::SendWait('{F11}')
+            Start-Sleep -Seconds 8
+            Save-Screen 'Back from full screen'
+            $after = "$($window.Current.BoundingRectangle)"
+            if ($after -ne $before) { throw "The window came back at $after, not at $before." }
 
             # The file of the older copy goes, now that it doesn't run any more, and so does the download.
             for ($i = 0; $i -lt 60 -and (Test-Path "$folder\Tint.exe.*"); $i++) { Start-Sleep -Seconds 1 }

@@ -8,7 +8,7 @@
 #                     these files (.github/workflows/rune-windows.yml): no Mac can
 #   *.zip.sig         the signature of each, made with the update key, which never leaves this Mac
 #
-# Usage: scripts/release-rune.sh [--publish --notes <file>]
+# Usage: scripts/release-rune.sh [--publish --notes <file> [--windows <Tint.exe>]]
 #   --publish  also put all of it on GitHub, as the pre-release v<rune/VERSION>, and write
 #              rune/latest.json, which the copies in use read on the branch tint-rune: they offer
 #              the new version once that file is pushed there, and the Swift app's once GitHub
@@ -16,6 +16,9 @@
 #              version no release has. It waits for GitHub's Tint.exe, a quarter of an hour after
 #              the push. Without --publish it makes the Mac's files alone
 #   --notes    the release's text (Markdown), for its page
+#   --windows  a Tint.exe built from these files on a PC, in GitHub's place: with the command and the
+#              surroundings of the job "Tint.exe" in .github/workflows/rune-windows.yml. It is waited
+#              for if it isn't there yet
 #
 # Both systems' files are named at once or not at all: a copy that finds a release without its
 # own can only send the listener to the page.
@@ -34,10 +37,12 @@ BRANCH=tint-rune
 
 PUBLISH=0
 NOTES=""
+FROM_PC=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --publish) PUBLISH=1 ;;
         --notes) NOTES="${2:-}"; shift ;;
+        --windows) FROM_PC="${2:?--windows <Tint.exe>}"; shift ;;
         -h|--help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -68,7 +73,7 @@ if [[ $PUBLISH == 1 ]]; then
     read -r RUN BUILT <<< "$(gh run list --workflow rune-windows.yml --branch "$BRANCH" --limit 1 --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"')"
     MADE_OF=(rune ':!rune/latest.json' Support/Localizations core/rust-toolchain.toml LICENSE
         scripts/build-rune-app.sh scripts/third-party-licenses.sh .github/workflows/rune-windows.yml)
-    [[ -n "$RUN" ]] && git diff --quiet "$BUILT" "$COMMIT" -- "${MADE_OF[@]}" \
+    [[ -n "$FROM_PC" ]] || { [[ -n "$RUN" ]] && git diff --quiet "$BUILT" "$COMMIT" -- "${MADE_OF[@]}"; } \
         || fail "GitHub hasn't built Tint.exe from these files (gh workflow run rune-windows.yml --ref $BRANCH)."
 fi
 
@@ -99,6 +104,20 @@ if [[ $PUBLISH == 0 ]]; then
     exit 0
 fi
 
+WINDOWS="$OUT/Windows"
+if [[ -n "$FROM_PC" ]]; then
+    echo "Waiting for $FROM_PC"
+    for (( asked = 1; ; asked++ )); do
+        [[ -f "$FROM_PC" ]] && break
+        (( asked < 720 )) || fail "$FROM_PC isn't there after an hour."
+        sleep 5
+    done
+    mkdir "$WINDOWS"
+    cp "$FROM_PC" "$WINDOWS/Tint.exe"
+    cp LICENSE "$WINDOWS/"
+    cp rune/host/assets/quickstart-windows.txt "$WINDOWS/QUICKSTART.txt"
+    scripts/third-party-licenses.sh --rune "$WINDOWS/THIRD_PARTY_LICENSES.md" x86_64-pc-windows-msvc
+else
 # Only that one job of the run: the tests beside it take hours.
 echo "Waiting for GitHub's Tint.exe (run $RUN)"
 for (( asked = 1; ; asked++ )); do
@@ -109,11 +128,11 @@ for (( asked = 1; ; asked++ )); do
     (( asked < 120 )) || fail "GitHub's Tint.exe isn't there after an hour: gh run view $RUN"
     sleep 30
 done
-WINDOWS="$OUT/Windows"
 gh run download "$RUN" --name Tint-Rune-Windows-x64 --dir "$WINDOWS"
+fi
 # What the copies in use would refuse is found out here, and so is one that would never look for
 # the version after it: its number, where Windows keeps it, and the address of the releases.
-python3 -I - "$WINDOWS/Tint.exe" "$VERSION" "$RELEASES_AT" <<'EOF' || fail "GitHub's Tint.exe can't be released."
+python3 -I - "$WINDOWS/Tint.exe" "$VERSION" "$RELEASES_AT" <<'EOF' || fail "This Tint.exe can't be released."
 import struct, sys
 program = open(sys.argv[1], "rb").read()
 # Among its resources: the updater in it has the mark before these numbers in its own code, too.

@@ -9,11 +9,6 @@ use tint_ui::model::{ArtistRef, Lyrics};
 use tint_ui::settings::{CoverShape, Shape, Size, Style};
 use tint_ui::transport::{Command, Playback};
 
-fn press(runtime: &mut Runtime<Tint>, key: Key, mods: Mods) {
-    runtime.key(KeyEvent { key, mods });
-    runtime.frame(FRAME);
-}
-
 /// The same key as the system repeats it while it is held.
 fn hold(runtime: &mut Runtime<Tint>, key: Key, code: PhysicalKeyCode) {
     let mods = Mods::NONE;
@@ -23,12 +18,6 @@ fn hold(runtime: &mut Runtime<Tint>, key: Key, code: PhysicalKeyCode) {
 }
 
 const TV: (Key, Mods) = (Key::Command('h'), Mods { shift: true, ..Mods::CMD });
-
-fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
-    for _ in 0..(seconds / FRAME).round() as usize {
-        runtime.frame(FRAME);
-    }
-}
 
 /// Now Playing, at rest, paused.
 fn stage(size: (f32, f32)) -> Runtime<Tint> {
@@ -128,7 +117,6 @@ fn everything_on_the_stage_has_room_at_every_size() {
 fn many_names_have_their_line_to_themselves_and_the_row_ends_where_the_window_does() {
     for size in [MIN_SIZE, SIZE, (2200.0, 1240.0)] {
         let mut runtime = stage(size);
-        settle(&mut runtime);
         let [_, _, song, _] = rect(&runtime, "stage-song");
         let [_, _, album, _] = rect(&runtime, "stage-album");
         assert!(album > 40.0, "one short name leaves the album {album} of {song} at {size:?}");
@@ -414,22 +402,21 @@ fn words_opened_again_are_where_the_song_is() {
     follows(&mut runtime, "put away and brought back");
     // With the controls away it is still the same list, and stays where it was put.
     away(&mut runtime);
-    // The column is taller then and has no panel round it, and so a sung line rests elsewhere.
-    let from_rest = |runtime: &Runtime<Tint>, rests: f32| {
+    // The column is taller then, and its middle elsewhere.
+    let from_rest = |runtime: &Runtime<Tint>| {
         let ([_, line, ..], [_, top, _, tall]) = (rect(runtime, "line-6"), rect(runtime, "stage-slab"));
-        line - top - tall * rests
+        line - top - tall / 2.0
     };
-    let strayed = from_rest(&runtime, 0.5);
+    let strayed = from_rest(&runtime);
     press(&mut runtime, TV.0, TV.1);
     settle(&mut runtime);
     assert!(runtime.find("follow-lyrics").is_some());
-    assert!((from_rest(&runtime, 0.4) - strayed).abs() < 2.0);
+    assert!((from_rest(&runtime) - strayed).abs() < 2.0);
 }
 
-/// Above the middle of its panel the glass looked put there by mistake. With the controls away there is no
-/// panel, and more to read ahead than behind.
+/// Above the middle the glass looked put there by mistake, in its panel and, with the controls away, in the window.
 #[test]
-fn the_sung_line_rests_in_the_middle_of_its_panel() {
+fn the_sung_line_rests_in_the_middle_of_its_panel_and_of_the_window() {
     for size in [MIN_SIZE, SIZE, (1728.0, 1080.0)] {
         for (page, panel) in [("open-player", "stage-slab"), ("bar-lyrics", "lyrics-page")] {
             let mut runtime = open(size, 1.0);
@@ -449,8 +436,9 @@ fn the_sung_line_rests_in_the_middle_of_its_panel() {
             if page == "bar-lyrics" {
                 assert_eq!(rect(&runtime, "stage-sung"), glass, "{size:?}");
             } else {
-                let (down, ..) = rests(&runtime);
-                assert!((down - 0.4).abs() < 0.005, "{size:?}: beside the cover alone it rests {down} of the way down");
+                let [_, y, _, h] = rect(&runtime, "stage-sung");
+                let down = (y + h / 2.0) / size.1;
+                assert!((down - 0.5).abs() < 0.005, "{size:?}: beside the cover alone it rests {down} of the way down");
             }
         }
     }
@@ -512,6 +500,47 @@ fn up_opens_now_playing_from_the_library_and_down_goes_back_to_the_same_page() {
     press(&mut runtime, Key::Text("a".into()), Mods::NONE);
     press(&mut runtime, Key::Up, Mods::NONE);
     assert_eq!(at(&runtime), (Surface::Library, Route::Search));
+}
+
+/// One way up and the same way down: the library, Now Playing, TV mode.
+#[test]
+fn up_goes_on_from_now_playing_to_tv_mode_and_down_comes_back_a_step_at_a_time() {
+    let mut runtime = open(SIZE, 1.0);
+    let at = |runtime: &Runtime<Tint>| (runtime.state.nav.surface(), runtime.state.away());
+    for _ in 0..2 {
+        press(&mut runtime, Key::Up, Mods::NONE);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+        // One long press goes one step.
+        hold(&mut runtime, Key::Up, PhysicalKeyCode::ArrowUp);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+        settle(&mut runtime);
+        assert!(runtime.find("play").is_some());
+        press(&mut runtime, Key::Up, Mods::NONE);
+        settle(&mut runtime);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, true));
+        assert!(runtime.find("play").is_none());
+        // There is nothing further up.
+        press(&mut runtime, Key::Up, Mods::NONE);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, true));
+        press(&mut runtime, Key::Down, Mods::NONE);
+        hold(&mut runtime, Key::Down, PhysicalKeyCode::ArrowDown);
+        settle(&mut runtime);
+        assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+        assert!(runtime.find("play").is_some());
+        press(&mut runtime, Key::Down, Mods::NONE);
+        assert_eq!(at(&runtime), (Surface::Library, false));
+        settle(&mut runtime);
+    }
+    // With Command it is the volume's, on this page too, and what is open over it keeps the arrows.
+    press(&mut runtime, Key::Up, Mods::NONE);
+    settle(&mut runtime);
+    press(&mut runtime, Key::Up, Mods::CMD);
+    assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+    tap(&mut runtime, "tool-visuals");
+    settle(&mut runtime);
+    press(&mut runtime, Key::Up, Mods::NONE);
+    assert_eq!(at(&runtime), (Surface::NowPlaying, false));
+    assert!(runtime.find("visuals-panel").is_some());
 }
 
 #[test]
@@ -608,6 +637,28 @@ fn a_line_that_wraps_rests_where_the_others_do() {
     }
 }
 
+/// A shout held for a bar is one word of dozens of letters. It ran out of its column, cut at the panel's edge.
+#[test]
+fn a_word_longer_than_its_line_goes_on_in_the_next() {
+    let shout = format!("A{}h", "a".repeat(90));
+    for (window, size) in [(MIN_SIZE, Size::Large), (SIZE, Size::Standard)] {
+        for page in ["open-player", "bar-lyrics"] {
+            let mut runtime = open(window, 1.0);
+            let text = shout.clone();
+            runtime.update(move |app, _| {
+                app.settings.size = size;
+                let Lyrics::Synced(lines) = &mut app.player.lyrics else { panic!("the song has no words") };
+                lines[6].text = text;
+            });
+            turn(&mut runtime, page);
+            settle(&mut runtime);
+            let words = runtime.elements().into_iter().find(|element| element.text.as_ref() == Some(&shout)).expect("the shout");
+            let (wide, room) = (words.text_size.expect("its size")[0], words.rect[2]);
+            assert!(wide <= room + 1.0, "{page} at {window:?}: {wide} points of word in a line of {room}");
+        }
+    }
+}
+
 #[test]
 fn the_caret_marks_the_song_and_a_drag_seeks_without_a_view_build() {
     let mut runtime = counting(SIZE);
@@ -685,7 +736,8 @@ fn a_hairline_under_the_pointer_says_where_a_press_would_take_the_song() {
 fn the_caret_stays_while_a_song_loads_and_cannot_be_moved() {
     let mut runtime = stage(SIZE);
     runtime.update(|app, _| app.player.transport.playback = Playback::Loading);
-    settle_waiting(&mut runtime);
+    // What waits keeps a clock of its own and never comes to rest.
+    run(&mut runtime, 1.0);
     let caret = rect(&runtime, "wave-caret");
     runtime.pointer_down(caret[0] + 200.0, caret[1] + caret[3] / 2.0);
     runtime.pointer_up(caret[0] + 200.0, caret[1] + caret[3] / 2.0);
@@ -693,11 +745,6 @@ fn the_caret_stays_while_a_song_loads_and_cannot_be_moved() {
     run(&mut runtime, 0.5);
     assert_eq!(rect(&runtime, "wave-caret"), caret);
     assert!(log(&mut runtime).is_empty());
-}
-
-/// A while: what waits keeps a clock of its own and never comes to rest.
-fn settle_waiting(runtime: &mut Runtime<Tint>) {
-    run(runtime, 1.0);
 }
 
 #[test]

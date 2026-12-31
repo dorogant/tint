@@ -2,6 +2,7 @@
 //! app is open and has the song, and of everything when Tint has just been opened. Space
 //! goes on with the music all the same.
 
+use super::ahead::look;
 use super::*;
 
 /// A computer called desk on which Voyager was paused, as Spotify remembers it: it is active
@@ -13,12 +14,15 @@ struct Desk {
     plays: AtomicBool,
     on: Mutex<String>,
     closed: AtomicBool,
+    /// It is listed, and Spotify can't reach it.
+    fails: AtomicBool,
 }
 
 impl Desk {
     fn paused() -> Arc<Desk> {
         let on = Mutex::new(track("Voyager", "DaftPunk", "Discovery"));
-        Arc::new(Desk { phone: AtomicBool::new(false), active: AtomicBool::new(true), plays: AtomicBool::new(false), on, closed: AtomicBool::new(false) })
+        let [phone, plays, closed, fails] = [false; 4].map(AtomicBool::new);
+        Arc::new(Desk { phone, active: AtomicBool::new(true), plays, on, closed, fails })
     }
 
     fn answer(&self, request: &Request) -> Option<Reply> {
@@ -40,6 +44,7 @@ impl Desk {
                 Reply::json(format!(r#"{{"currently_playing":{},"queue":[{}]}}"#, self.on.lock().unwrap(), next.join(",")))
             }
             ("PUT", "/v1/me/player") if closed && request.json()["device_ids"][0] == "desk" => Reply::status(404),
+            ("PUT", "/v1/me/player") if self.fails.load(yes) && request.json()["device_ids"][0] == "desk" => Reply::status(500),
             ("PUT", "/v1/me/player") => {
                 self.active.store(true, yes);
                 None
@@ -76,13 +81,6 @@ fn bar(host: &Host) -> (Option<&str>, Playback, f64) {
 /// The commands Spotify got, in the order they were given.
 fn told(host: &Host) -> Vec<String> {
     host.lines().into_iter().filter(|line| line.starts_with("PUT /v1/me/player") || line.starts_with("POST /v1/me/player")).collect()
-}
-
-/// Looks again once the next look is due.
-fn look(host: &mut Host) {
-    let looks = host.to("GET", "/v1/me/player").len();
-    host.state.now = host.session.wake_at().expect("a next look");
-    host.until("the next look", |host| host.to("GET", "/v1/me/player").len() > looks && host.settled());
 }
 
 /// The device was forgotten between two looks, and the song is still on the bar.
@@ -248,6 +246,21 @@ fn play_asks_where_as_well_and_closing_the_list_calls_it_off() {
     assert_eq!((start.param("device_id"), &start.json()["position_ms"]), (Some("phone"), &serde_json::json!(187_000)));
 }
 
+/// Spotify answered 500 for a computer in its list. "Spotify returned HTTP 500. Try again." was all that came of Play then,
+/// with a phone there to play on.
+#[test]
+fn play_asks_where_when_the_device_that_was_last_is_listed_and_cant_be_reached() {
+    let desk = Desk::paused();
+    let mut host = forgotten(&desk);
+    desk.fails.store(true, Ordering::SeqCst);
+    desk.phone.store(true, Ordering::SeqCst);
+    host.send(Intent::Transport(Command::TogglePlayPause));
+    asked_where(&mut host);
+    host.send(Intent::Transfer { device: "phone".into() });
+    host.until("the song goes on", |host| desk.plays.load(Ordering::SeqCst) && host.settled());
+    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].param("device_id"), Some("phone"));
+}
+
 /// Nothing plays, so Spotify calls none of them the active one, whatever was chosen.
 #[test]
 fn a_device_that_was_chosen_is_said_to_be_while_none_is_active() {
@@ -271,9 +284,13 @@ fn a_song_pressed_in_the_queue_of_a_sleeping_device_wakes_it() {
     host.until("the queue", |host| host.state.connect.queue.len() == 2 && !host.state.connect.loading);
     desk.active.store(false, Ordering::SeqCst);
     host.send(Intent::PlayQueued { position: 1 });
-    host.until("an answer", |host| !host.to("GET", "/v1/me/player/devices").is_empty() && !host.state.connect.loading && host.settled());
-    assert_eq!((told(&host), host.state.connect.error.as_deref()), (vec!["PUT /v1/me/player".to_owned(), format!("PUT /v1/me/player/play?{DESK}")], None));
-    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "uris": songs_of(&["Aerodynamic", "Teardrop"]), "offset": { "position": 1 } }));
+    host.until("an answer", |host| told(host).len() == 4 && !host.state.connect.loading && host.settled());
+    let play = format!("PUT /v1/me/player/play?{DESK}");
+    // The songs of the queue alone are for a list that can't be started, and not for a device that sleeps.
+    assert_eq!((told(&host), host.state.connect.error.as_deref()), (vec!["PUT /v1/me/player/play".to_owned(), play.clone(), "PUT /v1/me/player".to_owned(), play], None));
+    for start in host.to("PUT", "/v1/me/player/play") {
+        assert_eq!(start.json(), serde_json::json!({ "context_uri": mine(), "offset": { "uri": song_uri("Teardrop") } }));
+    }
 }
 
 /// A window that nobody sees looks at nothing, and media keys work all the same.
@@ -293,7 +310,7 @@ fn a_device_forgotten_since_the_last_look_is_woken_as_well() {
 #[test]
 fn a_tint_just_opened_offers_the_last_song_and_play_starts_it_where_music_played_last() {
     let folder = std::env::temp_dir().join(format!("tint-rune-asleep-{}", std::process::id()));
-    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Key)) };
     let desk = Desk::paused();
     // The run before saw where it played.
     let (vault, there) = (Vault::at(folder.clone()), desk.clone());
@@ -339,7 +356,7 @@ fn with_the_library_refused_a_tint_just_opened_offers_the_song_this_computer_rem
         }
     };
     let (folder, vault) = remembering("offers");
-    let mut host = Host::open(refuses(&desk), State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), vault.clone());
+    let mut host = Host::open(refuses(&desk), State::default(), Arc::new(|_, _, _| Err(Missing::Key)), vault.clone());
     host.until("the song that was played here last", |host| host.state.player.track.is_some() && host.settled());
     assert_eq!(bar(&host), (Some("Played 60 seconds ago"), Playback::Paused, 0.0));
     host.send(Intent::Transport(Command::TogglePlayPause));

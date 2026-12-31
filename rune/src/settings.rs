@@ -47,8 +47,9 @@ choices! {
 }
 
 choices! {
-    /// How large the window draws its type, spacing and artwork.
-    Size { Compact => "Compact", #[default] Standard => "Standard", Large => "Large" }
+    /// How large the window draws its type, spacing and artwork. Said in the interface as shares of the
+    /// usual one: six sizes have no six names that tell which is the larger.
+    Size { Small => "80%", Compact => "90%", #[default] Standard => "100%", Large => "110%", Larger => "125%", Huge => "150%" }
 }
 
 impl Size {
@@ -56,12 +57,21 @@ impl Size {
     /// there Standard is the Mac's Compact.
     pub fn scale(self) -> Scale {
         match (self, cfg!(windows)) {
-            (Size::Compact, true) => Scale::SMALL,
+            (Size::Small, true) => Scale::TINY,
+            (Size::Small, false) | (Size::Compact, true) => Scale::SMALL,
             (Size::Compact, false) | (Size::Standard, true) => Scale::COMPACT,
             (Size::Standard, false) | (Size::Large, true) => Scale::STANDARD,
-            (Size::Large, false) => Scale::LARGE,
+            (Size::Large, false) | (Size::Larger, true) => Scale::LARGE,
+            (Size::Larger, false) => Scale::LARGER,
+            (Size::Huge, true) => Scale::HUGE,
+            (Size::Huge, false) => Scale::HUGEST,
         }
     }
+}
+
+choices! {
+    /// What the library in the sidebar is sorted by.
+    Shelving { #[default] Recents => "Recents", Name => "Alphabetical", Creator => "Creator" }
 }
 
 choices! {
@@ -245,6 +255,8 @@ pub struct Background {
     pub physical: bool,
     /// Chladni's plate is bowed off its centre.
     pub off_center: bool,
+    /// The train goes by at night, and not in the evening.
+    pub night: bool,
 }
 
 impl Default for Background {
@@ -259,6 +271,7 @@ impl Default for Background {
             figures: 1.0,
             physical: false,
             off_center: false,
+            night: false,
         }
     }
 }
@@ -283,7 +296,7 @@ impl Preset {
             Preset::Rock => play(Backdrop::Beams, [1.1, 1.0, 1.2, 1.1, 1.3], 4),
             Preset::Chill => play(Backdrop::Fluid, [0.85, 0.45, 1.0, 1.05, 0.6], 6),
             Preset::Acoustic => play(Backdrop::Fluid, [0.75, 0.35, 0.8, 0.9, 0.3], 6),
-            Preset::Rainy => play(Backdrop::Rain, [0.9, 0.8, 0.9, 0.95, 0.8], 6),
+            Preset::Rainy => play(Backdrop::Car, [0.9, 0.8, 0.9, 0.95, 0.8], 6),
         }
     }
 }
@@ -694,9 +707,14 @@ impl Equalizer {
         self.saved.iter().position(|saved| saved.name.to_lowercase() == name)
     }
 
-    /// Keeps what is set under a name, in the place of what had it before.
-    pub fn save(&mut self, name: &str) {
-        let saved = Saved { name: name.trim().to_owned(), tone: self.tone };
+    /// What is set for an output, or was as the sound left it for another.
+    pub fn tone_of(&self, output: Option<&str>) -> Tone {
+        self.outputs.iter().find(|left| Some(left.output.as_str()) == output).map_or(self.tone, |left| left.voice.tone)
+    }
+
+    /// Keeps `tone` under a name, in the place of what had it before.
+    pub fn save(&mut self, name: &str, tone: Tone) {
+        let saved = Saved { name: name.trim().to_owned(), tone };
         match self.named(name) {
             Some(at) => self.saved[at] = saved,
             None => self.saved.push(saved),
@@ -731,6 +749,26 @@ impl Equalizer {
     }
 }
 
+/// What lights up or moves under the pointer, each thing by itself. What is off has the plain plate that it has
+/// with motion off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pointer {
+    pub tiles: bool,
+    pub songs: bool,
+    pub sidebar: bool,
+    pub covers: bool,
+    /// The ring round the disc, and the light on its rim.
+    pub ring: bool,
+    pub stats: bool,
+}
+
+impl Default for Pointer {
+    fn default() -> Pointer {
+        Pointer { tiles: true, songs: true, sidebar: true, covers: true, ring: true, stats: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -741,17 +779,22 @@ pub struct Settings {
     pub accent_from_cover: bool,
     #[serde(deserialize_with = "known")]
     pub accent: Accent,
+    /// The keyboard's lights take a colour from the playing cover, on a computer that lets them be changed.
+    pub light_keyboard: bool,
     /// What the interface's round faces are cast in.
     #[serde(deserialize_with = "known")]
     pub metal: Metal,
     /// How much the panels' glass hides.
     pub glass: f32,
     pub reduce_motion: bool,
+    pub pointer: Pointer,
     /// The window is looked at while another program is in front, as on a second monitor: nothing in it
     /// stops for that.
     pub second_monitor: bool,
     /// YouTube Music's site stands in Tint as the site draws it, and not in Tint's look.
     pub youtube_original: bool,
+    /// The listener has said which of the two it shall be, and isn't asked again.
+    pub youtube_look_asked: bool,
     pub background: Background,
     pub visualizer: Visualizer,
     #[serde(deserialize_with = "known")]
@@ -772,8 +815,8 @@ pub struct Settings {
     pub volume: f32,
     /// Songs play on this computer, through Soloist, from the moment Tint opens.
     pub plays_here: bool,
-    /// Where the listener said Soloist is, when it isn't where Tint looks.
-    pub soloist: Option<String>,
+    /// Home offers to play on this computer: until it does, or until the listener has put that away.
+    pub offers_here: bool,
     /// The Spotify developer app the library signs in through. Public: PKCE has no secret.
     pub client_id: Option<String>,
     /// What the two halves of Stats were last looked at over.
@@ -783,6 +826,10 @@ pub struct Settings {
     pub stats_range: Range,
     /// An artist's releases are shown as covers alone, without their songs.
     pub releases_as_covers: bool,
+    /// The sidebar is a strip of covers.
+    pub sidebar_folded: bool,
+    #[serde(deserialize_with = "known")]
+    pub shelving: Shelving,
     /// Which of Tint's defaults this was kept with (`DEFAULTS`), none in a file from before they were
     /// counted. A file has every setting in it, also those nobody touched.
     #[serde(default)]
@@ -800,27 +847,14 @@ impl Settings {
     /// then shows only round the panes.
     pub const DEFAULT_GLASS: f32 = if cfg!(windows) { 0.4 } else { 0.62 };
 
-    /// Every number inside its range, for settings that came from a file, and today's defaults in the
-    /// place of older ones.
+    /// Every number inside its range, for settings that came from a file.
     pub fn held(mut self) -> Settings {
-        if self.defaults == 0 {
-            // The accent was a fixed blue, and lyrics were in Modern. A listener who has those was given
-            // them: whoever picked an accent has another, and it stays.
-            self.accent_from_cover |= self.accent == Accent::Blue;
-            if self.face == Face::Modern {
-                self.face = Face::default();
-            }
-        }
         self.defaults = Self::DEFAULTS;
         self.glass = held(self.glass, Self::GLASS, Self::DEFAULT_GLASS);
         self.volume = held(self.volume, 0.0..=1.0, 0.7);
         self.visualizer.sensitivity = held(self.visualizer.sensitivity, Visualizer::SENSITIVITY, 1.2);
         self.background.now = self.background.now.held();
         self.background.custom = self.background.custom.map(Playing::held);
-        if self.background.preset == Preset::Custom && !self.background.automatic {
-            // A build before this one kept the look tuned by hand only once it was left.
-            self.background.custom = Some(self.background.now);
-        }
         self.background.blur = held(self.background.blur, Background::BLUR, 1.0);
         self.background.figures = held(self.background.figures, Background::FIGURES, 1.0);
         self.heading = self.heading.held();
@@ -836,12 +870,15 @@ impl Default for Settings {
             size: Size::Standard,
             accent_from_cover: true,
             accent: Accent::Blue,
+            light_keyboard: false,
             metal: Metal::Chrome,
             glass: Self::DEFAULT_GLASS,
             reduce_motion: false,
+            pointer: Pointer::default(),
             second_monitor: false,
             // Whose account it is decides: YouTube's terms don't foresee another look (`plans/rune-migration.md`).
             youtube_original: true,
+            youtube_look_asked: false,
             background: Background::default(),
             visualizer: Visualizer::default(),
             cover: CoverShape::Disc,
@@ -853,11 +890,13 @@ impl Default for Settings {
             equalizer: Equalizer::default(),
             volume: 0.7,
             plays_here: false,
-            soloist: None,
+            offers_here: true,
             client_id: None,
             stats_period: Period::Week,
             stats_range: Range::Weeks,
             releases_as_covers: false,
+            sidebar_folded: false,
+            shelving: Shelving::Recents,
             defaults: Self::DEFAULTS,
         }
     }
@@ -871,7 +910,7 @@ mod tests {
     fn settings_come_back_as_they_were_kept() {
         let mut settings = Settings { language: Language::Ukrainian, size: Size::Large, accent: Accent::Amber, metal: Metal::Gunmetal, plays_here: true, ..Settings::default() };
         settings.background.tune(|look| {
-            look.kind = Backdrop::Rain;
+            look.kind = Backdrop::Car;
             look.tuning.speed = 0.5;
         });
         (settings.visualizer.shape, settings.playhead) = (Shape::Wave, Playhead::Mercury);
@@ -879,16 +918,18 @@ mod tests {
         settings.heading.turn(1, 0.7);
         settings.equalizer.effect = Effect::UnderwaterWave;
         settings.equalizer.tone = Curve::Rock.tone(true);
-        settings.equalizer.save("Rock, but mine");
+        settings.equalizer.save("Rock, but mine", settings.equalizer.tone);
         settings.equalizer.go_to("headphones");
         settings.equalizer.go_to("speakers");
         settings.equalizer.tone.set(3, -4.5);
         settings.equalizer.tone.trim(-3.0);
         (settings.stats_period, settings.stats_range) = (Period::Month, Range::Year);
+        (settings.sidebar_folded, settings.shelving) = (true, Shelving::Creator);
+        (settings.pointer.covers, settings.pointer.ring) = (false, false);
         let kept = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&kept).unwrap().held(), settings);
         // Names, not numbers: a choice added in the middle must not move the ones after it.
-        assert!(kept.contains(r#""language":"ukrainian""#) && kept.contains(r#""kind":"rain""#), "{kept}");
+        assert!(kept.contains(r#""language":"ukrainian""#) && kept.contains(r#""kind":"car""#), "{kept}");
     }
 
     #[test]
@@ -901,30 +942,37 @@ mod tests {
         assert_eq!((settings.metal, settings.playhead, settings.stats_period), (Metal::Chrome, Playhead::Dots, Period::Week));
         assert_eq!(settings.visualizer, Visualizer::default());
         assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().held(), Settings::default());
-    }
-
-    #[test]
-    fn a_file_kept_with_older_defaults_gets_todays_and_keeps_what_was_chosen() {
-        let open = |file: &str| serde_json::from_str::<Settings>(file).unwrap().held();
-        let given = open(r#"{"accent_from_cover":false,"accent":"blue","face":"modern"}"#);
-        assert_eq!((given.accent_from_cover, given.face), (true, Face::Rounded));
-        let chosen = open(r#"{"accent_from_cover":false,"accent":"violet","face":"serif"}"#);
-        assert_eq!((chosen.accent_from_cover, chosen.accent, chosen.face), (false, Accent::Violet, Face::Serif));
-        // It happens once: who goes back to what was the default finds it there the next time.
-        let back = Settings { accent_from_cover: false, face: Face::Modern, ..given };
-        assert_eq!(open(&serde_json::to_string(&back).unwrap()), back);
+        // A drive along a highway has become a ride on a train, and the rain on a window is seen from a car.
+        for (before, now) in [("highway", Backdrop::Train), ("rain", Backdrop::Car)] {
+            let settings: Settings = serde_json::from_str(&format!(r#"{{"background":{{"now":{{"kind":"{before}"}}}}}}"#)).unwrap();
+            assert_eq!(settings.held().background.now.kind, now);
+        }
     }
 
     #[test]
     fn a_preset_brings_its_whole_look_and_custom_brings_the_tuned_one_back() {
         let mut background = Background::default();
-        background.tune(|look| look.kind = Backdrop::Rain);
+        background.tune(|look| look.kind = Backdrop::Car);
         assert_eq!(background.preset, Preset::Custom);
         background.choose(Preset::Intense);
         assert_eq!((background.now.kind, background.now.tuning.beams), (Backdrop::Beams, 8));
         background.choose(Preset::Club);
         background.choose(Preset::Custom);
-        assert_eq!(background.now, Playing { kind: Backdrop::Rain, ..Playing::default() });
+        assert_eq!(background.now, Playing { kind: Backdrop::Car, ..Playing::default() });
+    }
+
+    #[test]
+    fn the_look_tuned_by_hand_is_still_there_after_a_start_with_a_songs_own_on_show() {
+        let mut settings = Settings::default();
+        settings.background.tune(|look| look.kind = Backdrop::Car);
+        // What a song has of its own, and then the automatic preset is turned off while it plays.
+        settings.background.wear(Preset::Custom, Some(Playing { kind: Backdrop::Beams, ..Playing::default() }));
+        settings.background.automatic = false;
+        let mut opened = settings.clone().held().background;
+        assert_eq!(opened, settings.background);
+        opened.choose(Preset::Club);
+        opened.choose(Preset::Custom);
+        assert_eq!(opened.now.kind, Backdrop::Car);
     }
 
     #[test]
@@ -941,8 +989,8 @@ mod tests {
         picked.apply(Preset::Rock);
         picked.show(Backdrop::Beams);
         assert_eq!((picked.automatic, picked.preset), (false, Preset::Rock));
-        picked.show(Backdrop::Rain);
-        assert_eq!((picked.preset, picked.now.kind), (Preset::Custom, Backdrop::Rain));
+        picked.show(Backdrop::Car);
+        assert_eq!((picked.preset, picked.now.kind), (Preset::Custom, Backdrop::Car));
     }
 
     #[test]
@@ -1011,14 +1059,14 @@ mod tests {
     #[test]
     fn a_preset_of_ones_own_is_found_by_what_it_does_and_kept_by_name() {
         let mut equalizer = Equalizer { tone: Curve::Rock.tone(false), ..Equalizer::default() };
-        equalizer.save(" Car ");
+        equalizer.save(" Car ", equalizer.tone);
         assert_eq!((equalizer.saved[0].name.as_str(), equalizer.own(), equalizer.curve()), ("Car", Some(0), Some(Curve::Rock)));
         equalizer.tone.set(1, 1.5);
         assert_eq!(equalizer.own(), None);
-        equalizer.save("attic");
+        equalizer.save("attic", equalizer.tone);
         assert_eq!((equalizer.own(), equalizer.named("CAR")), (Some(0), Some(1)));
         // The same name again takes the place of what had it.
-        equalizer.save("CAR");
+        equalizer.save("CAR", equalizer.tone);
         assert_eq!((equalizer.saved.len(), equalizer.saved[1].tone), (2, equalizer.tone));
     }
 

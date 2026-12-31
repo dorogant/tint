@@ -3,6 +3,8 @@
 //! of a kind come at a time.
 
 use super::backdrop::{Screen, TURN};
+use super::editing::edits as asked;
+use super::library::{flight, near};
 use super::*;
 use crate::fixture::releases::{COUNTS, album, discography, release};
 use rune::{Key, KeyEvent, Mods};
@@ -14,12 +16,6 @@ use tint_ui::settings::{Language, Size};
 
 const ARTIST: &str = "spotify:artist:0";
 
-fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
-    for _ in 0..(seconds / FRAME).round() as usize {
-        runtime.frame(FRAME);
-    }
-}
-
 fn page(route: Route, size: (f32, f32)) -> Runtime<Tint> {
     let mut runtime = open(size, 1.0);
     runtime.state.nav.select(route);
@@ -30,11 +26,6 @@ fn page(route: Route, size: (f32, f32)) -> Runtime<Tint> {
 /// The page of all of the artist's releases, with the songs of the first of them.
 fn all() -> Runtime<Tint> {
     page(Route::Releases("0".into()), SIZE)
-}
-
-/// What the page asked the library for since the last look.
-fn asked(runtime: &mut Runtime<Tint>) -> Vec<Action> {
-    log(runtime).into_iter().filter_map(|intent| if let Intent::Library(action) = intent { Some(action) } else { None }).collect()
 }
 
 /// Everything the artist put out, the newest first, as nothing the interface does could change it.
@@ -99,21 +90,6 @@ fn enabled(runtime: &Runtime<Tint>, key: &str) -> bool {
     runtime.elements().iter().any(|element| element.key.as_deref() == Some(key) && !element.disabled)
 }
 
-/// Follows the element keyed `cover` for a second and a half after `key` is pressed.
-fn flight(runtime: &mut Runtime<Tint>, key: &str, cover: &str) -> Vec<[f32; 4]> {
-    tap(runtime, key);
-    let way = |_| {
-        let at = rect(runtime, cover);
-        runtime.frame(FRAME);
-        at
-    };
-    (0..90).map(way).collect()
-}
-
-fn near(a: [f32; 4], b: [f32; 4], reach: f32) -> bool {
-    a.iter().zip(b).all(|(a, b)| (a - b).abs() <= reach)
-}
-
 // MARK: On the artist's page
 
 #[test]
@@ -149,6 +125,49 @@ fn the_shelf_shows_what_an_artist_is_known_for_and_each_kind_by_itself() {
         run(&mut runtime, 1.0);
         assert!(runtime.find(&format!("{strip}-card-0")).is_some() && !enabled(&runtime, &format!("{strip}-back")), "{strip}");
     }
+}
+
+/// Of some artists it turns out late that there is but one kind. The switch between the kinds goes then, and every
+/// cover under it vanished and faded in again.
+#[test]
+fn the_shelf_stays_as_it_is_when_the_switch_over_it_goes() {
+    let mut runtime = page(Route::Artist("0".into()), SIZE);
+    runtime.update(|_, tx| tx.scroll_center("releases-popular"));
+    settle(&mut runtime);
+    tap(&mut runtime, "releases-41-1");
+    run(&mut runtime, 1.0);
+    let cover = |runtime: &Runtime<Tint>| {
+        let elements = runtime.elements();
+        elements.iter().find(|element| element.key.as_deref() == Some("releases-albums-card-0")).expect("the first album").path.clone()
+    };
+    let before = cover(&runtime);
+    arrives(&mut runtime, |state| {
+        let Some(Loadable::Ready(page)) = state.library.collections.get_mut(ARTIST) else { panic!("the artist's page") };
+        page.releases.kinds[ReleaseKind::Single as usize] = Default::default();
+        page.releases.kinds[ReleaseKind::Compilation as usize] = Default::default();
+        page.releases.revision += 1;
+    });
+    assert!(runtime.find("releases-41-1").is_none());
+    assert_eq!(cover(&runtime), before);
+}
+
+/// Its name is there before they are. As they came it went, and faded in again.
+#[test]
+fn the_artist_s_name_stays_as_the_releases_come() {
+    let mut runtime = page(Route::Releases("0".into()), SIZE);
+    settle(&mut runtime);
+    let name = |runtime: &Runtime<Tint>| {
+        let elements = runtime.elements();
+        elements.iter().find(|element| element.path.contains("/releases-heading/") && element.text.is_some()).expect("the artist's name").path.clone()
+    };
+    let there = name(&runtime);
+    let page = runtime.state.library.collections[ARTIST].clone();
+    arrives(&mut runtime, |state| drop(state.library.collections.insert(ARTIST.into(), Loadable::Loading)));
+    run(&mut runtime, 0.5);
+    assert!(runtime.find("releases-tools").is_none());
+    assert_eq!(name(&runtime), there);
+    arrives(&mut runtime, move |state| drop(state.library.collections.insert(ARTIST.into(), page)));
+    assert_eq!(name(&runtime), there);
 }
 
 /// A strip once started over whenever its page was come back to.
@@ -248,8 +267,11 @@ fn a_release_and_each_of_its_songs_play_from_the_page() {
     tap(&mut runtime, &format!("{key}-play"));
     let whole = |shuffled| Intent::Play(Play::Context { uri: release.card.uri.clone(), shuffled });
     assert_eq!(log(&mut runtime), [whole(false)]);
-    tap(&mut runtime, &format!("{key}-shuffle"));
-    assert_eq!(log(&mut runtime), [whole(true)]);
+    // Shuffle starts it anew, and pressed again is off.
+    for sent in [whole(true), Intent::Transport(Command::Shuffle), whole(true)] {
+        tap(&mut runtime, &format!("{key}-shuffle"));
+        assert_eq!(log(&mut runtime), [sent]);
+    }
     let song = runtime.state.entries(&release.card.uri).unwrap()[2].track.clone();
     let [x, y, _, h] = rect(&runtime, &format!("{key}-2"));
     runtime.pointer_down(x + 18.0, y + h / 2.0);
@@ -284,6 +306,22 @@ fn a_release_is_found_by_its_name_among_all_of_them() {
     assert!(says(&runtime, "No releases match “glasszz”.") && heads(&runtime).is_empty());
 }
 
+/// As long as the field takes, and with nowhere to break, what was looked for ran on out of the window. In a playlist, too.
+#[test]
+fn what_nothing_matches_is_said_on_the_page() {
+    let looks = [(Route::Releases("0".into()), "releases-find"), (Route::Playlist("1".into()), "collection-find")];
+    for (route, field) in looks {
+        let mut runtime = page(route, MIN_SIZE);
+        tap(&mut runtime, field);
+        write(&mut runtime, &"x".repeat(128));
+        run(&mut runtime, 3.0);
+        assert!(runtime.find("releases-nothing").or_else(|| runtime.find("collection-nothing")).is_some(), "{field}");
+        let mut over = runtime.overflow_warnings();
+        over.retain(|warning| format!("{warning:?}").contains("-nothing"));
+        assert!(over.is_empty(), "{field}: {over:?}");
+    }
+}
+
 #[test]
 fn releases_are_sorted_by_name_once_all_of_them_are_here() {
     let mut runtime = all();
@@ -302,6 +340,33 @@ fn releases_are_sorted_by_name_once_all_of_them_are_here() {
     pick(&mut runtime, "Release date");
     run(&mut runtime, 1.0);
     assert_eq!(heads(&runtime)[0], everything()[0].card.uri);
+}
+
+#[test]
+fn browsing_motion_moves_only_the_view_selection_and_skips_travel_for_keys() {
+    let mut runtime = all();
+    let list = rect(&runtime, "releases-list");
+    let covers = rect(&runtime, "releases-covers");
+    let plate = "releases-selection";
+    assert_eq!(rect(&runtime, plate), list);
+    tap(&mut runtime, "releases-covers");
+    run(&mut runtime, 0.05);
+    let left = rect(&runtime, plate)[0];
+    assert!(left > list[0] && left < covers[0]);
+    assert!(runtime.find("release-cover-0").is_some());
+    run(&mut runtime, 0.5);
+    assert_eq!(rect(&runtime, plate), covers);
+    runtime.update(|_, tx| tx.focus("releases-list", true));
+    runtime.frame(FRAME);
+    key(&mut runtime, Key::Enter);
+    assert_eq!(rect(&runtime, plate), list);
+    runtime.update(|app, _| app.settings.reduce_motion = true);
+    run(&mut runtime, 0.4);
+    tap(&mut runtime, "releases-covers");
+    run(&mut runtime, 0.04);
+    let (at, opacity) = runtime.presented(plate).unwrap();
+    assert_eq!(at, covers);
+    assert!(opacity > 0.0 && opacity < 1.0);
 }
 
 /// As covers alone they are ten to a request, and none for their songs.
@@ -640,4 +705,18 @@ fn whole(app: &mut Tint, copies: usize) {
     if let Some(Loadable::Ready(page)) = app.library.collections.get_mut(ARTIST) {
         page.releases = all;
     }
+}
+
+#[test]
+fn a_release_is_called_on_its_own_page_what_the_list_calls_it() {
+    let mut wrong = Vec::new();
+    for kind in ReleaseKind::ALL {
+        let release = release(0, kind, 0);
+        let runtime = page(Route::Album(format!("r0-{}-0", kind as usize)), SIZE);
+        assert!(says(&runtime, &release.card.title), "{kind:?} isn't open");
+        if !says(&runtime, &release.noun().to_uppercase()) {
+            wrong.push(release.noun());
+        }
+    }
+    assert!(wrong.is_empty(), "their pages call these something else: {wrong:?}");
 }

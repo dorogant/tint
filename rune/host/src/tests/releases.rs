@@ -325,8 +325,8 @@ fn a_short_refusal_is_sat_through_and_a_long_one_keeps_nothing_else_waiting() {
     host.until("the pause", |host| host.to("PUT", "/v1/me/player/pause").len() == 1);
 }
 
-#[test]
-fn the_songs_of_a_release_are_asked_for_once_it_stays_in_sight() {
+/// The page of all releases, open at a Spotify that keeps their songs back until the gate opens.
+fn holding_songs() -> (Host, Gate) {
     let gate = Gate::default();
     let held = gate.clone();
     let mut host = Host::start(move |request| {
@@ -337,6 +337,12 @@ fn the_songs_of_a_release_are_asked_for_once_it_stays_in_sight() {
     });
     meet(&mut host);
     host.show(Route::Releases(id("Prolific")));
+    (host, gate)
+}
+
+#[test]
+fn the_songs_of_a_release_are_asked_for_once_it_stays_in_sight() {
+    let (mut host, gate) = holding_songs();
     // Scrolled past, a tenth of a second each.
     for place in 0..5 {
         look(&mut host, &[(1, place), (1, place + 1)]);
@@ -370,16 +376,7 @@ fn the_songs_of_a_release_are_asked_for_once_it_stays_in_sight() {
 /// Those that have gone out of sight, or were on a page that was left, aren't waited for.
 #[test]
 fn songs_nobody_looks_at_any_more_are_not_asked_for() {
-    let gate = Gate::default();
-    let held = gate.clone();
-    let mut host = Host::start(move |request| {
-        if request.path.starts_with("/v1/albums/") {
-            held.wait();
-        }
-        prolific(request)
-    });
-    meet(&mut host);
-    host.show(Route::Releases(id("Prolific")));
+    let (mut host, gate) = holding_songs();
     look(&mut host, &[(1, 0), (1, 1), (1, 2), (1, 3)]);
     later(&mut host, 0.21);
     host.until("two are asked for", |host| sung(host).len() == 2);
@@ -439,16 +436,7 @@ fn songs_that_were_refused_are_asked_for_again_when_they_come_back_into_sight() 
 /// A release is on its artist's page and has one of its own.
 #[test]
 fn a_release_opened_by_itself_is_asked_for_once() {
-    let gate = Gate::default();
-    let held = gate.clone();
-    let mut host = Host::start(move |request| {
-        if request.path.starts_with("/v1/albums/") {
-            held.wait();
-        }
-        prolific(request)
-    });
-    meet(&mut host);
-    host.show(Route::Releases(id("Prolific")));
+    let (mut host, gate) = holding_songs();
     look(&mut host, &[(1, 0)]);
     later(&mut host, 0.21);
     host.until("it is asked for", |host| sung(host).len() == 1);
@@ -520,4 +508,32 @@ fn an_answer_for_a_page_that_was_let_go_changes_nothing() {
     load(&mut host, None, usize::MAX);
     host.rest();
     assert_eq!(listed(&host, None), everything());
+}
+
+/// A playlist opened after them failed for hours as well, and Spotify hadn't been asked for it.
+#[test]
+fn songs_that_are_refused_for_hours_leave_the_other_pages_alone() {
+    let mut host = Host::start(|request| if request.path.starts_with("/v1/albums/") { Reply::in_hours(10) } else { prolific(request) });
+    meet(&mut host);
+    host.show(Route::Releases(id("Prolific")));
+    look(&mut host, &[(0, 0)]);
+    later(&mut host, 1.0);
+    host.rest();
+    assert!(matches!(host.state.library.collection(&uri_of(0, 0)), Loadable::Failed(_)));
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    assert!(host.collection(&format!("spotify:playlist:{}", id("Mine"))).is_some());
+}
+
+/// The same ten each time and always more to come, for as long as the page was open.
+#[test]
+fn releases_that_never_end_are_given_up() {
+    let mut host = Host::start(|request| {
+        let ten = || page(&(0..10).map(|place| put_out(0, place)).collect::<Vec<_>>(), 1, 0, true).replace(r#","total":1"#, "");
+        if request.param("include_groups") == Some("album") { Reply::json(ten()) } else { prolific(request) }
+    });
+    meet(&mut host);
+    load(&mut host, Some(ReleaseKind::Album), 20);
+    host.until("they are given up", |host| host.session.rests() || tens(host).len() > 100);
+    assert!(tens(&host).len() < 100);
 }

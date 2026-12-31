@@ -88,7 +88,7 @@ impl Bench {
         change(&app);
         let archive = self.folder.0.join("Tint.zip");
         let _ = fs::remove_file(&archive);
-        // As `scripts/package-app.sh` does it.
+        // As `scripts/release-rune.sh` does it.
         assert!(ran("/usr/bin/ditto", &["-c", "-k", "--keepParent", text(&app), text(&archive)]));
         self.sign(archive)
     }
@@ -225,6 +225,7 @@ fn either_of_tint_s_two_names_takes_the_other_s_place_and_no_third_does() {
 /// The whole of it, from GitHub's answer to the new copy in place.
 #[test]
 fn an_offer_that_is_taken_ends_with_the_new_copy_in_place() {
+    let _alone = alone();
     thread_local! {
         static INSTALLED: RefCell<Option<Bundle>> = const { RefCell::new(None) };
     }
@@ -248,7 +249,7 @@ fn an_offer_that_is_taken_ends_with_the_new_copy_in_place() {
     assert_eq!(run.problem(), "");
     assert!(NEW.stands_at(&bench.installed.app) && bench.applications() == ["Tint.app"]);
     // The old copy goes when this program does.
-    run.updates.quit();
+    assert!(run.updates.quit(&run.state).is_none());
 }
 
 #[test]

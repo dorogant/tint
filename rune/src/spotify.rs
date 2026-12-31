@@ -11,7 +11,7 @@
 //! anchors the snapshot's `Clock` there.
 
 use crate::app::{Backend, Intent, State};
-use crate::model::{AlbumRef, ArtId, ArtistRef, Lyrics, Play, Track};
+use crate::model::{AlbumRef, ArtId, ArtistRef, CollectionKind, Library, Lyrics, Play, Track};
 use crate::player::{Clock, Disconnect, Notice};
 use crate::transport::{Command, Playback, Repeat, Transport};
 use serde::{Deserialize, Serialize};
@@ -87,18 +87,13 @@ pub fn info(track: &Track) -> TrackInfo {
 
 /// What to tell the listener when playback is not all right.
 fn notice(state: &PlayerState) -> Option<Notice> {
-    if !state.is_connected() && (state.has_connected || state.session == Session::SoloistExpired) {
+    if !state.is_connected() && state.has_connected {
         let reason = match &state.session {
             Session::AwaitingPairing { device_name } => Disconnect::Pairing { device: device_name.clone() },
             Session::Failed(message) => Disconnect::Rejected { message: message.clone() },
-            // Not a refused login: the Mac has no session case for it, and the empty
-            // rejection would say the saved key was turned down.
-            Session::SoloistExpired => Disconnect::Expired,
-            Session::LoggedOut | Session::Connecting | Session::Connected { .. } => Disconnect::Lost,
+            Session::SoloistExpired | Session::LoggedOut | Session::Connecting | Session::Connected { .. } => Disconnect::Lost,
         };
-        // The Mac greys "Sign in again" only during librespot's browser sign-in,
-        // which this player doesn't have; while connecting the button stays live.
-        return Some(Notice::Disconnected { reason, signing_in: false });
+        return Some(Notice::Disconnected { reason });
     }
     // The Mac app's sentences for the same two failures.
     state.last_error.map(|error| {
@@ -114,6 +109,15 @@ fn notice(state: &PlayerState) -> Option<Notice> {
 
 /// All of one report is here within this. Two things somebody does on a phone are further apart.
 const AT_ONCE: Duration = Duration::from_millis(100);
+
+/// This computer takes over from another device within this, or not at all.
+const TAKES_OVER: Duration = Duration::from_secs(10);
+
+/// A playing bar no further than this from where the engine has the song is left as it is, in
+/// milliseconds. Where a song starts is a guess that the engine's next word puts right, and lyrics
+/// that stay further off than this are seen to be. Much less, and the time a word takes to get here
+/// and to the next picture would pass for a jump.
+const AGREES_MS: f64 = 100.0;
 
 /// Where the account was: the song, what it plays from and where in it that is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -153,6 +157,14 @@ pub struct Spotify<E: Engine> {
     report: Option<(Instant, bool)>,
     /// This computer's volume has been moved, here or from another device, to this level.
     moved: Option<f32>,
+    /// When something was started here, and when a song was named last since then. It may still be another device's,
+    /// which plays on until this computer has taken over.
+    begun: Option<(Instant, Option<Instant>)>,
+    /// When a song came on that isn't of what was started here last.
+    foreign: Option<Instant>,
+    /// Another device has one of those on: what plays there was started there, and from what the
+    /// engine doesn't say. One that comes on here was queued, and the list goes on after it.
+    strayed: bool,
     /// The shown song was picked here and the engine has not named it yet. Its
     /// naming then confirms the pick; it is not a second start.
     awaiting: bool,
@@ -169,7 +181,8 @@ pub struct Spotify<E: Engine> {
 impl<E: Engine + 'static> Spotify<E> {
     /// `events` is where the engine's reports arrive, sent by whichever thread
     /// hears the engine, which then calls the waker `Backend::start` was given.
-    pub fn new(player: Player<E>, events: Receiver<CoreEvent>, time: impl Fn(f64) -> Instant + 'static) -> Spotify<E> {
+    pub fn new(mut player: Player<E>, events: Receiver<CoreEvent>, time: impl Fn(f64) -> Instant + 'static) -> Spotify<E> {
+        player.keep_volume(player.state().volume);
         Spotify {
             player,
             events,
@@ -182,6 +195,9 @@ impl<E: Engine + 'static> Spotify<E> {
             elsewhere: false,
             report: None,
             moved: None,
+            begun: None,
+            foreign: None,
+            strayed: false,
             awaiting: false,
             restarted: false,
             expected: None,
@@ -198,6 +214,13 @@ impl<E: Engine + 'static> Spotify<E> {
     /// Whether the volume that is shown is another device's.
     pub fn is_elsewhere(&self) -> bool {
         self.elsewhere
+    }
+
+    /// Until when nobody knows whose player the engine speaks of: a report says last that it is another
+    /// device's.
+    pub fn unsure_until(&self, app_now: f64) -> Option<f64> {
+        let left = AT_ONCE.saturating_sub((self.time)(app_now).saturating_duration_since(self.report?.0));
+        (!left.is_zero()).then_some(app_now + left.as_secs_f64())
     }
 
     /// Where this computer's own volume was moved to since this was last asked, which is what
@@ -238,47 +261,103 @@ impl<E: Engine + 'static> Spotify<E> {
         self.restlessly(app_now, now);
     }
 
-    /// Takes in what the engine has reported. True when `show` has news to write.
-    pub fn hear(&mut self, app_now: f64) -> bool {
-        let now = (self.time)(app_now);
+    /// Takes in what the engine has reported. True when `show` has something to write that `state`
+    /// doesn't show already.
+    pub fn hear(&mut self, state: &State) -> bool {
+        let now = (self.time)(state.now);
         let mut changes = Changes::NONE;
         while let Ok(event) = self.events.try_recv() {
+            // This computer has taken over once a song was named and nothing came with it that says it is another's.
+            let elsewhere = self.elsewhere;
+            self.begun.take_if(|(since, last)| {
+                let own = !elsewhere && last.is_some_and(|last| now.saturating_duration_since(last) >= AT_ONCE);
+                own || now.saturating_duration_since(*since) >= TAKES_OVER
+            });
             // The engine names the song each time one starts, the same song again included.
             if let CoreEvent::Track(named) = &event {
                 let confirms = self.awaiting && self.shown.as_deref() == Some(named.uri.as_str());
                 self.awaiting = false;
                 self.restarted |= !confirms;
+                if let Some((_, last)) = &mut self.begun {
+                    *last = Some(now);
+                }
+                if self.player.state().display_track().is_none_or(|on| on.uri != named.uri) {
+                    // Where nobody can tell, a device that takes over with another song has begun something of its own,
+                    // and one that plays already goes on with what it has.
+                    let ours = self.is_of_the_list(state, &named.uri).unwrap_or(self.elsewhere);
+                    self.foreign = (self.begun.is_none() && !ours).then_some(now);
+                }
             }
             if let CoreEvent::Playing { .. } = &event {
                 (self.played, self.left) = (true, None);
             }
             // The whole player is reported at once: how it stands, how loud it is, shuffle and
-            // repeat, and at the end that another device is the active one, if one is. The same
+            // repeat, and at the end whether this computer is the active device. The same
             // comes one by one as well, and then nothing says whose it is.
-            let report = self.report.take().filter(|(since, _)| now.saturating_duration_since(*since) < AT_ONCE);
+            self.report.take_if(|(since, _)| now.saturating_duration_since(*since) >= AT_ONCE);
             let mut moved = false;
-            match (&event, report) {
+            match (&event, self.report) {
                 (CoreEvent::Loading { .. } | CoreEvent::Playing { .. } | CoreEvent::Paused { .. } | CoreEvent::Stopped { .. }, _) => {
                     self.report = Some((now, false));
                 }
                 (CoreEvent::Volume { .. }, Some((since, false))) => self.report = Some((since, true)),
                 (CoreEvent::Volume { .. }, _) => moved = !self.elsewhere,
                 (CoreEvent::Shuffle { .. } | CoreEvent::RepeatMode { .. }, Some((_, true))) => self.elsewhere = false,
-                (CoreEvent::DeviceInactive, _) => self.elsewhere = true,
+                (CoreEvent::DeviceActive, _) => (self.elsewhere, self.report) = (false, None),
+                (CoreEvent::DeviceInactive, _) => (self.elsewhere, self.report) = (true, None),
                 _ => {}
             }
             changes |= self.player.apply(event, now);
             if moved {
-                self.moved = Some(self.player.state().volume as f32);
+                let volume = self.player.state().volume;
+                self.moved = Some(volume as f32);
+                self.player.keep_volume(volume);
             }
         }
+        // The report that names the song says last whose player it is about, and may come in two parts.
+        let strays = self.elsewhere && !self.strayed && self.foreign.is_some_and(|since| now.saturating_duration_since(since) < AT_ONCE);
+        self.strayed |= strays;
         if self.player.next_deadline().is_some_and(|due| due <= now) {
             changes |= self.player.tick(now);
         }
-        self.restlessly(app_now, now);
+        self.restlessly(state.now, now);
         // The first poll has news whatever happened: until then the snapshot is
         // the interface's empty default, not the player's state.
-        !changes.is_empty() || self.restarted || !self.published
+        if strays || self.restarted || !self.published {
+            return true;
+        }
+        // When something is due next moves with the position, and shows nowhere.
+        let clocks = (Changes::POSITION | Changes::DEADLINE).contains(changes);
+        !changes.is_empty() && !(clocks && self.agrees(state, now))
+    }
+
+    /// Whether the song is of what was started here last. None where nobody can tell: a list says that a song isn't in
+    /// it only where it is here to its end, and an artist never does. Their page has what a search finds, and Spotify
+    /// plays an order of its own.
+    fn is_of_the_list(&self, state: &State, song: &str) -> Option<bool> {
+        match (&self.player.state().context_uri, &state.player.origin) {
+            (Some(context), _) => {
+                let page = state.library.collection(Library::named(context)).ready()?;
+                let has = page.entries.iter().any(|row| row.track.uri == song);
+                let whole = page.kind != CollectionKind::Artist && !page.more && page.note.is_none();
+                (has || whole).then_some(has)
+            }
+            (None, Some(origin)) => Some(origin.songs.iter().any(|known| known == song)),
+            (None, None) => Some(true),
+        }
+    }
+
+    /// Something is started here: whatever was known of another device's music is over.
+    fn begins(&mut self, now: Instant) {
+        (self.elsewhere, self.strayed, self.foreign, self.begun) = (false, false, None, Some((now, None)));
+    }
+
+    /// The song plays on where the bar has it. Soloist says about once a second where it is, and any
+    /// word a hair off would have the whole view built. The bar's own clock is what it is held
+    /// against, not the word before: small steps the same way would add up unseen.
+    fn agrees(&self, state: &State, now: Instant) -> bool {
+        let off = self.player.position_ms(now) - state.player.position_ms(state.now);
+        state.player.clock.running && self.player.state().is_playing && off.abs() <= AGREES_MS
     }
 
     /// Writes the player's state into the snapshot, anchored at this moment.
@@ -307,7 +386,7 @@ impl<E: Engine + 'static> Spotify<E> {
     /// page's own Play and Shuffle buttons ask for.
     pub fn start(&mut self, state: &mut State, request: PlayRequest, picked: Option<&Track>, shuffle: Option<bool>) {
         let now = (self.time)(state.now);
-        self.elsewhere = false;
+        self.begins(now);
         if let Some(shuffle) = shuffle {
             self.player.set_shuffle(shuffle);
         }
@@ -365,7 +444,7 @@ impl<E: Engine + 'static> Spotify<E> {
                 position_ms = last.position_ms;
                 (Some(last.track.clone()), &last.context)
             }
-            (named, ..) => (named.map(track), &from.context_uri),
+            (named, ..) => (named.map(track), if self.strayed { &None } else { &from.context_uri }),
         };
         let uri = shown.as_ref().map(|track| track.uri.as_str());
         let to = &mut state.player;
@@ -380,8 +459,11 @@ impl<E: Engine + 'static> Spotify<E> {
             to.lyrics = Lyrics::None;
         }
         // The engine fills in a picked song's details later, under the same generation.
-        to.context.clone_from(context);
         to.track = shown;
+        if self.strayed {
+            to.origin = None;
+        }
+        to.plays_in(context.as_deref());
         to.transport = Transport::from(from);
         to.clock = Clock { position_ms, at: state.now, running: from.is_connected() && from.is_playing };
         to.volume = from.volume as f32;
@@ -400,7 +482,7 @@ impl<E: Engine + 'static> Spotify<E> {
 
     fn play(&mut self, play: Play, now: Instant) {
         match play {
-            Play::Context { uri, shuffled } => self.player.play_context(&uri, shuffled, now),
+            Play::Context { uri, .. } => self.player.play(PlayRequest { context_uri: Some(uri), ..PlayRequest::default() }, None, now),
             Play::InContext { context, track, index } => {
                 let request = PlayRequest {
                     context_uri: Some(context),
@@ -414,7 +496,7 @@ impl<E: Engine + 'static> Spotify<E> {
                 let request = PlayRequest { tracks: Some(vec![track.uri.clone()]), ..PlayRequest::default() };
                 self.player.play(request, Some(info(&track)), now)
             }
-            Play::Among { songs, at, track } => {
+            Play::Among { songs, at, track, .. } => {
                 let request = PlayRequest {
                     tracks: Some(songs),
                     start_uri: Some(track.uri.clone()),
@@ -437,7 +519,7 @@ impl<E: Engine + 'static> Backend for Spotify<E> {
                 }
                 let stands = !self.player.state().is_playing && !self.player.state().is_loading;
                 if stands && matches!(command, Command::TogglePlayPause | Command::Resume) {
-                    // This computer takes over. The engine doesn't say so by itself.
+                    // This computer takes over. The engine says so only once it has.
                     self.elsewhere = false;
                 }
                 dispatch(&mut self.player, command, now);
@@ -451,10 +533,16 @@ impl<E: Engine + 'static> Backend for Spotify<E> {
             }
             Intent::Volume(level) => {
                 self.player.set_volume(f64::from(level));
-                self.moved = (!self.elsewhere).then_some(level).or(self.moved);
+                if !self.elsewhere {
+                    self.moved = Some(level);
+                    self.player.keep_volume(f64::from(level));
+                }
             }
             Intent::Play(play) => {
-                self.elsewhere = false;
+                self.begins(now);
+                if let Some(on) = state.player.shuffles(play.page(), play.shuffled()) {
+                    self.player.set_shuffle(on);
+                }
                 self.play(play, now);
             }
             Intent::Reconnect => {
@@ -489,8 +577,6 @@ impl<E: Engine + 'static> Backend for Spotify<E> {
             | Intent::LoadRanking
             | Intent::Library(_)
             | Intent::Sleep(_)
-            | Intent::FindEngine
-            | Intent::InstallEngine
             | Intent::Open(_)
             | Intent::YouTube(_)
             | Intent::Genres(_)
@@ -501,7 +587,7 @@ impl<E: Engine + 'static> Backend for Spotify<E> {
     }
 
     fn poll(&mut self, state: &mut State) -> bool {
-        let news = self.hear(state.now);
+        let news = self.hear(state);
         if news {
             self.show(state);
         }

@@ -9,20 +9,22 @@
 use super::gleam;
 use super::order::{Look, Sort};
 use super::song::{At, Carried, credits, dots, keep, slip, way};
-use super::{Action, Landing, asking, face, failed, flight, flying, ghost, home, known, leads, picture, pressed, releases, remark, song, title, waiting};
+use super::{Action, Landing, alike, asking, face, failed, flight, flying, ghost, home, known, leads, picture, releases, rename, remark, remark_on, song, title, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::backdrop::band::RIB;
+use crate::backdrop::tiles::Cast;
 use crate::components::{coin, cover, swapped, waits};
 use crate::form;
 use crate::fx;
-use crate::icons::{ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PIN, PLAY, SHUFFLE, SORT, WAVES};
-use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play, ReleaseKind};
-use crate::motion::{BOUNCE, KICK, answers};
+use crate::icons::{ADD, ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PENCIL, PIN, PLAY, SAVED, SHUFFLE, SORT};
+use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play};
+use crate::motion::{BOUNCE, KICK, answers, replaces};
 use crate::navigation::Route;
-use crate::theme::{BLACK, WHITE, accent, duration, selection};
-use crate::transport::{Command, Playback};
+use crate::theme::{BLACK, WHITE, accent, accent_hex, accent_ink, duration, selection};
+use crate::transport::{self, Command, Playback};
+use crate::visualizer::sounding as sounding_bars;
 use crate::words::{self, fill, t};
-use rune::{Align, Color, El, GrowthSpec, PopupMenu, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
+use rune::{Align, Color, Curve, Easing, El, GrowthSpec, PopupMenu, TextStyle, Transition, Tx, col, el, icon, row, spacer, text};
 use std::rc::Rc;
 
 /// A row's height in Compact points, and an album's: its songs have no covers.
@@ -75,7 +77,7 @@ pub fn collection(app: &Tint, uri: &str, width: f32, tall: f32) -> El {
     let songs = match data {
         Loadable::Ready(collection) => songs(app, collection, uri, width),
         Loadable::Failed(message) if uri == Library::SONGS || known(app, uri).is_some() => {
-            col().child(remark(app, &ALERT, message, Some(again(app)), width).mt(s.px(24.0)))
+            col().key("collection-failed").child(remark(app, &ALERT, message, Some(again(app)), width).mt(s.px(24.0)))
         }
         Loadable::Failed(message) => return failed(app, t("Couldn't load this page"), message, again(app)),
         Loadable::Idle | Loadable::Loading => waiting(outline(app, width)),
@@ -86,13 +88,33 @@ pub fn collection(app: &Tint, uri: &str, width: f32, tall: f32) -> El {
     if let Some(band) = band(app, uri) {
         page = page.child(band.h(art + s.px(BAND)));
     }
-    let page = page.child(heading(app, uri, data, width, art).key("collection-heading")).child(songs);
-    gleam::lit(app, page, gleam::Over::Heading, art + s.px(BAND))
+    let page = page.child(heading(app, uri, data, width, art).key("collection-heading")).children(consent(app, uri, width)).child(songs);
+    gleam::lit(app, page, art + s.px(BAND))
+}
+
+/// What stands between a press on Follow and the artist being followed: a sign-in from before Tint could do
+/// that doesn't let it, and Spotify has to ask the listener once.
+fn consent(app: &Tint, uri: &str, width: f32) -> Option<El> {
+    let consent = app.library.consent.as_ref().filter(|consent| consent.artist == uri)?;
+    let (words, press, back) = if consent.asking {
+        ("Finish signing in to Spotify in your browser.", "Open the browser again", "Cancel")
+    } else {
+        ("Tint needs Spotify's permission once more to change which artists you follow.", "Ask Spotify", "Not now")
+    };
+    let button = |key: &'static str, name: &str, on: bool| {
+        form::push(app, key, name, true, move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Library(Action::Allow(on))))
+    };
+    let note = remark_on(app, "consent", &LOCK, words, None, width);
+    let note = note.child(button("consent-allow", press, true)).child(button("consent-back", back, false));
+    Some(note.mt(app.scale().px(24.0)))
 }
 
 /// The picture of the thing at `uri`: Some(None) for one that has no picture,
 /// None while nobody knows yet.
 pub(crate) fn art<'a>(app: &'a State, uri: &str) -> Option<Option<&'a ArtId>> {
+    if let Some(id) = super::uploaded(app, uri) {
+        return Some(Some(id));
+    }
     let loaded = app.library.collection(uri).ready().map(|collection| collection.art.as_ref());
     loaded.or_else(|| known(app, uri).map(|card| card.art.as_ref())).or((uri == Library::SONGS).then_some(None))
 }
@@ -153,7 +175,7 @@ fn songs(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
     if !collection.releases.is_empty() {
         page = page.child(releases::shelf(app, collection, uri, width).key("collection-releases").mt(s.section_gap));
     }
-    page
+    page.children(alike::shelf(app, uri, width).map(|shelf| shelf.key("collection-alike").mt(s.section_gap)))
 }
 
 /// The songs of a playlist, an album or Liked Songs, with what they are looked
@@ -183,7 +205,8 @@ fn listed(app: &Tint, page: El, collection: &Collection, uri: &str, width: f32) 
     {
         // While the rest loads nobody can say yet that it isn't there.
         let words = if collection.more { t("Looking through the rest of the list…").to_owned() } else { fill("No songs match “%@”.", &[look.find.text.trim()]) };
-        return page.child(s.label(words, 13.0, 400.0, 0.62).key("collection-nothing").mt(s.px(22.0)).ml(s.px(10.0)));
+        let nothing = s.line(&words, 13.0, 400.0, 0.62, width - s.px(10.0)).key("collection-nothing");
+        return page.child(nothing.mt(s.px(22.0)).ml(s.px(10.0)));
     }
     page.child(tracks(app, uri, width))
 }
@@ -193,20 +216,24 @@ fn popular(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
     let s = app.scale();
     let all = app.browse.look(uri).is_some_and(|look| look.all);
     let count = if all { collection.entries.len() } else { collection.entries.len().min(POPULAR) };
-    let mut header = row().w(width).h(s.px(25.0)).center_y().child(s.label(t("Popular"), 20.0, 700.0, 0.88).role("heading")).child(spacer());
+    let title = s.label(t("Popular"), 20.0, 700.0, 0.88).role("heading");
+    let header = row().key("popular-header").size(width, s.px(25.0)).center_y().child(title);
+    let mut section = col().mt(s.section_gap).gap(s.header_gap).mount_whole().child(header).child(rows(app, uri, width, count));
     if count < collection.entries.len() || collection.more {
         let waits = all && collection.loading;
         let list = uri.to_owned();
-        header = header.child(form::push(app, "popular-more", if waits { "Loading…" } else { "Show more" }, !waits, move |app: &mut Tint, tx: &mut Tx| {
+        let name = if waits { "Loading…" } else { "Show more" };
+        let button = form::push(app, "popular-more", name, !waits, move |app: &mut Tint, tx: &mut Tx| {
             // What is here already is shown first, if there is more of it; the next press asks for more.
             let here = app.library.collection(&list).ready().map_or(0, |collection| collection.entries.len());
             let shown = std::mem::replace(&mut app.browse.look_mut(&list).all, true);
             if shown || here <= POPULAR {
                 app.send(tx, more(app, &list));
             }
-        }));
+        });
+        section = section.child(row().key("popular-footer").w(width).justify_end().child(button));
     }
-    col().mt(s.section_gap).gap(s.header_gap).mount_whole().child(header).child(rows(app, uri, width, count))
+    section
 }
 
 /// The songs' outline while they load.
@@ -254,13 +281,15 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     if let Some(source) = app.browse.origin(uri).or((kind == CollectionKind::Artist).then_some(releases::PORTRAIT)) {
         cover = flying(app, cover, flight(source, uri));
     }
+    if kind == CollectionKind::Playlist && loaded.is_some_and(|page| page.owned) {
+        cover = cover.child(super::cover_edit::change(app, uri, art, radius));
+    }
     let glow = el().absolute(0.0, 0.0).size(art, art).radius(radius).shadow(14.0, 68.0, tint.unwrap_or(BLACK).alpha(0.38));
     let cover = el().size(art, art).child(glow).child(gleam::leaning(app, cover, art));
 
     let chip = t(match kind {
         CollectionKind::Playlist => "Playlist",
-        CollectionKind::Album if loaded.is_some_and(|collection| collection.single) => ReleaseKind::Single.noun(loaded.map_or(0, Collection::count)),
-        CollectionKind::Album => "Album",
+        CollectionKind::Album => loaded.map_or("Album", |collection| collection.release.noun(collection.count())),
         CollectionKind::Songs => "Library",
         CollectionKind::Artist => "Artist",
     });
@@ -269,6 +298,7 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     );
     let room = width - art - s.px(24.0);
     let title = match title(app, uri) {
+        Some(_) if rename::is_open(app, uri) => rename::field(app, room).mt(s.px(12.0)),
         Some(title) => s.headline(title, room, 0.87).mt(s.px(9.0)),
         None => ghost(s.px(280.0), s.px(34.0), s.px(10.0)).mt(s.px(15.0)),
     };
@@ -292,7 +322,7 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     if let Some(written) = written.filter(|_| lines == 0) {
         about = about.help(written);
     }
-    let words = words.child(about).child(buttons(app, uri, kind, loaded));
+    let words = words.child(about).child(buttons(app, uri, kind, loaded).key("collection-buttons"));
     row().gap(s.px(24.0)).child(cover).child(words)
 }
 
@@ -311,7 +341,7 @@ fn about(app: &Tint, collection: &Collection, width: f32) -> El {
             });
             return line(&genres.collect::<Vec<_>>().join(" · ")).shrink();
         }
-        CollectionKind::Playlist => parts.push(collection.byline.clone()),
+        CollectionKind::Playlist => parts.push(words::apart(&collection.byline).into_owned()),
         CollectionKind::Album => parts.extend(collection.year.clone()),
         CollectionKind::Songs => {}
     }
@@ -334,7 +364,8 @@ fn about(app: &Tint, collection: &Collection, width: f32) -> El {
     row().w_full().center_y().child(names).child(line(dot)).child(line(&rest))
 }
 
-/// Play, Shuffle and, for a playlist, a place of its own in the sidebar.
+/// Play, Shuffle and what keeps it: for an album a place among the saved ones, for an artist one among
+/// those the listener follows, for a playlist one of its own in the sidebar.
 fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collection>) -> El {
     let s = app.scale();
     // A playlist, an album or an artist starts by its address, whether or not its
@@ -344,59 +375,114 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
         Some(collection) => !collection.entries.is_empty() || (kind == CollectionKind::Playlist && collection.note.is_some()),
         None => kind != CollectionKind::Songs,
     };
-    let start = |key: &'static str, name: &'static str, shuffled: bool, body: El| {
-        let body = body.key(key).role("button").label(t(name));
-        if !can_start {
-            return body.disabled(true).opacity(0.4);
-        }
-        let uri = uri.to_owned();
-        pressed(app, body.focusable(true).help(t(name)), 0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
-            // The wave leaves the button that started the music.
-            app.ripple(tx, key);
-            if shuffled {
-                app.answer(tx, key);
-            }
-            app.send(tx, Intent::Play(Play::Context { uri: uri.clone(), shuffled }));
-        })
-    };
     // Play is the one thing to press here: a coin of the trim metal. While this is what plays it is the player's own
     // button, as on Spotify: it pauses, and goes on from there.
-    let here = app.player.context.as_deref() == Some(uri) && app.player.transport.playback != Playback::Unavailable;
-    let plays = here && app.player.transport.playback == Playback::Playing;
-    let play = coin(app, if plays { &PAUSE } else { &PLAY }, s.px(48.0), s.px(22.0));
-    let play = if app.still.get() { play } else { play.hover_scale(1.05) };
-    let play = if here {
-        let name = t(if plays { "Pause" } else { "Play" });
-        let body = play.key("collection-play").role("button").label(name).help(name).focusable(true);
-        pressed(app, body, 0.93).on_press(|app: &mut Tint, tx: &mut Tx| {
-            if app.player.transport.playback != Playback::Playing {
+    let here = app.player.plays_from(uri);
+    let plays = here == Some(true);
+    let name = t(if plays { "Pause" } else { "Play" });
+    let play = coin(app, if plays { &PAUSE } else { &PLAY }, s.px(48.0), s.px(22.0)).hover_scale(1.05);
+    let play = play.key("collection-play").role("button").label(name);
+    let play = if here.is_none() && !can_start {
+        play.disabled(true).opacity(0.4)
+    } else {
+        let start = here.is_none().then(|| uri.to_owned());
+        play.help(name).focusable(true).press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            // The wave leaves the button that started the music.
+            if start.is_some() || app.player.transport.playback != Playback::Playing {
                 app.ripple(tx, "collection-play");
             }
-            app.send(tx, Intent::Transport(Command::TogglePlayPause));
+            app.send(tx, match &start {
+                Some(uri) => Intent::Play(Play::Context { uri: uri.clone(), shuffled: false }),
+                None => Intent::Transport(Command::TogglePlayPause),
+            });
         })
-    } else {
-        start("collection-play", "Play", false, play)
     };
     let round = || el().size(s.px(36.0), s.px(36.0)).center().radius(s.px(18.0)).hover_fill(WHITE.alpha(0.09));
-    let shuffle = round().child(answers(app, "collection-shuffle", KICK, s.symbol(&SHUFFLE, 18.0, 0.78)));
-    let mut buttons = row()
-        .mt(s.px(16.0))
-        .gap(s.px(8.0))
-        .center_y()
-        .child(play)
-        .child(start("collection-shuffle", "Shuffle", true, shuffle).ml(s.px(4.0)));
+    let shuffle = shuffle(app, "collection-shuffle".into(), uri, can_start).ml(s.px(4.0));
+    let mut buttons = row().mt(s.px(16.0)).gap(s.px(8.0)).center_y().child(play).child(shuffle);
+    // The plus and the tick that keep a song. An album is in one place alone, so the tick takes it out again.
+    if let Some(saved) = super::saved(app, uri) {
+        let name = t(if saved { "Remove from Library" } else { "Save to Library" });
+        let glyph = if saved { icon(&SAVED, s.px(18.0)).color(accent()) } else { s.symbol(&ADD, 18.0, 0.78) };
+        let glyph = replaces(if saved { &SAVED } else { &ADD }, answers(app, "collection-save", BOUNCE, glyph));
+        let album = uri.to_owned();
+        let save = round().key("collection-save").role("button").label(name).help(name).focusable(true).checked(saved).child(glyph);
+        buttons = buttons.child(save.press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+            app.answer(tx, "collection-save");
+            app.send(tx, Intent::Library(Action::Save { album: album.clone(), saved: !saved }));
+        }));
+    }
+    // An artist is followed in words: a plus beside Shuffle doesn't say what it adds, or to what. Once they are
+    // followed there is nothing more to do here, and the button steps back.
+    if let Some(followed) = super::followed(app, uri) {
+        buttons = buttons.child(follow(app, uri.to_owned(), followed).ml(s.px(4.0)));
+    }
     if let Some(pinned) = super::pinned(app, uri).filter(|_| kind == CollectionKind::Playlist) {
         let name = t(if pinned { "Unpin" } else { "Pin to Sidebar" });
         let glyph = icon(&PIN, s.px(18.0)).color(if pinned { accent() } else { WHITE.alpha(0.78) });
         let glyph = answers(app, "collection-pin", BOUNCE, glyph);
         let playlist = uri.to_owned();
         let pin = round().key("collection-pin").role("button").label(name).help(name).focusable(true).checked(pinned).child(glyph);
-        buttons = buttons.child(pressed(app, pin, 0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        buttons = buttons.child(pin.press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| {
             app.answer(tx, "collection-pin");
             app.send(tx, Intent::Library(Action::Pin { playlist: playlist.clone(), pinned: !pinned }));
         }));
     }
+    if let Some(page) = loaded.filter(|page| page.owned && kind == CollectionKind::Playlist) {
+        let name = t("Rename");
+        let (playlist, title) = (uri.to_owned(), page.title.clone());
+        let glyph = icon(&PENCIL, s.px(18.0)).color(WHITE.alpha(0.78));
+        let rename = round().key("collection-rename").role("button").label(name).help(name).focusable(true).child(glyph);
+        buttons = buttons.child(rename.press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| rename::open(app, tx, &playlist, &title)));
+    }
     buttons
+}
+
+/// Shuffle for the whole list at `uri`. While that is what plays, and shuffled, the button is lit as the bar's is and turns
+/// it off: with nothing on the page to say so, a shuffle that was asked for here once passed for one that can't be ended.
+pub(super) fn shuffle(app: &Tint, key: String, uri: &str, can_start: bool) -> El {
+    let s = app.scale();
+    let lit = app.player.plays_from(uri).is_some() && app.player.transport.shuffle == Some(true);
+    let live = can_start || lit;
+    let mark = icon(&SHUFFLE, s.px(18.0)).color(if lit { accent() } else { WHITE.alpha(0.78) });
+    let button = transport::face(answers(app, &key, KICK, mark), s.px(36.0), lit, live);
+    let button = button.key(key.clone()).role("button").label(t("Shuffle")).checked(lit);
+    if !live {
+        return button.disabled(true).opacity(0.4);
+    }
+    let uri = uri.to_owned();
+    button.help(t("Shuffle")).focusable(true).on_press(move |app: &mut Tint, tx: &mut Tx| {
+        app.answer(tx, &key);
+        if lit {
+            return app.send(tx, Intent::Transport(Command::Shuffle));
+        }
+        app.ripple(tx, &key);
+        app.send(tx, Intent::Play(Play::Context { uri: uri.clone(), shuffled: true }));
+    })
+}
+
+fn follow(app: &Tint, artist: String, followed: bool) -> El {
+    let s = app.scale();
+    let side = s.px(12.0);
+    let wide = |name| s.wide(t(name), 12.0, 600.0).ceil();
+    let width = wide("Follow").max(side + s.px(6.0) + wide("Following")) + 2.0 * s.px(13.0);
+    let name = if followed { "Following" } else { "Follow" };
+    let mut button = form::push_body(app, "collection-follow", name, true, move |app, tx| {
+        app.send(tx, Intent::Library(Action::Follow { artist: artist.clone(), followed: !followed }));
+        if tx.by_keys() {
+            tx.instant();
+        }
+    }).checked(followed).w(width).justify_center().opacity(if followed { 0.7 } else { 1.0 });
+    let fade = Curve::tween(0.1, Easing::EASE_OUT);
+    if followed {
+        let (turn, time) = if app.still.get() { (Transition::opacity(), fade) } else {
+            (Transition::scale(0.94), Curve::tween(0.14, Easing::EASE_OUT))
+        };
+        let mark = icon(&SAVED, side).key("follow-check").color(WHITE.alpha(0.8));
+        button = button.child(mark.transition(turn).transition_motion(time, time));
+    }
+    let label = s.label(t(name), 12.0, 600.0, 0.95).key(name).transition(Transition::opacity());
+    button.opacity_motion(fade).child(label.transition_motion(fade, fade))
 }
 
 /// A field to find a song in the list by, and the order it is in.
@@ -417,25 +503,8 @@ fn tools(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
         move |app: &mut Tint, tx: &mut Tx| looked(app, tx, &narrowed),
         |_: &mut Tint, tx: &mut Tx| tx.blur(),
     );
-    let sorted = look.sort != Sort::Custom;
-    let ink = if sorted { accent() } else { WHITE.alpha(0.66) };
     let list = uri.to_owned();
-    let order = row()
-        .key("collection-sort")
-        .h(s.px(28.0))
-        .px(s.px(10.0))
-        .gap(s.px(6.0))
-        .center_y()
-        .radius(s.px(14.0))
-        .role("button")
-        .label(format!("{}: {}", t("Sort by"), t(look.sort.label())))
-        .help(t("Sort by"))
-        .focusable(true)
-        .hover_fill(WHITE.alpha(0.08))
-        .child(icon(&SORT, s.px(16.0)).color(ink))
-        .child(s.label(t(look.sort.label()), 12.0, 600.0, 1.0).color(ink))
-        .child(icon(&DOWN, s.px(11.0)).color(ink));
-    let order = pressed(app, order, 0.97).on_press(move |app: &mut Tint, tx: &mut Tx| {
+    let order = sorter(app, "collection-sort", look.sort.label(), look.sort != Sort::Custom).on_press(move |app: &mut Tint, tx: &mut Tx| {
         let now = app.browse.look(&list).map_or(Sort::Custom, |look| look.sort);
         let list = list.clone();
         let orders = Sort::ALL.map(|sort| (sort.label(), t(sort.label())));
@@ -457,6 +526,28 @@ fn tools(app: &Tint, collection: &Collection, uri: &str, width: f32) -> El {
     line.child(spacer()).child(order).on_mount(move |app: &mut Tint, tx: &mut Tx| {
         if app.browse.look(&list).is_none_or(Look::is_plain) { tx.live_only() } else { looked(app, tx, &list) }
     })
+}
+
+/// The button that says what a page is sorted `by`, lit once that is not the order it comes in.
+pub(super) fn sorter(app: &Tint, key: &'static str, by: &'static str, sorted: bool) -> El {
+    let s = app.scale();
+    let ink = if sorted { accent_ink() } else { WHITE.alpha(0.66) };
+    row()
+        .key(key)
+        .h(s.px(28.0))
+        .px(s.px(10.0))
+        .gap(s.px(6.0))
+        .center_y()
+        .radius(s.px(14.0))
+        .role("button")
+        .label(format!("{}: {}", t("Sort by"), t(by)))
+        .help(t("Sort by"))
+        .focusable(true)
+        .press_scale(0.97)
+        .hover_fill(WHITE.alpha(0.08))
+        .child(icon(&SORT, s.px(16.0)).color(ink))
+        .child(s.label(t(by), 12.0, 600.0, 1.0).color(ink))
+        .child(icon(&DOWN, s.px(11.0)).color(ink))
 }
 
 /// The listener changed how the list at `uri` is looked through, or came back to one they do.
@@ -489,7 +580,7 @@ pub(crate) fn tracks(app: &Tint, uri: &str, width: f32) -> El {
     let count = order.as_ref().map_or(entries.len(), |order| order.len());
     let list = listing(app, uri, width, count, order.clone());
     let Some(collection) = collection else { return list };
-    let place = col().w(width).child(list);
+    let place = col().key("tracks-place").w(width).child(list);
     // The songs still to come have their places under the last one, so scrolling
     // down to them doesn't end at an edge.
     let place = if order.is_none() && collection.more && collection.note.is_none() {
@@ -576,8 +667,10 @@ fn arranged(app: &Tint, place: El, uri: &str, width: f32, count: usize) -> El {
     let own = uri.to_owned();
     let gap_at = move |y: f32| (((y - lead) / height).round().max(0.0) as usize).min(count);
     let (hovered, dropped) = (uri.to_owned(), uri.to_owned());
+    // To put a song last the hand goes past the last one. The page has as much room under it.
     let place = place
-        .key("tracks-place")
+        .pb(s.gutter)
+        .mb(-s.gutter)
         .accepts_payload(move |_: &Tint, load| load.downcast_ref::<Carried>().is_some_and(|carried| carried.from.0 == own))
         .on_payload_hover(move |app: &mut Tint, hover, tx: &mut Tx| {
             let landing = match hover.point() {
@@ -642,6 +735,9 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
     let from = if album { format!("{key}-number") } else { cover_key };
     let place = ordinal(app, track.playable, number, current).key(format!("{key}-number"));
     let (clear, tail, long) = (s.px(12.0), s.px(34.0), s.px(48.0));
+    // An album's songs have no cover in their rows for it to come from.
+    let lit = !album && track.playable;
+    let light = || gleam::ribs(app, track.art.as_ref(), &track.uri, Cast::row(s, s.px(10.0) + s.px(30.0), s.px(home::SONG)), s.px(10.0));
     let mut line = row()
         .key(key.clone())
         .size(width, height)
@@ -650,6 +746,7 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
         .hover_group()
         .role("row")
         .label(track.name.clone())
+        .children(lit.then(light).flatten())
         .child(place)
         .child(names.key(format!("{key}-song")));
     if !album {
@@ -664,8 +761,8 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
     line = line
         .child(spacer().min_w(clear))
         .child(keep(app, kept.clone(), track, KEEP, false))
-        .child(s.digits(duration(track.duration_ms), 12.0, 500.0, 0.65).w(long).align(Align::End))
-        .child(row().w(tail).justify_center().child(more));
+        .child(s.digits(duration(track.duration_ms), 12.0, 500.0, 0.65).key("row-long").w(long).align(Align::End))
+        .child(row().key("row-tail").w(tail).justify_center().child(more));
     if current {
         line = line.fill(selection());
     }
@@ -682,7 +779,7 @@ pub(super) fn track_row(app: &Tint, key: String, uri: &str, at: usize, shown: us
     }
     let line = line.hover_fill(WHITE.alpha(if current { 0.13 } else { 0.06 }));
     let revision = (uri == crate::search::Search::SONGS).then_some(app.search.revision);
-    pressed(app, line, 0.994).on_press(move |app: &mut Tint, tx: &mut Tx| {
+    line.press_scale(0.994).on_press(move |app: &mut Tint, tx: &mut Tx| {
         if revision.is_none_or(|revision| app.search.revision == revision) {
             picked(app, tx, &list, id, &from);
         }
@@ -699,9 +796,9 @@ fn ordinal(app: &Tint, playable: bool, number: usize, current: bool) -> El {
     let rest = if waiting {
         waits(app).ml(s.px(3.0))
     } else if sounding {
-        icon(&WAVES, s.px(14.0)).color(accent()).role("img").label(t("Playing"))
+        el().role("img").label(t("Playing")).child(sounding_bars(s.px(14.0), accent_hex()))
     } else if current {
-        s.digits(number.to_string(), 12.0, 600.0, 1.0).color(accent())
+        s.digits(number.to_string(), 12.0, 600.0, 1.0).color(accent_ink())
     } else {
         s.digits(number.to_string(), 12.0, 400.0, 0.45)
     };
@@ -744,22 +841,19 @@ fn carried(line: El, uri: &str, id: u64) -> El {
 fn options(app: &mut Tint, tx: &mut Tx, list: &str, id: u64, near: &str, at: At) {
     let track = app.entries(list).and_then(|entries| entries.iter().find(|entry| entry.id == id)).map(|entry| entry.track.clone());
     if let Some(track) = track {
-        song::menu(app, tx, &track, Some((list.to_owned(), id)), near, at);
+        song::menu(app, tx, &track, Some(list), near, at);
     }
 }
 
 /// Plays the row `id` of a list, or pauses it when it is the song that plays.
 /// The row is found again by its id: the list may have changed since it was built.
 fn picked(app: &mut Tint, tx: &mut Tx, list: &str, id: u64, from: &str) {
-    let Some(entries) = app.entries(list) else { return };
-    let Some((index, entry)) = entries.iter().enumerate().find(|(_, entry)| entry.id == id) else { return };
-    let track = entry.track.clone();
-    if app.player.track.as_ref().is_some_and(|playing| playing.uri == track.uri) {
-        if app.player.transport.playback != Playback::Loading {
-            app.send(tx, Intent::Transport(Command::TogglePlayPause));
-        }
+    let found = app.entries(list).and_then(|entries| entries.iter().enumerate().find(|(_, entry)| entry.id == id));
+    let Some((index, track)) = found.map(|(index, entry)| (index, entry.track.clone())) else { return };
+    if home::toggles(app, tx, &track.uri) {
         return;
     }
+    let Some(entries) = app.entries(list) else { return };
     // A list in the listener's own order goes on in that order, and one that was
     // searched with what was found. The service knows neither.
     let collection = app.library.collection(list).ready();
@@ -767,7 +861,7 @@ fn picked(app: &mut Tint, tx: &mut Tx, list: &str, id: u64, from: &str) {
         Some(rows) => {
             let playable: Vec<&Entry> = rows.iter().map(|row| &entries[*row]).filter(|entry| entry.track.playable).collect();
             let at = playable.iter().position(|entry| entry.id == id).unwrap_or_default();
-            Play::Among { songs: playable.into_iter().map(|entry| entry.track.uri.clone()).collect(), at, track }
+            Play::Among { page: list.to_owned(), songs: playable.into_iter().map(|entry| entry.track.uri.clone()).collect(), at, track }
         }
         None => Play::InContext { context: list.to_owned(), track, index: Some(index) },
     };

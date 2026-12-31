@@ -11,7 +11,7 @@ struct Reference {
     nonisolated(unsafe) static var out: [Float] = []
 
     static func configurations(_ cover: Int) -> [BackgroundConfiguration] {
-        [VisualSettings.BackgroundKind.fluid, .beams, .rain, .highway].flatMap { kind in
+        [VisualSettings.BackgroundKind.fluid, .beams].flatMap { kind in
             [BackgroundConfiguration(kind: kind, colors: covers[cover]),
              BackgroundConfiguration(kind: kind, colors: covers[1 - cover], neutral: true, reactivity: 1.4, speed: 1.3, glow: 1.5, punch: 1.6,
                                      vividness: 1.2, beamCount: 7, strobe: true, blur: 0.4)]
@@ -44,11 +44,7 @@ struct Reference {
         let width: Float = 973, height: Float = 616
         switch animator.configuration.kind {
         case .fluid: write(animator.fluidUniforms(width: width, height: height))
-        case .beams: write(animator.beamUniforms(width: width, height: height))
-        case .rain: write(animator.rainUniforms(width: width, height: height))
-        default:
-            write(animator.rainPaneUniforms(width: width, height: height))
-            write(animator.highwayUniforms(width: width, height: height))
+        default: write(animator.beamUniforms(width: width, height: height))
         }
     }
 

@@ -70,6 +70,11 @@ struct Dial {
     since: Cell<Option<f32>>,
     way: RefCell<Option<Way>>,
     rev: LiveRev,
+    /// The board at rest as it was drawn last, how large that was, and the hand's lamp over it: where, and how
+    /// brightly it is lit.
+    grid: RefCell<Option<([f32; 2], Grid)>>,
+    lamp: Cell<([f32; 2], f32)>,
+    lights: LiveRev,
 }
 
 /// Shared by the page, which says what is to be shown, and the compositor, which moves it there.
@@ -92,6 +97,25 @@ impl Walk {
         goes
     }
 
+    /// The hand's lamp is there on the board, in points from its left upper corner, and lit by so much. None where no
+    /// board is, or no lamp.
+    pub(crate) fn lamp(&self, lamp: Option<([f32; 2], f32)>) {
+        let dial = &*self.0;
+        let lamp = lamp.filter(|(_, lit)| *lit > 0.004).unwrap_or_default();
+        let ([x, y], lit) = dial.lamp.get();
+        // Where both are dark it says nothing where that is.
+        if (lamp.0[0] - x).abs().max((lamp.0[1] - y).abs()) > 0.05 && lamp.1 + lit > 0.0 || (lamp.1 - lit).abs() > 0.004 || (lamp.1 == 0.0) != (lit == 0.0) {
+            dial.lamp.set(lamp);
+            dial.lights.bump();
+        }
+    }
+
+    /// What of the dots that lamp lights, to be laid over the board.
+    pub(super) fn glow(&self) -> El {
+        let dial = self.0.clone();
+        canvas_with_live(&self.0.lights, move |size, _, shape| dial.glow(size, shape))
+    }
+
     /// The board of `bars` for `period`, in the size it is laid out at. Another period's dots set out for it from where
     /// the last one's are now, on their way or not. With `still` they are there at once.
     pub(super) fn board(&self, s: Scale, period: Period, bars: &[i64], busiest: Option<usize>, still: bool) -> El {
@@ -112,6 +136,16 @@ impl Walk {
 }
 
 impl Dial {
+    fn glow(&self, size: [f32; 2], shape: Shape) -> Shape {
+        let (at, lit) = self.lamp.get();
+        let (shows, grid) = (self.shows.borrow(), self.grid.borrow());
+        match (shows.as_ref(), grid.as_ref()) {
+            // The dots on their way are none of its.
+            (Some(board), Some((drawn, grid))) if lit > 0.0 && *drawn == size && self.since.get().is_none() => grid.glow(at, lit, board.s, shape),
+            _ => shape,
+        }
+    }
+
     fn draw(&self, size: [f32; 2], scale: f32, shape: Shape) -> Shape {
         let shows = self.shows.borrow();
         let Some(board) = shows.as_ref() else { return shape };
@@ -132,7 +166,9 @@ impl Dial {
         }
         let grid = Grid::new(&board.bars, size, board.s, scale, board.busiest);
         *drawn = (grid.lit(), grid.columns.clone());
-        grid.draw(shape)
+        let shape = grid.draw(shape);
+        *self.grid.borrow_mut() = Some((size, grid));
+        shape
     }
 }
 
@@ -226,7 +262,10 @@ impl Way {
 const PITCHED: f32 = 10.0;
 
 /// What has to lie on `under` to look like `ink` does by itself: at rest a lit dot has no dark one under it.
-fn upon(ink: Color, under: Color) -> Color {
+pub(super) fn upon(ink: Color, under: Color) -> Color {
+    if under.a > 0.999 {
+        return ink;
+    }
     let alpha = (ink.a - under.a) / (1.0 - under.a);
     if alpha <= 0.0 {
         return ink.alpha(0.0);
@@ -305,14 +344,13 @@ mod tests {
             page.0.step(FRAME, true);
             page.picture();
         }
-        let mut there = page.sparks();
+        let there = page.sparks();
         page.turn(Period::Week, &WEEK, false);
         page.0.step(FRAME, true);
         page.picture();
         let mut here = page.sparks();
         here.retain(|spark| !there.iter().any(|other| (other.at[0] - spark.at[0]).hypot(other.at[1] - spark.at[1]) < 1.0));
         assert!(here.is_empty(), "{} dots jump", here.len());
-        there.clear();
         while page.0.step(FRAME, true) {
             page.picture();
         }

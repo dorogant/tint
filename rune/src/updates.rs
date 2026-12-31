@@ -10,12 +10,11 @@ use crate::controls::{Kit, toggle};
 use crate::form::{chief, group, line, named, push, trouble};
 use crate::fx;
 use crate::icons::UPDATE;
-use crate::library::pressed;
 use crate::preferences::Section;
 use crate::stats::{Calendar, dates};
 use crate::theme::{SECONDARY, WHITE, accent, accent_hex, snappy};
 use crate::words::{decimal, fill, relay, t};
-use rune::{Align, El, Live, LiveText, Tx, col, el, icon, row};
+use rune::{Align, El, Live, LiveText, Side, Tx, col, el, icon, row};
 use std::cell::Cell;
 
 /// What the listener asked for.
@@ -184,7 +183,7 @@ pub(crate) fn section(app: &Tint) -> Option<El> {
     let note = if updates.installs {
         "Once a day Tint asks GitHub whether a newer version is out. Nothing about you or your music is sent. An update is only installed when you ask, and only if it carries Tint's own signature; playback stops while Tint reopens."
     } else {
-        "Once a day Tint asks GitHub whether a newer version is out. Nothing about you or your music is sent. Nothing is downloaded by itself: a newer version is yours to get from its page."
+        "Once a day Tint asks GitHub whether a newer version is out. Nothing about you or your music is sent. It isn't downloaded by itself: a newer version is yours to get from its page."
     };
     Some(group(app, "Updates", note, rows))
 }
@@ -269,19 +268,19 @@ fn working(app: &Tint) -> El {
 
 /// While a newer Tint is out, a line at the foot of the sidebar that opens
 /// Settings where it is installed, and how much of the sidebar's height it takes.
-/// `width` is the sidebar's.
-pub(crate) fn offered(app: &Tint, width: f32) -> (Option<El>, f32) {
+/// `width` is the sidebar's, which shows only the line's picture when it is `folded`.
+pub(crate) fn offered(app: &Tint, width: f32, folded: bool) -> (Option<El>, f32) {
     let Some(offer) = app.updates.offer.as_ref().filter(|_| app.updates.on) else { return (None, 0.0) };
     let s = app.scale();
-    let (pad, height) = (s.px(8.0), s.px(32.0));
+    let (pad, height) = (s.px(6.0), s.px(32.0));
     let name = fill("Update to %@", &[&offer.version]);
     // Its picture stands in the column of those above it.
     let link = row()
         .key("update")
         .size(width - pad * 2.0, height)
         .center_y()
-        .gap(s.px(12.0))
-        .px(s.px(10.0))
+        .gap(s.px(23.0))
+        .px(s.px(17.0))
         .radius(s.px(10.0))
         .fill(WHITE.alpha(0.06))
         .hover_fill(WHITE.alpha(0.11))
@@ -289,9 +288,9 @@ pub(crate) fn offered(app: &Tint, width: f32) -> (Option<El>, f32) {
         .label(name.clone())
         .focusable(true)
         .on_press(|app: &mut Tint, tx: &mut Tx| app.open_settings(Some(Section::About), tx))
-        .child(icon(&UPDATE, s.px(18.0)).color(accent()))
-        .child(s.label(name, 12.5, 600.0, 0.88).shrink().truncate());
-    (Some(el().key("update-place").size(width, height + pad).px(pad).pt(pad).child(pressed(app, link, 0.98))), height + pad)
+        .child(icon(&UPDATE, s.px(18.0)).color(accent()));
+    let link = if folded { link.help(name).help_side(Side::Right) } else { link.child(s.label(name, 12.5, 600.0, 0.88).shrink().truncate()) };
+    (Some(el().key("update-place").size(width, height + pad).px(pad).pt(pad).child(link.press_scale(0.98))), height + pad)
 }
 
 #[cfg(test)]
@@ -351,7 +350,7 @@ mod tests {
     fn every_sentence_about_updates_has_a_translation() {
         let mut app = Tint::new(Asked::default());
         app.version = "0.4.13".into();
-        assert!(section(&app).is_none() && offered(&app, 240.0).0.is_none(), "a build that knows of no releases speaks of them");
+        assert!(section(&app).is_none() && offered(&app, 264.0, false).0.is_none(), "a build that knows of no releases speaks of them");
         app.updates.on = true;
         let missed = crate::words::untranslated(|| {
             for installs in [false, true] {
@@ -365,7 +364,7 @@ mod tests {
                             app.updates.activity = activity;
                             app.updates.progress.set(3_900_000, checked.is_some().then_some(6_059_807));
                             assert!(section(&app).is_some());
-                            assert_eq!(offered(&app, 240.0).0.is_some(), app.updates.offer.is_some());
+                            assert_eq!(offered(&app, 264.0, false).0.is_some(), app.updates.offer.is_some());
                         }
                     }
                 }

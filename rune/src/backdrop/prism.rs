@@ -181,15 +181,10 @@ impl Default for Glass {
     }
 }
 
-fn smooth(from: f32, to: f32, x: f32) -> f32 {
-    let x = ((x - from) / (to - from)).clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
-}
-
 /// How much of its light a colour may show, whose largest channel is 1.
 fn exposure([r, g, b]: [f32; 3]) -> f32 {
     let bright = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    let coloured = smooth(0.08, 0.45, r.max(g).max(b) - r.min(g).min(b));
+    let coloured = BeatDetector::smoothstep(0.08, 0.45, r.max(g).max(b) - r.min(g).min(b));
     GRAPHITE + (BRIGHT / bright.max(BRIGHT) - GRAPHITE) * coloured
 }
 
@@ -267,7 +262,7 @@ impl Glass {
 
         let struck = self.struck();
         // They come into line gently at first, or a section would begin with a jerk.
-        let together = if self.opened < OPEN { 6.0 * smooth(0.0, 0.35, self.opened) } else { 0.0 };
+        let together = if self.opened < OPEN { 6.0 * BeatDetector::smoothstep(0.0, 0.35, self.opened) } else { 0.0 };
         for (index, slat) in self.slats.iter_mut().enumerate() {
             let rate = BeatDetector::rate(dt * momentum, if slat.heard > slat.level { 0.07 } else { 0.32 });
             slat.level += (slat.heard - slat.level) * rate;
@@ -286,7 +281,7 @@ impl Glass {
         }
         self.knocks.iter_mut().for_each(|(age, _)| *age += dt);
 
-        let full = 0.26 + 0.74 * smooth(0.04, 0.5, self.pace * react.max(0.4));
+        let full = 0.26 + 0.74 * BeatDetector::smoothstep(0.04, 0.5, self.pace * react.max(0.4));
         let bend = if self.opened < OPEN { 0.04 } else { full };
         self.bend.step(bend, 0.42, 1.0, dt, f32::INFINITY);
         self.breath.step((react * pulse.bass).min(1.2), 1.4, 1.0, dt, f32::INFINITY);
@@ -401,7 +396,7 @@ impl Renderer {
         }
         let glazed = || {
             let mut sheet = Sheet::new(device);
-            sheet.ready(device, card.fit.formats, cache);
+            sheet.ready(device, card.fit.formats[0], cache);
             Some(sheet)
         };
         // At once, for what `gpu::at_once` says.

@@ -94,7 +94,7 @@ fn place(letter: char) -> (u32, u8) {
 
 /// Names in the order a person expects: capitals and accents don't matter, and a
 /// run of digits counts as its number, so "Track 2" comes before "Track 10".
-pub(crate) fn natural(first: &str, second: &str) -> Ordering {
+pub fn natural(first: &str, second: &str) -> Ordering {
     let (mut a, mut b) = (first, second);
     loop {
         let (Some(x), Some(y)) = (a.chars().next(), b.chars().next()) else {

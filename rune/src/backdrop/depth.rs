@@ -95,18 +95,19 @@ struct Copies {
 }
 
 impl Copies {
-    /// `step` seconds on, with the cover that plays. True when the copy has other pixels than before.
+    /// `step` seconds on, with the cover that plays: nothing is there for a song without one. True when the
+    /// copy has other pixels than before.
     fn follow(&mut self, playing: Option<(&ArtId, Cover)>, step: f32, still: bool) -> bool {
         let mut changed = self.left > 0.0;
         self.left = if still { 0.0 } else { (self.left - step).max(0.0) };
-        if let Some((id, cover)) = playing
-            && self.of.as_ref() != Some(id)
-            && let Some(copy) = copy(cover)
+        let id = playing.map(|(id, _)| id);
+        if (self.now.is_empty() || self.of.as_ref() != id)
+            && let Some(copy) = playing.map_or_else(|| Some(vec![0; SIDE * SIDE * 4]), |(_, cover)| copy(cover))
         {
             // A page that is only being opened has shown no other song.
-            let turns = self.seen && !still && self.of.is_some();
+            let turns = self.seen && !still;
             (self.last, self.left) = if turns { (self.pixels(), TURN) } else { (Vec::new(), 0.0) };
-            (self.of, self.now, changed) = (Some(id.clone()), copy, true);
+            (self.of, self.now, changed) = (id.cloned(), copy, true);
         }
         self.seen = true;
         changed
@@ -225,8 +226,11 @@ mod tests {
         copies.seen = false;
         assert!(copies.follow(Some((&three, (&pale, 0.3))), 0.03, false));
         assert_eq!((shade(&copies), copies.left), (second, 0.0));
-        // A song without a cover, or one that isn't decoded yet, leaves what there is.
-        assert!(!copies.follow(None, 0.03, false));
+        // A song without a cover has nothing there, and what there was goes as softly.
+        assert!(copies.follow(None, 0.03, false));
         assert_eq!(shade(&copies), second);
+        assert!(copies.follow(None, TURN, false) && copies.pixels().iter().all(|channel| *channel == 0));
+        assert!(!copies.follow(None, 0.03, false));
+        assert!(copies.follow(Some((&one, (&dark, 0.1))), 0.03, false) && copies.left == TURN);
     }
 }

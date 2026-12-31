@@ -7,7 +7,7 @@ use crate::components::swapped;
 use crate::controls::{PRESSED, sheen};
 use crate::form::Slides;
 use crate::icons::{CLOSE, INFO, PALETTE, PERSON, PLAY, RIBBED, SPARKLES, TUNE, WAVES};
-use crate::theme::{BLACK, SECONDARY, WHITE, accent, hairline, hover, selection};
+use crate::theme::{BLACK, SECONDARY, WHITE, accent, hairline, hover, selection, snappy};
 use crate::words::t;
 use rune::{Color, Curve, Easing, El, Icon, Key, KeyEvent, ScrollSpec, TextEdit, Transition, Tx, col, el, row, spacer};
 
@@ -19,7 +19,7 @@ mod playheads;
 mod sound;
 
 pub(crate) use about::is_client_id;
-pub(crate) use sound::{choose, standing};
+pub(crate) use sound::standing;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
@@ -72,6 +72,7 @@ impl Section {
 /// What the sheet keeps while it is open and between openings.
 pub struct Preferences {
     pub open: Option<Section>,
+    pub copied_until: Option<f64>,
     /// The section it was left at.
     last: Section,
     pub(crate) slides: Slides,
@@ -86,6 +87,7 @@ impl Default for Preferences {
     fn default() -> Preferences {
         Preferences {
             open: None,
+            copied_until: None,
             last: Section::default(),
             slides: Slides::default(),
             equalizer: Default::default(),
@@ -117,15 +119,24 @@ impl Tint {
         self.show_section(section, tx);
     }
 
+    /// What the comma does.
+    pub(crate) fn toggle_settings(&mut self, tx: &mut Tx) {
+        if self.preferences.open.is_some() { self.close_settings() } else { self.open_settings(None, tx) }
+    }
+
     fn show_section(&mut self, section: Section, tx: &mut Tx) {
+        if tx.by_keys() {
+            tx.instant();
+        }
         (self.preferences.open, self.preferences.last) = (Some(section), section);
-        if section == Section::Playback {
-            self.send(tx, crate::app::Intent::FindEngine);
+        if section != Section::Account {
+            self.preferences.copied_until = None;
         }
     }
 
     pub(crate) fn close_settings(&mut self) {
         self.preferences.open = None;
+        self.preferences.copied_until = None;
         self.preferences.equalizer.close();
         self.preferences.key = TextEdit::new("").secure();
         self.preferences.client = TextEdit::new("");
@@ -135,7 +146,9 @@ impl Tint {
 /// Settings' own keys: the comma every Mac app opens them with, and the way out.
 pub(crate) fn on_key(app: &mut Tint, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.is_command(',') {
-        if app.preferences.open.is_some() { app.close_settings() } else { app.open_settings(None, tx) }
+        if !tx.key_repeat() {
+            app.toggle_settings(tx);
+        }
         return true;
     }
     if app.preferences.open.is_none() {
@@ -182,26 +195,33 @@ pub fn sheet(app: &Tint, section: Section, width: f32, height: f32) -> El {
 
 fn sidebar(app: &Tint, open: Section, width: f32, height: f32) -> El {
     let s = app.scale();
-    let mut list = col()
+    let (gap, tall, radius) = (s.px(3.0), s.px(34.0), s.px(9.0));
+    let list = col()
         .size(width, height)
         .px(s.px(10.0))
         .pt(s.px(20.0))
-        .gap(s.px(3.0))
+        .gap(gap)
         // Nothing in the sheet reaches its corners but this, so nothing is cut to them (`Scale::uncut`).
         .corners([s.corner, 0.0, 0.0, s.corner])
         .fill(WHITE.alpha(0.025))
         .child(s.label(t("Settings"), 18.0, 700.0, 1.0).px(s.px(10.0)).pb(s.px(12.0)));
     let sections = Section::ALL.into_iter().filter(|section| *section != Section::Equalizer || app.engine.equalizer);
+    let mut tabs = col().w_full().gap(gap);
+    let plate = || el().key("settings-selection").w_full().h(tall).radius(radius).fill(selection()).inert();
+    let still = app.still.get();
+    if !still && let Some(index) = sections.clone().position(|section| section == open) {
+        tabs = tabs.child(plate().absolute(0.0, index as f32 * (tall + gap)).motion(snappy()));
+    }
     for section in sections {
         let (name, glyph, _) = section.face();
         let on = section == open;
         let mut line = row()
             .key(section.key(""))
             .w_full()
-            .h(s.px(34.0))
+            .h(tall)
             .px(s.px(10.0))
             .gap(s.px(11.0))
-            .radius(s.px(9.0))
+            .radius(radius)
             .center_y()
             .role("tab")
             .label(t(name))
@@ -210,10 +230,15 @@ fn sidebar(app: &Tint, open: Section, width: f32, height: f32) -> El {
             .on_press(move |app: &mut Tint, tx: &mut Tx| app.show_section(section, tx))
             .child(s.symbol(glyph, 16.0, 0.8).color(if on { accent() } else { WHITE.alpha(0.7) }))
             .child(s.label(t(name), 13.0, 600.0, if on { 1.0 } else { 0.82 }).shrink().truncate());
-        line = if on { line.fill(selection()) } else { line.hover_fill(hover()) };
-        list = list.child(line);
+        if on && still {
+            let fade = Curve::tween(0.1, Easing::EASE_OUT);
+            line = line.child(plate().absolute(0.0, 0.0).transition(Transition::opacity()).transition_motion(fade, fade));
+        } else if !on {
+            line = line.hover_fill(hover());
+        }
+        tabs = tabs.child(line);
     }
-    list
+    list.child(tabs)
 }
 
 fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
@@ -272,8 +297,10 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
         Section::Account => about::account(app),
         Section::About => about::about(app),
     };
-    // Said over what would move if Tint heard the music.
-    let unheard = matches!(section, Section::Visualizer | Section::Background).then(|| crate::visuals::unheard(app, "settings-unheard"));
+    // Said over what would move if Tint heard the music, and in sight however far down that is.
+    let moves = matches!(section, Section::Visualizer | Section::Background);
+    let unheard = moves.then(|| crate::visuals::unheard(app, "settings-unheard", true)).flatten();
+    let unheard = unheard.map(|notice| el().w_full().px(s.px(24.0)).pb(s.px(16.0)).child(notice));
     // Keyed by section, so each opens at its top.
     let body = col()
         .key(section.key("page-"))
@@ -285,7 +312,6 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
         .pb(s.px(28.0))
         .gap(s.px(20.0))
         .scroll(ScrollSpec::default())
-        .children(unheard.flatten())
         .children(rows);
     // What is tried out stays where it is seen while the rest is scrolled.
     let body = if section == Section::Behind {
@@ -294,21 +320,15 @@ fn page(app: &Tint, section: Section, width: f32, height: f32) -> El {
     } else {
         body
     };
-    col().size(width, height).mount_whole().child(header).child(swapped(app, body))
+    col().size(width, height).mount_whole().child(header).children(unheard).child(swapped(app, body))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Backend, Intent, State};
+    use crate::app::tests::Nobody;
     use crate::model::{Account, DeveloperApp, Engine, HiddenArtist, Loadable, Stage};
     use crate::settings::{CoverShape, Playhead, Style};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     /// Every section in every state it can be in, asked for in Ukrainian.
     #[test]
@@ -317,12 +337,11 @@ mod tests {
         let stages = [
             Stage::Off,
             Stage::Starting,
-            Stage::NoEngine,
+            Stage::NoEngine("Playback failed".into()),
             Stage::NoKey,
             Stage::Pairing("Made Up".into()),
             Stage::Ready,
             Stage::Failed("Playback failed".into()),
-            Stage::Expired,
         ];
         let accounts = [None, Some(Account::SignedOut(None)), Some(Account::Restoring), Some(Account::Authorizing), Some(Account::Connected)];
         let mut missed = crate::words::untranslated(|| {
@@ -333,10 +352,7 @@ mod tests {
                         stage: stage.clone(),
                         has_key: odd,
                         found: odd.then(|| "1.0 (made up)".into()),
-                        looking: index == 2,
-                        homebrew: index > 1,
-                        installing: index == 3,
-                        trouble: None,
+                        fetching: index > 3,
                         equalizer: true,
                         shaping: crate::model::Shaping::Waiting,
                         unheard: true,
@@ -352,6 +368,7 @@ mod tests {
                 }
             }
             // What is said under the playhead's designs, and where the visualizer's strip is in their place.
+            app.engine.unheard = false;
             for &design in Playhead::ALL {
                 app.settings.playhead = design;
                 drop(sheet(&app, Section::Visualizer, 1200.0, 800.0));
@@ -362,6 +379,7 @@ mod tests {
                 drop(sheet(&app, Section::Visualizer, 1200.0, 800.0));
             }
             app.connect.available = true;
+            app.engine.unheard = true;
             app.library.account = Some(Account::Connected);
             drop(crate::toolbar::toolbar(&app, 1200.0, Default::default()));
             for still in [false, true] {

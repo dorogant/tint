@@ -37,8 +37,6 @@ pub(super) struct Blocks {
     ring: Option<([f32; 2], f32)>,
     /// Something lies off its place.
     seen: bool,
-    /// The shader was told last that nothing does.
-    flat: bool,
 }
 
 impl Blocks {
@@ -61,7 +59,7 @@ impl Play for Blocks {
         self.size = [2 * half + 2, down + 2];
         let cells = self.size[0] * self.size[1];
         (self.deep, self.pace) = (vec![0.0; cells], vec![0.0; cells]);
-        (self.ring, self.seen, self.flat) = (None, false, false);
+        (self.ring, self.seen) = (None, false);
     }
 
     fn land(&mut self, at: [f32; 2], half: f32) {

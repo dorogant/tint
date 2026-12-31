@@ -6,7 +6,18 @@
 use crate::app::Tint;
 use crate::theme::{accent, snappy};
 use rune::{Beat, Curve, Easing, El, Icon, Sequence, Transition, el};
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
+
+/// A spring that isn't Rune's, for what the compositor moves: where it is and its pace, `dt` seconds further on its way
+/// `to`. `answers` is the seconds it takes to get there, and `damped` 1 swings past nothing.
+pub(crate) fn sprung([mut at, mut pace]: [f32; 2], to: f32, answers: f32, damped: f32, dt: f32) -> [f32; 2] {
+    let pull = TAU / answers;
+    for _ in 0..4 {
+        pace += (pull * pull * (to - at) - 2.0 * damped * pull * pace) * dt / 4.0;
+        at += pace * dt / 4.0;
+    }
+    [at, pace]
+}
 
 /// The button pressed last, while its picture answers and after.
 pub(crate) struct Answered {

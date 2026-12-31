@@ -11,7 +11,7 @@
 //! Nothing here plays, records or draws: the host brings the sound, and the passes that run
 //! the shaders are the views' (rune/src/backdrop).
 //!
-//! `relief` is this app's own: how loud each part of a song was, for the playhead.
+//! `relief`, `train` and `car` are this app's own.
 
 // `x.max(0.0).min(1.0)` is Swift's `min(1, max(0, x))`, which takes what isn't a number to
 // 0. `clamp` hands it on, and from there it would reach the shader.
@@ -21,12 +21,13 @@ pub mod analyzer;
 pub mod animator;
 pub mod beams;
 pub mod beat;
+pub mod car;
 mod frame;
 mod memory;
 mod pitch;
-pub mod rain;
 pub mod relief;
 pub mod shader;
+pub mod train;
 
 pub use analyzer::Analyzer;
 pub use animator::{BackgroundAnimator, BackgroundConfiguration, BackgroundKind, FluidMotion, FluidUniforms, PALETTE_SIZE, Rgb};
@@ -34,4 +35,3 @@ pub use beams::{BeamRig, BeamUniforms, Pattern};
 pub use beat::{BeatDetector, Change, Pulse, Spring};
 pub use frame::{BANDS, MusicLayers, MusicalTheme, Partials, Section, SpectrumFrame};
 pub use pitch::PitchHistory;
-pub use rain::{DefocusUniforms, HighwayMotion, HighwayScene, HighwayUniforms, RainMotion, RainPaneUniforms, RainUniforms};

@@ -6,7 +6,7 @@
 // row: left, top, width and height of the row.
 // ends: where it comes from and where it runs to. over: what its way bends towards, and how round the row is.
 // ink: its colour.
-// is: how far along its way it is, 0 to 1, and for how many seconds it has been in the row.
+// runs: how far along its way it is, 0 to 1, and for how many seconds it has been in the row.
 struct Drop {
     holds: vec4<f32>,
     window: vec4<f32>,
@@ -18,8 +18,6 @@ struct Drop {
 }
 
 @group(0) @binding(0) var<uniform> drop: Drop;
-@group(1) @binding(0) var nothing: texture_2d<f32>;
-@group(1) @binding(1) var smoothing: sampler;
 
 struct Corner {
     @builtin(position) position: vec4<f32>,

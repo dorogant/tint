@@ -5,8 +5,8 @@ use super::here::{CONNECTED, Deck, chosen, finds, open_gate};
 use super::*;
 use crate::account::{self, Live};
 use crate::computer::Bare;
+use crate::vault::tests::Folder;
 use rune::{App, AppSpec, Env, Runtime, col};
-use std::path::PathBuf;
 use tint_player::CoreEvent;
 use tint_ui::app::{self, Backend, Tint};
 use tint_ui::backdrop::Backdrop;
@@ -24,26 +24,6 @@ fn frames(app: Tint) -> Runtime<Tint> {
     let mut runtime = App::new(spec).headless_runtime(app::SIZE, Env { system_dark: true, scale: 1.0 });
     runtime.state = app;
     runtime
-}
-
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(name: &str) -> Folder {
-        let folder = std::env::temp_dir().join(format!("tint-rune-looks-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        Folder(folder)
-    }
-
-    fn vault(&self) -> Vault {
-        Vault::at(self.0.clone())
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 struct Window {
@@ -230,11 +210,11 @@ fn a_look_chosen_for_a_song_is_kept_for_it_between_runs() {
     let mut window = Window::open(folder.vault(), |_| plays(&["techno"]));
     window.song("One", "House");
     window.until("the look for techno", |window| window.look() == Preset::Club);
-    let mine = Playing { kind: Backdrop::Highway, tuning: Tuning { glow: 1.6, ..Tuning::default() } };
+    let mine = Playing { kind: Backdrop::Train, tuning: Tuning { glow: 1.6, ..Tuning::default() } };
     window.runtime.state.look_by_hand(|background| background.tune(|look| *look = mine));
     assert!(!window.runtime.state.settings.background.automatic);
     window.runtime.frame(0.016);
-    let choices = folder.0.join("looks.json");
+    let choices = folder.0.join("Rune/looks.json");
     assert!(!choices.exists(), "written in the middle of a drag");
     window.runtime.frame(1.0);
     window.until("the choice is written", |_| choices.exists());

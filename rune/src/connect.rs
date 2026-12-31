@@ -10,20 +10,20 @@ use crate::library::song::answering;
 use crate::model::{ConnectSection, Device, Stage, Track};
 use crate::motion::{BOUNCE, answers, moves};
 use crate::navigation::{Service, Surface};
-use crate::preferences::{Section, standing};
-use crate::theme::{SECONDARY, Scale, WHITE, accent, duration, selection, well};
+use crate::preferences::standing;
+use crate::theme::{SECONDARY, Scale, WHITE, accent, accent_ink, duration, selection, well};
 use crate::transport::{Command, Playback, face, mark};
 use crate::words::{relay, t};
 use crate::youtube::Action;
-use rune::{Align, El, Icon, ScrollSpec, Side, Tx, col, el, row, spacer};
+use rune::{Align, Curve, Easing, El, Icon, ScrollSpec, Side, Transition, Tx, col, el, row, spacer};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::discriminant;
 
-/// One of the buttons that stand with the volume, in the bar and on Now Playing alike: the song's
-/// words, what comes after it and where it plays. They were in the toolbar, among the tools for
-/// how the window looks and as far from the song as the window allows.
+/// How large one of these buttons is in the bar. Now Playing has larger ones.
 pub(crate) const TOOL: f32 = 26.0;
 
+/// One of the buttons that stand with the volume and near the song, in the bar and on Now Playing alike:
+/// the song's words, what comes after it and where it plays.
 fn tool(app: &Tint, s: Scale, side: f32, key: &'static str, name: &'static str, glyph: &'static Icon, lit: bool) -> El {
     let tool = face(answers(app, key, BOUNCE, mark(glyph, s.px(side * 0.62), lit, true)), s.px(side), lit, true)
         .key(key)
@@ -51,20 +51,20 @@ pub(crate) fn lyrics_tool(app: &Tint, s: Scale) -> El {
 }
 
 /// What comes next, `side` across. For a song of YouTube Music's the site has a page for that.
-pub(crate) fn queue_tool(app: &Tint, s: Scale, side: f32, hint: Side) -> Option<El> {
+pub(crate) fn queue_tool(app: &Tint, s: Scale, side: f32) -> Option<El> {
     if app.player.service == Service::YouTubeMusic {
-        let site = tool(app, s, side, "bar-queue", "Show queue", &QUEUE, false).help(t("Show queue")).help_side(hint);
+        let site = tool(app, s, side, "bar-queue", "Show queue", &QUEUE, false).help(t("Show queue")).help_above();
         return Some(site.on_press(|app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::YouTube(Action::Queue))));
     }
-    app.can_connect().then(|| opens(app, s, side, ConnectSection::Queue, hint))
+    app.can_connect().then(|| opens(app, s, side, ConnectSection::Queue))
 }
 
 /// Where it plays, lit while that is another device.
-pub(crate) fn devices_tool(app: &Tint, s: Scale, side: f32, hint: Side) -> Option<El> {
-    app.can_connect().then(|| opens(app, s, side, ConnectSection::Devices, hint))
+pub(crate) fn devices_tool(app: &Tint, s: Scale, side: f32) -> Option<El> {
+    app.can_connect().then(|| opens(app, s, side, ConnectSection::Devices))
 }
 
-fn opens(app: &Tint, s: Scale, side: f32, section: ConnectSection, hint: Side) -> El {
+fn opens(app: &Tint, s: Scale, side: f32, section: ConnectSection) -> El {
     let (key, name, glyph) = match section {
         ConnectSection::Queue => ("tool-queue", "Queue", &QUEUE),
         ConnectSection::Devices => ("tool-devices", "Devices", &DEVICE),
@@ -77,7 +77,7 @@ fn opens(app: &Tint, s: Scale, side: f32, section: ConnectSection, hint: Side) -
         }
     });
     // Open, the panel's title says what it is, and a hint would lie across its corner.
-    if open { button } else { button.help(t(if away { "Playing on another device" } else { name })).help_side(hint) }
+    if open { button } else { button.help(t(if away { "Playing on another device" } else { name })).help_above() }
 }
 
 /// Opens the panel of `section`, or closes it. True when it opened.
@@ -93,6 +93,9 @@ fn toggle(app: &mut Tint, tx: &mut Tx, section: ConnectSection) -> bool {
 
 /// What comes next, asked for by the menu or its keys, wherever one is.
 pub(crate) fn show_queue(app: &mut Tint, tx: &mut Tx) {
+    if tx.focus_within("save-sheet") {
+        return;
+    }
     if app.player.service == Service::YouTubeMusic {
         app.toolbar.close();
         return app.send(tx, Intent::YouTube(Action::Queue));
@@ -157,18 +160,21 @@ pub fn panel(app: &Tint, section: ConnectSection) -> El {
     // would jump with every song.
     let content = if app.connect.loading && is_empty(app, section) {
         s.label(t("Loading…"), 13.0, 400.0, SECONDARY).key("connect-loading")
-    } else if let Some(error) = &app.connect.error {
-        col().gap(s.px(12.0))
+    } else if let Some(error) = app.connect.error.as_ref().filter(|_| is_empty(app, section)) {
+        col().key("connect-failed").gap(s.px(12.0))
             .child(trouble(app, "connect-error", &relay(error)))
             .child(row().child(command(app, "connect-reconnect", "Reconnect Queue and Devices", true, Intent::GrantConnect)))
             .shrink().min_h(0.0).scroll(ScrollSpec::default())
     } else if app.connect.permitted {
         match section {
-            ConnectSection::Queue => queue(app),
+            // Most of the next song's queue is this one's: that is put in its place at once.
+            ConnectSection::Queue => {
+                col().key("connect-queue").shrink().min_h(0.0).child(queue(app).transition(Transition::none()).mount_whole())
+            }
             ConnectSection::Devices => devices(app),
         }
     } else {
-        col().gap(s.px(12.0))
+        col().key("connect-asks").gap(s.px(12.0))
             .child(s.label(
                 t("Connect Queue and Devices to read your upcoming songs and switch Spotify Connect devices."),
                 13.0,
@@ -188,6 +194,9 @@ pub fn panel(app: &Tint, section: ConnectSection) -> El {
     // Whatever Spotify's list says, or while it says nothing yet.
     let here = if section == ConnectSection::Devices { this_computer(app) } else { None };
     let inside = if let Some(here) = here { inside.child(swapped(app, here)) } else { inside };
+    // A press that was refused, over the list it was made in. That one stands.
+    let refused = app.connect.error.as_ref().filter(|_| !is_empty(app, section));
+    let inside = inside.children(refused.map(|error| swapped(app, trouble(app, "connect-refused", &relay(error)))));
     // Over the bar, and on Now Playing over all of its controls, at their end: there it lies on the
     // words, or beside the cover.
     let (place, gap) = match app.nav.surface() {
@@ -211,12 +220,10 @@ fn this_computer(app: &Tint) -> Option<El> {
     let wait = matches!(app.engine.stage, Stage::Starting | Stage::Pairing(_));
     let button = match app.engine.stage {
         Stage::Unsupported | Stage::Ready => return None,
-        Stage::Off => push(app, "play-here", "Play here", true, |app, tx| app.send(tx, Intent::PlayHere(true))),
+        Stage::Off if app.engine.has_key => push(app, "play-here", "Play here", true, |app, tx| app.send(tx, Intent::PlayHere(true))),
         Stage::Starting | Stage::Pairing(_) => push(app, "play-here", "Cancel", true, |app, tx| app.send(tx, Intent::PlayHere(false))),
-        Stage::NoEngine | Stage::NoKey | Stage::Expired => {
-            push(app, "play-here", "Set up", true, |app, tx| app.open_settings(Some(Section::Playback), tx))
-        }
-        Stage::Failed(_) => push(app, "play-here", "Try again", true, |app, tx| app.send(tx, Intent::Reconnect)),
+        Stage::Off | Stage::NoKey => push(app, "play-here", "Set up", true, crate::welcome::set_up),
+        Stage::NoEngine(_) | Stage::Failed(_) => push(app, "play-here", "Try again", true, |app, tx| app.send(tx, Intent::Reconnect)),
     };
     let words = col()
         .gap(s.px(2.0))
@@ -248,10 +255,13 @@ fn header(app: &Tint, title: &str) -> El {
             app.send(tx, Intent::RefreshConnect(section));
         }
     });
+    // Most answers are there in a quarter of a second, and with the queue open each song asks for one: neither
+    // shows that it is waited for before that.
+    let refresh = refresh.opacity_motion(Curve::tween(0.35, Easing::cubic(0.9, 0.0, 1.0, 0.5)));
+    let mark = || waits(app).key("connect-waits").transition(Transition::opacity()).enter_delay(0.3);
     let name = swapped(app, s.label(title, 18.0, 700.0, 1.0).key(format!("connect-{title}")));
     let line = row().center_y().gap(s.px(16.0)).child(name).child(spacer());
-    let line = if app.connect.loading { line.child(waits(app).key("connect-waits")) } else { line };
-    line.child(refresh)
+    line.children(app.connect.loading.then(mark)).child(refresh)
 }
 
 fn queue(app: &Tint) -> El {
@@ -261,7 +271,7 @@ fn queue(app: &Tint) -> El {
     if let Some(track) = &app.connect.current {
         column = column.child(caption(app, t("Now playing"))).child(song(app, track, "queue-current", None));
     }
-    column = column.child(caption(app, t("Up next")));
+    column = column.child(caption(app, t("Up next")).key("queue-next"));
     if app.connect.queue.is_empty() {
         column = column.child(s.label(t("No queued songs."), 13.0, 400.0, SECONDARY).key("queue-empty"));
     } else {
@@ -279,7 +289,7 @@ fn queue(app: &Tint) -> El {
     } else {
         t("Only songs are shown.")
     };
-    column.child(s.label(hint, 11.0, 400.0, SECONDARY).wrap())
+    column.child(s.label(hint, 11.0, 400.0, SECONDARY).key("queue-hint").wrap())
 }
 
 fn devices(app: &Tint) -> El {
@@ -298,7 +308,7 @@ fn devices(app: &Tint) -> El {
         return column;
     }
     let can_play = app.player.transport.playback != Playback::Unavailable && app.connect.transferring.is_none();
-    let mut own = row().gap(s.px(8.0));
+    let mut own = row().key("devices-own").gap(s.px(8.0));
     // Where it plays already there is nothing to ask for.
     if app.player.transport.playback != Playback::Playing {
         own = own.child(command(app, "connect-play", "Play on Tint", can_play, Intent::Transport(Command::Resume)));
@@ -306,7 +316,8 @@ fn devices(app: &Tint) -> El {
     if app.engine.stage == Stage::Ready {
         own = own.child(command(app, "stop-here", "Stop playing on this computer", true, Intent::PlayHere(false)));
     }
-    column.child(own).child(s.label(t("To change this computer's audio output, use the system controls."), 11.0, 400.0, SECONDARY).wrap())
+    let hint = s.label(t("To change this computer's audio output, use the system controls."), 11.0, 400.0, SECONDARY);
+    column.child(own).child(hint.key("devices-hint").wrap())
 }
 
 fn badge(app: &Tint, kind: &str, active: bool) -> El {
@@ -330,29 +341,38 @@ fn device_row(app: &Tint, device: &Device) -> El {
     let restricted = device.restricted;
     // Spotify calls none the active one while nothing has played for a while, the one that was just picked neither.
     let next = app.connect.chosen.as_ref() == Some(id) && app.connect.devices.iter().all(|device| !device.active);
+    let radius = s.px(10.0);
+    let light = el()
+        .key(format!("device-light-{id}"))
+        .absolute(0.0, 0.0).w_full().h_full().radius(radius)
+        .fill(accent().alpha(0.12)).border(1.0, accent().alpha(0.28))
+        .opacity(if active { 1.0 } else { 0.0 })
+        .opacity_motion(Curve::tween(if app.still.get() { 0.1 } else { 0.18 }, Easing::EASE_OUT))
+        .inert();
+    let state = match (pending, active, restricted, next) {
+        (true, ..) => Some(("Switching", WHITE)),
+        (_, true, ..) => Some(("Active device", accent_ink())),
+        (_, _, true, _) => Some(("Restricted", WHITE)),
+        (.., true) => Some(("Will play here", accent_ink())),
+        _ => None,
+    };
     let mut row = row()
         .key(format!("device-{id}"))
         .h(s.px(44.0))
         .px(s.px(8.0))
-        .radius(s.px(10.0))
+        .radius(radius)
         .center_y()
         .gap(s.px(12.0))
         .role("button")
-        .label(device.name.clone())
+        // A screen reader is told what is written at the row's end as well.
+        .label(state.map_or(device.name.clone(), |(state, _)| format!("{}, {}", device.name, t(state))))
+        .child(light)
         .child(badge(app, &device.kind, active))
         .child(s.label(&device.name, 13.0, if active { 600.0 } else { 500.0 }, 1.0).shrink().truncate())
-        .child(spacer());
-    if active {
-        row = row.fill(accent().alpha(0.12)).border(1.0, accent().alpha(0.28));
-    }
-    if pending {
-        row = row.child(s.label(t("Switching"), 11.0, 500.0, 1.0));
-    } else if active {
-        row = row.child(s.label(t("Active device"), 11.0, 500.0, 1.0).color(accent()));
-    } else if restricted {
-        row = row.child(s.label(t("Restricted"), 11.0, 500.0, 1.0)).opacity(0.62).help(t("This device does not accept remote control."));
-    } else if next {
-        row = row.child(s.label(t("Will play here"), 11.0, 500.0, 1.0).color(accent()));
+        .child(spacer())
+        .children(state.map(|(state, ink)| s.label(t(state), 11.0, 500.0, 1.0).color(ink)));
+    if restricted && !active && !pending {
+        row = row.opacity(0.62).help(t("This device does not accept remote control."));
     }
     if !app.connect.can_transfer(device) {
         row.disabled(true)
@@ -376,6 +396,19 @@ fn song(app: &Tint, track: &Track, key: impl Into<String>, position: Option<usiz
     let room = s.px(WIDE) - s.px(EDGE) * 2.0 - pad * 2.0 - art - gap * 2.0 - s.figures(&long, 11.0, 400.0);
     let current = position.is_none();
     let key = key.into();
+    let enabled = position.is_some_and(|at| app.can_play_queued(at));
+    let radius = s.px(5.0);
+    let mut picture = cover(app, track.art.as_ref(), art, radius).key(format!("{key}-cover"));
+    if enabled {
+        if app.still.get() {
+            let fade = Curve::tween(0.1, Easing::EASE_OUT);
+            let shade = el().absolute(0.0, 0.0).size(art, art).radius(radius).inert();
+            picture = picture.child(shade.group_press().press_fill(rune::Color::BLACK.alpha(0.24)).press_motion(fade, fade));
+        } else {
+            let press = Curve::tween(0.12, Easing::EASE_OUT);
+            picture = picture.group_press_scale(0.96).press_motion(press, press);
+        }
+    }
     let line = answering(row(), track, key.clone())
         .key(key)
         .h(s.px(46.0))
@@ -383,9 +416,12 @@ fn song(app: &Tint, track: &Track, key: impl Into<String>, position: Option<usiz
         .radius(s.px(8.0))
         .center_y()
         .gap(gap)
+        // Swapped whole when the list moves up: what moves is the place it is kept in.
+        .transition(Transition::none())
+        .mount_whole()
         .role(if current { "row" } else { "button" })
         .label(track.name.clone())
-        .child(cover(app, track.art.as_ref(), art, s.px(5.0)))
+        .child(picture)
         .child(
             col()
                 .grow(1.0)
@@ -395,13 +431,13 @@ fn song(app: &Tint, track: &Track, key: impl Into<String>, position: Option<usiz
         )
         .child(s.digits(long, 11.0, 400.0, SECONDARY));
     let Some(position) = position else { return line.fill(selection()) };
-    if !app.can_play_queued(position) {
+    if !enabled {
         // While the list is asked for again its rows only take no press.
         let line = if app.connect.loading && track.playable { line } else { line.opacity(0.5) };
         return line.disabled(true);
     }
     let generation = app.player.generation;
-    line.focusable(true).hover_fill(WHITE.alpha(0.06)).on_press(move |app: &mut Tint, tx: &mut Tx| {
+    line.focusable(true).press_group().hover_fill(WHITE.alpha(0.06)).on_press(move |app: &mut Tint, tx: &mut Tx| {
         if app.player.generation == generation && app.can_play_queued(position) {
             app.send(tx, Intent::PlayQueued { position });
         }

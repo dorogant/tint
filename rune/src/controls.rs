@@ -1,7 +1,7 @@
 //! Small controls in the liquid look: a segmented switch whose glass bulges
 //! round the choice, a toggle, a chip, a slider with a metal ball. Each is a
 //! function from what it shows to an `El`, generic over the window's state where
-//! it can be, so the Stats window and the pages share them.
+//! it can be, so the pages share them and a test can draw them over its own.
 //!
 //! What they are made of follows the cost rule. A group gets one glass (the
 //! segmented switch's pill); a control that comes one to a row (a toggle, a chip,
@@ -48,6 +48,13 @@ impl Kit {
 /// element it is added to, whose ancestor (or itself) is the hover group.
 pub fn sheen(radius: f32) -> El {
     el().absolute(0.0, 0.0).w_full().h_full().radius(radius).fill(WHITE.alpha(0.1)).group_opacity(0.0, 1.0)
+}
+
+/// The same for one of several buttons on one piece of glass with corners of `radius`: it stands in
+/// from the edges by so much, and the glass is seen all round it.
+pub fn sheen_within(radius: f32, inset: f32) -> El {
+    let inside = Some(inset);
+    el().pin(inside, inside, inside, inside).radius(radius - inset).fill(WHITE.alpha(0.1)).group_opacity(0.0, 1.0)
 }
 
 /// How far a pressed control gives: the one press treatment.
@@ -208,7 +215,7 @@ pub fn chip<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let s = kit.scale;
-    let height = s.px(28.0);
+    let height = s.px(28.0).max(24.0);
     let face = if selected { accent().alpha(0.9) } else { WHITE.alpha(0.07) };
     let ink = if selected { Color::srgb(INK) } else { WHITE.alpha(0.86) };
     let name_el = s.label(name, 12.0, 600.0, 1.0).color(ink);
@@ -231,37 +238,26 @@ pub fn chip<S: 'static>(
     chip.child(sheen(height / 2.0).opacity(if selected { 0.0 } else { 1.0 })).child(name_el)
 }
 
-/// What a `slider` keeps between view builds: where its ball and fill are
-/// drawn. The drag moves these and builds no view.
+/// What a `slider` keeps between view builds: where its ball and fill are drawn.
 #[derive(Clone)]
 pub struct Slide {
     level: Live<f32>,
     ball: Live<[f32; 2]>,
     /// The hand holds the ball, so the value the view was built with is behind it.
     held: Rc<Cell<bool>>,
-    /// The view shows more of the value than the ball does, so it is built at every step.
-    shown: bool,
 }
 
 impl Default for Slide {
     fn default() -> Slide {
-        Slide { level: Live::new(0.0), ball: Live::new([0.0; 2]), held: Default::default(), shown: false }
-    }
-}
-
-impl Slide {
-    /// For a slider whose value is read elsewhere while the hand moves it: a
-    /// number beside it, or the glass it sets. The view is built at every step.
-    pub fn shown() -> Slide {
-        Slide { shown: true, ..Slide::default() }
+        Slide { level: Live::new(0.0), ball: Live::new([0.0; 2]), held: Default::default() }
     }
 }
 
 /// A slider `width` points long with a ball of the trim metal, for a `value`
 /// from 0 to 1. `change` hears every value the hand passes, with `true` while it
 /// still holds the ball and `false` for the one it lets go at. The ball follows
-/// the hand through bound values, so a view is built on the press and on the
-/// release only: show the number in something bound, or after the release.
+/// the hand through bound values, and the view is built at every step, for the
+/// number beside it or the glass it sets.
 pub fn slider<S: 'static>(
     kit: Kit,
     key: impl Into<String>,
@@ -281,7 +277,7 @@ pub fn slider<S: 'static>(
         slide.ball.set([value * travel, 0.0]);
     }
     let change = Rc::new(change);
-    let (dragged, stepped) = (change.clone(), change);
+    let (dragged, stepped, told) = (change.clone(), change.clone(), change);
     let hand = slide.clone();
     let drag = move |state: &mut S, drag: &mut Drag, tx: &mut Tx| {
         let level = ((drag.x - ball / 2.0) / travel).clamp(0.0, 1.0);
@@ -290,9 +286,6 @@ pub fn slider<S: 'static>(
         // Under the hand the ball jumps; only a value set from outside glides.
         hand.level.snap(level);
         hand.ball.snap([level * travel, 0.0]);
-        if drag.phase == Phase::Move && !hand.shown {
-            tx.live_only();
-        }
         dragged(state, level, held, tx);
     };
     let capsule = |color: Color| el().size(width, bar).radius(bar / 2.0).fill(color).absolute(0.0, (hit - bar) / 2.0);
@@ -315,6 +308,8 @@ pub fn slider<S: 'static>(
         .on_step(move |state: &mut S, steps: i32, tx: &mut Tx| {
             stepped(state, (value + steps as f32 * 0.05).clamp(0.0, 1.0), false, tx)
         })
+        // From a screen reader, or from somebody who steers by voice: a number as `range_value` says it.
+        .on_set_value(move |state: &mut S, value: f64, tx: &mut Tx| told(state, (value / 100.0) as f32, false, tx))
         .child(capsule(WHITE.alpha(0.16)))
         .child(fill)
         .child(knob)

@@ -6,7 +6,10 @@
 //! picked by its address (`picture`). The glass is the two panels; what lies on
 //! them is plain fills, with no edge of its own.
 
+mod alike;
 pub mod collection;
+pub(crate) mod cover_edit;
+mod rename;
 pub(crate) mod gleam;
 pub mod home;
 pub mod order;
@@ -29,6 +32,22 @@ use crate::words::{relay, t};
 use order::Look;
 use rune::{Anim, Color, Curve, DragAutoScroll, Easing, El, Icon, PopupAnchor, PopupItem, PopupMenu, ScrollSpec, Spring, TextEdit, Transition, Tx, col, el, row};
 use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct CoverFile(pub Arc<rune::FileHandle>);
+
+impl PartialEq for CoverFile {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for CoverFile {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("CoverFile")
+    }
+}
 
 /// What the listener asked to change in their library, and what a page needs
 /// loaded before they can. A song and a playlist are named by their address.
@@ -37,6 +56,20 @@ pub enum Action {
     /// After the song that plays, and what was put there before.
     Queue { song: String },
     Pin { playlist: String, pinned: bool },
+    ChooseCover { playlist: String, file: CoverFile },
+    SaveCover,
+    CancelCover,
+    /// Give a playlist of the listener's own another name.
+    Rename { playlist: String, name: String },
+    /// Keep an album among the saved ones, or take it out.
+    Save { album: String, saved: bool },
+    /// Follow an artist, or no longer.
+    Follow { artist: String, followed: bool },
+    /// Have Spotify ask the listener whether Tint may, in the browser, and do it then (`Library::consent`).
+    /// False gives that up. Asked for again while it is open, the browser is sent to the same page.
+    Allow(bool),
+    /// Read the list of followed artists again.
+    Artists,
     Add { playlist: String, song: String },
     /// Links to songs, dropped on a playlist from elsewhere. The host reads them.
     AddLinks { playlist: String, text: String },
@@ -46,8 +79,8 @@ pub enum Action {
     Move { playlist: String, id: u64, gap: usize },
     /// The "Add to playlist" sheet is open for `song`: fill in `Library::places`.
     Locate { song: String },
-    /// Make a playlist with `song` in it, called `name` if no other is.
-    Create { name: String, song: String },
+    /// Make a playlist called `name` if no other is, with `song` in it or empty.
+    Create { name: String, song: Option<String> },
     /// Put the song in some places and take it out of others. Only the places
     /// that changed are named.
     Keep { song: String, places: Vec<(String, bool)> },
@@ -75,11 +108,22 @@ pub struct LibraryState {
     /// The page that was last on show, and how far down each was left, the latest at the end.
     page: Option<String>,
     left: Vec<(String, f32)>,
+    /// What [`keyboard_on_page`] said with the last picture.
+    keyboard: Option<bool>,
+    /// What the keyboard is given back to, and when that was asked for.
+    opener: Option<(String, f64)>,
     /// How far down the sidebar is scrolled.
     sidebar: f32,
+    /// How the library is looked through there.
+    shelf: sidebar::Shelf,
+    song_menu: Option<song::Menu>,
     /// The open "Add to playlist" sheet, and what is typed in its field.
     sheet: Option<sheet::Sheet>,
     sheet_find: TextEdit,
+    over_cover: bool,
+    /// The playlist that is being given another name on its page, and what is typed.
+    naming: Option<String>,
+    name: TextEdit,
     /// Where the song that is being carried would land.
     landing: Option<Landing>,
     /// How far down the window it is held, over a list it can be put in.
@@ -102,6 +146,10 @@ pub(crate) enum Landing {
 }
 
 impl LibraryState {
+    pub fn song_menu(&self) -> Option<&PopupMenu> {
+        self.song_menu.as_ref().map(|menu| &menu.items)
+    }
+
     /// How many openings and places are remembered. An older page comes back with no flight and at its top.
     const REMEMBERED: usize = 64;
 
@@ -138,10 +186,7 @@ impl LibraryState {
     }
 
     pub(crate) fn look_mut(&mut self, uri: &str) -> &mut Look {
-        if !self.looks.contains_key(uri) {
-            self.looks.insert(uri.to_owned(), Look::default());
-        }
-        self.looks.get_mut(uri).expect("it was just put there")
+        self.looks.entry(uri.to_owned()).or_default()
     }
 
     /// Notes where a carried song is held, or that it has left there. True when
@@ -179,22 +224,51 @@ pub(crate) fn open(app: &mut Tint, uri: &str, source: &str) {
 /// Where the keyboard is on a page that has just opened: in front of all that is on it, which may be nothing yet.
 const TOP: &str = "page-top";
 
+/// The page has the keyboard, and whether that is to be seen on the next one.
+fn keyboard_on_page(state: &State, tx: &Tx) -> Option<bool> {
+    let at_top = tx.focused() == Some(TOP);
+    // The way back from the site's page is on that page, and goes with it.
+    let on_it = state.browse.page.as_ref().is_some_and(|page| tx.focus_within(page)) || tx.focus_within("youtube");
+    (at_top || on_it).then(|| at_top || tx.focus_visible())
+}
+
 /// The library turned from `before` to another page. What had the keyboard on the old one is gone with it,
 /// and left to itself that goes to the last thing in front of the page, the way to YouTube Music. On the new
 /// page Tab goes on from its top. Back it is with what led away.
-pub(crate) fn turned_from(state: &State, before: &(Service, Route), tx: &mut Tx) {
-    let at_top = tx.focused() == Some(TOP);
-    if !at_top && !state.browse.page.as_ref().is_some_and(|page| tx.focus_within(page)) {
+pub(crate) fn turned_from(state: &mut State, before: &(Service, Route), tx: &mut Tx) {
+    if crate::search::takes_the_keyboard(state) {
         return;
     }
-    if !at_top && !tx.focus_visible() {
+    // As it was before the key that turned it: let go of before the next picture, it has the window built anew
+    // for that, and by now the keyboard has gone on.
+    let Some(lit) = state.browse.keyboard.or_else(|| keyboard_on_page(state, tx)) else { return };
+    if !lit {
         return tx.blur();
     }
     let opener = before.1.source(before.0).filter(|_| state.nav.arrival() == Arrival::Instant);
-    match opener.and_then(|uri| state.browse.origin(&uri)) {
-        Some(opener) => tx.focus(opener, true),
-        None => tx.focus(TOP, false),
+    let Some(opener) = opener.and_then(|uri| state.browse.origin(&uri).map(str::to_owned)) else { return to_top(tx) };
+    // The sidebar may have been scrolled away from it.
+    tx.scroll_into_view(opener.clone());
+    tx.focus(opener.clone(), true);
+    state.browse.opener = Some((opener, state.now));
+    tx.request_poll();
+}
+
+/// The library shows the page it did: where the keyboard is on it, for [`turned_from`].
+pub(crate) fn note_the_keyboard(state: &mut State, tx: &mut Tx) {
+    // What led away may be on Home no more, and a long sidebar isn't built this far from where it was scrolled to.
+    // That shows with the next picture.
+    if let Some((opener, _)) = state.browse.opener.take_if(|(_, asked)| state.now > *asked)
+        && tx.focused() != Some(opener.as_str())
+    {
+        to_top(tx);
     }
+    state.browse.keyboard = keyboard_on_page(state, tx);
+}
+
+/// The keyboard goes to the top of the page.
+pub(crate) fn to_top(tx: &mut Tx) {
+    tx.focus(TOP, false);
 }
 
 /// `body`, which opens the page of `uri` when it is pressed, asking for it as the press begins. A press
@@ -236,6 +310,7 @@ pub(crate) fn called(app: &State) -> &str {
         Route::Home => t("Home"),
         Route::Search => t("Search"),
         Route::Albums => t("Albums"),
+        Route::Artists => t("Artists"),
         Route::Stats => t("Stats"),
         list => list.source(service).and_then(|uri| title(app, &uri)).unwrap_or(t("Library")),
     }
@@ -253,11 +328,6 @@ pub(crate) fn flight(source: &str, uri: &str) -> String {
 /// by the app's own setting as by the system's, which Rune sees for itself.
 pub(crate) fn flying(app: &Tint, cover: El, name: String) -> El {
     if app.still.get() { cover } else { cover.matched(name).matched_motion(smooth()) }
-}
-
-/// `body` answering a press by shrinking to `scale`, where motion is allowed.
-pub(crate) fn pressed(app: &Tint, body: El, scale: f32) -> El {
-    if app.still.get() { body } else { body.press_scale(scale) }
 }
 
 /// The spring a keyed thing moves on when its list changes under it, or none.
@@ -329,6 +399,34 @@ fn pinned(app: &State, uri: &str) -> Option<bool> {
     (pinned || listed()).then_some(pinned)
 }
 
+/// Whether the album at `uri` is among the saved ones. None for what is no album of Spotify's,
+/// and while nobody knows: the list of them hasn't come, or nothing is known of the album to
+/// list it by.
+fn saved(app: &State, uri: &str) -> Option<bool> {
+    let Some((Service::Spotify, Route::Album(_))) = Route::of(uri) else { return None };
+    let saved = app.library.albums.ready()?.iter().any(|album| album.uri == uri);
+    (saved || listed(app, uri).is_some()).then_some(saved)
+}
+
+/// Whether the listener follows the artist at `uri`. None for who is no artist of Spotify's, while
+/// nobody knows, and until they are known by name: a press could list them nowhere.
+fn followed(app: &State, uri: &str) -> Option<bool> {
+    let Some((Service::Spotify, Route::Artist(_))) = Route::of(uri) else { return None };
+    app.library.following.get(uri).copied().filter(|_| listed(app, uri).is_some())
+}
+
+/// The album or the artist at `uri` as the page of saved albums or of followed artists lists it, from
+/// whatever is known of it.
+pub fn listed(app: &State, uri: &str) -> Option<Card> {
+    let library = &app.library;
+    if let Some(page) = library.collection(uri).ready() {
+        let artists: Vec<&str> = page.artists.iter().map(|artist| artist.name.as_str()).collect();
+        let subtitle = (page.kind != CollectionKind::Artist).then(|| artists.join(", "));
+        return Some(Card { uri: uri.into(), title: page.title.clone(), subtitle, art: page.art.clone() });
+    }
+    known(app, uri).cloned()
+}
+
 /// Whether the artist at `uri` is on Home's shelf of them. One of Home's tiles can be of
 /// an artist who isn't, whom there is nothing to hide from.
 fn is_ranked(app: &State, uri: &str) -> bool {
@@ -339,7 +437,10 @@ fn is_ranked(app: &State, uri: &str) -> bool {
 /// Opens the menu of a playlist, an album or an artist, wherever it is drawn.
 pub(crate) fn answers(app: &Tint, tx: &mut Tx, uri: &str, at: impl Into<PopupAnchor>) {
     let mut menu = PopupMenu::new().item(PopupItem::new("play", t("Play"))).item(PopupItem::new("shuffle", t("Shuffle")));
-    let pinned = pinned(app, uri);
+    let (pinned, saved) = (pinned(app, uri), saved(app, uri));
+    if let Some(saved) = saved {
+        menu = menu.separator().item(PopupItem::new("save", t(if saved { "Remove from Library" } else { "Save to Library" })));
+    }
     match (Route::of(uri), pinned) {
         (Some((Service::Spotify, Route::Playlist(_))), Some(pinned)) => {
             menu = menu.separator().item(PopupItem::new("pin", t(if pinned { "Unpin" } else { "Pin to Sidebar" })));
@@ -354,6 +455,7 @@ pub(crate) fn answers(app: &Tint, tx: &mut Tx, uri: &str, at: impl Into<PopupAnc
     tx.popup_menu(menu, at, move |app: &mut Tint, picked: Option<&str>, tx: &mut Tx| match picked {
         Some(play @ ("play" | "shuffle")) => app.send(tx, Intent::Play(Play::Context { uri, shuffled: play == "shuffle" })),
         Some("pin") => app.send(tx, Intent::Library(Action::Pin { playlist: uri, pinned: pinned == Some(false) })),
+        Some("save") => app.send(tx, Intent::Library(Action::Save { album: uri, saved: saved == Some(false) })),
         Some("hide") => app.send(tx, Intent::HideArtist { uri, hidden: true }),
         _ => {}
     });
@@ -363,10 +465,14 @@ pub(crate) fn answers(app: &Tint, tx: &mut Tx, uri: &str, at: impl Into<PopupAnc
 /// well while that is on its way, and for what has none a mesh gradient that
 /// belongs to its address, the same wherever the thing is drawn.
 pub(crate) fn picture(app: &Tint, art: Option<&ArtId>, uri: &str, side: f32, radius: f32) -> El {
-    if art.is_some() {
-        return cover(app, art, side, radius);
+    if let Some(id) = uploaded(app, uri).or(art) {
+        return cover(app, Some(id), side, radius);
     }
     badge(uri, if uri == Library::SONGS { &STAR } else { &MUSIC }, side, radius)
+}
+
+fn uploaded<'a>(app: &'a State, uri: &str) -> Option<&'a ArtId> {
+    app.library.uploaded.get(uri).filter(|id| app.art.side(id).is_some())
 }
 
 /// Whether `uri` is an artist's, whose portrait is round wherever it is drawn.
@@ -379,12 +485,13 @@ pub(crate) fn is_artist(uri: &str) -> bool {
 pub(crate) fn known<'a>(app: &'a State, uri: &str) -> Option<&'a Card> {
     let (library, found) = (&app.library, app.search.results.ready());
     let home = library.home.ready();
-    let listed = library.playlists.ready().into_iter().chain(library.albums.ready()).flatten();
+    let listed = library.playlists.ready().into_iter().chain(library.albums.ready()).chain(library.artists.ready()).flatten();
     let tiles = home.into_iter().flat_map(|home| &home.shortcuts);
     let shelves = home.into_iter().flat_map(|home| &home.shelves).chain(found.into_iter().flat_map(|found| &found.shelves));
     let before = app.search.history.past().iter().filter_map(|past| if let Past::Card(card) = past { Some(card) } else { None });
     let artists = library.collections.values().filter_map(Loadable::ready).filter(|page| page.kind == CollectionKind::Artist);
     let releases = artists.flat_map(|artist| artist.releases.all()).map(|release| &release.card);
+    let shelves = shelves.chain(library.alike.values().filter_map(Loadable::ready));
     listed.chain(tiles).chain(shelves.flat_map(|shelf| &shelf.cards)).chain(before).chain(releases).find(|card| card.uri == uri)
 }
 
@@ -404,15 +511,18 @@ pub(crate) fn standing(app: &State) -> u32 {
     let library = &app.library;
     let page = app.nav.current().source(app.nav.service());
     let lit = page.as_deref().is_some_and(|uri| collection::art(app, uri).flatten().is_some_and(|art| app.art.light(art).is_some()));
-    let page = page.map_or(0, |uri| stage(library.collection(&uri)));
+    let page = page.map_or(0, |uri| stage(library.collection(&uri)) + 4 * library.alike.get(&uri).map_or(0, stage));
     let home = library.home.ready();
     let heads = [
         home.and_then(|home| home.recent.first()).map(|recent| recent.track.uri.as_str()),
         home.and_then(|home| home.shortcuts.first()).map(|card| card.uri.as_str()),
         library.playlists.ready().and_then(|playlists| playlists.first()).map(|card| card.uri.as_str()),
+        library.used.last(),
     ];
-    let stages = [stage(&library.home), stage(&library.playlists), stage(&library.albums), page, u32::from(lit)];
-    stages.into_iter().chain(heads.map(|head| head.map_or(0, stamp))).fold(0, |number, part| number.rotate_left(5) ^ part)
+    let ranking = stage(app.stats.ranking(app.settings.stats_range));
+    let lists = [stage(&library.home), stage(&library.playlists), stage(&library.albums), stage(&library.artists), ranking];
+    let stages = lists.into_iter().chain([page, u32::from(lit)]);
+    stages.chain(heads.map(|head| head.map_or(0, stamp))).fold(0, |number, part| number.rotate_left(5) ^ part)
 }
 
 /// How one page gives way to another. The one that goes is gone before the words
@@ -452,17 +562,19 @@ pub(crate) fn place(app: &State) -> String {
 /// there was room for half a line of a song's name.
 pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
     let s = app.scale();
-    let sidebar_width = s.px(sidebar::WIDTH);
+    let sidebar_width = sidebar::width(app);
     let panel_width = width - sidebar_width - s.margin;
     let content = panel_width - s.gutter * 2.0;
     let service = app.nav.service();
-    // The site brings a sidebar of its own.
+    // The site brings a sidebar of its own. It is one page in either look: another one would wait for its turn, with the web
+    // view out of the window for as long, and the keyboard gone that Google's page had been given.
     if service == Service::YouTubeMusic && app.youtube.opened() {
-        if crate::youtube::dressed(app) {
-            let side = sidebar::sidebar(app, height, under).mount_whole();
-            return row().key("library").size(width, height).gap(s.margin).child(side).child(crate::youtube::plain(app, panel_width, height, under));
+        let one = row().key("library").size(width, height).gap(s.margin);
+        if !crate::youtube::dressed(app) {
+            return one.child(crate::youtube::page(app, width, height, under));
         }
-        return crate::youtube::page(app, width, height, under);
+        let side = sidebar::sidebar(app, height, under).mount_whole();
+        return one.child(side).child(crate::youtube::plain(app, panel_width, height, under));
     }
     let route = app.nav.current();
     // Tint's own count is this computer's, whoever is signed in.
@@ -482,7 +594,9 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
             Route::Search => crate::search::page(app, content),
             Route::Songs => collection::collection(app, Library::SONGS, content, height - under),
             Route::Albums => home::albums(app, content),
+            Route::Artists => home::artists(app, content),
             Route::Releases(_) => releases::page(app, &route.source(service).expect("releases have an artist"), content),
+            Route::Alike(_) => alike::page(app, &route.source(service).expect("they are like an artist"), content),
         }
     };
     let key = if welcome { crate::welcome::PAGE.to_owned() } else { place(app) };
@@ -492,6 +606,8 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
         .key(key)
         .size(panel_width, height - below)
         .scroll(ScrollSpec::default())
+        // What Tab comes to is to be seen above the bar.
+        .scroll_margin(under - below)
         // Rune forgets where a page was once it is gone. Gone back to, or come back to from
         // another surface, it is where it was left; opened anew it starts at its top.
         .on_mount(move |app: &mut Tint, tx: &mut Tx| {
@@ -500,6 +616,9 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
                 && let Some((_, down)) = app.browse.left.iter().find(|(page, _)| *page == this)
             {
                 tx.scroll_to_instant(this.clone(), 0.0, *down);
+            }
+            if app.browse.page.as_ref().is_some_and(|page| *page != this) {
+                app.browse.naming = None;
             }
             app.browse.page = Some(this.clone());
             tx.live_only();
@@ -517,23 +636,24 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
     // Keyed: a notice comes and goes over it, and it must not start again at the top for that.
     // Both panels stand whole when the surface comes: the surface itself fades in, and only
     // a page turned to while they stand makes an entrance of its own.
-    row()
+    let both = row()
         .key("library")
         .size(width, height)
         .gap(s.margin)
         .child(sidebar::sidebar(app, height, under).mount_whole())
-        .child(s.panel().size(panel_width, height).mount_whole().child(top).child(turned(app, viewport)))
+        .child(s.panel().size(panel_width, height).mount_whole().child(top).child(turned(app, viewport)));
+    gleam::followed(app, both)
 }
 
 /// What a page that has nothing to list shows instead: a badge, a title and a
 /// sentence, where a page's heading would be.
-pub(crate) fn standin(app: &Tint, key: &'static str, badge: El, title: &str, words: &str) -> El {
+pub(crate) fn standin(app: &Tint, key: impl Into<String>, badge: El, title: &str, words: &str) -> El {
     let s = app.scale();
     let said = col()
         .gap(s.px(8.0))
         .child(s.label(title, 32.0, 800.0, 0.94).wrap().role("heading"))
         .child(s.label(words, 13.0, 400.0, 0.65).max_w(s.px(460.0)).wrap());
-    col().key(key).gap(s.px(16.0)).child(badge).child(said)
+    col().key(key.into()).gap(s.px(16.0)).child(badge).child(said)
 }
 
 /// What a page shows when loading it failed and nothing is known to head it
@@ -584,15 +704,9 @@ pub(crate) fn waiting(outline: El) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Backend;
+    use crate::app::tests::Nobody;
     use crate::model::{Collection, CollectionKind, Discography, Entry, Home, Profile, Recent, Release, ReleaseKind, Releases, Shelf, ShelfKind, Track};
     use crate::words::untranslated;
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     fn track() -> Track {
         Track { uri: "spotify:track:1".into(), name: "Rain".into(), artists: Vec::new(), album: None, duration_ms: 1000.0, explicit: false, art: None, playable: true }
@@ -621,7 +735,7 @@ mod tests {
         };
         let page = |kind, full: bool, note: Option<&str>| Collection {
             byline: "Clouds".into(),
-            single: full,
+            release: if full { ReleaseKind::Single } else { ReleaseKind::Album },
             note: note.map(str::to_owned),
             entries: if full { (1..9).map(|id| Entry::new(id, track())).collect() } else { Vec::new() },
             releases: if kind == CollectionKind::Artist { put_out([full; 3]) } else { Discography::default() },
@@ -656,6 +770,10 @@ mod tests {
                 app.library.albums = albums;
                 draw(&mut app, &Route::Albums);
             }
+            for artists in [Loadable::Loading, Loadable::Failed(refusal()), Loadable::Ready(Vec::new()), Loadable::Ready(cards())] {
+                app.library.artists = artists;
+                draw(&mut app, &Route::Artists);
+            }
             for (route, uri, kind) in &pages {
                 let (short, closed) = (page(*kind, true, Some("The rest couldn't be loaded.")), page(*kind, false, Some("The rest couldn't be loaded.")));
                 let states = [Loadable::Loading, Loadable::Failed(refusal()), Loadable::Ready(page(*kind, true, None)), Loadable::Ready(page(*kind, false, None)), Loadable::Ready(short), Loadable::Ready(closed)];
@@ -663,6 +781,19 @@ mod tests {
                     app.library.collections.insert((*uri).into(), state);
                     draw(&mut app, route);
                 }
+            }
+            // An artist who is followed or isn't, and what stands there until Spotify lets that be changed.
+            for (followed, asking) in [(false, false), (true, false), (true, true)] {
+                app.library.following.insert("spotify:artist:1".into(), followed);
+                app.library.consent = Some(crate::model::Consent { artist: "spotify:artist:1".into(), followed: !followed, asking });
+                draw(&mut app, &Route::Artist("1".into()));
+            }
+            // And others like them: on their way, not to be had, nobody, and some.
+            let alike = |cards| Loadable::Ready(Shelf { kind: ShelfKind::Artists, cards, ..shelf("Fans also like") });
+            for others in [Loadable::Loading, Loadable::Failed("Similar artists couldn't be loaded. Try again later.".into()), alike(Vec::new()), alike(cards())] {
+                app.library.alike.insert("spotify:artist:1".into(), others);
+                draw(&mut app, &Route::Artist("1".into()));
+                draw(&mut app, &Route::Alike("1".into()));
             }
             // A playlist looked through in every order, all of it here and with more on the way.
             let (playlist, list) = (Route::Playlist("1".into()), "spotify:playlist:1");

@@ -164,7 +164,7 @@ fn a_song_played_here_is_kept_and_counted_and_a_night_asleep_is_not() {
     live.send(&mut state, Intent::Sleep(false));
     live.quit(&mut state);
     let kept = std::fs::read(folder.join("plays.jsonl")).unwrap();
-    let kept = tint_ui::stats::read(&kept[..], f64::INFINITY).unwrap().plays;
+    let kept = tint_ui::stats::read(&kept[..], f64::INFINITY).unwrap();
     assert_eq!(kept.iter().map(|play| (play.uri.as_str(), play.cover.as_deref())).collect::<Vec<_>>(), [(song_uri("Voyager").as_str(), None)]);
     assert!((35..60).contains(&kept[0].listened_seconds), "{}", kept[0].listened_seconds);
 
@@ -217,7 +217,7 @@ fn a_song_on_another_device_is_not_one_tint_played() {
     let folder = std::env::temp_dir().join(format!("tint-rune-elsewhere-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     let vault = Vault::at(folder.clone());
-    let nobody: Finder = Arc::new(|_, _, _| Err(Missing::Engine));
+    let nobody: Finder = Arc::new(|_, _, _| Err(Missing::Key));
     let teardrop = |request: &Request| if request.is("GET", "/v1/me/player") { playing(&track("Teardrop", "MassiveAttack", "Mezzanine"), true, 5_000) } else { None };
     let mut host = Host::open(teardrop, State::default(), nobody, vault.clone());
     host.until("what the desk plays", |host| shown(host) == Some("Teardrop") && host.state.player.transport.playback == Playback::Playing);

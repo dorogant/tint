@@ -1,6 +1,6 @@
 #!/bin/bash
-# Measures a running app from outside, for the comparison in the README: CPU as a share
-# of one core, and memory footprint (Activity Monitor's "Memory"). Both are summed over
+# Measures a running app from outside: CPU as a share of one core, and memory
+# footprint (Activity Monitor's "Memory"). Both are summed over
 # every process inside the app's bundle, because a Chromium app is several processes
 # and its own window only shows one of them.
 #

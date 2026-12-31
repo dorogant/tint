@@ -4,16 +4,18 @@
 use super::board::{board, meter};
 use super::{Own, Ranking, Stats, dates};
 use crate::app::{Intent, Tint};
-use crate::components::{WHITE, accent, cover};
+use crate::components::{WHITE, cover};
 use crate::controls::{Kit, Segment, segmented};
 use crate::form;
+use crate::backdrop::band::Of;
+use crate::backdrop::tiles::Cast;
 use crate::fx;
-use crate::icons::{PLAY, STATS};
-use crate::library::{collection, home, leads};
+use crate::icons::STATS;
+use crate::library::{collection, gleam, home, leads};
 use crate::library::song::{answering, keep};
 use crate::model::{Account, Entry, Loadable, Play};
 use crate::settings::Range;
-use crate::theme::{BLACK, Scale, hover};
+use crate::theme::{Scale, accent_ink, hover};
 use crate::words::{fill, length, number, relay, t};
 use rune::{Color, El, Tx, col, el, row, spacer};
 use tint_history::{ListeningStats, Period, StatArtist};
@@ -56,7 +58,8 @@ fn source(s: Scale, width: f32, wide: bool, badge: &str, note: String, picker: E
     let content = if wide {
         line.child(note.shrink().min_w(0.0)).child(spacer()).child(picker)
     } else {
-        col().w_full().gap(s.px(12.0)).child(line.child(spacer()).child(picker)).child(note)
+        // In Ukrainian the largest sizes leave the picker no room beside the badge.
+        col().w_full().gap(s.px(12.0)).child(line.flex_wrap().child(spacer()).child(picker)).child(note)
     };
     // Room above and below the picker for its glass to swell into.
     plate(s, width).py(s.px(11.0)).child(content)
@@ -101,7 +104,7 @@ fn in_tint(app: &Tint, width: f32, wide: bool) -> El {
         return half.child(message(s, width, "empty-history", t("Nothing counted yet"), words));
     }
     let numbers = own.numbers(period);
-    let half = half.child(tiles(s, numbers, width, wide)).child(board(app, numbers, period, &own.calendar, width).mt(s.px(10.0)));
+    let half = half.child(tiles(app, s, numbers, width, wide)).child(board(app, numbers, period, &own.calendar, width).mt(s.px(10.0)));
     if numbers.plays == 0 {
         let words = t(if period == Period::Today { "Nothing played in Tint today yet." } else { "Nothing played in Tint in these days." });
         return half.child(s.label(words, 13.0, 400.0, 0.66).key("empty-period"));
@@ -118,15 +121,19 @@ fn plate(s: Scale, width: f32) -> El {
 
 /// A number card: a mesh gradient for its face, veiled so the figures read on
 /// any of its colours. The plate beneath is the whole card where no mesh is drawn.
-fn card(s: Scale, width: f32, face: usize) -> El {
+fn card(app: &Tint, s: Scale, width: f32, face: usize) -> El {
     let corner = s.px(14.0);
+    let (colors, seed) = (FACES[face % FACES.len()], face as u8);
+    // Under the pointer it goes behind ribs, and its colours move out of the way.
+    let lit = gleam::lights(app, Cast::Card).then(|| fx::under(fx::ribs(Of::Mesh(colors, seed.into()), Cast::Card), corner));
     plate(s, width)
         .radius(corner)
-        .child(fx::under(fx::mesh_of(FACES[face % FACES.len()], face as u8), corner))
-        .child(el().absolute(0.0, 0.0).w_full().h_full().radius(corner).fill(Color::srgb(0x080a10).alpha(0.34)))
+        .child(fx::under(fx::mesh_of(colors, seed), corner))
+        .children(lit)
+        .child(el().key("card-veil").absolute(0.0, 0.0).w_full().h_full().radius(corner).fill(Color::srgb(0x080a10).alpha(0.34)))
 }
 
-fn tiles(s: Scale, numbers: &ListeningStats, width: f32, wide: bool) -> El {
+fn tiles(app: &Tint, s: Scale, numbers: &ListeningStats, width: f32, wide: bool) -> El {
     let values = [
         (t("Time listened"), length(numbers.seconds)),
         (t("Plays"), number(numbers.plays)),
@@ -143,11 +150,11 @@ fn tiles(s: Scale, numbers: &ListeningStats, width: f32, wide: bool) -> El {
             let size = (cell - s.px(28.0)) / (value.chars().count() as f32 * 0.56);
             let figure = crate::theme::label(value, size.clamp(s.type_size(16.0), s.type_size(26.0)), 800.0, 0.98);
             line = line.child(
-                card(s, cell, line_index * columns + index)
+                card(app, s, cell, line_index * columns + index)
                     .py(s.px(14.0))
                     .gap(s.px(6.0))
-                    .child(s.label(*title, 12.0, 500.0, 0.78))
-                    .child(figure.h(s.px(32.0)).w_full().truncate()),
+                    .child(s.label(*title, 12.0, 500.0, 0.78).key("card-title"))
+                    .child(figure.key("card-figure").h(s.px(32.0)).w_full().truncate()),
             );
         }
         grid = grid.child(line);
@@ -165,8 +172,8 @@ fn top_list(s: Scale, width: f32, title: &str, note: &str) -> El {
 }
 
 /// A row of such a list: something to press, on a plate that reaches a little
-/// past what it holds.
-fn ranked(s: Scale, width: f32, index: usize, key: String, name: &str) -> El {
+/// past what it holds, or on what `lights` it.
+fn ranked(s: Scale, width: f32, index: usize, key: String, name: &str, lights: Option<El>) -> El {
     row()
         .key(key)
         .size(width + s.plate * 2.0, s.px(48.0))
@@ -180,7 +187,8 @@ fn ranked(s: Scale, width: f32, index: usize, key: String, name: &str) -> El {
         .focusable(true)
         .hover_group_pointer()
         .hover_fill(hover())
-        .child(row().w(s.px(NUMBER)).child(spacer()).child(s.digits((index + 1).to_string(), 12.0, 500.0, 0.52)))
+        .children(lights)
+        .child(row().key("ranked-place").w(s.px(NUMBER)).child(spacer()).child(s.digits((index + 1).to_string(), 12.0, 500.0, 0.52)))
 }
 
 /// How wide a row's place in the ranking is, and what is between the parts of it.
@@ -211,7 +219,7 @@ fn artists(s: Scale, numbers: &ListeningStats, width: f32) -> El {
             .child(s.digits(heard, 12.0, 400.0, 0.66));
         let meter = meter(s, fraction, track, index == 0);
         let known = artist.clone();
-        let row = ranked(s, width, index, format!("top-artist-{index}"), &artist.name);
+        let row = ranked(s, width, index, format!("top-artist-{index}"), &artist.name, None);
         let row = if let Some(uri) = &artist.uri { leads(row, uri) } else { row };
         let row = row.on_press(move |app: &mut Tint, tx: &mut Tx| visit(app, tx, &known));
         list = list.child(row.child(col().gap(s.px(6.0)).child(line).child(meter)));
@@ -235,26 +243,32 @@ fn songs(app: &Tint, own: &Own, period: Period, width: f32) -> El {
             .shrink()
             .min_w(0.0)
             .gap(s.px(2.0))
-            .child(if playing == Some(track.uri.as_str()) { name.color(accent()) } else { name })
+            .child(if playing == Some(track.uri.as_str()) { name.color(accent_ink()) } else { name })
             .child(s.line(&track.artist_line(), 12.0, 400.0, 0.66, room).w_full());
-        let row = ranked(s, width, index, format!("top-song-{index}"), &track.name);
+        let from = s.plate + s.px(NUMBER) + s.px(APART);
+        let light = gleam::ribs(app, track.art.as_ref(), &track.uri, Cast::row(s, from, side), s.px(8.0)).filter(|_| track.playable);
+        let row = ranked(s, width, index, format!("top-song-{index}"), &track.name, light);
         let art = cover(app, track.art.as_ref(), side, corner);
         let (art, row) = if track.playable {
             // The mark of what a press does, over the cover it does it to.
-            let veil = el().absolute(0.0, 0.0).size(side, side).radius(corner).center().fill(BLACK.alpha(0.45)).group_opacity(0.0, 1.0);
+            let hint = home::hint(app, side, corner, app.player.is_playing(&track.uri));
             let start = track.clone();
             let press = move |app: &mut Tint, tx: &mut Tx| {
+                if home::toggles(app, tx, &start.uri) {
+                    return;
+                }
                 // The list goes on from this song, so Next and Previous move through it.
                 app.send(tx, Intent::Play(Play::InContext { context: Stats::OWN.into(), track: start.clone(), index: Some(index) }));
             };
-            (art.child(veil.child(s.symbol(&PLAY, 16.0, 1.0))), row.on_press(press))
+            (art.child(hint), row.on_press(press))
         } else {
             (art, row.disabled(true))
         };
         let times = s.digits(times, 12.0, 500.0, 0.68).help(length(counted.seconds));
         let kept = format!("top-song-{index}-keep");
         let row = answering(row, track, kept.clone());
-        list = list.child(row.child(art).child(names).child(spacer()).child(keep(app, kept, track, star, false)).child(times));
+        let row = row.child(art.key("ranked-art")).child(names.key("ranked-names")).child(spacer());
+        list = list.child(row.child(keep(app, kept, track, star, false)).child(times.key("ranked-times")));
     }
     list
 }
@@ -298,7 +312,8 @@ fn ranked_by_spotify(app: &Tint, ranking: &Ranking, width: f32) -> El {
     }
     let mut lists = col().gap(s.section_gap).mt(s.px(8.0));
     if !ranking.artists.cards.is_empty() {
-        lists = lists.child(home::shelf(app, &ranking.artists, 0, width));
+        // Each stretch has a strip of its own, which begins at its first.
+        lists = lists.child(home::shelf(app, &ranking.artists, app.settings.stats_range as usize, width));
     }
     if count > 0 {
         let shown = if app.stats.all_songs { count } else { count.min(FIRST_SONGS) };
@@ -314,15 +329,9 @@ fn ranked_by_spotify(app: &Tint, ranking: &Ranking, width: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Backend, State};
+    use crate::app::tests::Nobody;
     use crate::model::{Card, Shelf, ShelfKind, Track};
     use tint_history::{Calendar, FixedZone, Play as Played};
-
-    struct Nobody;
-
-    impl Backend for Nobody {
-        fn send(&mut self, _: &mut State, _: Intent) {}
-    }
 
     const NOW: f64 = 1_797_789_600.0;
 

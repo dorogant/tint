@@ -10,6 +10,7 @@ mod board;
 pub(crate) mod dates;
 mod page;
 pub(crate) mod walk;
+pub(crate) use board::DOTS;
 
 use crate::model::{AlbumRef, ArtId, ArtistRef, Entry, Loadable, Shelf, Track};
 use crate::settings::Range;
@@ -108,18 +109,10 @@ fn track(song: &StatSong) -> Track {
     }
 }
 
-/// What a history file held.
-#[derive(Debug, Default)]
-pub struct History {
-    /// In the file's order, each play once with its latest length.
-    pub plays: Vec<Play>,
-    /// Lines that weren't plays, or not ones that can have been.
-    pub skipped: usize,
-}
-
-/// Reads a listening history another program keeps, and only reads it. A damaged
-/// line costs itself and no other; a file past any history's size is refused.
-pub fn read(source: impl Read, now: f64) -> io::Result<History> {
+/// Reads a listening history another program keeps, and only reads it: in the file's
+/// order, each play once with its latest length. A damaged line costs itself and no
+/// other; a file past any history's size is refused.
+pub fn read(source: impl Read, now: f64) -> io::Result<Vec<Play>> {
     const MAX_BYTES: u64 = 32 * 1024 * 1024;
     let mut reader = BufReader::new(source.take(MAX_BYTES + 1));
     let mut plays = VecDeque::new();
@@ -153,7 +146,7 @@ pub fn read(source: impl Read, now: f64) -> io::Result<History> {
     if skipped > 0 && plays.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "No readable plays in this file"));
     }
-    Ok(History { plays: plays.into(), skipped })
+    Ok(plays.into())
 }
 
 fn decode(line: &[u8], now: f64) -> Option<Play> {

@@ -5,7 +5,7 @@ use crate::fixture;
 use rune::{App, AppSpec, Color, Cx, El, col, el, row};
 use tint_ui::app::{self, Intent, SIZE, Tint};
 use tint_ui::backdrop::Backdrop;
-use tint_ui::fx::{self, Glow, Metal, On};
+use tint_ui::fx::{self, Metal, On};
 use tint_ui::transport::Command;
 use tint_ui::theme::label;
 
@@ -20,7 +20,7 @@ pub fn backdrop() -> App<Tint> {
     fn playing() -> Tint {
         let mut app = fixture::app();
         let named = std::env::var("TINT_BACKDROP").unwrap_or_default();
-        app.settings.background.now.kind = Backdrop::ALL.into_iter().find(|kind| kind.name().eq_ignore_ascii_case(&named)).unwrap_or_default();
+        app.settings.background.now.kind = Backdrop::ALL.into_iter().find(|kind| kind.name().replace(' ', "-").eq_ignore_ascii_case(&named)).unwrap_or_default();
         app.send_at(0.0, Intent::Transport(Command::TogglePlayPause));
         // `TINT_STILL=1`: with Reduce Motion on, the one picture a kind shows then.
         app.settings.reduce_motion = std::env::var_os("TINT_STILL").is_some();
@@ -59,15 +59,13 @@ fn titled(title: &str, body: El) -> El {
 
 fn view(_: &Tint, cx: &mut Cx<Tint>) -> El {
     let (width, height) = cx.window_size();
-    let coin = |metal| fx::plate(fx::metal(metal), 72.0, 72.0, 36.0);
+    let coin = |metal| fx::plate(fx::metal_own(metal), 72.0, 72.0, 36.0);
     let metals = row()
         .gap(20.0)
         .center_y()
         .child(coin(Metal::Chrome))
         .child(coin(Metal::Gunmetal))
-        .child(fx::plate(fx::metal(Metal::Gunmetal), 260.0, 110.0, 26.0))
-        .child(fx::plate(fx::metal_rim(Metal::Chrome, 3.0), 180.0, 48.0, 24.0).center().child(label("Tube rim", 13.0, 600.0, 0.9)))
-        .child(fx::plate(fx::metal_rim(Metal::Gunmetal, 5.0), 110.0, 110.0, 18.0))
+        .child(fx::plate(fx::metal_own(Metal::Gunmetal), 260.0, 110.0, 26.0))
         .child(fx::plate(fx::metal_own(Metal::Chrome), 22.0, 22.0, 11.0))
         .child(fx::plate(fx::metal_own(Metal::Chrome), 44.0, 44.0, 22.0));
 
@@ -96,11 +94,7 @@ fn view(_: &Tint, cx: &mut Cx<Tint>) -> El {
         .child(fx::sheet(On::BACKGROUND, 0.55).absolute(0.0, 0.0).w_full().h_full().radius(20.0))
         .child(label("Frosted panel", 16.0, 700.0, 0.95))
         .child(label("Text sits on a veil of the window's dark.", 12.0, 400.0, 0.7).wrap());
-    let fluted = el()
-        .size(240.0, 150.0)
-        .child(bars(240.0, 150.0).absolute(0.0, 0.0))
-        .child(fx::plate(fx::fluted(9.0, 0.2), 200.0, 130.0, 22.0).absolute(20.0, 10.0));
-    let glasses = row().gap(28.0).child(titled("FROSTED", frosted)).child(titled("PANEL", panel)).child(titled("FLUTED", fluted));
+    let glasses = row().gap(28.0).child(titled("FROSTED", frosted)).child(titled("PANEL", panel));
 
     let tile = |colors, seed| fx::plate(fx::mesh_of(colors, seed), 150.0, 96.0, 16.0);
     let meshes = row()
@@ -120,9 +114,8 @@ fn view(_: &Tint, cx: &mut Cx<Tint>) -> El {
     };
     let lights = row()
         .gap(56.0)
-        .child(chip(fx::glow(Glow::Soft, 0x56aaff, 1.0, 14.0), "Soft"))
-        .child(chip(fx::glow(Glow::Neon, 0x56aaff, 1.0, 10.0), "Neon"))
-        .child(chip(fx::glow(Glow::Aura, 0x56aaff, 1.0, 12.0), "Aura"))
+        .child(chip(fx::glow(0x56aaff, 1.0, 14.0), "Soft"))
+        .child(chip(fx::aura(1.0, 12.0), "Aura"))
         .child(chip(fx::radar(0x56aaff, 34.0, 2.4), "Radar"));
 
     col()

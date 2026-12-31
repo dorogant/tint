@@ -1,11 +1,11 @@
 //! A newer Tint, pressed through over the made-up session: its line in the sidebar, what
 //! Settings says of it, and the moment Tint ends to come back as it.
 
-use super::{FRAME, builds, counting, log, open, rect, settle, tap};
+use super::{FRAME, arrives, builds, counting, log, open, rect, settle, tap};
 use crate::SCENES;
-use crate::fixture::{self, Fixture};
+use crate::fixture;
 use rune::{ForegroundRequest, Runtime, Shell};
-use tint_ui::app::{Intent, MIN_SIZE, SIZE, State, Tint};
+use tint_ui::app::{Intent, MIN_SIZE, SIZE, Tint};
 use tint_ui::preferences::Section;
 use tint_ui::settings::{Language, Size};
 use tint_ui::updates::{Action, Activity, Updates};
@@ -43,12 +43,6 @@ fn about(size: (f32, f32), change: fn(&mut Updates)) -> Runtime<Tint> {
     runtime
 }
 
-/// What the host found out, on the next frame.
-fn arrives(runtime: &mut Runtime<Tint>, news: impl FnOnce(&mut State) + 'static) {
-    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(news));
-    runtime.frame(FRAME);
-}
-
 fn says(runtime: &mut Runtime<Tint>, words: &str) -> bool {
     let tree = runtime.accessibility_tree();
     tree.nodes.iter().any(|(_, node)| [node.label(), node.value()].into_iter().flatten().any(|said| said.contains(words)))
@@ -61,6 +55,20 @@ fn a_copy_that_knows_of_no_releases_says_nothing_of_them() {
     assert!(runtime.find("updates-automatic").is_none() && runtime.find("update").is_none());
     assert_eq!(parts(&runtime), [""; 0]);
     assert!(!says(&mut runtime, "0.5.0"));
+}
+
+/// It vanished and faded in again when a group came to stand over it.
+#[test]
+fn what_stands_under_the_updates_is_the_same_with_them_and_without() {
+    let mut runtime = about(SIZE, |updates| updates.on = false);
+    let place = |runtime: &Runtime<Tint>| {
+        let elements = runtime.elements();
+        elements.iter().find(|element| element.text.as_deref().is_some_and(|text| text.starts_with("Offline downloads"))).expect("the last of the page").path.clone()
+    };
+    let before = place(&runtime);
+    runtime.update(|app, _| app.updates.on = true);
+    runtime.frame(FRAME);
+    assert_eq!(place(&runtime), before);
 }
 
 #[test]

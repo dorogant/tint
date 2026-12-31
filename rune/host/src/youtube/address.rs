@@ -12,6 +12,23 @@ pub const WEBVIEW2: &str = "https://developer.microsoft.com/microsoft-edge/webvi
 
 pub const PLAYER: &str = "music.youtube.com";
 
+/// Google's page for signing in to the site, from where it leads on to the site itself: where the site's
+/// own button for it goes. Whoever is signed in already is sent on without seeing it.
+pub fn sign_in(ukrainian: bool) -> String {
+    let language = if ukrainian { "uk" } else { "en" };
+    let back = format!("https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3D{language}%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F");
+    format!("https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&uilel=3&passive=true&continue={back}&hl={language}")
+}
+
+/// Google's page that waits for a passkey or for a key in a USB port.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn passkey(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| {
+        let mut steps = url.path().split('/').skip_while(|step| *step != "challenge").skip(1);
+        google(&url) && matches!(steps.next(), Some("pk" | "sk"))
+    })
+}
+
 /// The pages a sign-in and Google's consent form open on.
 const SIGN_IN: [&str; 4] = ["accounts.google.com", "accounts.youtube.com", "consent.youtube.com", "consent.google.com"];
 
@@ -111,6 +128,38 @@ pub fn is_video(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sign_in_is_googles_page_in_the_windows_language_and_leads_to_the_site() {
+        for (ukrainian, language) in [(false, "en"), (true, "uk")] {
+            let url = Url::parse(&sign_in(ukrainian)).unwrap();
+            assert_eq!((host(&url), url.path(), destination(url.as_str(), false)), (Some("accounts.google.com"), "/ServiceLogin", Destination::Here));
+            let named = |url: &Url, name: &str| url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap_or_default();
+            assert_eq!(named(&url, "hl"), language);
+            // What Google sends the listener on to is one of the two pages that may show, and it ends at the site.
+            let back = Url::parse(&named(&url, "continue")).unwrap();
+            assert_eq!((back.path(), destination(back.as_str(), false)), ("/signin", Destination::Here));
+            assert_eq!((named(&back, "next").as_str(), named(&back, "hl").as_str()), (HOME, language));
+        }
+    }
+
+    #[test]
+    fn a_page_that_waits_for_a_passkey_is_told_from_the_others_of_a_sign_in() {
+        for waits in ["https://accounts.google.com/v3/signin/challenge/pk?TL=a", "https://accounts.google.com/signin/v2/challenge/sk/webauthn", "https://accounts.google.de/v3/signin/challenge/pk/presend"] {
+            assert!(passkey(waits), "{waits}");
+        }
+        for other in [
+            "https://accounts.google.com/v3/signin/identifier",
+            "https://accounts.google.com/v3/signin/challenge/pwd",
+            "https://accounts.google.com/v3/signin/challenge/pkx",
+            "https://accounts.google.com/v3/signin/challenge",
+            "https://accounts.google.com/v3/signin/pk",
+            "https://example.com/v3/signin/challenge/pk",
+            "",
+        ] {
+            assert!(!passkey(other), "{other}");
+        }
+    }
 
     #[test]
     fn the_player_is_one_host_over_https_with_nothing_added() {

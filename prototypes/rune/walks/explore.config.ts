@@ -29,8 +29,8 @@ Made up on purpose, which is no defect either:
   the queue lists nor what comes next. In the real one all of that is Spotify's.
 - An artist's releases on "Discography" are invented on their own and don't hold the albums the 12 songs are on.
 - Devices says that songs play on another device, and lists this one as the active one.
-- Signing in, opening a page in the browser, YouTube Music, installing an engine or an update only say that they began,
-  or do nothing.
+- Signing in, opening a page in the browser, YouTube Music and downloading an update only say that they began, or do
+  nothing.
 
 Meant to be so:
 - A song's plus saves it to Liked Songs. It is a tick once Tint knows that the song is in Liked Songs or in a playlist

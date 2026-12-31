@@ -47,10 +47,12 @@ struct Store {
     /// The thread the interface's own saves go through, started by the first.
     writer: OnceLock<Sender<Job>>,
     /// What the disk wouldn't take (full, or a virus scanner had the file open), to be tried
-    /// again. Held for every file operation, one at a time: a refresh can rotate the grant
-    /// while a sign-out clears it.
-    owed: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    /// again, with None for a file that is to go. Held for every file operation, one at a time:
+    /// a refresh can rotate the grant while a sign-out clears it.
+    owed: Arc<Mutex<Owed>>,
 }
+
+type Owed = HashMap<String, Option<Vec<u8>>>;
 
 /// What the other Tint on this computer keeps that this one reads.
 struct Theirs {
@@ -254,7 +256,7 @@ impl Vault {
 }
 
 impl Store {
-    fn turn(&self) -> MutexGuard<'_, HashMap<String, Vec<u8>>> {
+    fn turn(&self) -> MutexGuard<'_, Owed> {
         self.owed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -262,7 +264,7 @@ impl Store {
         let owed = self.turn();
         // The file is behind what is still owed to it: a sign-in read from there would be one
         // Spotify has replaced.
-        owed.get(name).cloned().or_else(|| fs::read(self.folder.join(name)).ok())
+        owed.get(name).cloned().unwrap_or_else(|| whole(&self.folder.join(name)))
     }
 
     fn secret(&self, name: &str) -> Option<String> {
@@ -279,14 +281,14 @@ impl Store {
     /// True when it is in its place, and false while it is owed.
     fn write(&self, name: &str, bytes: &[u8]) -> bool {
         let mut owed = self.turn();
-        owed.insert(name.to_owned(), bytes.to_owned());
+        owed.insert(name.to_owned(), Some(bytes.to_owned()));
         self.settle(&mut owed);
         !owed.contains_key(name)
     }
 
     /// Writes what is owed, the latest and whatever couldn't be written before it.
-    fn settle(&self, owed: &mut HashMap<String, Vec<u8>>) {
-        owed.retain(|name, bytes| self.place(name, bytes).is_err());
+    fn settle(&self, owed: &mut Owed) {
+        owed.retain(|name, bytes| bytes.as_ref().map_or_else(|| self.discard(name), |bytes| self.place(name, bytes)).is_err());
     }
 
     /// Written beside, down to the disk, and renamed over: neither a crash nor a power cut can
@@ -301,13 +303,32 @@ impl Store {
         written
     }
 
+    /// Owed as a write is, for as long as something else has the file open: Windows then deletes it for nobody, and the
+    /// next start was signed in again.
     fn remove(&self, name: &str) {
         let mut owed = self.turn();
-        owed.remove(name);
+        owed.insert(name.to_owned(), None);
+        self.settle(&mut owed);
+    }
+
+    fn discard(&self, name: &str) -> io::Result<()> {
         for file in [self.folder.join(name), self.folder.join(format!("{name}.new"))] {
-            let _ = fs::remove_file(file);
+            fs::remove_file(file).or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })?;
+        }
+        Ok(())
+    }
+}
+
+/// A file, or None where there is none. One that is there and can't be read is another program's for a moment, as a
+/// backup or a virus scanner on Windows has it, and is asked for again.
+fn whole(path: &Path) -> Option<Vec<u8>> {
+    for _ in 0..20 {
+        match fs::read(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(50)),
+            read => return read.ok(),
         }
     }
+    None
 }
 
 /// The library's sign-in. Its own file, so that settings sent along with a
@@ -359,15 +380,23 @@ impl GrantStore for Wanted {
 }
 
 /// As much of `kept` as `reads` can read. Each value is tried by itself, which takes a
-/// type that has a default for whatever is missing, as all that is kept here has.
+/// type that has a default for whatever is missing, as all that is kept here has. What
+/// stands in a list has none, and is there as a whole or not at all.
 fn legible(kept: Value, reads: &dyn Fn(Value) -> bool) -> Option<Value> {
     if reads(kept.clone()) {
         return Some(kept);
     }
-    let Value::Object(fields) = kept else { return None };
-    let alone = |name: &str, value| Value::Object(Map::from_iter([(name.to_owned(), value)]));
-    let rest = fields.into_iter().filter_map(|(name, value)| Some((name.clone(), legible(value, &|part| reads(alone(&name, part)))?)));
-    Some(Value::Object(rest.collect()))
+    let rest = match kept {
+        Value::Object(fields) => {
+            let alone = |name: &str, value| Value::Object(Map::from_iter([(name.to_owned(), value)]));
+            let rest = fields.into_iter().filter_map(|(name, value)| Some((name.clone(), legible(value, &|part| reads(alone(&name, part)))?)));
+            Value::Object(rest.collect())
+        }
+        Value::Array(entries) => Value::Array(entries.into_iter().filter(|entry| reads(Value::Array(vec![entry.clone()]))).collect()),
+        _ => return None,
+    };
+    // Nothing is left of an object that stands where a number is wanted, and that is no number either.
+    reads(rest.clone()).then_some(rest)
 }
 
 /// Tint's own folder, which the program already on this computer also uses.
@@ -385,7 +414,7 @@ fn caches() -> Option<PathBuf> {
 
 /// Puts a file of a cache in its place, its owner's alone as all that is kept here is. Nothing
 /// waits for the disk to have it: one that a power cut leaves empty is had again. One at a time
-/// for a folder, so from `Vault::later`.
+/// for a folder: from `Vault::later`, or under a lock.
 pub fn stash(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     seal::folder(folder)?;
     let (path, fresh) = (folder.join(name), folder.join("new"));
@@ -502,7 +531,6 @@ mod seal {
 
     /// What `isExcludedFromBackup` writes: the string "com.apple.backupd" as a
     /// binary property list, in an attribute Time Machine looks for.
-    #[cfg(target_os = "macos")]
     fn out_of_backups(path: &Path) {
         const NAME: &std::ffi::CStr = c"com.apple.metadata:com_apple_backup_excludeItem";
         const VALUE: &[u8; 61] = b"bplist00_\x10\x11com.apple.backupd\x08\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1c";
@@ -510,28 +538,29 @@ mod seal {
         // SAFETY: both strings end in a zero, and `VALUE` is read for its own length.
         unsafe { libc::setxattr(path.as_ptr(), NAME.as_ptr(), VALUE.as_ptr().cast(), VALUE.len(), 0, 0) };
     }
-
-    #[cfg(not(target_os = "macos"))]
-    fn out_of_backups(_: &Path) {}
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde::Deserialize;
+    use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
 
-    /// A folder of its own, gone when the test is.
-    struct Folder(PathBuf);
+    /// A folder of its own for a test, gone when the test is. The number keeps two of one name apart.
+    pub(crate) struct Folder(pub(crate) PathBuf);
 
     impl Folder {
-        fn new(name: &str) -> Folder {
-            let folder = std::env::temp_dir().join(format!("tint-rune-vault-{name}-{}", std::process::id()));
+        pub(crate) fn new(name: &str) -> Folder {
+            static MADE: AtomicUsize = AtomicUsize::new(0);
+            let number = MADE.fetch_add(1, Ordering::Relaxed);
+            let folder = std::env::temp_dir().join(format!("tint-rune-{name}-{}-{number}", std::process::id()));
             let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder).expect("a folder for the test");
             Folder(folder)
         }
 
-        fn vault(&self) -> Vault {
+        pub(crate) fn vault(&self) -> Vault {
             Vault::at(self.0.join("Rune"))
         }
     }
@@ -675,17 +704,70 @@ mod tests {
         let kept = r#"{
             "client_id": "0123456789abcdef0123456789abcdef", "accent": "amber", "plays_here": true, "glass": "thick",
             "background": {"now": {"kind": "rain", "tuning": {"speed": 0.5, "beams": "many"}}, "blur": [1]},
-            "equalizer": {"on": true, "tone": {"gains": [1, 2], "pro": true}}, "visualizer": 3
+            "equalizer": {"on": true, "tone": {"gains": [1, 2], "pro": true}, "saved": {"Kitchen": 1}}, "visualizer": 3,
+            "volume": {"here": 0.4}, "soloist": {}
         }"#;
         fs::write(folder.0.join("Rune/settings.json"), kept).unwrap();
         let settings: Settings = folder.vault().load("settings.json").expect("the settings");
         assert_eq!(settings.client_id.as_deref(), Some("0123456789abcdef0123456789abcdef"));
         assert_eq!((settings.accent, settings.plays_here), (Accent::Amber, true));
-        assert_eq!((settings.background.now.kind, settings.background.now.tuning.speed), (Backdrop::Rain, 0.5));
+        assert_eq!((settings.background.now.kind, settings.background.now.tuning.speed), (Backdrop::Car, 0.5));
         let usual = Settings::default();
         assert_eq!((settings.glass, settings.background.blur), (usual.glass, usual.background.blur));
         assert_eq!((settings.equalizer.on, settings.equalizer.tone), (true, Tone { pro: true, ..usual.equalizer.tone }));
         assert_eq!((settings.background.now.tuning.beams, settings.visualizer), (usual.background.now.tuning.beams, usual.visualizer));
+        assert_eq!((settings.volume, settings.equalizer.saved), (usual.volume, usual.equalizer.saved));
+    }
+
+    /// The listener's own presets are a list, and so is what each of their outputs sounds like.
+    #[test]
+    fn one_strange_entry_in_a_list_costs_nothing_but_itself() {
+        use tint_ui::settings::Settings;
+        let folder = Folder::new("strange-entry");
+        fs::create_dir_all(folder.0.join("Rune")).unwrap();
+        let gains = [1.5; 12];
+        let preset = |name: &str| serde_json::json!({"name": name, "tone": {"gains": gains, "pro": true}});
+        let output = |name: &str| serde_json::json!({"output": name, "voice": {"on": true, "tone": {"gains": gains}}});
+        let kept = serde_json::json!({
+            "equalizer": {
+                "on": true,
+                "saved": [preset("Kitchen"), {"name": "Later", "curve": [[30, 2]]}, preset("Night"), 7],
+                "outputs": [output("speakers"), {"output": {"id": "headphones"}, "voice": {}}],
+            }
+        });
+        fs::write(folder.0.join("Rune/settings.json"), kept.to_string()).unwrap();
+        let equalizer = folder.vault().load::<Settings>("settings.json").expect("the settings").equalizer;
+        assert!(equalizer.on);
+        assert_eq!(equalizer.saved.iter().map(|saved| (saved.name.as_str(), saved.tone.gains)).collect::<Vec<_>>(), [("Kitchen", gains), ("Night", gains)]);
+        assert_eq!(equalizer.outputs.iter().map(|left| (left.output.as_str(), left.voice.tone.gains)).collect::<Vec<_>>(), [("speakers", gains)]);
+    }
+
+    /// Taken for none at all, the settings were the usual ones again, and the first that was changed was written over
+    /// everything there had been.
+    #[test]
+    fn a_file_another_program_has_to_itself_is_waited_for() {
+        let folder = Folder::new("held");
+        let (vault, file) = (folder.vault(), folder.0.join("Rune/settings.json"));
+        assert!(vault.put("settings.json", b"7"));
+        #[cfg(windows)]
+        let let_go = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = fs::File::options().read(true).share_mode(0).open(&file).unwrap();
+            move || drop(held)
+        };
+        #[cfg(unix)]
+        let let_go = {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = move |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            mode(0o000);
+            move || mode(0o600)
+        };
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let_go();
+        });
+        assert_eq!(vault.load("settings.json"), Some(7));
+        scanner.join().unwrap();
     }
 
     /// The disk is full, or something has the file open. Spotify's old token is no good any
@@ -693,7 +775,6 @@ mod tests {
     #[test]
     fn what_the_disk_wont_take_is_written_when_it_will() {
         let folder = Folder::new("full");
-        fs::create_dir_all(&folder.0).unwrap();
         folder.vault().save(&grant("made-up-one"));
         let vault = folder.vault();
         let (inside, aside) = (folder.0.join("Rune"), folder.0.join("aside"));
@@ -732,6 +813,35 @@ mod tests {
         vault.clear();
         vault.flush();
         assert_eq!(GrantStore::load(&folder.vault()), None, "a sign-in came back after its sign-out");
+        // Nor may one that is there and can't be taken away just then. Windows says of a file whose folder is no folder that
+        // there is none: what it doesn't let go of is one that something else has open, as in the next test.
+        if cfg!(not(windows)) {
+            vault.save(&grant("made-up-five"));
+            refuse();
+            vault.clear();
+            relent();
+            assert_eq!(GrantStore::load(&vault), None);
+            vault.flush();
+            assert_eq!(GrantStore::load(&folder.vault()), None, "it was only signed out until the next start");
+        }
+    }
+
+    /// A backup or a virus scanner has the file open for a moment, and Windows then lets nobody delete it.
+    #[cfg(windows)]
+    #[test]
+    fn a_sign_out_while_something_reads_the_sign_in_is_one_all_the_same() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = Folder::new("held");
+        let vault = folder.vault();
+        vault.save(&grant("made-up-one"));
+        // Others may read and write it meanwhile (1 and 2), and not delete it (4).
+        let held = fs::OpenOptions::new().read(true).share_mode(1 | 2).open(folder.0.join("Rune").join(GRANT)).unwrap();
+        vault.clear();
+        assert_eq!(GrantStore::load(&vault), None);
+        drop(held);
+        // As the program ends.
+        vault.flush();
+        assert_eq!(GrantStore::load(&folder.vault()), None, "the next start is signed in again");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Control Center and the media keys of a Mac, through Apple's MediaPlayer: the
-//! port of `Sources/Floe/Playback/NowPlaying.swift`. There are no bindings for
+//! port of `Sources/Floe/Playback/NowPlaying.swift` at tag v0.4.13. There are no bindings for
 //! this framework among ours, so the few calls it takes are written out here.
 
 use super::{Key, Keys, Panel, Song};

@@ -23,6 +23,8 @@ pub(crate) struct Halo {
     pub strength: f32,
     /// The bloom is gone at three times so many points.
     pub reach: f32,
+    /// Towards where from its middle the light gathers, and how much of it does, 0 to 1: a hand is there.
+    pub side: [f32; 3],
 }
 
 /// How many times a second the colours go round.
@@ -31,7 +33,7 @@ pub(crate) const ROUNDS: f32 = 0.3;
 const PARTS: u32 = 192;
 
 /// `Halo` in halo.wgsl, float for float.
-type Numbers = [[f32; 4]; 7];
+type Numbers = [[f32; 4]; 8];
 
 impl Halo {
     /// `rounds` is how many times the colours have been round, and `grain` how many of eight bits' steps noise moves
@@ -42,7 +44,7 @@ impl Halo {
         let [[r, g, b], two, three] = colors;
         let after = |[r, g, b]: [f32; 3], last: f32| [r, g, b, last];
         let linear = f32::from(u8::from(linear));
-        [self.rect, [width, height, self.scale, linear], light, self.clip, [r, g, b, self.cut], after(two, 0.0), after(three, self.wide)]
+        [self.rect, [width, height, self.scale, linear], light, self.clip, [r, g, b, self.cut], after(two, 0.0), after(three, self.wide), after(self.side, 0.0)]
     }
 }
 
@@ -129,7 +131,7 @@ mod tests {
             let mut halos = Halos::new(&card.device, encoder);
             halos.ready(&card.device, [OFFSCREEN_FORMAT; 2], None);
             let at = (SQUARE - DISC) / 2.0 * scale;
-            let halo = Halo { rect: [at, at, DISC * scale, DISC * scale], clip: clip.map(|side| side * scale), cut: cut * scale, scale, wide: 1.0, strength: 0.9, reach: 9.0 };
+            let halo = Halo { rect: [at, at, DISC * scale, DISC * scale], clip: clip.map(|side| side * scale), cut: cut * scale, scale, wide: 1.0, strength: 0.9, reach: 9.0, side: [0.0; 3] };
             let mut work = Work { device: &card.device, queue: &card.queue, encoder, cache: None };
             halos.write(&mut work, Window { size: [side; 2], scale }, linear, &[halo], COLORS.map(|color| rgb(color).0), seconds * ROUNDS, 0.0);
             halos.draw(&mut gpu::onto(work.encoder, view), OFFSCREEN_FORMAT, [0.0; 2], 0);

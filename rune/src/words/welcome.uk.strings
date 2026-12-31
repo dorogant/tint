@@ -1,23 +1,48 @@
 // The first run, where it says what the Mac app doesn't.
-"Connect Spotify and your music is here. The second step can wait." = "Підключіть Spotify — і ваша музика вже тут. Другий крок може зачекати.";
-"Your music is here. Play it where you do now, or on this computer too." = "Ваша музика вже тут. Слухайте її там, де й раніше, або ще й на цьому комп'ютері.";
-"Your music is here, and Tint plays it on this computer." = "Ваша музика вже тут, і Tint грає її на цьому комп'ютері.";
-"YouTube Music needs neither step." = "Для YouTube Music ці кроки не потрібні.";
-"Go to YouTube Music" = "Перейти до YouTube Music";
+"Where is your music?" = "Де ваша музика?";
+"Sign in once, in your browser." = "Увійдіть один раз, у браузері.";
+"Set it up once, in your browser." = "Налаштуйте один раз, у браузері.";
+"Sign in with Google, right here." = "Увійдіть через Google, просто тут.";
+"%@ of %@" = "%@ з %@";
 
-// The library
-"Your library" = "Ваша медіатека";
-"Playlists, saved music and history, and the devices you play on. You sign in on Spotify's own page, so Tint never sees your password." = "Плейлисти, збережена музика, історія та пристрої, на яких ви слухаєте. Ви входите на сторінці самого Spotify, тож Tint не бачить вашого пароля.";
-"Signed in as %@." = "Ви увійшли як %@.";
-"Open your library" = "Відкрити медіатеку";
-"This copy of Tint signs in through a Spotify developer app of yours. Making one is free." = "Ця копія Tint входить через ваш застосунок Spotify для розробників. Створити його можна безкоштовно.";
-"In Spotify's developer dashboard, choose Create app. Any name and description will do." = "На сайті Spotify для розробників виберіть Create app. Назва й опис можуть бути будь-якими.";
-"Open the dashboard" = "Відкрити сайт";
+// Signing in
+"Open the browser again" = "Відкрити браузер ще раз";
+"If Spotify speaks of a redirect URI there, Tint's address isn't in your app yet." = "Якщо Spotify згадує там redirect URI, у вашому застосунку ще немає адреси Tint.";
+"Show Tint's address" = "Показати адресу Tint";
+"Spotify isn't connected" = "Spotify не підключено";
+"Spotify sign-in timed out." = "Час на вхід у Spotify минув.";
+"Spotify sign-in stopped." = "Вхід у Spotify перервався.";
+"Spotify doesn't let this account in yet." = "Spotify поки не впускає цей обліковий запис.";
+"Ask the app's owner to add your email under User Management." = "Попросіть власника застосунку додати вашу пошту в розділі User Management.";
+"Spotify doesn't let this app in." = "Spotify не впускає цей застосунок.";
+"Its owner needs Spotify Premium." = "Його власнику потрібен Spotify Premium.";
+
+// An app of the listener's own
+"Make an app on Spotify's site" = "Створіть застосунок у Spotify";
+"Spotify lets Tint in through an app of your own, which is free. Any name and description will do, and this goes under Redirect URIs:" = "Spotify впускає Tint через ваш власний застосунок, це безкоштовно. Назва й опис можуть бути довільними, а в Redirect URIs вставте:";
+"Copy and open Spotify's site" = "Скопіювати й відкрити сайт Spotify";
+"Open Spotify's site" = "Відкрити сайт Spotify";
+"I have one already" = "У мене вже є";
+"Paste its Client ID" = "Вставте його Client ID";
+"Tint's address is copied. Paste it there under Redirect URIs, tick Web API and save. Then copy the Client ID from the app's page." = "Адресу Tint скопійовано. Вставте її там у Redirect URIs, позначте Web API і збережіть. Потім скопіюйте Client ID зі сторінки застосунку.";
+"It is on the app's page on Spotify's site. Tint's address has to be among its Redirect URIs." = "Він на сторінці застосунку на сайті Spotify. Адреса Tint має бути серед його Redirect URIs.";
+"There is nothing to paste yet." = "Поки що нічого вставляти.";
 
 // Playing on this computer
-"Playing on this computer" = "Відтворення на цьому комп'ютері";
-"Optional" = "Необов'язково";
-"Tint steers whatever Spotify already plays on: a phone, a speaker, another computer. To play here it takes Soloist, Spotify's own player, and a key." = "Tint керує тим, на чому вже грає Spotify: телефоном, колонкою чи комп'ютером. Щоб грати тут, потрібні Soloist, програвач від Spotify, і ключ.";
-"Looking for it on this computer…" = "Шукаю його на цьому комп'ютері…";
-"Generate one under Spotify Soloist API Key in Spotify's developer dashboard." = "Створіть його в розділі Spotify Soloist API Key на сайті Spotify для розробників.";
-"Keep the key" = "Зберегти ключ";
+"Play on this computer too" = "Слухайте й на цьому комп'ютері";
+"Put away" = "Прибрати";
+"Get a key for the player" = "Отримайте ключ для програвача";
+"Songs play here through Spotify's own player, which Tint downloads by itself. It needs a key of yours from Spotify's site." = "Пісні тут грає власний програвач Spotify, який Tint завантажує сам. Йому потрібен ваш ключ із сайту Spotify.";
+"Paste your key" = "Вставте свій ключ";
+"Copy it on Spotify's site, under Spotify Soloist API Key, then come back here." = "Скопіюйте його на сайті Spotify, у розділі Spotify Soloist API Key, і поверніться сюди.";
+"Downloading Spotify's player…" = "Завантажую програвач Spotify…";
+"Starting Spotify's player…" = "Запускаю програвач Spotify…";
+"Spotify's player isn't here yet" = "Програвача Spotify тут ще немає";
+"Use this key" = "Використати цей ключ";
+"Use another key" = "Ввести інший ключ";
+"Choose this computer in Spotify" = "Виберіть цей комп'ютер у Spotify";
+"Open Spotify on your phone or computer, press its devices button and pick:" = "Відкрийте Spotify на телефоні чи комп'ютері, натисніть кнопку пристроїв і виберіть:";
+"Not there? Both have to be on the same network." = "Немає в списку? Обидва мають бути в одній мережі.";
+"Not there? Both have to be on the same network, and Windows Firewall has to let soloist.exe through." = "Немає в списку? Обидва мають бути в одній мережі, а брандмауер Windows має пропускати soloist.exe.";
+"Spotify's player didn't start" = "Програвач Spotify не запустився";
+"Not now" = "Не зараз";

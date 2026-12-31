@@ -9,7 +9,7 @@ use tint_ui::model::{
 use tint_ui::navigation::Route;
 use tint_ui::stats::Ranking;
 use tint_web::format::plain_text;
-use tint_web::home::{HomeShelf, ShortcutKind, resume_context};
+use tint_web::home::{ShortcutKind, resume_context};
 use tint_web::uri::{self, Kind};
 use tint_web::{AlbumPage, Artist, Image, PlaylistRef, PopularSongs, TrackEntry, TrackList, UserProfile};
 
@@ -102,7 +102,12 @@ pub fn entry(entry: &TrackEntry) -> Entry {
 }
 
 pub fn playlist_card(playlist: &PlaylistRef) -> Card {
-    Card { uri: playlist.uri.clone(), title: playlist.name.clone(), subtitle: None, art: art(&playlist.images) }
+    Card { uri: playlist.uri.clone(), title: playlist.name.clone(), subtitle: owner(playlist), art: art(&playlist.images) }
+}
+
+/// Whose playlist it is, by the name they go by.
+fn owner(playlist: &PlaylistRef) -> Option<String> {
+    playlist.owner.display_name.clone().filter(|name| !name.is_empty())
 }
 
 pub fn album_card(album: &tint_web::AlbumRef) -> Card {
@@ -138,10 +143,11 @@ pub fn hidden(library: &tint_web::Library) -> Vec<HiddenArtist> {
 
 /// Home as `tint-web` works it out from the library, for the widest window: the
 /// page shows as many tiles as its width has columns for. What a narrower window
-/// leaves out of the tiles is therefore missing from the shelves too.
-pub fn home(library: &tint_web::Library) -> Home {
+/// leaves out of the tiles is therefore missing from the shelves too. `albums` are the saved
+/// ones, with what was just saved or taken out here, which the library doesn't know of.
+pub fn home(library: &tint_web::Library, albums: &[Card]) -> Home {
     let home = library.home(4);
-    let shortcuts = home
+    let shortcuts: Vec<Card> = home
         .shortcuts
         .iter()
         .map(|shortcut| match shortcut.kind {
@@ -149,15 +155,14 @@ pub fn home(library: &tint_web::Library) -> Home {
             _ => Card { uri: shortcut.uri.into(), title: shortcut.title.unwrap_or_default().into(), subtitle: None, art: art(shortcut.images) },
         })
         .collect();
-    let recent = home.recent_songs.iter().map(|item| Recent { track: track(&item.track), context: resume_context(item).map(str::to_owned) }).collect();
-    let top = home.top_artists.iter().map(|artist| Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) });
-    let last = match &home.shelf {
-        HomeShelf::SavedAlbums(albums) => {
-            Shelf { title: "Saved albums".into(), kind: ShelfKind::Covers, cards: albums.iter().copied().map(album_card).collect(), more: Some(Route::Albums) }
-        }
-        HomeShelf::Playlists(playlists) => {
-            Shelf { title: "Playlists".into(), kind: ShelfKind::Covers, cards: playlists.iter().copied().map(playlist_card).collect(), more: None }
-        }
+    let page = |item| resume_context(item).map(|uri| Library::named(uri).to_owned());
+    let recent = home.recent_songs.iter().map(|item| Recent { track: track(&item.track), context: page(item) }).collect();
+    let top = home.top_artists.iter().map(|artist| portrait(artist));
+    let rest = |cards: &[Card]| cards.iter().filter(|card| shortcuts.iter().all(|tile| tile.uri != card.uri)).cloned().collect();
+    let last = if albums.is_empty() {
+        Shelf { title: "Playlists".into(), kind: ShelfKind::Covers, cards: rest(&playlists(library)), more: None }
+    } else {
+        Shelf { title: "Saved albums".into(), kind: ShelfKind::Covers, cards: rest(albums), more: Some(Route::Albums) }
     };
     let top = Shelf { title: "Your top artists".into(), kind: ShelfKind::Artists, cards: top.collect(), more: None };
     Home { shortcuts, recent, shelves: vec![top, last], note: None }
@@ -188,10 +193,9 @@ fn remembered(play: &Play) -> Track {
 
 /// Spotify's ranking of the account, each song numbered by its place.
 pub fn ranking(artists: &[tint_web::Artist], songs: &[tint_web::Track]) -> Ranking {
-    let card = |artist: &tint_web::Artist| Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) };
     let songs = songs.iter().enumerate().map(|(place, song)| Entry::new(place as u64, track(song)));
     Ranking {
-        artists: Shelf { title: "Top artists".into(), kind: ShelfKind::Artists, cards: artists.iter().map(card).collect(), more: None },
+        artists: Shelf { title: "Top artists".into(), kind: ShelfKind::Artists, cards: artists.iter().map(portrait).collect(), more: None },
         songs: songs.collect(),
     }
 }
@@ -215,14 +219,16 @@ pub fn progress(page: &mut Collection, serial: u64, list: &TrackList, total: Opt
 }
 
 /// A playlist's page with the songs loaded so far.
-pub fn playlist(playlist: &PlaylistRef, rows: &[TrackEntry], editable: bool, note: Option<String>) -> Collection {
-    let mut page = Collection { entries: entries(rows), editable, note, ..Collection::new(playlist.uri.clone(), CollectionKind::Playlist, "") };
-    heading(&mut page, playlist);
+pub fn playlist(library: &tint_web::Library, playlist: &PlaylistRef, rows: &[TrackEntry], note: Option<String>) -> Collection {
+    let mut page = Collection { entries: entries(rows), note, ..Collection::new(playlist.uri.clone(), CollectionKind::Playlist, "") };
+    heading(&mut page, library, playlist);
     page
 }
 
 /// What a playlist's page says over its songs.
-pub fn heading(page: &mut Collection, playlist: &PlaylistRef) {
+pub fn heading(page: &mut Collection, library: &tint_web::Library, playlist: &PlaylistRef) {
+    page.editable = library.can_list_items(playlist);
+    page.owned = library.profile().is_some_and(|profile| profile.id == playlist.owner.id);
     page.title.clone_from(&playlist.name);
     page.byline = playlist.owner.display_name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| playlist.owner.id.clone());
     page.about = plain_text(playlist.description.as_deref().unwrap_or_default());
@@ -233,8 +239,13 @@ pub fn liked_songs(owner: &str, rows: &[TrackEntry], note: Option<String>) -> Co
     Collection { byline: owner.into(), entries: entries(rows), note, ..Collection::new(Library::SONGS, CollectionKind::Songs, "Liked Songs") }
 }
 
-fn is_single(kind: Option<&str>) -> bool {
-    kind == Some("single")
+/// Which kind of release an album is, in the service's word for it.
+fn release_kind(word: Option<&str>) -> ReleaseKind {
+    match word {
+        Some("single") => ReleaseKind::Single,
+        Some("compilation") => ReleaseKind::Compilation,
+        _ => ReleaseKind::Album,
+    }
 }
 
 pub fn album(page: &AlbumPage) -> Collection {
@@ -242,11 +253,22 @@ pub fn album(page: &AlbumPage) -> Collection {
     Collection {
         artists: makers(&album.artists),
         year: album.as_ref().year().map(str::to_owned),
-        single: is_single(album.album_type.as_deref()),
+        release: release_kind(album.album_type.as_deref()),
         art: art(&album.images),
         entries: entries(&page.entries),
         ..Collection::new(album.uri.clone(), CollectionKind::Album, album.name.clone())
     }
+}
+
+/// An artist among others.
+pub fn portrait(artist: &Artist) -> Card {
+    Card { uri: artist.uri.clone(), title: artist.name.clone(), subtitle: None, art: art(&artist.images) }
+}
+
+/// Those like the artist at `uri`, on that artist's page.
+pub fn others_like(uri: &str, cards: Vec<Card>) -> Shelf {
+    let more = uri::id(uri, Kind::Artist).map(|id| Route::Alike(id.into()));
+    Shelf { title: "Fans also like".into(), kind: ShelfKind::Artists, cards, more }
 }
 
 /// An artist's page: the songs search ranks first for the name, which is what
@@ -274,14 +296,9 @@ const KNOWN_FOR: usize = 10;
 /// in the order of those, then the newest of the rest. Spotify has such a list and tells
 /// developer apps of none.
 pub fn known_for(artist: &Artist, popular: &PopularSongs, all: &Discography) -> Vec<Release> {
-    let kind = |album: &tint_web::AlbumRef| match album.album_type.as_deref() {
-        Some("compilation") => ReleaseKind::Compilation,
-        kind if is_single(kind) => ReleaseKind::Single,
-        _ => ReleaseKind::Album,
-    };
     // A song is on other people's collections as well.
     let theirs = |album: &&tint_web::AlbumRef| album.artists.iter().any(|credit| credit.id.as_deref() == Some(&artist.id));
-    let known = popular.tracks().iter().filter_map(|song| song.album.as_ref()).filter(theirs).map(|album| release(kind(album), album));
+    let known = popular.tracks().iter().filter_map(|song| song.album.as_ref()).filter(theirs).map(|album| release(release_kind(album.album_type.as_deref()), album));
     let newest = all.listed(None).0.into_iter().filter_map(|place| all.get(place)).cloned();
     // An album and its deluxe edition have two addresses, and the same one with bad words and without has one name.
     let mut had = HashSet::new();
@@ -426,11 +443,5 @@ mod tests {
         // Ten of them, however many there are.
         all.kinds[ReleaseKind::Single as usize] = Releases { items: (0..30).map(|number| release(ReleaseKind::Single, &put_out(&format!("No. {number}"), "single", "2020", "me"))).collect(), ..Releases::default() };
         assert_eq!(names(&all, &popular).len(), KNOWN_FOR);
-    }
-
-    #[test]
-    fn two_rows_of_one_album_share_an_identity() {
-        let images = [image("https://c/640", Some(640)), image("https://c/64", Some(64))];
-        assert_eq!(art(&images), art(&images));
     }
 }

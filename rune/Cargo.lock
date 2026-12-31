@@ -95,6 +95,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "byteorder-lite"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
+
+[[package]]
 name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -549,6 +555,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "image"
+version = "0.25.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
+dependencies = [
+ "bytemuck",
+ "byteorder-lite",
+ "moxcms",
+ "num-traits",
+ "png",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -679,6 +700,16 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moxcms"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
+dependencies = [
+ "num-traits",
+ "pxfm",
 ]
 
 [[package]]
@@ -916,6 +947,12 @@ source = "git+https://github.com/anomalyco/rune?rev=ab5a2f676af782a31cf1d5cdfdda
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "pxfm"
+version = "0.1.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "quote"
@@ -2057,7 +2094,7 @@ dependencies = [
 [[package]]
 name = "tint-artwork"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5#9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5"
 dependencies = [
  "jpeg-decoder",
  "png",
@@ -2067,7 +2104,7 @@ dependencies = [
 [[package]]
 name = "tint-audio"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5#9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5"
 dependencies = [
  "realfft",
  "rtrb",
@@ -2078,7 +2115,7 @@ dependencies = [
 [[package]]
 name = "tint-history"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5#9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5"
 dependencies = [
  "chrono",
  "serde",
@@ -2088,7 +2125,7 @@ dependencies = [
 [[package]]
 name = "tint-player"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5#9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5"
 dependencies = [
  "tint-soloist",
  "tint-web",
@@ -2101,6 +2138,7 @@ dependencies = [
  "base64",
  "block2",
  "chrono",
+ "image",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -2122,6 +2160,7 @@ dependencies = [
  "tokio",
  "ureq",
  "url",
+ "wasapi",
  "webbrowser",
  "webview2-com",
  "windows 0.61.3",
@@ -2136,22 +2175,22 @@ dependencies = [
  "rune",
  "tint-artwork",
  "tint-ui",
+ "windows 0.61.3",
 ]
 
 [[package]]
 name = "tint-signal"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5#9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5"
 
 [[package]]
 name = "tint-soloist"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5#9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5"
 dependencies = [
  "futures-util",
  "libc",
  "log",
- "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
@@ -2184,7 +2223,7 @@ dependencies = [
 [[package]]
 name = "tint-web"
 version = "0.1.0"
-source = "git+https://github.com/dorogant/tint?rev=4273f73cba7f003123e3bf5c660d35d182dd1b13#4273f73cba7f003123e3bf5c660d35d182dd1b13"
+source = "git+https://github.com/dorogant/tint?rev=9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5#9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5"
 dependencies = [
  "base64",
  "getrandom",
@@ -2291,6 +2330,7 @@ checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
 dependencies = [
  "base64",
  "der",
+ "flate2",
  "log",
  "native-tls",
  "percent-encoding",
@@ -2823,3 +2863,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+dependencies = [
+ "zune-core",
+]

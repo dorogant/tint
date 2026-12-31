@@ -19,6 +19,7 @@ use rune::Waker;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
+use tint_artwork::Fetch;
 use tint_ui::app::{Intent, State};
 use tint_ui::model::Track;
 use tint_ui::transport::{Command, Playback};
@@ -129,9 +130,22 @@ impl Media {
         Media { computer, keys, pressed, panel: None, shown: None, told: None, cover: None, address: None }
     }
 
-    /// Tells the system of what has changed. `here` is whether the song on the
-    /// player is one that this computer plays.
+    /// With no window to have a cover from.
+    #[cfg(test)]
     pub fn follow(&mut self, state: &State, here: bool) {
+        self.follow_from(state, here, None);
+    }
+
+    /// The computer slept. The system reckons by the time of day, and moved its playhead on meanwhile.
+    pub fn woke(&mut self) {
+        self.told = None;
+    }
+
+    /// Tells the system of what has changed. `here` is whether the song on the
+    /// player is one that this computer plays. `covers` is where the window has its
+    /// cover from, and so the panel too: the window asks for the same address in the
+    /// same poll, and what it has kept needn't be downloaded.
+    pub fn follow_from(&mut self, state: &State, here: bool, covers: Option<Arc<dyn Fetch>>) {
         let player = &state.player;
         let track = player.track.as_ref().filter(|_| here);
         if self.shown.as_ref() != track {
@@ -146,7 +160,7 @@ impl Media {
                 let address = song.and_then(|song| song.cover).filter(|_| panel.wants_covers());
                 // The rest of a song may become known after its cover, and the next one may share it.
                 if self.address != address {
-                    self.cover = address.clone().map(|address| self.fetch(address));
+                    self.cover = address.clone().map(|address| self.fetch(address, covers));
                     self.address = address;
                 }
             }
@@ -172,11 +186,11 @@ impl Media {
         }
     }
 
-    fn fetch(&self, address: String) -> Receiver<Vec<u8>> {
+    fn fetch(&self, address: String, covers: Option<Arc<dyn Fetch>>) -> Receiver<Vec<u8>> {
         let (sender, cover) = mpsc::channel();
-        let (computer, wake) = (self.computer.clone(), self.keys.wake.clone());
+        let wake = self.keys.wake.clone();
         thread::spawn(move || {
-            let file = computer.fetch(&address);
+            let file = covers.and_then(|covers| covers.fetch(&address).ok());
             if file.is_some_and(|file| sender.send(file).is_ok()) {
                 wake();
             }
@@ -214,11 +228,6 @@ pub fn this_computer(keys: Keys) -> Option<Box<dyn Panel>> {
     return Some(Box::new(mac::Center::join(keys)));
     #[cfg(windows)]
     return windows::Controls::join(keys).ok().map(|controls| Box::new(controls) as Box<dyn Panel>);
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = keys;
-        None
-    }
 }
 
 /// The window the songs belong to, for a system whose panel belongs to one.
@@ -240,6 +249,7 @@ pub mod tests {
     use super::*;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
+    use tint_artwork::FetchError;
     use tint_ui::model::{AlbumRef, ArtId, ArtistRef};
     use tint_ui::player::Clock;
 
@@ -275,7 +285,9 @@ pub mod tests {
             true
         }
         fn cover(&mut self, file: Vec<u8>) {
-            self.told.lock().unwrap().push(String::from_utf8(file).unwrap());
+            // Its own are a line of words. The window's source brings pictures.
+            let line = String::from_utf8(file).unwrap_or_else(|file| format!("the picture, {} bytes", file.as_bytes().len()));
+            self.told.lock().unwrap().push(line);
         }
     }
 
@@ -284,10 +296,14 @@ pub mod tests {
             *self.keys.lock().unwrap() = Some(keys);
             Some(Box::new(self.clone()))
         }
-        fn fetch(&self, address: &str) -> Option<Vec<u8>> {
+    }
+
+    /// Covers for the tests that have no window to share them with.
+    impl Fetch for Paper {
+        fn fetch(&self, address: &str) -> Result<Vec<u8>, FetchError> {
             self.asked.lock().unwrap().push(address.to_owned());
             drop(self.slow.lock());
-            (!address.ends_with("none")).then(|| format!("the picture at {address}").into_bytes())
+            if address.ends_with("none") { Err(FetchError::Status(404)) } else { Ok(format!("the picture at {address}").into_bytes()) }
         }
     }
 
@@ -325,7 +341,7 @@ pub mod tests {
         start(&mut state, "Rain");
         let slow = paper.slow.clone();
         let slow = slow.lock().unwrap();
-        media.follow(&state, true);
+        media.follow_from(&state, true, Some(Arc::new(paper.clone())));
         assert_eq!(paper.told(), ["Rain by One, Two on Album, https://covers.test/300", "plays at 0"]);
         drop(slow);
 
@@ -412,7 +428,7 @@ pub mod tests {
         // Every cover asked for until nothing more is on its way.
         let mut asked = |state: &State| {
             let until = Instant::now() + Duration::from_secs(5);
-            media.follow(state, true);
+            media.follow_from(state, true, Some(Arc::new(paper.clone())));
             while media.cover.is_some() && Instant::now() < until {
                 media.follow(state, true);
             }

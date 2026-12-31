@@ -216,16 +216,15 @@ impl Heap {
         (self.owed, self.kicked) = ([0.0; 2], 0.0);
     }
 
-    /// What is in the air, as the shader is told of it.
-    pub fn strewn(&self, queue: &g::Queue) -> (&g::Buffer, u32) {
+    /// Hands over what is in the air, as the shader is told of it.
+    pub fn strewn(&self, queue: &g::Queue) {
         let things: Vec<Strewn> = self.air.iter().map(|grain| [grain.at[0], grain.at[1] + 0.3, grain.light, grain.like]).collect();
         if !things.is_empty() {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&things));
         }
-        (&self.buffer, things.len() as u32)
     }
 
-    /// The same as it was handed over last.
+    /// What is in the air as it was handed over last.
     pub fn flying(&self) -> (&g::Buffer, u32) {
         (&self.buffer, self.air.len() as u32)
     }
@@ -351,7 +350,8 @@ mod tests {
             heap.fly(&Sound { kick: f32::from(u8::from(picture % 2 == 0)), ..wild }, COURSE, 0.1);
             heap.fly(&Sound { kick: 0.0, ..wild }, COURSE, 0.5);
             assert!(heap.air.len() <= MOST);
-            assert_eq!(heap.strewn(&card.queue).1 as usize, heap.air.len());
+            // Were there more than its buffer holds, this would fail.
+            heap.strewn(&card.queue);
         }
     }
 

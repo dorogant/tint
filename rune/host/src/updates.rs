@@ -80,6 +80,11 @@ pub enum Problem {
 }
 
 impl Problem {
+    /// Why a file or a folder couldn't be made. A full disk doesn't take an empty one either.
+    pub fn writing(error: io::Error) -> Problem {
+        if is_full(&error) { Problem::NoRoom } else { Problem::NotWritable }
+    }
+
     /// What to do about it isn't the same on Windows.
     pub fn words(self, windows: bool) -> &'static str {
         match self {
@@ -114,6 +119,10 @@ impl Problem {
     }
 }
 
+fn is_full(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
+}
+
 /// What can put another copy of Tint in this one's place.
 pub trait Install: Send + Sync {
     /// Whether it could, asked before anything is downloaded.
@@ -129,7 +138,6 @@ pub trait Install: Send + Sync {
 
 /// An archive that carries a signature made with the private half of `key`. What is in one that
 /// doesn't is never looked at.
-#[cfg(any(target_os = "macos", windows, test))]
 fn signed(archive: &Path, signature: &str, key: &str) -> Result<Vec<u8>, Problem> {
     let key = BASE64_STANDARD.decode(key).ok().and_then(|key| key.try_into().ok()).ok_or(Problem::Damaged)?;
     let zip = fs::read(archive).map_err(|_| Problem::Damaged)?;
@@ -153,8 +161,6 @@ impl Source {
         let installer = bundle::Bundle::this(version.clone()).map(|bundle| Box::new(bundle) as Box<dyn Install>);
         #[cfg(windows)]
         let installer = program::Program::this(version.clone()).map(|program| Box::new(program) as Box<dyn Install>);
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let installer = None;
         Some(Source { feed: Feed::new(address, Web::new(&version)), installer, version })
     }
 
@@ -162,7 +168,7 @@ impl Source {
         let installer = self.installer.as_ref().ok_or(Problem::NotWritable)?;
         // Before the download: no point in fetching what can't be put in place.
         installer.preflight()?;
-        let scratch = Scratch::new().map_err(|_| Problem::NotWritable)?;
+        let scratch = Scratch::new().map_err(Problem::writing)?;
         let archive = scratch.0.join(feed::ARCHIVE);
         let signature = self.feed.signature(&files.signature)?;
         let mut said: Option<Instant> = None;
@@ -298,11 +304,18 @@ impl Updates {
         }
     }
 
-    /// As the program ends, and only just before: it still runs from the old copy.
-    pub fn quit(&mut self) {
+    /// As the program ends, and only just before: it still runs from the old copy. What comes back waits
+    /// for a new one that is being put in place. On Windows no file has Tint's name for a part of that.
+    pub fn quit(&mut self, state: &State) -> Option<Farewell> {
         if let Some(clear) = self.leaving.take() {
             clear();
         }
+        let news = self.news.take().filter(|_| state.updates.activity == Activity::Installing)?;
+        Some(Box::new(move || {
+            if let Ok(News::Installed(Ok(clear))) = news.recv() {
+                clear();
+            }
+        }))
     }
 
     fn is_due(&self, state: &State, now: f64) -> bool {

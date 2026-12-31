@@ -50,6 +50,8 @@ impl Page for Sheet {
     fn pause(&self) {
         self.note("pause".into());
     }
+    fn go(&self, _: &str) {}
+    fn stop(&self) {}
     fn reload(&self) {}
     fn back(&self) {}
     fn process(&self) -> Option<u32> {
@@ -224,8 +226,14 @@ impl Window {
         self.says(Event::Said(report.to_string()));
     }
 
-    /// The site's song starts.
+    /// Somebody presses something in the page, which may sound from then on.
+    fn pressed(&self, document: &str) {
+        self.says(Event::Said(json!({ "document": document, "ready": true }).to_string()));
+    }
+
+    /// The site's song starts, as somebody asks for it there.
     fn site_plays(&mut self) {
+        self.pressed("a1");
         self.reports(json!({}));
         self.poll();
     }
@@ -314,7 +322,7 @@ fn the_service_last_started_has_the_sound_and_the_other_stops() {
     window.poll();
     assert_eq!((window.bar(), deck.told()), ((Service::Spotify, Some("Aerodynamic"), Playback::Playing), vec![]));
     // A press on the site's own page does.
-    window.says(Event::Said(json!({ "document": "a1", "ready": true }).to_string()));
+    window.pressed("a1");
     window.reports(json!({ "turn": 2 }));
     window.poll();
     assert_eq!((window.bar(), deck.told()), (SITES, vec!["pause".to_owned()]));
@@ -322,6 +330,33 @@ fn the_service_last_started_has_the_sound_and_the_other_stops() {
     // asked about the site's song.
     assert_eq!(window.asked("GET", "/v1/me/player").len(), 1);
     assert!(!window.spotify.requests.lock().unwrap().iter().any(|request| request.line().contains("ytmusic")));
+}
+
+/// A song pressed on the site is fetched for a second or two before it says that it plays. Somebody who started something
+/// in Spotify in that time had it stopped by the one they had left.
+#[test]
+fn a_song_still_on_its_way_on_the_site_gives_way_to_what_is_started_in_spotify_after_it() {
+    let own = |window: &mut Window, deck: &Deck| {
+        deck.says(CoreEvent::Paused { position_ms: 5_000.0 });
+        window.until("it is paused", |window| window.bar().2 == Playback::Paused);
+        Intent::Transport(Command::TogglePlayPause)
+    };
+    let picked = |_: &mut Window, _: &Deck| Intent::Play(Play::Track(song("Aerodynamic")));
+    for (name, starts) in [("way-own", &own as &dyn Fn(&mut Window, &Deck) -> Intent), ("way-picked", &picked)] {
+        let (deck, mut window) = plays_here(name, |_| None);
+        window.told();
+        let intent = starts(&mut window, &deck);
+        window.send(intent);
+        assert_eq!(window.told(), QUIET, "{name}");
+        // It is there after all, or was about to say so.
+        window.reports(json!({}));
+        window.poll();
+        assert_eq!(window.bar().0, Service::Spotify, "{name}");
+        // Nothing that only steers what plays makes the site any quieter, nor does a second start.
+        window.send(Intent::Transport(Command::Next));
+        window.send(Intent::Play(Play::Track(song("Voyager"))));
+        assert_eq!(window.told(), [""; 0], "{name}");
+    }
 }
 
 /// As on the Mac: what moves with the music goes by whoever has the sound.
@@ -402,6 +437,46 @@ fn a_song_nobody_heard_yet_is_listened_to_with_nobody_looking() {
     hears(&mut window, &["end"]);
 }
 
+/// Somebody who has just got Tint has heard nothing with it. A song that starts from its beginning, with Tint's window out
+/// of sight the whole time, is on Ridge from its beginning to where it is.
+#[test]
+fn a_first_listening_from_the_beginning_is_on_ridge_with_nobody_looking() {
+    let ear = Ear::default();
+    let (_deck, mut window) = plays_on(Arc::new(ear.clone()), "first", |_| None);
+    (window.state.visible, window.state.settings.playhead) = (false, Playhead::Ridge);
+    ear.plays_for_the_web(40);
+    // A step of it is a tenth of a second.
+    const LONG: f64 = 64_000.0;
+    window.reports(json!({ "seconds": 0.0, "length": LONG / 1_000.0 }));
+    window.until("the site's song", |window| window.bar() == SITES);
+    // The tap hands over a note, as much of it as has sounded by then.
+    let (began, frames) = (Instant::now(), Cell::new(0));
+    let sounds = || {
+        let now = (began.elapsed().as_secs_f64() * 44_100.0) as usize;
+        let note: Vec<f32> = (frames.replace(now)..now).flat_map(|frame| [0.3 * (frame as f32 * 0.047).sin(); 2]).collect();
+        ear.feed.lock().unwrap().capture_interleaved(&note);
+    };
+    // How many steps of it there are without a hole from its beginning on, and how many in all.
+    let drawn = |window: &Window| {
+        let mut drawn = (0, 0);
+        window.state.relief.add("ytmusic:track:01234abc-_Z", |relief| {
+            let shape = relief.shape(tint_song::relief::bridged(LONG));
+            let there = || shape.iter().map(|step| step[3] > 0.0);
+            drawn = (there().take_while(|there| *there).count(), there().filter(|there| *there).count());
+            false
+        });
+        drawn
+    };
+    window.until("two seconds of it", |window| {
+        sounds();
+        drawn(window).0 >= 20
+    });
+    let (from_the_beginning, all) = drawn(&window);
+    let gone = (window.state.player.position_ms(window.state.now) + began.elapsed().as_secs_f64() * 1_000.0) / 100.0;
+    assert_eq!(from_the_beginning, all, "there is a hole in it, or more than was heard");
+    assert!(all as f64 <= gone + 1.0, "{all} steps of it are known after {gone}");
+}
+
 /// On a computer without a player of Tint's own, Spotify's app is the other device that plays.
 #[test]
 fn spotifys_own_app_is_listened_to_until_a_player_of_tints_takes_its_place() {
@@ -455,6 +530,7 @@ fn a_start_that_was_on_its_way_is_stopped_and_a_later_one_takes_the_sound_back()
     assert_eq!(deck.told(), ["pause"]);
     deck.plays("Aerodynamic");
     window.at(102.0);
+    window.until("it is stopped", |_| !deck.told.lock().unwrap().is_empty());
     assert_eq!((window.bar(), deck.told()), (SITES, vec!["pause".to_owned()]));
     window.at(110.0);
     assert!(deck.told().is_empty());
@@ -462,7 +538,75 @@ fn a_start_that_was_on_its_way_is_stopped_and_a_later_one_takes_the_sound_back()
     // From a phone.
     deck.plays("Voyager");
     window.at(110.5);
-    assert_eq!((window.told(), window.bar()), (QUIET.map(str::to_owned).to_vec(), (Service::Spotify, Some("Voyager"), Playback::Playing)));
+    let due = window.live.wake_at().expect("another look, once it is known whose sound it is");
+    assert!((110.5..=110.6).contains(&due), "at {due}");
+    window.until("the later one", |window| window.bar() == (Service::Spotify, Some("Voyager"), Playback::Playing));
+    assert_eq!(window.told(), QUIET);
+}
+
+/// The page a list was started from stayed lit while the site played, and its button paused the site's song.
+#[test]
+fn a_list_started_in_spotify_is_dark_while_the_site_plays() {
+    let (deck, mut window) = plays_here("lit", |_| None);
+    let list = format!("spotify:playlist:{}", id("Mine"));
+    window.at(100.0);
+    window.send(Intent::Play(Play::Context { uri: list.clone(), shuffled: false }));
+    deck.plays("Teardrop");
+    window.until("the list plays", |window| window.state.player.plays_from(&list) == Some(true));
+    window.site_plays();
+    assert_eq!((window.bar(), window.state.player.plays_from(&list)), (SITES, None));
+    // The sound is Spotify's again, and so is the list.
+    window.send(Intent::Play(Play::Context { uri: list.clone(), shuffled: false }));
+    window.until("the list plays again", |window| window.state.player.service == Service::Spotify && window.state.player.plays_from(&list).is_some());
+}
+
+/// Soloist tells of the player of whichever device is active, and says last that it is another one.
+#[test]
+fn a_song_that_starts_on_a_phone_and_stays_there_leaves_the_site_alone() {
+    let (deck, mut window) = plays_here("elsewhere", |_| None);
+    window.at(100.0);
+    window.site_plays();
+    window.told();
+    deck.told();
+    for (now, name) in [(101.0, "Teardrop"), (110.0, "Angel")] {
+        window.state.now = now;
+        deck.plays(name);
+        // The window may look between two words of it.
+        window.poll();
+        for event in [CoreEvent::Volume { volume: 65_535 }, CoreEvent::Shuffle { shuffle: false }, CoreEvent::DeviceInactive] {
+            deck.says(event);
+            window.poll();
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        window.poll();
+        assert_eq!((window.told(), deck.told(), window.bar()), (vec![], vec![], SITES), "{name}");
+    }
+    // It comes over to this computer.
+    for event in [CoreEvent::Playing { position_ms: 0.0 }, CoreEvent::Volume { volume: 32_768 }, CoreEvent::Shuffle { shuffle: false }] {
+        deck.says(event);
+    }
+    window.until("the sound is Spotify's", |window| window.bar() == (Service::Spotify, Some("Angel"), Playback::Playing));
+    assert_eq!(window.told(), QUIET);
+}
+
+/// Soloist says so in a word, and needn't tell of the whole player again. Both were heard until then.
+#[test]
+fn a_song_that_a_phone_hands_over_takes_the_sound_from_the_site() {
+    let (deck, mut window) = plays_here("handed", |_| None);
+    window.at(100.0);
+    window.site_plays();
+    window.told();
+    deck.plays("Teardrop");
+    for event in [CoreEvent::Volume { volume: 65_535 }, CoreEvent::Shuffle { shuffle: false }, CoreEvent::DeviceInactive] {
+        deck.says(event);
+    }
+    window.at(110.0);
+    std::thread::sleep(Duration::from_millis(150));
+    window.poll();
+    assert_eq!((window.told(), window.bar()), (vec![], SITES), "it plays on the phone");
+    deck.says(CoreEvent::DeviceActive);
+    window.until("the sound is Spotify's", |window| window.bar() == (Service::Spotify, Some("Teardrop"), Playback::Playing));
+    assert_eq!(window.told(), QUIET);
 }
 
 #[test]
@@ -482,6 +626,7 @@ fn an_engine_lost_while_it_played_comes_back_silent() {
     assert_eq!(deck.told(), [load("Voyager"), "pause".to_owned()]);
     deck.plays("Voyager");
     window.at(131.0);
+    window.until("it is stopped", |_| !deck.told.lock().unwrap().is_empty());
     assert_eq!((window.bar(), deck.told()), (SITES, vec!["pause".to_owned()]));
     // The site's page ends, and the bar is Spotify's again as it stands.
     window.says(Event::Died);
@@ -537,6 +682,7 @@ fn an_engine_found_while_the_site_plays_leaves_the_bar_alone() {
     assert_eq!((window.bar().0, deck.told()), (Service::Spotify, vec!["volume 32768".to_owned()]), "the song asked for before isn't wanted any more");
 
     // And stopped under the site's song.
+    window.pressed("b2");
     window.reports(json!({ "document": "b2" }));
     window.poll();
     window.send(Intent::PlayHere(false));
@@ -589,6 +735,40 @@ fn a_song_on_another_device_is_paused_and_not_looked_at_until_the_sound_is_spoti
     window.until("what plays elsewhere", |window| window.bar() == (Service::Spotify, Some("Teardrop"), Playback::Playing));
 }
 
+/// Media keys, and those pressed in the site's page, come past the window, which turns down what has to wait. Previous
+/// put Tint's clock back to the start while the advertisement went on.
+#[test]
+fn in_an_advertisement_keys_from_outside_the_window_wait_as_well() {
+    let paper = Paper::default();
+    let mut window = Window::on(Arc::new(paper.clone()), "advert", Host::start(|_| None));
+    window.reports(json!({ "advert": true }));
+    window.poll();
+    window.told();
+    let position = |window: &Window| window.state.player.position_ms(window.state.now).round();
+    assert_eq!(position(&window), 10_000.0);
+    for key in [Key::Previous, Key::Next, Key::Seek(61_000.0)] {
+        paper.press(key);
+        window.poll();
+        assert_eq!((window.told(), position(&window), window.bar()), (Vec::new(), 10_000.0, SITES), "{key:?}");
+        assert!(window.state.saying().is_some(), "nobody was told why {key:?} does nothing");
+    }
+    for key in ["previous", "next"] {
+        window.says(Event::Said(json!({ "document": "a1", "key": key }).to_string()));
+        window.poll();
+        assert_eq!((window.told(), position(&window)), (Vec::new(), 10_000.0), "{key} in the page");
+    }
+    // The sound is theirs all the same.
+    paper.press(Key::Pause);
+    window.poll();
+    assert_eq!((window.told(), window.bar().2), (vec!["pause".to_owned()], Playback::Paused));
+    // And after it everything is.
+    window.reports(json!({ "advert": false }));
+    window.poll();
+    paper.press(Key::Previous);
+    window.poll();
+    assert_eq!((window.told(), position(&window)), (vec!["seek 0.00 1".to_owned()], 0.0));
+}
+
 /// As on the Mac. What Spotify plays on another device isn't Tint's to count.
 #[test]
 fn the_sites_songs_count_as_played_here_whoever_is_signed_in() {
@@ -609,6 +789,24 @@ fn the_sites_songs_count_as_played_here_whoever_is_signed_in() {
     let mut counted: Vec<_> = songs.iter().map(|entry| (entry.track.uri.as_str(), entry.track.name.as_str())).collect();
     counted.sort();
     assert_eq!(counted, [("ytmusic:track:01234abc-_Z", "Song"), ("ytmusic:track:98765xyz-_A", "Another")]);
+}
+
+/// While one plays the page names the song that comes next, the one it is in the middle of, or the advertisement.
+#[test]
+fn an_advertisement_is_no_play_and_the_song_it_interrupts_stays_one() {
+    let mut window = Window::over("advert-counted", Host::start(|_| None));
+    let other = json!({ "advert": true, "turn": 2, "id": "", "title": "Buy this", "artist": "Shop" });
+    // Each of these for thirty-five seconds.
+    for report in [json!({ "advert": true }), json!({}), other, json!({ "turn": 3 })] {
+        window.reports(report);
+        window.poll();
+        window.live.record(&window.state, tint_history::now() + 35.0);
+    }
+    window.send(Intent::Show { service: Service::Spotify, route: Route::Stats });
+    window.until("the count", |window| window.state.stats.own.is_some());
+    let own = window.state.stats.own.as_ref().unwrap();
+    let plays: Vec<_> = own.numbers(Period::All).top_songs.iter().map(|song| (song.name.as_str(), song.plays, song.seconds)).collect();
+    assert_eq!(plays, [("Song", 1, 35)], "what it plays after the second one is written when it ends");
 }
 
 /// As on the Mac. The panel shows what this computer plays, and the site always is.
@@ -633,6 +831,39 @@ fn the_system_shows_the_sites_song_and_its_keys_press_the_page() {
     window.says(Event::Died);
     window.poll();
     assert_eq!(paper.told().last().map(String::as_str), Some("nothing"));
+}
+
+/// Its cover comes from the session's source while somebody is signed in, and from the one beside it
+/// otherwise. The panel has it from the same one.
+#[test]
+fn the_panels_cover_of_the_sites_song_comes_of_the_windows_download() {
+    let mut downloads = Vec::new();
+    for signed_in in [true, false] {
+        let (paper, sessions) = (Paper::default(), Pictures::default());
+        let finder: engine::Finder = Arc::new(|_, _, _| Err(engine::Missing::Key));
+        let spotify = Spotify::start(Arc::new(|_: &Request| None));
+        let host = Host::covered(sessions.clone(), spotify, SCOPE, State::default(), finder, Vault::default());
+        let mut window = Window::on(Arc::new(paper.clone()), "panel-cover", host);
+        if !signed_in {
+            window.send(Intent::DisconnectAccount);
+        }
+        let art = "https://lh3.googleusercontent.com/slow";
+        window.reports(json!({ "art": art }));
+        window.poll();
+        // Time for a second download to begin as well.
+        std::thread::sleep(Duration::from_millis(200));
+        window.pictures.hold.open();
+        sessions.hold.open();
+        let told = RefCell::new(Vec::new());
+        window.until("the panel's cover and its colours", |window| {
+            told.borrow_mut().append(&mut paper.told());
+            let shown = told.borrow().iter().any(|line: &String| line.starts_with("the picture"));
+            shown && window.state.art.palette(&ArtId::from(art)).is_some()
+        });
+        let asked = [sessions.asked(), window.pictures.asked()].concat();
+        downloads.push(asked.iter().filter(|address| *address == art).count());
+    }
+    assert_eq!(downloads, [1, 1], "downloads with somebody signed in, and with nobody");
 }
 
 #[test]
@@ -695,6 +926,62 @@ fn leaving_spotify_leaves_the_sites_song_on_with_a_cover_and_words() {
     // With nobody signed in, what the site paused on is all there is to go on with.
     window.send(Intent::Play(Play::Track(song("Voyager"))));
     assert_eq!(window.bar(), SITES);
+}
+
+/// While somebody is signed in the session finds the words of the site's songs as well. Asked to look again, the app
+/// looked where it finds them with nobody signed in, and the button did nothing.
+#[test]
+fn the_words_of_the_sites_song_are_looked_for_again_when_asked() {
+    for signed_in in [true, false] {
+        let broken = Arc::new(AtomicBool::new(true));
+        let trouble = broken.clone();
+        let (_deck, mut window) = plays_here("again", move |request| match request.path.as_str() {
+            "/api/get" if trouble.load(Ordering::SeqCst) => Reply::json("malformed"),
+            "/api/get" => Reply::json(r#"{"syncedLyrics":"[00:02]Found"}"#),
+            _ => None,
+        });
+        if !signed_in {
+            window.send(Intent::DisconnectAccount);
+        }
+        window.site_plays();
+        window.until("the first answer", |window| matches!(window.state.player.lyrics, Lyrics::Failed(_)));
+        broken.store(false, Ordering::SeqCst);
+        window.send(Intent::FindLyrics);
+        assert_eq!(window.state.player.lyrics, Lyrics::Loading, "signed in: {signed_in}");
+        window.until("the words", |window| matches!(window.state.player.lyrics, Lyrics::Synced(_)));
+    }
+}
+
+/// With nobody signed in the words come from elsewhere than the session, and are nobody's to read all the same.
+#[test]
+fn the_sites_songs_have_no_words_looked_up_behind_a_hidden_window_with_nobody_signed_in() {
+    let (_deck, mut window) = plays_here("unread", |request| match request.path.as_str() {
+        "/api/get" => Reply::json(format!(r#"{{"syncedLyrics":"[00:02]{}"}}"#, request.param("track_name").unwrap())),
+        _ => None,
+    });
+    window.send(Intent::DisconnectAccount);
+    assert_eq!((&window.state.library.account, window.state.nav.surface()), (&Some(Account::SignedOut(None)), Surface::Library));
+    // Until what was asked about its words, if anything, is answered. A question shows at once as `Loading`.
+    let plays = |window: &mut Window, turn: u64, title: &str| {
+        window.reports(json!({ "turn": turn, "id": format!("01234abc-_{turn}"), "title": title }));
+        window.until(title, |window| window.bar().1 == Some(title) && window.state.player.lyrics != Lyrics::Loading);
+    };
+    let looked_up = |window: &Window| -> Vec<String> {
+        let requests = window.spotify.requests.lock().unwrap();
+        requests.iter().filter(|request| request.path == "/api/get").map(|request| request.param("track_name").unwrap().to_owned()).collect()
+    };
+    plays(&mut window, 1, "One");
+    assert_eq!(looked_up(&window), ["One"]);
+    window.state.visible = false;
+    for (turn, title) in [(2, "Two"), (3, "Three"), (4, "Four")] {
+        plays(&mut window, turn, title);
+    }
+    assert_eq!(looked_up(&window), ["One"], "nobody reads the others");
+    window.state.visible = true;
+    window.until("the words of the last one", |window| {
+        matches!(&window.state.player.lyrics, Lyrics::Synced(lines) if lines.first().is_some_and(|line| line.text == "Four"))
+    });
+    assert_eq!(looked_up(&window), ["One", "Four"]);
 }
 
 #[test]

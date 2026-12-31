@@ -6,20 +6,22 @@ mod history;
 pub use history::{History, Past};
 
 use crate::app::{Intent, State, Tint, is_space, play_or_pause};
-use crate::components::{button, note, pill, waits};
+use crate::backdrop::tiles::Cast;
+use crate::components::{note, pill, waits};
 use crate::controls::PRESSED;
 use crate::form;
 use crate::fx::On;
 use crate::icons::{ALERT, CLOSE, SEARCH};
 use crate::library::song::answering;
-use crate::library::{answers, badge, collection, failed, flight, flying, ghost, home, is_artist, leads, open, picture, pressed, standin, waiting};
+use crate::library::{answers, badge, collection, failed, flight, flying, ghost, gleam, home, is_artist, leads, open, picture, standin, waiting};
 use crate::model::{Account, ArtistRef, Card, Entry, Loadable, Play, Shelf, Track};
 use crate::navigation::{Arrival, Route, Service, Surface};
 use crate::stats::Stats;
 use crate::theme::{WHITE, accent};
+use crate::toolbar::WORDS;
 use crate::transport::Playback;
 use crate::words::{fill, relay, t};
-use rune::{Align, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, spacer, text_input};
+use rune::{Curve, Easing, El, Key, KeyEvent, TextEdit, Transition, Tx, col, el, row, spacer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -57,11 +59,16 @@ pub struct Search {
     /// What was searched for before. It changes here, as the settings do, and the host keeps it.
     pub history: History,
     focus_handled: u64,
+    fade_more: bool,
+    /// A letter was the key that opened the field last, and has been held down since for all anybody knows.
+    pub(crate) by_letter: bool,
 }
 
 impl Default for Search {
     fn default() -> Self {
-        Self { field: TextEdit::new(""), revision: 0, results: Loadable::Idle, looking: false, history: History::default(), focus_handled: 0 }
+        let (field, history) = (TextEdit::new(""), History::default());
+        let (results, looking) = (Loadable::Idle, false);
+        Self { field, revision: 0, results, looking, history, focus_handled: 0, fade_more: false, by_letter: false }
     }
 }
 
@@ -71,6 +78,7 @@ impl Search {
     /// Something was typed that will be looked for. What was found before it stays in
     /// sight: a page that empties at every letter can't be read while typing.
     pub fn begin(&mut self) {
+        self.fade_more = false;
         self.looking = self.results.ready().is_some();
         if !self.looking {
             self.results = Loadable::Loading;
@@ -79,6 +87,7 @@ impl Search {
 
     /// What came of it, or `Idle` once nothing is typed.
     pub fn settle(&mut self, results: Loadable<Results>) {
+        self.fade_more = false;
         match &results {
             Loadable::Idle => self.history.emptied(),
             // Nobody comes back for words that find nothing.
@@ -126,24 +135,59 @@ impl State {
     }
 }
 
-pub(crate) fn sync_focus(state: &mut State, tx: &mut Tx) -> bool {
-    let request = state.nav.search_focus_request();
-    if state.search.focus_handled != request {
-        state.search.focus_handled = request;
+/// Goes to Search, to type there. Its field is asked for with the key itself and not with the picture after it: a computer
+/// that is busy hears the letters behind that key together with it, and they went nowhere.
+pub(crate) fn begin(app: &mut Tint, tx: &mut Tx) {
+    app.nav.select(Route::Search);
+    let field = &mut app.search.field;
+    if field.focused {
+        field.set_selection(0, field.text.len());
+    } else {
+        tx.focus("search", false);
+    }
+}
+
+/// Search has been opened to type in: its field takes the keyboard.
+pub(crate) fn takes_the_keyboard(state: &State) -> bool {
+    state.search.focus_handled != state.nav.search_focus_request()
+}
+
+pub(crate) fn sync(state: &mut State, tx: &mut Tx) -> bool {
+    if state.search.fade_more && let Some(results) = state.search.results.ready() && !results.loading_more {
+        state.search.fade_more = false;
+        if results.can_load_more && state.showing_search() {
+            tx.animated();
+        }
+    }
+    if takes_the_keyboard(state) {
+        state.search.focus_handled = state.nav.search_focus_request();
         if state.can_search() && state.showing_search() {
-            let field = &mut state.search.field;
-            if field.focused {
-                field.set_selection(0, field.text.len());
-            } else {
+            if !state.search.field.focused {
                 tx.focus("search", false);
             }
             return true;
         }
     }
     if state.search.field.focused && !(state.can_search() && state.showing_search()) {
-        tx.blur();
+        if state.can_search() && state.nav.surface() == Surface::Library {
+            tx.blur();
+        } else {
+            // A field that has left the window is told nothing any more.
+            state.search.field.focused = false;
+            // Rune would hand its keyboard on to the button beside it, unless somebody else has it by now.
+            if tx.focused() == Some("search") {
+                tx.blur();
+            }
+        }
     }
     false
+}
+
+/// The letter that opened the field is still down. The field has the keyboard by now, and would have it typed over and
+/// over. Asked of every key, for any other one says that it was let go.
+pub(crate) fn still_held(app: &mut Tint, tx: &Tx) -> bool {
+    app.search.by_letter &= tx.key_repeat();
+    app.search.by_letter
 }
 
 /// Searches for `name`, as if it had been typed.
@@ -217,19 +261,19 @@ pub(crate) fn field(app: &Tint, width: f32, height: f32) -> El {
     let scale = app.scale();
     let mut capsule = pill(On::BACKGROUND, height).key("search-field").w(width);
     let mark = if app.search.waits() { waits(app) } else { scale.symbol(&SEARCH, 15.0, 0.65) };
-    let icon = el().size(scale.px(32.0), height).center().child(mark);
+    let icon = el().size(height, height).center().child(mark);
     if !app.can_search() {
-        return capsule.disabled(true).child(icon).child(scale.label(t("Search"), 12.5, 500.0, 0.5));
+        return capsule.disabled(true).child(icon).child(scale.label(t("Search"), WORDS, 500.0, 0.5));
     }
     let field = &app.search.field;
     if field.focused {
         // Over the glass, which would hide a border of the capsule's own.
         capsule = capsule.child(el().absolute(0.0, 0.0).size(width, height).radius(height / 2.0).border(1.5, accent().alpha(0.75)));
+    } else {
+        capsule = capsule.help(t("Search (F)"));
     }
-    let input = text_input(field, TextStyle::new(scale.type_size(12.5), 500.0))
-        .key("search").label(t("Search")).single_line().max_len(256)
-        .placeholder(t("Search"), WHITE.alpha(0.72)).color(WHITE)
-        .grow(1.0).shrink().min_w(0.0).h(height).align_y(Align::Center)
+    let input = form::typed(app, field, WORDS, height)
+        .key("search").label(t("Search")).max_len(256).placeholder(t("Search"), WHITE.alpha(0.72))
         .on_edit(|app: &mut Tint| &mut app.search.field)
         .on_key_preview(on_key)
         // Having the keyboard opens Search, so on its way through any other page Tab passes it by:
@@ -239,17 +283,24 @@ pub(crate) fn field(app: &Tint, width: f32, height: f32) -> El {
             if focused { app.nav.show_search(); }
         })
         .on_input_change(|app: &mut Tint, tx| {
+            crate::welcome::step_aside(app);
             app.nav.show_search();
             app.send(tx, Intent::Search(Action::Changed));
+            // What is typed lands at once, and whatever goes with it.
+            if app.search.looking {
+                tx.animated();
+            }
         })
         .on_submit(|app: &mut Tint, tx| {
+            crate::welcome::step_aside(app);
             app.nav.show_search();
             let words = app.search.field.text.trim().to_owned();
             app.search.history.enter(&words);
             let failed = matches!(app.search.results, Loadable::Failed(_));
             app.send(tx, Intent::Search(if failed { Action::Retry } else { Action::Whole }));
         });
-    let icon = button("search-focus", t("Focus search"), icon.radius(height / 2.0), |app: &mut Tint| app.nav.select(Route::Search));
+    let icon = icon.radius(height / 2.0).key("search-focus").role("button").label(t("Focus search")).focusable(true)
+        .hover_fill(WHITE.alpha(0.09)).on_press(begin);
     capsule = capsule.child(icon).child(input);
     if !field.text.is_empty() {
         let close = el().size(scale.px(24.0), scale.px(24.0)).mr(scale.px(6.0)).radius(scale.px(12.0)).center()
@@ -282,7 +333,8 @@ pub(crate) fn page(app: &Tint, width: f32) -> El {
     } else {
         found(app, results, width)
     };
-    if app.search.looking { page.opacity(STALE) } else { page }
+    // Not at a stroke: at every letter that was a page going dark, and bright again with what was found.
+    page.opacity(if app.search.looking { STALE } else { 1.0 }).opacity_motion(Curve::tween(0.25, Easing::EASE_IN_OUT))
 }
 
 /// What was searched for before, laid out as Home's songs are.
@@ -339,6 +391,11 @@ fn past(app: &Tint, past: &Past, width: f32) -> El {
             (&track.name, Some(about), home::song(app, &said, room, lit, sounds, format!("{source}-cover"), true))
         }
     };
+    let light = match past {
+        Past::Words(_) => None,
+        Past::Card(Card { art, uri, .. }) | Past::Song(Track { art, uri, .. }) => Some((art.as_ref(), uri)),
+    };
+    let light = light.and_then(|(picture, uri)| gleam::ribs(app, picture, uri, Cast::row(s, reach, art), s.px(6.0) + reach));
     let (again, from) = (past.clone(), source.clone());
     let plate = row()
         .key(source.clone())
@@ -351,7 +408,8 @@ fn past(app: &Tint, past: &Past, width: f32) -> El {
         .focusable(true)
         .group_fill(WHITE.alpha(0.07))
         .on_press(move |app: &mut Tint, tx: &mut Tx| repeat(app, tx, &again, &from))
-        .child(body);
+        .children(light)
+        .child(body.key("past-body"));
     let plate = match past {
         Past::Words(_) => plate,
         Past::Song(track) => answering(plate, track, source.clone()),
@@ -375,7 +433,7 @@ fn past(app: &Tint, past: &Past, width: f32) -> El {
         .group_opacity(0.0, 1.0)
         .child(s.symbol(&CLOSE, 11.0, 0.85))
         .on_press(move |app: &mut Tint, _: &mut Tx| app.search.history.forget(&key));
-    el().size(width + reach * 2.0, art + reach * 2.0).hover_group().child(pressed(app, plate, 0.98)).child(cross)
+    el().size(width + reach * 2.0, art + reach * 2.0).hover_group().child(plate.press_scale(0.98)).child(cross)
 }
 
 /// What the thing on `card` is, and whose.
@@ -399,6 +457,9 @@ fn repeat(app: &mut Tint, tx: &mut Tx, past: &Past, source: &str) {
         // It goes on with the rest of its album. It keeps its place in the list, or the second
         // press of a double click would fall on another song.
         Past::Song(track) => {
+            if home::toggles(app, tx, &track.uri) {
+                return;
+            }
             let album = track.album.as_ref().and_then(|album| album.uri.clone());
             let play = album.map_or_else(|| Play::Track(track.clone()), |context| Play::InContext { context, track: track.clone(), index: None });
             app.ripple(tx, &format!("{source}-cover"));
@@ -407,16 +468,29 @@ fn repeat(app: &mut Tint, tx: &mut Tx, past: &Past, source: &str) {
     }
 }
 
+fn more(app: &Tint, loading: bool) -> El {
+    let s = app.scale();
+    let (key, name) = if loading { ("search-loading-more", "Loading…") } else { ("search-next", "Show more") };
+    let width = s.wide(t("Show more"), 12.0, 600.0).max(s.wide(t("Loading…"), 12.0, 600.0)).ceil();
+    let fade = Curve::tween(0.1, Easing::EASE_OUT);
+    let label = s.label(t(name), 12.0, 600.0, 0.95).key(key).transition(Transition::opacity()).transition_motion(fade, fade);
+    form::push_body(app, "search-more", name, !loading, |app, tx| {
+        app.send(tx, Intent::Search(Action::More));
+        if tx.by_keys() {
+            tx.instant();
+        } else {
+            app.search.fade_more = app.search.results.ready().is_some_and(|results| results.loading_more);
+        }
+    }).w(width + 2.0 * s.px(13.0)).justify_center().opacity_motion(fade).child(label)
+}
+
 fn found(app: &Tint, results: &Results, width: f32) -> El {
     let scale = app.scale();
     let mut page = col().w(width).gap(scale.section_gap);
     if !results.songs.is_empty() {
         let mut header = row().w(width).h(scale.px(25.0)).center_y().child(scale.label(t("Songs"), 20.0, 700.0, 0.88).role("heading")).child(spacer());
         if results.can_load_more {
-            let name = if results.loading_more { "Loading…" } else { "Show more" };
-            header = header.child(form::push(app, "search-more", name, !results.loading_more, |app: &mut Tint, tx: &mut Tx| {
-                app.send(tx, Intent::Search(Action::More));
-            }));
+            header = header.child(more(app, results.loading_more));
         }
         let mut songs = col().gap(scale.header_gap).child(header);
         if let Some(message) = &results.error {

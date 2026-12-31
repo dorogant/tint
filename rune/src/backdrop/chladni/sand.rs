@@ -370,7 +370,9 @@ impl Sand {
         // rest all of it is, when the figures change size, or that knob would do nothing until the song goes on.
         let resized = std::mem::replace(&mut bed.size, tuning.figure_size) != tuning.figure_size;
         let from = if resized && animator.momentum() == 0.0 && !plate.is_physical() { 0 } else { bed.strewn };
-        bed.strewn = bed.strewn.max(grains);
+        // Grains that are left out don't move with the figure, so they are laid anew when they are back.
+        // The metal's own stay where they are: they would be laid on the figure it opened with.
+        bed.strewn = if plate.is_physical() { bed.strewn.max(grains) } else { grains };
         let settle = (from < grains).then(|| (from, settling(plate, animator, shown, from, grains)));
 
         let mut shaken = None;
@@ -433,19 +435,7 @@ impl Sand {
         }
         {
             let load = if plan.trail { g::LoadOp::Load } else { g::LoadOp::Clear(g::Color::TRANSPARENT) };
-            let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
-                label: Some("chladni grains"),
-                color_attachments: &[Some(g::RenderPassColorAttachment {
-                    view: &light.sizes.each[0],
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: g::Operations { load, store: g::StoreOp::Store },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut pass = gpu::begin(encoder, &light.sizes.each[0], load);
             pass.set_bind_group(0, &self.looked, &[]);
             if plan.trail {
                 pass.set_pipeline(&self.fade);
@@ -682,6 +672,7 @@ mod tests {
             let feed = Feed {
                 dt: FRAME,
                 refresh: None,
+                asked: None,
                 alive: true,
                 still: false,
                 wanted: self.colors,
@@ -696,6 +687,7 @@ mod tests {
                 clear: false,
                 dusk: [0.0; 4],
                 slow: false,
+                gradient: None,
             };
             self.motion.dress(&feed, false);
         }
@@ -1004,6 +996,30 @@ mod tests {
         // 1300 Hz is the figure 1, 5 on this plate: 50 Hz for each of p² + q².
         let picture = rig.picture();
         assert!(picture.gathered(1, 5) > 3.0, "what was added lies anywhere: {}", picture.gathered(1, 5));
+    }
+
+    /// What a small window leaves out doesn't move with the song, and has another figure when it is back.
+    #[test]
+    fn a_window_made_small_for_a_while_has_all_its_sand_on_one_figure_again() {
+        let Some(mut rig) = Rig::new(sized(1.0)) else { return };
+        // 1300 Hz is the figure 1, 5 and 1700 Hz the figure 3, 5.
+        rig.play(&tone(1300.0, 0.4, 2.0));
+        for frame in tone(1700.0, 0.4, 3.0) {
+            rig.motion.hear(&frame);
+            for _ in 0..2 {
+                rig.motion.step(FRAME);
+                rig.draw_at([192, 120]);
+            }
+        }
+        while !rig.motion.is_at_rest() {
+            rig.motion.coast(FRAME);
+            rig.draw_at([192, 120]);
+        }
+        rig.draw();
+        let picture = rig.picture();
+        let (now, before) = (picture.gathered(3, 5), picture.gathered(1, 5));
+        println!("{now:.1} on the figure of now, {before:.1} on the one before");
+        assert!(now > 1.2 * before, "{now} on the figure of now, {before} on the one before");
     }
 
     #[test]

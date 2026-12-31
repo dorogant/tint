@@ -135,45 +135,12 @@ fn thin_out(folder: &Path, most: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::tests::tune as track;
+    use crate::vault::tests::Folder;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
-    use tint_ui::model::Track;
     use tint_ui::relief::STEPS;
-
-    struct Folder(PathBuf);
-
-    impl Folder {
-        fn new(name: &str) -> Folder {
-            let folder = std::env::temp_dir().join(format!("tint-rune-relief-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            Folder(folder)
-        }
-
-        fn vault(&self) -> Vault {
-            Vault::at(self.0.join("Rune"))
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn track(uri: &str) -> Track {
-        Track {
-            uri: uri.into(),
-            name: "Song".into(),
-            artists: Vec::new(),
-            album: None,
-            duration_ms: 200_000.0,
-            explicit: false,
-            art: None,
-            playable: true,
-        }
-    }
 
     /// The interface's side of it, and how often it was woken.
     struct Bench {

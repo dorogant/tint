@@ -1,8 +1,8 @@
 //! The equalizer's page over the made-up session: pulled at, pressed, typed into and looked at in
 //! every size and state it has.
 
-use super::{FRAME, builds, close, counting, offered, open, pick, rect, right, settle, tap};
-use rune::{Key, KeyEvent, Mods, Runtime};
+use super::{FRAME, builds, close, counting, key, offered, open, pick, rect, right, settle, tap};
+use rune::{Key, Runtime};
 use tint_ui::app::{MIN_SIZE, SIZE, Tint};
 use tint_ui::model::Shaping;
 use tint_ui::preferences::Section;
@@ -26,11 +26,6 @@ fn equalizer(runtime: &Runtime<Tint>) -> &Equalizer {
 
 fn gain(runtime: &Runtime<Tint>, band: usize) -> f32 {
     equalizer(runtime).tone.gains[band]
-}
-
-fn key(runtime: &mut Runtime<Tint>, key: Key) {
-    runtime.key(KeyEvent { key, mods: Mods::default() });
-    runtime.frame(FRAME);
 }
 
 fn write(runtime: &mut Runtime<Tint>, text: &str) {
@@ -250,6 +245,24 @@ fn a_sound_of_ones_own_is_kept_under_a_name_changed_and_thrown_away() {
     assert!(runtime.find("equalizer-naming").is_none());
 }
 
+/// A name was asked for, and the sound went to the speakers before it was typed: what was kept under it was theirs.
+#[test]
+fn a_preset_is_what_was_set_as_its_name_was_asked_for() {
+    let mut runtime = page(|equalizer| equalizer.go_to("speakers"));
+    press(&mut runtime, 5, 3.0);
+    runtime.update(|app, _| app.settings.equalizer.go_to("headphones"));
+    settle(&mut runtime);
+    press(&mut runtime, 5, -6.0);
+    tap(&mut runtime, "equalizer-save");
+    runtime.update(|app, _| app.settings.equalizer.go_to("speakers"));
+    settle(&mut runtime);
+    write(&mut runtime, "Mine");
+    tap(&mut runtime, "equalizer-keep");
+    assert_eq!((equalizer(&runtime).saved[0].name.as_str(), equalizer(&runtime).saved[0].tone.gains[5]), ("Mine", -6.0));
+    // What the speakers have stays theirs.
+    assert_eq!(gain(&runtime, 5), 3.0);
+}
+
 #[test]
 fn what_was_set_for_other_headphones_is_not_taken_back_to_these() {
     let mut runtime = page(|equalizer| equalizer.go_to("speakers"));
@@ -427,6 +440,29 @@ fn a_hand_that_changes_nothing_builds_nothing() {
     assert_eq!(builds() - before, 0);
 }
 
+/// The figures beside the bands vanished and faded in again as the song's spectrum behind them was switched off or on.
+#[test]
+fn the_spectrum_behind_the_bands_comes_and_goes_alone() {
+    let mut runtime = page(|_| ());
+    let figures = |runtime: &Runtime<Tint>| -> Vec<(String, String)> {
+        let elements = runtime.elements();
+        let chart = elements.iter().filter(|element| element.path.contains("/equalizer-chart/"));
+        chart.filter_map(|element| Some((element.text.as_ref()?.to_string(), element.path.clone()))).collect()
+    };
+    for view in ["equalizer-bands", "equalizer-response"] {
+        assert!(runtime.find(view).is_some());
+        let before = figures(&runtime);
+        assert!(before.len() > 10, "{before:?}");
+        for shows in [false, true] {
+            tap(&mut runtime, "equalizer-spectrum");
+            assert_eq!(runtime.find("equalizer-spectrum-bars").is_some(), shows);
+            assert_eq!(figures(&runtime), before, "in {view}, with the spectrum: {shows}");
+        }
+        tap(&mut runtime, "equalizer-view");
+        settle(&mut runtime);
+    }
+}
+
 #[test]
 fn a_computer_without_an_equalizer_has_no_page_for_one() {
     let mut runtime = page(|_| {});
@@ -458,7 +494,8 @@ const STATES: [State; 7] = [
     }),
     ("its own", |app| {
         app.settings.equalizer.tone.set(5, 1.0);
-        app.settings.equalizer.save("WWWWWWWWWWWWWWWWWWWWWWWW");
+        let equalizer = &mut app.settings.equalizer;
+        equalizer.save("WWWWWWWWWWWWWWWWWWWWWWWW", equalizer.tone);
     }),
     ("naming", |app| app.pose_equalizer(false, Some("WWWWWWWWWWWWWWWWWWWWWWWW"))),
     ("as it comes out", |app| app.pose_equalizer(true, None)),
@@ -501,7 +538,7 @@ fn it_fits_in_every_window_size_language_and_state() {
                     let mut from = left;
                     let there = line.iter().filter_map(|key| Some((key, runtime.presented(key)?.0)));
                     // By hand and in a small window the level has a line of its own.
-                    let there: Vec<_> = there.filter(|(key, _)| line.len() != 2 || **key == "equalizer-auto" || size.0 > 1000.0).collect();
+                    let there: Vec<_> = there.filter(|(key, _)| line.len() != 2 || **key == "equalizer-auto" || rect(&runtime, "equalizer-preamp")[1] < rect(&runtime, "equalizer-auto")[1] + rect(&runtime, "equalizer-auto")[3]).collect();
                     for (key, [x, _, w, _]) in there {
                         assert!(x >= from - 0.5 && w > 20.0, "{at}: {key} begins at {x}, and before it is something until {from}");
                         from = x + w;

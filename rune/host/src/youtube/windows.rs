@@ -7,7 +7,7 @@
 //! for them: the window goes on drawing meanwhile.
 
 use super::address::{self, Destination};
-use super::{Event, Line, Page, Place, SCRIPT};
+use super::{Event, FULL_SCREEN, Line, Page, Place, SCRIPT};
 use rune::NativeView;
 use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::{Cell, RefCell};
@@ -22,34 +22,22 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler, ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler,
     CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
     HistoryChangedEventHandler, MoveFocusRequestedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
-    WebMessageReceivedEventHandler, take_pwstr,
+    ScriptDialogOpeningEventHandler, WebMessageReceivedEventHandler, take_pwstr,
 };
-use windows::Win32::Foundation::{E_POINTER, ERROR_FILE_NOT_FOUND, ERROR_PRODUCT_UNINSTALLED, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, E_POINTER, ERROR_FILE_NOT_FOUND, ERROR_PRODUCT_UNINSTALLED, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{DC_BRUSH, FillRect, GetStockObject, HBRUSH, HDC, SetDCBrushColor};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_1, VK_2, VK_3, VK_4, VK_BROWSER_BACK, VK_CONTROL, VK_F, VK_LEFT, VK_MENU, VK_OEM_4, VK_SHIFT, VK_U,
+    GetKeyState, VIRTUAL_KEY, VK_1, VK_2, VK_3, VK_4, VK_BROWSER_BACK, VK_CONTROL, VK_F, VK_F11, VK_LEFT, VK_MENU, VK_OEM_4, VK_OEM_COMMA, VK_R, VK_S,
+    VK_SHIFT, VK_U,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClientRect, WM_MOVE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE};
+use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClientRect, WM_ERASEBKGND, WM_MOVE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE};
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
-/// The site, asked for from its first page as soon as the place for it is in the window.
+/// The site's page, asked for from the address it is to begin with as soon as the place for it is in the window.
 pub fn make(place: Place) -> Option<Box<dyn Page>> {
-    let Place { slot, folder, line } = place;
-    window(&slot)?;
-    // SAFETY: asks nothing of the caller. WebView2 asks it of the thread it is made
-    // on, and a thread that has done it for something else may do it again.
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-    Some(Box::new(Web(Rc::new(Inner {
-        slot,
-        folder,
-        line,
-        life: RefCell::new(Life::Waiting),
-        heard: Cell::new(None),
-        drawn: Cell::new(true),
-        ended: Cell::new(false),
-        leaving: Cell::new(false),
-    }))))
+    Some(Box::new(Web::new(place)?))
 }
 
 /// The page as the window has it. What WebView2 calls back into finds the same
@@ -61,11 +49,16 @@ struct Inner {
     /// Where the site keeps what it keeps.
     folder: PathBuf,
     line: Arc<Line>,
+    /// Where the page was last sent, for a web view that isn't there yet or has to be made again. Once
+    /// the site has come, that is the site.
+    address: RefCell<String>,
     life: RefCell<Life>,
     /// The window the web view fills and the one around it all, while `listen` hears both.
     heard: Cell<Option<(HWND, HWND)>>,
     /// Whether the web view draws, which it does until it is told not to.
     drawn: Cell<bool>,
+    /// How many times as large as by itself the page is drawn.
+    zoom: Cell<f64>,
     /// The browser has ended under the web view, which answers nothing from then on.
     ended: Cell<bool>,
     /// Signed out: the page gives way to an empty one while all the site has kept is removed.
@@ -106,6 +99,11 @@ fn words(write: impl FnOnce(*mut PWSTR) -> Result<()>) -> Result<String> {
 fn source(view: &ICoreWebView2) -> Result<String> {
     // SAFETY: as in `begin`.
     words(|to| unsafe { view.Source(to) })
+}
+
+/// The page that shows is the site's own.
+fn on_the_site(view: &ICoreWebView2) -> bool {
+    source(view).is_ok_and(|url| address::is_player(&url))
 }
 
 /// What shows wherever a page paints nothing itself. The site is black, and a web view's own
@@ -204,6 +202,7 @@ impl Inner {
         self.ended.set(false);
         self.listen_in();
         self.fit()?;
+        self.enlarge()?;
         self.stand_on("");
         unsafe {
             let settings = view.Settings()?;
@@ -211,6 +210,8 @@ impl Inner {
             settings.SetIsZoomControlEnabled(false)?;
             settings.SetAreDevToolsEnabled(false)?;
             settings.SetAreHostObjectsAllowed(false)?;
+            // They come to `questioned` instead.
+            settings.SetAreDefaultScriptDialogsEnabled(false)?;
             if let Ok(settings) = settings.cast::<ICoreWebView2Settings3>() {
                 // A browser's: Ctrl+F for a search in the page, Ctrl+P, F5. Those for text stay.
                 settings.SetAreBrowserAcceleratorKeysEnabled(false)?;
@@ -219,16 +220,18 @@ impl Inner {
             on!(view, add_NewWindowRequested, NewWindowRequestedEventHandler, self, opened);
             on!(view, add_ContentLoading, ContentLoadingEventHandler, self, arrived);
             on!(view, add_WebMessageReceived, WebMessageReceivedEventHandler, self, said);
+            on!(view, add_ScriptDialogOpening, ScriptDialogOpeningEventHandler, self, questioned);
             on!(view, add_ProcessFailed, ProcessFailedEventHandler, self, failed);
             on!(controller, add_AcceleratorKeyPressed, AcceleratorKeyPressedEventHandler, self, pressed);
             on!(controller, add_MoveFocusRequested, MoveFocusRequestedEventHandler, self, tabbed_out);
             if let Ok(view) = view.cast::<ICoreWebView2_4>() {
                 on!(view, add_DownloadStarting, DownloadStartingEventHandler, self, download);
             }
-            // The one event that comes with nothing to say, so `on` wouldn't pass it on.
+            // The one event that comes with nothing to say, so `on` wouldn't pass it on. It counts Google's pages
+            // from before a sign-in as well, so of the site's own it is the script that tells.
             let line = self.line.clone();
             let history = HistoryChangedEventHandler::create(Box::new(move |view, _| {
-                if let Some(Ok(can)) = view.map(|view| ask(|to| view.CanGoBack(to))) {
+                if let Some(Ok(can)) = view.filter(|view| !on_the_site(view)).map(|view| ask(|to| view.CanGoBack(to))) {
                     line.say(Event::CanGoBack(can.as_bool()));
                 }
                 Ok(())
@@ -238,7 +241,7 @@ impl Inner {
             let inner = Rc::downgrade(self);
             let ready = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |added, _| {
                 if let Some(inner) = inner.upgrade() {
-                    inner.told(added.and_then(|()| inner.go_home()));
+                    inner.told(added.and_then(|()| inner.go()));
                 }
                 Ok(())
             }));
@@ -246,9 +249,22 @@ impl Inner {
         }
     }
 
-    fn go_home(&self) -> Result<()> {
+    fn go(&self) -> Result<()> {
         let Some((_, view)) = self.here() else { return Ok(()) };
-        unsafe { view.Navigate(&HSTRING::from(address::HOME)) }
+        let address = HSTRING::from(self.address.borrow().as_str());
+        unsafe { view.Navigate(&address) }
+    }
+
+    /// Has a web view made again after the browser has ended or none could be made. It goes to its address then.
+    fn revive(&self) {
+        if self.ended.take() {
+            self.close();
+        }
+        if matches!(*self.life.borrow(), Life::Gone) {
+            self.life.replace(Life::Waiting);
+            // It begins at the next poll, and nothing else asks for one.
+            (self.line.wake)();
+        }
     }
 
     /// How a step on the way to the page went. One that failed was the last.
@@ -294,6 +310,12 @@ impl Inner {
         }
     }
 
+    /// The web view keeps it for every page after this one as well.
+    fn enlarge(&self) -> Result<()> {
+        let Some((controller, _)) = self.here() else { return Ok(()) };
+        unsafe { controller.SetZoomFactor(self.zoom.get()) }
+    }
+
     /// Gives a page of this host what it is to be seen on. None of it may have been painted yet.
     fn stand_on(&self, host: &str) {
         if let Some(Ok(controller)) = self.here().map(|(controller, _)| controller.cast::<ICoreWebView2Controller2>()) {
@@ -313,10 +335,15 @@ impl Inner {
             going.SetCancel(true)?;
             let url = words(|to| going.Uri(to))?;
             let sent_on = ask(|to| going.IsRedirected(to))?.as_bool();
+            let kind = going.cast::<ICoreWebView2NavigationStartingEventArgs3>().and_then(|going| ask(|to| going.NavigationKind(to))).unwrap_or(COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT);
+            // A mouse's own button for Back asks nobody. Once somebody has signed in, Google's pages stand before the
+            // site's first one, and back to them the song would end.
+            if kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD && on_the_site(view) && !address::is_player(&url) {
+                return Ok(());
+            }
             // Back and Reload are the listener's doing as well, and neither is a link.
-            let again = going.cast::<ICoreWebView2NavigationStartingEventArgs3>().and_then(|going| ask(|to| going.NavigationKind(to))).is_ok_and(|kind| kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT);
-            let pressed = !sent_on && !again && ask(|to| going.IsUserInitiated(to))?.as_bool();
-            let to = if pressed { address::pressed(&url, address::is_player(&source(view)?)) } else { address::destination(&url, false) };
+            let pressed = !sent_on && kind == COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT && ask(|to| going.IsUserInitiated(to))?.as_bool();
+            let to = if pressed { address::pressed(&url, on_the_site(view)) } else { address::destination(&url, false) };
             match to {
                 Destination::Here => going.SetCancel(false)?,
                 Destination::Browser => self.line.say(Event::Outside(url)),
@@ -356,7 +383,15 @@ impl Inner {
         }
         let host = Url::parse(&source(view)?).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
         self.stand_on(&host);
+        let site = host == address::PLAYER;
+        if site {
+            self.address.replace(address::HOME.to_owned());
+        }
         self.line.say(Event::Arrived(host));
+        if site {
+            // Until the script says otherwise.
+            self.line.say(Event::CanGoBack(false));
+        }
         Ok(())
     }
 
@@ -367,6 +402,18 @@ impl Inner {
         unsafe {
             if address::is_player(&words(|to| message.Source(to))?) {
                 self.line.say(Event::Said(words(|to| message.TryGetWebMessageAsString(to))?));
+            }
+        }
+        Ok(())
+    }
+
+    /// A dialog of the page's, which is none of Tint's and isn't shown, as on the Mac. The site asks whether it may be
+    /// left for as long as a song plays: Tint would wait for a page that is never sent for, and for good once
+    /// the answer is no. It may be left.
+    fn questioned(&self, _: &ICoreWebView2, dialog: &ICoreWebView2ScriptDialogOpeningEventArgs) -> Result<()> {
+        unsafe {
+            if ask(|to| dialog.Kind(to))? == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD {
+                dialog.Accept()?;
             }
         }
         Ok(())
@@ -391,23 +438,12 @@ impl Inner {
         unsafe {
             let held = |key: VIRTUAL_KEY| GetKeyState(i32::from(key.0)) < 0;
             let (kind, pressed) = (ask(|to| key.KeyEventKind(to))?, VIRTUAL_KEY(ask(|to| key.VirtualKey(to))? as u16));
-            // Ctrl with Alt is AltGr, which types. Alt by itself makes a key the system's.
-            let alone = |modifier: VIRTUAL_KEY| [VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().all(|key| held(key) == (key == modifier));
-            let ours = match pressed {
-                VK_BROWSER_BACK if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN => '[',
-                VK_LEFT if kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN && alone(VK_MENU) => '[',
-                _ if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || !alone(VK_CONTROL) => return Ok(()),
-                VK_1 => '1',
-                VK_2 => '2',
-                VK_3 => '3',
-                VK_4 => '4',
-                VK_F => 'f',
-                VK_U => 'u',
-                VK_OEM_4 => '[',
-                _ => return Ok(()),
-            };
+            let Some(ours) = ours(pressed, kind, held) else { return Ok(()) };
             key.SetHandled(true)?;
-            self.line.say(Event::Key(ours));
+            // Windows repeats a key that is held, and what these four do would come and go with it.
+            if !matches!(ours, FULL_SCREEN | ',' | 's' | 'r') || !ask(|to| key.PhysicalKeyStatus(to))?.WasKeyDown.as_bool() {
+                self.line.say(Event::Key(ours));
+            }
         }
         Ok(())
     }
@@ -434,6 +470,30 @@ impl Inner {
         }));
         unsafe { view.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile2>()?.ClearBrowsingDataAll(&done) }
     }
+}
+
+/// What a key pressed in the page is to the window around it, as `Event::Key` has it. None is the page's own.
+fn ours(pressed: VIRTUAL_KEY, kind: COREWEBVIEW2_KEY_EVENT_KIND, held: impl Fn(VIRTUAL_KEY) -> bool) -> Option<char> {
+    // Ctrl with Alt is AltGr, which types. Alt by itself makes a key the system's.
+    let alone = |modifier: VIRTUAL_KEY| [VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().all(|key| held(key) == (key == modifier));
+    Some(match pressed {
+        VK_BROWSER_BACK if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN => '[',
+        VK_LEFT if kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN && alone(VK_MENU) => '[',
+        // None of the three is held.
+        VK_F11 if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && alone(VK_F11) => FULL_SCREEN,
+        _ if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || !alone(VK_CONTROL) => return None,
+        VK_1 => '1',
+        VK_2 => '2',
+        VK_3 => '3',
+        VK_4 => '4',
+        VK_F => 'f',
+        VK_U => 'u',
+        VK_S => 's',
+        VK_R => 'r',
+        VK_OEM_COMMA => ',',
+        VK_OEM_4 => '[',
+        _ => return None,
+    })
 }
 
 const LISTENER: usize = 1;
@@ -464,34 +524,86 @@ unsafe extern "system" fn listen(window: HWND, message: u32, first: WPARAM, seco
     }
 }
 
+const PLATE: usize = 2;
+
+/// Rune's window for a view paints nothing: what shows in it until a page is drawn there is white, or an old picture of the
+/// window around it. This is what the site stands on. Windows calls it, so nothing in it may panic.
+unsafe extern "system" fn plate(window: HWND, message: u32, first: WPARAM, second: LPARAM, _: usize, _: usize) -> LRESULT {
+    // SAFETY: Windows gives what it is to be painted on, and the brush is Windows' own.
+    unsafe {
+        if message == WM_ERASEBKGND {
+            let (onto, dark, mut room) = (HDC(first.0 as *mut _), ground(""), RECT::default());
+            let _ = GetClientRect(window, &mut room);
+            SetDCBrushColor(onto, COLORREF(u32::from_le_bytes([dark.R, dark.G, dark.B, 0])));
+            FillRect(onto, &room, HBRUSH(GetStockObject(DC_BRUSH).0));
+            return LRESULT(1);
+        }
+        if message == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(window, Some(plate), PLATE);
+        }
+        DefSubclassProc(window, message, first, second)
+    }
+}
+
+impl Web {
+    fn new(place: Place) -> Option<Web> {
+        let Place { slot, folder, line, address } = place;
+        // SAFETY: the window is this thread's, and what `plate` needs is its own.
+        let _ = unsafe { SetWindowSubclass(window(&slot)?, Some(plate), PLATE, 0) };
+        // SAFETY: asks nothing of the caller. WebView2 asks it of the thread it is made
+        // on, and a thread that has done it for something else may do it again.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        Some(Web(Rc::new(Inner {
+            slot,
+            folder,
+            line,
+            address: RefCell::new(address),
+            life: RefCell::new(Life::Waiting),
+            heard: Cell::new(None),
+            drawn: Cell::new(true),
+            zoom: Cell::new(1.0),
+            ended: Cell::new(false),
+            leaving: Cell::new(false),
+        })))
+    }
+}
+
 impl Page for Web {
     fn control(&self, action: &'static str, value: f64, turn: u64) {
-        let Some((_, view)) = self.0.here() else { return };
-        if !source(&view).is_ok_and(|url| address::is_player(&url)) {
-            return;
-        }
+        let Some((_, view)) = self.0.here().filter(|(_, view)| on_the_site(view)) else { return };
         if let Ok(words) = serde_json::to_string(&(action, value, turn)) {
             let _ = unsafe { view.PostWebMessageAsJson(&HSTRING::from(words)) };
         }
+    }
+
+    fn zoom(&self, times: f64) {
+        self.0.zoom.set(times);
+        let _ = self.0.enlarge();
     }
 
     fn pause(&self) {
         self.control("pause", 0.0, 0);
     }
 
+    fn go(&self, address: &str) {
+        self.0.address.replace(address.to_owned());
+        self.0.revive();
+        let _ = self.0.go();
+    }
+
+    fn stop(&self) {
+        self.0.address.replace(address::HOME.to_owned());
+        if let Some((_, view)) = self.0.here() {
+            let _ = unsafe { view.Stop() };
+        }
+    }
+
     fn reload(&self) {
         let inner = &self.0;
-        if inner.ended.take() {
-            inner.close();
-        }
-        if matches!(*inner.life.borrow(), Life::Gone) {
-            inner.life.replace(Life::Waiting);
-            // It begins at the next poll, and nothing else asks for one.
-            (inner.line.wake)();
-        }
+        inner.revive();
         let Some((_, view)) = inner.here() else { return };
         let loaded = source(&view).is_ok_and(|url| address::destination(&url, false) == Destination::Here);
-        let _ = if loaded { unsafe { view.Reload() } } else { inner.go_home() };
+        let _ = if loaded { unsafe { view.Reload() } } else { inner.go() };
     }
 
     fn back(&self) {
@@ -546,8 +658,12 @@ impl Drop for Web {
 }
 
 #[cfg(test)]
+#[path = "windows/view.rs"]
+mod view;
+#[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
 
     #[test]
     fn only_the_site_itself_stands_on_black() {
@@ -555,6 +671,29 @@ mod tests {
         assert_eq!([light(""), light(address::PLAYER)], [3, 3]);
         for form in ["consent.youtube.com", "consent.google.com", "accounts.google.com", "www.youtube.com"] {
             assert_eq!(light(form), 255, "{form}");
+        }
+    }
+
+    /// `tint_ui::menus` has them all. The arrows with Ctrl aren't here: in a field of the site's they go from word to word.
+    #[test]
+    fn the_windows_own_keys_are_its_own_in_the_page_too() {
+        let (down, system) = (COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN);
+        let with = |held: &'static [VIRTUAL_KEY]| move |key| held.contains(&key);
+        let keys = [
+            (VK_OEM_COMMA, ','), (VK_OEM_4, '['), (VK_F, 'f'), (VK_1, '1'), (VK_2, '2'), (VK_3, '3'), (VK_4, '4'), (VK_U, 'u'), (VK_S, 's'), (VK_R, 'r'),
+        ];
+        for (key, letter) in keys {
+            assert_eq!(ours(key, down, with(&[VK_CONTROL])), Some(letter), "Ctrl and {letter}");
+            // Typed, by AltGr as well, and with Shift, which makes it another.
+            for held in [&[][..], &[VK_CONTROL, VK_MENU], &[VK_CONTROL, VK_SHIFT], &[VK_SHIFT]] {
+                assert_eq!(ours(key, down, with(held)), None, "{letter} with {held:?}");
+            }
+        }
+        assert_eq!(ours(VK_LEFT, system, with(&[VK_MENU])), Some('['));
+        assert_eq!(ours(VK_BROWSER_BACK, down, with(&[])), Some('['));
+        assert_eq!(ours(VK_F11, down, with(&[])), Some(FULL_SCREEN));
+        for held in [&[][..], &[VK_CONTROL]] {
+            assert_eq!([VK_LEFT, VK_RIGHT].map(|key| ours(key, down, with(held))), [None; 2], "{held:?}");
         }
     }
 }

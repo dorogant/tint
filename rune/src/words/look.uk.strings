@@ -12,11 +12,11 @@
 "Serif" = "Із засічками";
 "Wide" = "Широкий";
 "Select \"%@\" in Spotify's Devices menu to pair playback." = "Щоб підключити відтворення, виберіть «%@» у меню «Пристрої» в Spotify.";
-"This Soloist build has expired. Update Soloist, then reconnect." = "Термін дії цієї збірки Soloist минув. Оновіть Soloist і підключіться знову.";
 "Couldn't load this page" = "Не вдалося завантажити сторінку";
+"Fans also like" = "Схожі виконавці";
 "No songs here yet." = "Тут ще немає пісень.";
 "Play %@" = "Грати: %@";
-"%@ of %@" = "%@ із %@";
+"Pause %@" = "Пауза: %@";
 "Looking through the rest of the list…" = "Переглядаю решту списку…";
 "No songs match “%@”." = "Немає пісень за запитом «%@».";
 "Add to playlist…" = "Додати до плейлиста…";
@@ -27,3 +27,53 @@
 "Removed from %@" = "Видалено з «%@»";
 "Saved %@ changes" = "Збережено змін: %@";
 "Compilation" = "Збірка";
+"Save to Library" = "Зберегти в медіатеці";
+"Remove from Library" = "Видалити з медіатеки";
+"Light up the keyboard" = "Підсвічувати клавіатуру";
+"In the playing cover's colour, while Tint is in front." = "Кольором обкладинки, поки Tint на передньому плані.";
+"In the playing cover's colour." = "Кольором обкладинки.";
+"In the playing cover's colour, through OpenRGB." = "Кольором обкладинки, через OpenRGB.";
+"Windows can't light your keyboard. OpenRGB may: open it, and press Start Server under SDK Server." = "Windows не може підсвітити вашу клавіатуру. Можливо, зможе OpenRGB: відкрийте його й натисніть Start Server на вкладці SDK Server.";
+"OpenRGB is open, and finds no keyboard it can light." = "OpenRGB відкрито, але він не знаходить клавіатури, яку може підсвітити.";
+"Follow" = "Стежити";
+"Following" = "Ви стежите";
+"No artists yet" = "Виконавців ще немає";
+"You don't follow any artists yet. Open an artist's page and press Follow." = "Ви ще не стежите за жодним виконавцем. Відкрийте сторінку виконавця й натисніть «Стежити».";
+"Tint needs Spotify's permission once more to change which artists you follow." = "Щоб змінювати, за якими виконавцями ви стежите, Tint потрібен ще один дозвіл Spotify.";
+"Ask Spotify" = "Запитати Spotify";
+
+// What lights up under the pointer
+"Under the pointer" = "Під вказівником";
+"Reduce motion turns all of these off. Increased contrast turns off the light." = "Зменшення руху вимикає все це. Збільшений контраст вимикає світло.";
+"Tiles on Home" = "Плитки на головній";
+"The cover's light shines through ribbed glass." = "Світло обкладинки проступає крізь ребристе скло.";
+"Songs in lists" = "Пісні у списках";
+"The same light in the song's row." = "Те саме світло в рядку пісні.";
+"Sidebar" = "Бічна панель";
+"The same light in playlists and albums." = "Те саме світло в плейлистах і альбомах.";
+"Covers" = "Обкладинки";
+"Light spills around the cover and under its name." = "Світло розливається навколо обкладинки й під її назвою.";
+"Ring around the disc" = "Кільце навколо диска";
+"On Now Playing, it reaches toward the pointer." = "На сторінці «Зараз грає» тягнеться до вказівника.";
+"The numbers light up, and the dots near the pointer grow." = "Числа підсвічуються, а крапки біля вказівника більшають.";
+
+// The library in the sidebar
+"Your Library" = "Моя медіатека";
+"Fold the sidebar" = "Згорнути бічну панель";
+"Open the sidebar" = "Розгорнути бічну панель";
+"Find in Your Library" = "Пошук у медіатеці";
+"Name of the playlist" = "Назва плейлиста";
+"Create" = "Створити";
+"Recents" = "Нещодавні";
+"Alphabetical" = "За абеткою";
+"Creator" = "Автор";
+"Created “%@”" = "Створено «%@»";
+
+// How large the window draws everything
+"This window is too small for it. Make the window larger." = "Для цього розміру вікно замале. Збільште вікно.";
+"80%" = "80%";
+"90%" = "90%";
+"100%" = "100%";
+"110%" = "110%";
+"125%" = "125%";
+"150%" = "150%";

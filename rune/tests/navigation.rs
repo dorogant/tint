@@ -12,18 +12,13 @@ fn back_unwinds_surfaces_then_links_then_sidebar_picks() {
     nav.select(Route::Albums);
     nav.select(Route::Albums);
     nav.show(Surface::NowPlaying);
-    nav.set_controls_hidden(true);
     nav.show(Surface::NowPlaying);
-    assert!(nav.controls_hidden());
     nav.show(Surface::Lyrics);
-    assert!(!nav.controls_hidden());
     nav.back();
     assert_eq!(nav.surface(), Surface::NowPlaying);
     nav.back();
     assert_eq!(nav.surface(), Surface::Library);
     assert_eq!(nav.current(), &Route::Albums);
-    nav.set_controls_hidden(true);
-    assert!(!nav.controls_hidden());
     nav.back();
     assert_eq!(nav.current(), &Route::Artist("one".into()));
     assert_eq!(nav.section(), &Route::Home);

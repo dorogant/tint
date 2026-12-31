@@ -7,7 +7,7 @@ describe('the player', () => {
   });
 
   test('opens out of the bar, and Back leads to the page it was opened over', async ({ screen }) => {
-    await screen.getByRole('switch', 'On Repeat').tap();
+    await screen.getByRole('switch', /^On Repeat,/).tap();
     await screen.getByRole('heading', 'On Repeat').waitFor();
     await screen.getByTestId('bar-open').tap();
     await screen.getByRole('button', 'Back to On Repeat').tap();
@@ -51,6 +51,18 @@ describe('the player', () => {
     await desktop.keyboard.press('Escape');
     await expect(screen.getByTestId('play')).toBeVisible();
     await expect(screen.getByRole('button', 'Back to Home')).toBeVisible();
+  });
+
+  test('goes on to TV mode with Up, and Down leaves it', async ({ desktop, screen }) => {
+    await desktop.keyboard.press('ArrowUp');
+    await expect(screen.getByRole('button', 'Back to Home')).toBeVisible();
+    await desktop.keyboard.press('ArrowUp');
+    await screen.getByTestId('play').waitFor({ state: 'hidden' });
+    await desktop.keyboard.press('ArrowDown');
+    await expect(screen.getByTestId('play')).toBeVisible();
+    await expect(screen.getByRole('button', 'Back to Home')).toBeVisible();
+    await desktop.keyboard.press('ArrowDown');
+    await expect(screen.getByTestId('bar-open')).toBeVisible();
   });
 });
 
@@ -97,7 +109,7 @@ describe('the bar', () => {
     await screen.getByRole('button', 'Devices').tap();
     await screen.getByRole('button', 'Phone').tap();
     // The one that plays can't be chosen again.
-    await expect(screen.getByRole('button', 'Phone')).toBeDisabled();
+    await expect(screen.getByRole('button', 'Phone, Active device')).toBeDisabled();
     await expect(screen.getByRole('button', 'Tint')).toBeEnabled();
   });
 
@@ -107,8 +119,10 @@ describe('the bar', () => {
     await expect(screen.getByRole('slider', 'Volume')).toHaveValue('0%');
   });
 
-  test('saves the song', async ({ screen }) => {
+  test('saves the song, which is the first of Liked Songs then', async ({ screen }) => {
     await screen.getByTestId('like').tap();
     await expect(screen.getByTestId('like')).toBeChecked();
+    await screen.getByRole('switch', 'Songs').tap();
+    await expect(screen.getByRole('row').first()).toContainText('Slow Motion');
   });
 });

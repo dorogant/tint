@@ -11,6 +11,7 @@
 // clip: left, top, right and bottom of what may be drawn, in window pixels.
 // one, two, three: the colours, as light. And after the first the corner radius of `clip` in pixels, after the last how
 //        wide the disc is seen, as a share of its height.
+// side: towards where from the middle the light gathers, and how much of it does, 0 to 1.
 struct Halo {
     rect: vec4<f32>,
     window: vec4<f32>,
@@ -19,11 +20,10 @@ struct Halo {
     one: vec4<f32>,
     two: vec4<f32>,
     three: vec4<f32>,
+    side: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> halo: Halo;
-@group(1) @binding(0) var nothing: texture_2d<f32>;
-@group(1) @binding(1) var smoothing: sampler;
 
 struct Corner {
     @builtin(position) position: vec4<f32>,
@@ -105,21 +105,16 @@ fn quad_vertex(@builtin(vertex_index) id: u32) -> Corner {
     let at = halo.rect.xy + halo.rect.zw * 0.5 + from * vec2<f32>(halo.three.w, 1.0) * halo.window.z;
     let clip = at / halo.window.xy * 2.0 - 1.0;
     // How strong it is differs a little along the rim, and never falls below seven tenths.
-    let strong = 0.85 + 0.15 * swell(vec2<f32>(round * 6.0, halo.light.z * 1.7 + 3.0));
+    let gathered = halo.side.z * smoothstep(0.55, 1.0, dot(vec2<f32>(cos(round * TAU), sin(round * TAU)), halo.side.xy));
+    let strong = (0.85 + 0.15 * swell(vec2<f32>(round * 6.0, halo.light.z * 1.7 + 3.0))) * (1.0 + 1.1 * gathered);
     return Corner(vec4<f32>(clip.x, -clip.y, 0.0, 1.0), from, vec4<f32>(along(round - halo.light.z), strong * halo.light.x * 1.1));
-}
-
-// Pixels from the edge of a box round its middle, less than nothing inside it.
-fn beyond(from: vec2<f32>, half: vec2<f32>, round: f32) -> f32 {
-    let corner = abs(from) - (half - min(round, min(half.x, half.y)));
-    return length(max(corner, vec2<f32>(0.0))) + min(max(corner.x, corner.y), 0.0) - min(round, min(half.x, half.y));
 }
 
 // How much of the pixel that lies there from the disc's middle may be drawn.
 fn kept(from: vec2<f32>) -> f32 {
     let at = halo.rect.xy + halo.rect.zw * 0.5 + from * vec2<f32>(halo.three.w, 1.0) * halo.window.z;
     let half = (halo.clip.zw - halo.clip.xy) * 0.5;
-    return clamp(0.5 - beyond(at - halo.clip.xy - half, half, halo.one.w), 0.0, 1.0);
+    return clamp(0.5 - past(at - halo.clip.xy - half, half, halo.one.w), 0.0, 1.0);
 }
 
 @fragment

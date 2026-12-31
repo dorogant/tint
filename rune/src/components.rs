@@ -10,22 +10,6 @@ use rune::{Beat, Curve, Easing, El, Icon, Sequence, Transition, el, icon, row};
 use crate::theme::accent_hex;
 pub use crate::theme::{BLACK, WHITE, accent, label, symbol};
 
-/// A page panel at Compact size, for windows that have no interface scale.
-pub fn panel() -> El {
-    crate::theme::Scale::COMPACT.panel()
-}
-
-/// A pressable `body` for any window's state. Views of the main window build
-/// their own, since most of theirs send an `Intent` and need the event's clock.
-pub fn button<State: 'static>(key: impl Into<String>, name: &str, body: El, press: impl Fn(&mut State) + 'static) -> El {
-    body.key(key.into())
-        .role("button")
-        .label(name.to_string())
-        .focusable(true)
-        .hover_fill(WHITE.alpha(0.09))
-        .on_press(press)
-}
-
 /// A cover `side` points square. Until its picture is decoded it is a quiet well
 /// with a note in it, the same size, so nothing moves when the picture arrives:
 /// it fades in over that, or over the smaller copy that stood in for it.
@@ -82,6 +66,10 @@ pub(crate) fn swapped(app: &Tint, part: El) -> El {
 /// A capsule of clear glass `height` tall for a small control or a group of
 /// them that stands `on` this, as wide as what the caller puts in it. The plate
 /// under the glass is all a window without materials shows of it.
+///
+/// Every small control on glass of its own is one: the toolbar's, the field to search in, and the
+/// buttons that come up over the words and over a page without controls. What lies on glass already
+/// (the bar's buttons, a popover's) has none of its own: glass on glass is two edges for one thing.
 pub fn pill(on: On, height: f32) -> El {
     row().h(height).radius(height / 2.0).center_y().fill(WHITE.alpha(0.05)).child(fx::under(fx::quiet(on, 0.35), height / 2.0))
 }

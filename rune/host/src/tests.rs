@@ -3,8 +3,8 @@
 //! the server is made up. `Tokens`, `Client`, the session and the interface's
 //! state are the ones the app runs, and nothing leaves this machine.
 //!
-//! Every name, ID and token here is invented. No test signs in, opens a
-//! browser, plays sound or reads anybody's library.
+//! Every name, ID and token here is invented. No test signs in to Spotify, opens
+//! a browser, plays sound or reads anybody's library.
 
 use crate::artwork::Covers;
 use crate::catalog;
@@ -22,29 +22,48 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tint_artwork::{Fetch, FetchError};
+use tint_artwork::{DiskCache, Fetch, FetchError};
 use tint_ui::app::{Intent, State};
 use tint_ui::library::Action;
 use tint_ui::model::{Account, ArtId, ArtistRef, Card, Collection, CollectionKind, ConnectSection, Kept, Library, Loadable, Lyrics, Play};
-use tint_ui::navigation::{Route, Service};
+use tint_ui::navigation::{Route, Service, Surface};
 use tint_ui::player::Notice;
 use tint_ui::transport::{Command, Playback};
 use tint_web::{Client, Endpoints, Grant, MemoryGrantStore, Tokens};
 
 mod ahead;
+mod alike;
 mod asleep;
+mod astray;
+mod covers;
 mod editing;
+mod following;
 mod here;
+mod hostile;
 mod kept;
 mod looks;
 mod media;
+mod packed;
 mod pages;
 mod releases;
 mod search;
+mod shuffle;
 mod sound;
 mod stats;
+pub(crate) mod supply;
 mod updates;
 mod welcome;
+mod words;
+
+thread_local! {
+    /// When the app clock of this test's window began, where it is to go faster than the real one.
+    static BEGAN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// The moment the engine is told of at `app` on the app clock.
+pub(crate) fn clock(app: f64) -> Instant {
+    BEGAN.get().map_or_else(Instant::now, |began| began + Duration::from_secs_f64(app))
+}
 
 // MARK: The stand-in
 
@@ -53,6 +72,8 @@ struct Request {
     method: String,
     path: String,
     query: Vec<(String, String)>,
+    /// How the answer may come packed, where the request says.
+    packing: Option<String>,
     body: Vec<u8>,
 }
 
@@ -101,6 +122,11 @@ impl Reply {
         Reply::status(429).map(|reply| Reply { wait: hours * 3600, ..reply })
     }
 
+    /// Whatever became of the request, its answer never comes.
+    fn lost() -> Option<Reply> {
+        Some(Reply { status: 0, body: String::new(), wait: 0 })
+    }
+
     fn empty() -> Option<Reply> {
         Some(Reply { status: 204, body: String::new(), wait: 0 })
     }
@@ -109,7 +135,8 @@ impl Reply {
 type Handler = dyn Fn(&Request) -> Option<Reply> + Send + Sync;
 
 /// An HTTP server on a port of the system's choosing: one request a connection,
-/// each on its own thread, so an answer held back doesn't hold the others.
+/// each on its own thread, so an answer held back doesn't hold the others. It
+/// packs an answer for whoever says they can unpack it, as servers do.
 struct Spotify {
     port: u16,
     requests: Arc<Mutex<Vec<Request>>>,
@@ -155,14 +182,17 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
     let mut words = line.split_whitespace();
     let (Some(method), Some(target)) = (words.next(), words.next()) else { return };
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let mut length = 0;
+    let (mut length, mut packing) = (0, None);
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
             break;
         }
-        if let Some((_, value)) = header.split_once(':').filter(|(name, _)| name.trim().eq_ignore_ascii_case("content-length")) {
-            length = value.trim().parse().unwrap_or(0);
+        let Some((name, value)) = header.split_once(':') else { continue };
+        match name.trim().to_ascii_lowercase().as_str() {
+            "content-length" => length = value.trim().parse().unwrap_or(0),
+            "accept-encoding" => packing = Some(value.trim().to_owned()),
+            _ => {}
         }
     }
     let mut body = vec![0; length];
@@ -170,14 +200,40 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
         return;
     }
     let query = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
-    let request = Request { method: method.to_owned(), path: path.to_owned(), query, body };
+    let request = Request { method: method.to_owned(), path: path.to_owned(), query, packing, body };
     log.lock().unwrap().push(request.clone());
     let reply = handler(&request).or_else(|| anything(&request)).expect("an answer for every request");
+    if reply.status == 0 {
+        return;
+    }
     let wait = if reply.wait > 0 { format!("Retry-After: {}\r\n", reply.wait) } else { String::new() };
-    let head = format!("HTTP/1.1 {} Test\r\nContent-Length: {}\r\n{wait}Content-Type: application/json\r\nConnection: close\r\n\r\n", reply.status, reply.body.len());
+    let packs = request.packing.as_deref() == Some("gzip") && !reply.body.is_empty();
+    let body = if packs { gzip(reply.body.as_bytes()) } else { reply.body.into_bytes() };
+    let packed = if packs { "Content-Encoding: gzip\r\n" } else { "" };
+    let head = format!(
+        "HTTP/1.1 {} Test\r\nContent-Length: {}\r\n{packed}{wait}Content-Type: application/json\r\nConnection: close\r\n\r\n",
+        reply.status,
+        body.len()
+    );
     let mut stream = &stream;
     let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(reply.body.as_bytes());
+    let _ = stream.write_all(&body);
+}
+
+/// `bytes` as a gzip file: a bare header, the packed bytes, then their sum and their length.
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let header = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    let end = [rune_deflate::crc32(bytes).to_le_bytes(), (bytes.len() as u32).to_le_bytes()].concat();
+    [&header[..], &rune_deflate::compress_raw(bytes, 6), &end].concat()
+}
+
+/// How `ask` lets the server at the address it is given pack its answer: None for not at all.
+pub(crate) fn packing_of(ask: impl FnOnce(&str)) -> Option<String> {
+    let server = Spotify::start(Arc::new(|_| Reply::json("{}")));
+    ask(&format!("http://127.0.0.1:{}/", server.port));
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    requests[0].packing.clone()
 }
 
 /// An answer held back until the test lets it go, to put a reply behind
@@ -224,6 +280,20 @@ fn track(name: &str, artist: &str, album: &str) -> String {
     )
 }
 
+/// Any song at all, at this address.
+pub(crate) fn tune(uri: &str) -> tint_ui::model::Track {
+    tint_ui::model::Track {
+        uri: uri.into(),
+        name: "Song".into(),
+        artists: Vec::new(),
+        album: None,
+        duration_ms: 200_000.0,
+        explicit: false,
+        art: None,
+        playable: true,
+    }
+}
+
 fn song_uri(name: &str) -> String {
     format!("spotify:track:{}", id(name))
 }
@@ -254,7 +324,7 @@ fn played(song: &str, context: Option<(&str, String)>) -> String {
 }
 
 fn page(items: &[String], total: usize, offset: usize, next: bool) -> String {
-    let next = if next { r#""https://api.spotify.com/v1/next""# } else { "null" };
+    let next = if next { format!(r#""https://api.spotify.com/v1/next?offset={}""#, offset + items.len()) } else { "null".into() };
     format!(r#"{{"items":[{}],"limit":50,"next":{next},"offset":{offset},"total":{total}}}"#, items.join(","))
 }
 
@@ -279,6 +349,18 @@ fn playing(song: &str, is_playing: bool, progress_ms: u32) -> Option<Reply> {
     Reply::json(format!(r#"{{"device":{device},"is_playing":{is_playing},"shuffle_state":false,"repeat_state":"off","progress_ms":{progress_ms},"item":{song}}}"#))
 }
 
+/// The same device, which shuffles as it is told to (`on`).
+fn shuffling(on: Arc<AtomicBool>) -> impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static {
+    move |request| {
+        if request.is("PUT", "/v1/me/player/shuffle") {
+            on.store(request.param("state") == Some("true"), Ordering::SeqCst);
+        }
+        let reply = playing(&track("Voyager", "DaftPunk", "Discovery"), true, 12_000).filter(|_| request.is("GET", "/v1/me/player"))?;
+        let state = format!(r#""shuffle_state":{}"#, on.load(Ordering::SeqCst));
+        Some(Reply { body: reply.body.replace(r#""shuffle_state":false"#, &state), ..reply })
+    }
+}
+
 /// What `GET me/player/queue` answers while the song called `on` plays, by Daft Punk like the rest.
 fn queue(on: &str, next: &[&str]) -> Option<Reply> {
     let song = |name: &str| track(name, "DaftPunk", "Discovery");
@@ -291,6 +373,9 @@ fn queue(on: &str, next: &[&str]) -> Option<Reply> {
 /// two top artists, and nothing playing anywhere.
 fn anything(request: &Request) -> Option<Reply> {
     if matches!(request.path.as_str(), "/api/get" | "/api/search") {
+        return Reply::status(404);
+    }
+    if [alike::WIKIDATA, alike::MUSICBRAINZ].contains(&request.path.as_str()) {
         return Reply::status(404);
     }
     if request.path == "/api/token" {
@@ -323,6 +408,7 @@ fn anything(request: &Request) -> Option<Reply> {
         ["me", "player"] => Reply::empty(),
         ["me", "player", "devices"] => devices(&[]),
         ["me", "player", "queue"] => Reply::json(r#"{"currently_playing":null,"queue":[]}"#),
+        ["me", "following"] => Reply::json(r#"{"artists":{"items":[],"next":null,"cursors":{"after":null},"total":0,"limit":50}}"#),
         ["me", "library", "contains"] => Reply::json("[false]"),
         _ => Reply::json(page(&[], 0, 0, false)),
     }
@@ -369,7 +455,7 @@ impl Fetch for Pictures {
     }
 }
 
-/// What a sign-in of today asks for.
+/// What a sign-in asked for before artists could be followed.
 const SCOPE: &str = "user-library-read user-library-modify user-read-playback-state user-read-currently-playing user-modify-playback-state \
     playlist-read-private playlist-modify-private playlist-modify-public";
 
@@ -390,7 +476,7 @@ impl Host {
     /// A session for a sign-in that already holds its grant, as after the browser
     /// came back, on a computer without Soloist.
     fn start(api: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> Host {
-        Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), Vault::default())
+        Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), Vault::default())
     }
 
     fn open(api: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static, state: State, finder: Finder, vault: Vault) -> Host {
@@ -409,17 +495,24 @@ impl Host {
     }
 
     /// The same at a Spotify that is there already.
-    fn at(spotify: Spotify, scope: &str, mut state: State, finder: Finder, vault: Vault) -> Host {
+    fn at(spotify: Spotify, scope: &str, state: State, finder: Finder, vault: Vault) -> Host {
+        Host::covered(Pictures::default(), spotify, scope, state, finder, vault)
+    }
+
+    /// The same with its covers from `source`.
+    fn covered(source: impl Fetch, spotify: Spotify, scope: &str, mut state: State, finder: Finder, vault: Vault) -> Host {
         let (wake, woken) = waker();
         let history = Keeper::new(vault.clone());
-        let setup = Setup::among(client(&spotify, scope), Remote::local(spotify.port), Source::local(spotify.port), finder, vault, history);
-        let covers = Covers::new(Pictures::default, wake.clone());
+        let setup = Setup::among(client(&spotify, scope), Remote::local(spotify.port), Source::local(spotify.port), crate::alike::Source::local(spotify.port), finder, vault, history);
+        let covers = Covers::new(|| source, wake.clone());
         let session = Session::open(setup, covers, &mut state, wake);
         Host { spotify, session, state, woken }
     }
 
     fn send(&mut self, intent: Intent) {
-        self.session.send(&mut self.state, intent);
+        if self.state.steered(&intent) {
+            self.session.send(&mut self.state, intent);
+        }
     }
 
     fn show(&mut self, route: Route) {
@@ -459,9 +552,10 @@ impl Host {
         self.spotify.requests.lock().unwrap().iter().filter(|request| request.is(method, path)).cloned().collect()
     }
 
-    /// The API requests so far, as lines, in the order they arrived.
+    /// The API requests so far, as lines, in the order they arrived. Who is like an artist isn't asked of Spotify.
     fn lines(&self) -> Vec<String> {
-        self.spotify.requests.lock().unwrap().iter().filter(|request| request.path != "/api/token").map(Request::line).collect()
+        let apart = ["/api/token", alike::WIKIDATA, alike::MUSICBRAINZ, alike::LISTENBRAINZ];
+        self.spotify.requests.lock().unwrap().iter().filter(|request| !apart.contains(&request.path.as_str())).map(Request::line).collect()
     }
 
     fn collection(&self, uri: &str) -> Option<&Collection> {
@@ -521,15 +615,15 @@ fn the_library_fills_home_the_sidebar_and_the_albums() {
 #[test]
 fn an_artist_hidden_from_home_stays_hidden_until_they_are_taken_back() {
     let folder = std::env::temp_dir().join(format!("tint-rune-hidden-{}", std::process::id()));
-    let vault = || Vault::at(folder.clone());
-    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let vault = Vault::at(folder.clone());
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Key)) };
     let ranked = |host: &Host| -> Vec<String> {
         let home = host.state.library.home.ready().expect("Home");
         let shelf = home.shelves.iter().find(|shelf| shelf.title == "Your top artists");
         shelf.map_or(Vec::new(), |shelf| shelf.cards.iter().map(|card| card.title.clone()).collect())
     };
     let uri = format!("spotify:artist:{}", id("DaftPunk"));
-    let mut host = Host::open(|_| None, State::default(), nobody(), vault());
+    let mut host = Host::open(|_| None, State::default(), nobody(), vault.clone());
     host.until("Home is whole", |host| host.state.library.home.ready().is_some());
     host.send(Intent::HideArtist { uri: uri.clone(), hidden: true });
     assert_eq!(ranked(&host), ["MassiveAttack"]);
@@ -540,20 +634,14 @@ fn an_artist_hidden_from_home_stays_hidden_until_they_are_taken_back() {
     // Told nothing of it, Spotify still ranks them; the next run remembers all the same.
     assert_eq!(host.to("PUT", "/v1/me/library").len(), 0);
     drop(host);
-    let kept = vault();
-    let mut host = loop {
-        // Saved on a thread of its own, which ends with the vault it wrote for.
-        if kept.load::<Value>("library.json").is_some() {
-            break Host::open(|_| None, State::default(), nobody(), kept.clone());
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    vault.flush();
+    let mut host = Host::open(|_| None, State::default(), nobody(), vault.clone());
     host.until("Home is whole", |host| host.state.library.home.ready().is_some());
     assert_eq!((ranked(&host), host.state.library.hidden.len()), (vec!["MassiveAttack".into()], 1));
     host.send(Intent::HideArtist { uri, hidden: false });
     assert_eq!((ranked(&host).len(), host.state.library.hidden.len()), (2, 0));
     // A save still on its way would make the folder again after it is gone.
-    kept.flush();
+    vault.flush();
     drop(host);
     let _ = std::fs::remove_dir_all(&folder);
 }
@@ -585,12 +673,11 @@ fn remembering(name: &str) -> (std::path::PathBuf, Vault) {
         played_at: tint_history::now() - ago,
         listened_seconds: 100,
     };
-    let song = |name: &str| format!("spotify:track:{}", id(name));
-    history.keep(play(song("Aerodynamic"), 900.0));
-    history.keep(play(song("Voyager"), 600.0));
+    history.keep(play(song_uri("Aerodynamic"), 900.0));
+    history.keep(play(song_uri("Voyager"), 600.0));
     // Only the page of YouTube Music can play this one.
     history.keep(play("youtube:made-up".into(), 300.0));
-    history.keep(play(song("Aerodynamic"), 60.0));
+    history.keep(play(song_uri("Aerodynamic"), 60.0));
     history.flush();
     (folder, vault)
 }
@@ -609,7 +696,7 @@ fn a_home_spotify_refuses_has_the_songs_this_computer_played() {
     let up = Arc::new(AtomicBool::new(false));
     let serves = up.clone();
     let api = move |_: &Request| if serves.load(Ordering::SeqCst) { None } else { Reply::status(500) };
-    let mut host = Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), vault);
+    let mut host = Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), vault);
     let refused = Some("Spotify returned HTTP 500. Try again.");
     host.until("the songs played here", |host| host.state.library.home.ready().is_some());
     let home = host.state.library.home.ready().unwrap();
@@ -645,7 +732,7 @@ fn songs_spotify_wont_name_are_the_ones_this_computer_played_or_those_that_were_
     let up = Arc::new(AtomicBool::new(false));
     let serves = up.clone();
     let api = move |request: &Request| if request.path == "/v1/me/player/recently-played" && !serves.load(Ordering::SeqCst) { Reply::status(500) } else { None };
-    let mut host = Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Engine)), vault);
+    let mut host = Host::open(api, State::default(), Arc::new(|_, _, _| Err(Missing::Key)), vault);
     let whole = |host: &Host| host.state.library.home.ready().is_some_and(|home| home.note.is_none() && home.shelves.len() == 2);
     host.until("Home is whole", whole);
     assert_eq!(lately(&host), ["Aerodynamic", "Voyager"]);
@@ -701,6 +788,53 @@ fn a_library_that_failed_is_asked_for_again_and_says_so_while_it_loads() {
     let library = &host.state.library;
     assert_eq!(titles(library.playlists.ready().unwrap()), ["Mine", "Radar"]);
     assert_eq!(titles(library.albums.ready().unwrap()), ["Discovery", "Homework"]);
+}
+
+/// Each visit to Home sent the three parts that Spotify does answer once more, and it counts them.
+#[test]
+fn an_account_refused_for_hours_doesnt_make_every_visit_to_home_ask_for_the_rest() {
+    let mut host = Host::start(|request| if request.path == "/v1/me" { Reply::in_hours(10) } else { None });
+    host.rest();
+    let asked = |host: &Host| host.to("GET", "/v1/me/top/artists").len();
+    for _ in 0..3 {
+        host.show(Route::Home);
+        host.rest();
+    }
+    let visited = asked(&host);
+    // What did answer grows old all the same.
+    host.state.now += 601.0;
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!((visited, asked(&host)), (1, 2));
+}
+
+#[test]
+fn home_asks_for_a_refused_account_again_once_the_wait_is_over() {
+    let in_a_minute = || Reply::status(429).map(|reply| Reply { wait: 60, ..reply });
+    let mut host = Host::start(move |request| if request.path == "/v1/me" { in_a_minute() } else { None });
+    host.rest();
+    let asked = |host: &Host| host.to("GET", "/v1/me/top/artists").len();
+    host.state.now += 50.0;
+    host.show(Route::Home);
+    host.rest();
+    let early = asked(&host);
+    host.state.now += 11.0;
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!((early, asked(&host)), (1, 2));
+}
+
+/// The library notes both in one place, and Home is no older for a like that failed.
+#[test]
+fn a_like_spotify_refuses_doesnt_make_home_ask_for_the_library_again() {
+    let mut host = Host::start(|request| if request.method == "PUT" { Reply::status(500) } else { None });
+    host.rest();
+    host.send(Intent::SetLiked { uri: song_uri("One"), liked: true });
+    host.rest();
+    assert_eq!(host.to("PUT", "/v1/me/library").len(), 1);
+    host.show(Route::Home);
+    host.rest();
+    assert_eq!(host.to("GET", "/v1/me/top/artists").len(), 1);
 }
 
 #[test]
@@ -768,8 +902,7 @@ fn a_playlist_loads_page_after_page_and_its_second_copy_of_a_song_starts_where_i
     assert_eq!((page.more, page.loading), (false, false));
     assert_eq!((page.kind, page.title.as_str(), page.byline.as_str(), &page.note), (CollectionKind::Playlist, "Mine", "me", &None));
     // Two rows of one song are two rows.
-    let mut ids: Vec<u64> = page.entries.iter().map(|entry| entry.id).collect();
-    ids.dedup();
+    let ids: std::collections::HashSet<u64> = page.entries.iter().map(|entry| entry.id).collect();
     assert_eq!(ids.len(), 149);
     assert_eq!(page.entries[119].track.uri, page.entries[0].track.uri);
 
@@ -787,13 +920,17 @@ fn a_playlist_loads_page_after_page_and_its_second_copy_of_a_song_starts_where_i
 
 #[test]
 fn a_playlist_spotify_wont_list_says_so_and_still_plays() {
-    let mut host = Host::start(|request| if request.path == "/v1/me/player/devices" { devices(&[device("desk", true, false)]) } else { None });
+    let mut host = Host::start(|request| match request.path.as_str() {
+        "/v1/me/player/devices" => devices(&[device("desk", true, false)]),
+        path if path == format!("/v1/playlists/{}/items", id("Radar")) => Reply::status(404),
+        _ => None,
+    });
     host.until("the library", |host| host.state.library.home.ready().is_some());
     let uri = format!("spotify:playlist:{}", id("Radar"));
     host.show(Route::Playlist(id("Radar")));
 
-    // Known without asking: Development Mode lists songs only for the owner.
-    let page = host.collection(&uri).expect("a page at once");
+    host.rest();
+    let page = host.collection(&uri).expect("a page after Spotify refuses the tracks");
     assert!(page.entries.is_empty());
     assert_eq!(page.note.as_deref(), Some(catalog::UNLISTED));
     assert_eq!(page.byline, "spotify");
@@ -801,7 +938,7 @@ fn a_playlist_spotify_wont_list_says_so_and_still_plays() {
     host.send(Intent::Play(Play::Context { uri: uri.clone(), shuffled: true }));
     host.until("the start is sent", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
     let lines = host.lines();
-    assert!(!lines.iter().any(|line| line.contains("/items")), "{lines:#?}");
+    assert_eq!(host.to("GET", &format!("/v1/playlists/{}/items", id("Radar"))).len(), 1);
     // Shuffle is set on the device before the list starts.
     let shuffle = lines.iter().position(|line| line == &format!("PUT /v1/me/player/shuffle?{DESK}&state=true")).expect("shuffle");
     let play = lines.iter().position(|line| line == &format!("PUT /v1/me/player/play?{DESK}")).expect("play");
@@ -851,6 +988,44 @@ fn liked_songs_start_as_the_rows_around_the_song_and_as_a_list_when_the_collecti
     assert_eq!(host.message(), None);
 }
 
+/// Its button started the list from the top while a song of it played, instead of pausing it.
+#[test]
+fn liked_songs_know_that_it_is_they_that_play() {
+    let on = Arc::new(Mutex::new(("Liked3", serde_json::json!({ "type": "collection", "uri": "spotify:user:me:collection" }))));
+    let now = on.clone();
+    let mut host = Host::start(move |request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me/player") => {
+            let (song, context) = now.lock().unwrap().clone();
+            let mut body: Value = serde_json::from_str(&playing(&track(song, "DaftPunk", "Discovery"), true, 1_000).unwrap().body).unwrap();
+            body["context"] = context;
+            Reply::json(body.to_string())
+        }
+        ("GET", "/v1/me/tracks") => liked(request),
+        _ => None,
+    });
+    // Started somewhere else.
+    host.until("the song", |host| host.state.player.track.is_some() && host.settled());
+    assert_eq!(host.state.player.plays_from(Library::SONGS), Some(true));
+
+    // Started here at one of its rows, which go as a list. Spotify says nothing of where that is from.
+    *on.lock().unwrap() = ("Liked5", Value::Null);
+    host.show(Route::Songs);
+    host.until("the rows", |host| host.collection(Library::SONGS).is_some());
+    let row = host.collection(Library::SONGS).unwrap().entries[5].track.clone();
+    host.send(Intent::Play(Play::InContext { context: Library::SONGS.into(), track: row, index: Some(5) }));
+    host.until("the start is answered", |host| host.to("PUT", "/v1/me/player/play").len() == 1 && host.settled());
+    host.state.now += 1.0;
+    host.until("it plays", |host| host.state.player.transport.playback == Playback::Playing && host.settled());
+    assert_eq!(host.state.player.plays_from(Library::SONGS), Some(true));
+    // The next of them is one as well, and another song isn't.
+    for (song, expected) in [("Liked6", Some(true)), ("Voyager", None)] {
+        *on.lock().unwrap() = (song, Value::Null);
+        host.state.now += 30.0;
+        host.until("the next look", |host| host.state.player.track.as_ref().is_some_and(|track| track.name == song));
+        assert_eq!(host.state.player.plays_from(Library::SONGS), expected, "{song}");
+    }
+}
+
 #[test]
 fn an_album_starts_at_the_pressed_track_and_an_artists_songs_go_as_a_list() {
     let mut host = Host::start(|request| {
@@ -882,7 +1057,7 @@ fn an_album_starts_at_the_pressed_track_and_an_artists_songs_go_as_a_list() {
     assert_eq!(page.entries[1].track.album.as_ref().map(|album| album.name.as_str()), Some("Discovery"));
     host.send(Intent::Play(Play::InContext { context: album.clone(), track: page.entries[1].track.clone(), index: Some(1) }));
     host.until("the album start", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
-    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "context_uri": album, "offset": { "position": 1 } }));
+    assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "context_uri": album, "offset": { "uri": song_uri("Two") } }));
 
     let artist = format!("spotify:artist:{}", id("DaftPunk"));
     host.show(Route::Artist(id("DaftPunk")));
@@ -1142,10 +1317,7 @@ fn a_picked_song_stays_on_the_bar_until_spotify_has_it_and_not_for_ever() {
         "/v1/me/player/devices" => devices(&[device("desk", true, false)]),
         _ => None,
     });
-    let pick = |name: &str| {
-        let song: tint_web::Track = serde_json::from_str(&track(name, "DaftPunk", "Discovery")).unwrap();
-        Intent::Play(Play::Track(catalog::track(&song)))
-    };
+    let pick = |name: &str| Intent::Play(Play::Track(here::song(name)));
     let shown = |host: &Host| host.state.player.track.as_ref().map(|track| track.name.clone());
     host.until("the song", |host| host.state.player.track.is_some() && host.settled());
     assert_eq!((shown(&host).as_deref(), host.state.player.generation), (Some("Voyager"), 1));
@@ -1195,16 +1367,123 @@ fn a_device_that_plays_what_has_no_name_is_looked_at_as_often_as_one_with_a_song
 #[test]
 fn a_home_that_was_left_open_is_read_again_when_the_window_is_back_in_view() {
     let mut host = Host::start(|_| None);
-    let asked = |host: &Host| host.to("GET", "/v1/me/player/recently-played").len();
     host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
     for (away, times) in [(300.0, 1), (301.0, 2), (300.0, 2)] {
         host.state.visible = false;
         host.session.poll(&mut host.state);
         host.state.now += away;
         host.state.visible = true;
-        host.until("the window back in view", |host| asked(host) == times && host.settled());
+        host.until("the window back in view", |host| libraries(host) == times && host.settled());
         assert!(matches!(host.state.library.home, Loadable::Ready(_)), "what was there stays until then");
     }
+}
+
+/// How often the library was asked for: Home's history is one of its requests, and no other page's.
+fn libraries(host: &Host) -> usize {
+    host.to("GET", "/v1/me/player/recently-played").len()
+}
+
+/// A few frames of the window, long enough for a request that was started to arrive.
+fn frames(host: &mut Host) {
+    for _ in 0..3 {
+        host.session.poll(&mut host.state);
+        host.rest();
+    }
+}
+
+/// The window is out of view for a little longer than Home keeps, and comes back.
+fn away(host: &mut Host) {
+    host.state.visible = false;
+    host.session.poll(&mut host.state);
+    host.state.now += 601.0;
+    host.state.visible = true;
+    frames(host);
+}
+
+/// The library is a request for each fifty albums, and under the player nobody sees it.
+#[test]
+fn a_home_under_the_player_is_read_again_once_it_is_seen() {
+    for over in [Surface::NowPlaying, Surface::Lyrics] {
+        let mut host = Host::start(|_| None);
+        host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+        host.state.nav.show(over);
+        away(&mut host);
+        away(&mut host);
+        assert_eq!(libraries(&host), 1, "read under {over:?}");
+        // Two returns are owed one reading, and it is asked for once.
+        host.state.nav.back();
+        frames(&mut host);
+        assert_eq!(libraries(&host), 2, "{over:?} was closed");
+        frames(&mut host);
+        assert_eq!(libraries(&host), 2, "{over:?} was closed a while ago");
+        // Only a return of the window asks: a player opened and closed is no reason, however old Home is.
+        host.state.now += 601.0;
+        host.state.nav.show(over);
+        frames(&mut host);
+        host.state.nav.back();
+        frames(&mut host);
+        assert_eq!(libraries(&host), 2, "{over:?} was opened and closed in view");
+    }
+}
+
+/// YouTube Music's pages have a Home of their own, which is where that service always is.
+#[test]
+fn a_home_behind_youtube_music_is_read_again_once_it_is_seen() {
+    let mut host = Host::start(|_| None);
+    host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+    host.state.nav.show_service(Service::YouTubeMusic);
+    host.send(Intent::Show { service: Service::YouTubeMusic, route: Route::Home });
+    away(&mut host);
+    away(&mut host);
+    assert_eq!(libraries(&host), 1);
+    host.state.nav.show_service(Service::Spotify);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
+    // The window says which page it shows after the same frame's poll.
+    host.show(Route::Home);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
+}
+
+#[test]
+fn a_home_under_the_player_is_read_again_after_a_sleep_once_it_is_seen() {
+    let mut host = Host::start(|_| None);
+    host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+    let sleep = |host: &mut Host| {
+        host.send(Intent::Sleep(true));
+        host.state.now += 601.0;
+        host.send(Intent::Sleep(false));
+        frames(host);
+    };
+    host.state.nav.show(Surface::NowPlaying);
+    sleep(&mut host);
+    assert_eq!(libraries(&host), 1);
+    host.state.nav.back();
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
+    // In view it is read at once, as before.
+    sleep(&mut host);
+    assert_eq!(libraries(&host), 3);
+}
+
+/// Another page over the one that was owed: Home is read when it is gone to, as an old one always is.
+#[test]
+fn a_home_left_under_the_player_for_another_page_is_read_again_once() {
+    let mut host = Host::start(|_| None);
+    host.until("the library", |host| matches!(host.state.library.home, Loadable::Ready(_)) && host.settled());
+    host.state.nav.show(Surface::NowPlaying);
+    away(&mut host);
+    let list = Route::Playlist(id("Mine"));
+    host.state.nav.push(list.clone());
+    host.session.poll(&mut host.state);
+    host.show(list);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 1);
+    host.state.nav.back();
+    host.session.poll(&mut host.state);
+    host.show(Route::Home);
+    frames(&mut host);
+    assert_eq!(libraries(&host), 2);
 }
 
 /// An account that has played nothing, so that there is no last song to offer.
@@ -1225,8 +1504,7 @@ fn with_no_device_and_no_history_the_transport_is_off_and_a_start_says_why() {
     host.send(Intent::Transport(Command::TogglePlayPause));
     assert_eq!(host.session.wake_at(), Some(10.0));
 
-    let song: tint_web::Track = serde_json::from_str(&track("Voyager", "DaftPunk", "Discovery")).unwrap();
-    host.send(Intent::Play(Play::Track(catalog::track(&song))));
+    host.send(Intent::Play(Play::Track(here::song("Voyager"))));
     assert_eq!(host.state.player.transport.playback, Playback::Loading);
     host.until("the refusal", |host| host.message().is_some());
     assert!(host.message().unwrap().starts_with("No Spotify device is active."), "{:?}", host.message());
@@ -1243,8 +1521,7 @@ fn with_no_device_and_no_history_the_transport_is_off_and_a_start_says_why() {
 fn a_start_goes_to_the_only_device_when_none_is_active() {
     let mut host = Host::start(|request| if request.path == "/v1/me/player/devices" { devices(&[device("kitchen", false, false), device("car", false, true)]) } else { None });
     host.until("the first look", Host::settled);
-    let song: tint_web::Track = serde_json::from_str(&track("Voyager", "DaftPunk", "Discovery")).unwrap();
-    host.send(Intent::Play(Play::Track(catalog::track(&song))));
+    host.send(Intent::Play(Play::Track(here::song("Voyager"))));
     host.until("the start is sent", |host| host.to("PUT", "/v1/me/player/play").len() == 1);
     let start = &host.to("PUT", "/v1/me/player/play")[0];
     assert_eq!(start.line(), "PUT /v1/me/player/play?device_id=kitchen");
@@ -1274,6 +1551,9 @@ fn a_start_goes_to_the_active_device_at_once_and_shuffle_only_when_it_changes() 
         (list(true), vec![format!("{shuffle}true"), play.to_owned()]),
         (list(true), vec![play.to_owned()]),
         (list(false), vec![format!("{shuffle}false"), play.to_owned()]),
+        // A page's Shuffle is for its own list. The next one goes in order again.
+        (list(true), vec![format!("{shuffle}true"), play.to_owned()]),
+        (Play::Track(here::song("Aerodynamic")), vec![format!("{shuffle}false"), play.to_owned()]),
     ] {
         host.send(Intent::Play(pressed.clone()));
         host.until("the start is answered", |host| to_player(host).len() >= before + expected.len() && host.settled());
@@ -1282,6 +1562,26 @@ fn a_start_goes_to_the_active_device_at_once_and_shuffle_only_when_it_changes() 
         before += expected.len();
     }
     assert_eq!(host.to("PUT", "/v1/me/player/play")[0].json(), serde_json::json!({ "uris": [song_uri("Aerodynamic")] }));
+}
+
+/// Spotify may refuse to end a page's shuffle along with the start that ends it. The next one ends it then.
+#[test]
+fn a_page_whose_shuffle_could_not_be_ended_is_remembered() {
+    let (shuffled, refuses) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (device, refused) = (shuffling(shuffled.clone()), refuses.clone());
+    let mut host = Host::start(move |request| if request.method == "PUT" && refused.load(Ordering::SeqCst) { Reply::status(500) } else { device(request) });
+    host.until("the song", |host| host.state.player.track.is_some() && host.settled());
+    let start = |host: &mut Host, play: Play| {
+        let before = host.to("PUT", "/v1/me/player/play").len();
+        host.send(Intent::Play(play));
+        host.until("the start is answered", |host| host.to("PUT", "/v1/me/player/play").len() > before && host.settled());
+        shuffled.load(Ordering::SeqCst)
+    };
+    assert!(start(&mut host, Play::Context { uri: format!("spotify:album:{}", id("Discovery")), shuffled: true }));
+    refuses.store(true, Ordering::SeqCst);
+    assert!(start(&mut host, Play::Track(here::song("Aerodynamic"))));
+    refuses.store(false, Ordering::SeqCst);
+    assert!(!start(&mut host, Play::Track(here::song("Aerodynamic"))));
 }
 
 /// A phone that was put away since the last look is woken for it, and told how to shuffle anew.
@@ -1653,14 +1953,12 @@ fn devices_are_listed_and_only_one_that_takes_commands_can_be_moved_to() {
     assert_eq!(host.state.connect.transferring, None);
     host.send(Intent::Transfer { device: "phone".into() });
     assert_eq!(host.state.connect.transferring.as_deref(), Some("phone"));
-    host.until("the move is answered", |host| host.state.connect.loading);
-    // The rows stay while the list is asked for again, and the move is under way until it is there.
+    host.until("the move is answered", |host| host.to("PUT", "/v1/me/player").len() == 1 && host.settled());
+    // The rows stay, and the move is under way until the list says that it is there.
     assert_eq!((host.state.connect.devices.len(), host.state.connect.transferring.as_deref()), (3, Some("phone")));
-    host.until("the list again", |host| host.to("GET", "/v1/me/player/devices").len() == 2 && !host.state.connect.loading);
     let moves = host.to("PUT", "/v1/me/player");
     assert_eq!(moves.len(), 1);
     assert_eq!(moves[0].json(), serde_json::json!({ "device_ids": ["phone"], "play": false }));
-    assert_eq!(host.state.connect.transferring, None);
 }
 
 #[test]
@@ -1672,8 +1970,7 @@ fn a_queue_answered_after_its_panel_closed_isnt_shown_and_a_queued_song_starts_t
         "/v1/me/player/devices" => devices(&[device("desk", true, false)]),
         "/v1/me/player/queue" => {
             held.wait();
-            let next = [track("Aerodynamic", "DaftPunk", "Discovery"), track("Teardrop", "MassiveAttack", "Mezzanine")];
-            Reply::json(format!(r#"{{"currently_playing":{},"queue":[{}]}}"#, track("Voyager", "DaftPunk", "Discovery"), next.join(",")))
+            queue("Voyager", &["Aerodynamic", "Teardrop"])
         }
         _ => None,
     });
@@ -1718,6 +2015,64 @@ fn a_queue_answered_after_its_panel_closed_isnt_shown_and_a_queued_song_starts_t
     }
 }
 
+/// Pressed, and the panel was closed before Spotify had answered: nobody was told that it came to nothing.
+#[test]
+fn a_song_or_a_device_that_is_refused_after_its_panel_was_closed_is_told_of() {
+    let presses = [
+        (ConnectSection::Queue, Intent::PlayQueued { position: 1 }, "Spotify returned HTTP 500. Try again."),
+        (ConnectSection::Devices, Intent::Transfer { device: "phone".into() }, UNREACHED),
+    ];
+    for (section, press, words) in presses {
+        let gate = Gate::default();
+        let held = gate.clone();
+        let mut host = Host::start(move |request| match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/v1/me/player") => playing(&track("Voyager", "DaftPunk", "Discovery"), true, 30_000),
+            ("GET", "/v1/me/player/devices") => devices(&[device("desk", true, false), device("phone", false, false)]),
+            ("GET", "/v1/me/player/queue") => queue("Voyager", &["Aerodynamic", "Teardrop"]),
+            ("PUT", _) => {
+                held.wait();
+                Reply::status(500)
+            }
+            _ => None,
+        });
+        host.until("the device", |host| host.state.player.track.is_some() && host.settled());
+        host.state.toolbar.open = Some(section);
+        host.until("the panel", |host| !host.state.connect.loading && host.state.connect.queue.len() + host.state.connect.devices.len() == 2);
+        host.send(press);
+        host.until("it is sent", |host| host.lines().iter().any(|line| line.starts_with("PUT ")));
+        host.state.toolbar.open = None;
+        host.session.poll(&mut host.state);
+        gate.open();
+        host.until("the answer", |host| host.settled());
+        assert_eq!(host.message(), Some(words), "{section:?}");
+    }
+}
+
+const UNREACHED: &str = "Couldn't switch to that device. Check that it is on and try again.";
+
+/// Spotify answered 500 for a computer that was on. In place of the list there was "Spotify returned HTTP 500", with a
+/// button that had nothing to do with it.
+#[test]
+fn a_device_that_cant_be_reached_is_told_of_over_the_list_and_another_can_be_picked() {
+    let mut host = Host::start(|request| match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/v1/me/player") => playing(&track("Voyager", "DaftPunk", "Discovery"), true, 30_000),
+        ("GET", "/v1/me/player/devices") => devices(&[device("desk", true, false), device("laptop", false, false), device("phone", false, false)]),
+        ("PUT", "/v1/me/player") if request.json()["device_ids"][0] == "laptop" => Reply::status(500),
+        _ => None,
+    });
+    host.until("the device", |host| host.state.player.track.is_some() && host.settled());
+    host.state.toolbar.open = Some(ConnectSection::Devices);
+    host.until("the list", |host| host.state.connect.devices.len() == 3 && !host.state.connect.loading);
+    host.send(Intent::Transfer { device: "laptop".into() });
+    host.until("the answer", |host| host.state.connect.transferring.is_none() && host.settled());
+    assert_eq!((host.state.connect.error.as_deref(), host.state.connect.devices.len(), host.message()), (Some(UNREACHED), 3, None));
+
+    host.send(Intent::Transfer { device: "phone".into() });
+    assert_eq!((host.state.connect.error.as_deref(), host.state.connect.transferring.as_deref()), (None, Some("phone")));
+    host.until("the move", |host| host.to("PUT", "/v1/me/player").len() == 2 && !host.state.connect.loading && host.settled());
+    assert_eq!(host.state.connect.error, None);
+}
+
 /// Spotify's own state follows a command a moment later, so a panel asked for right
 /// behind the command shows how it was before.
 #[test]
@@ -1732,10 +2087,7 @@ fn an_open_panel_is_asked_for_again_once_spotify_has_done_what_it_was_told() {
                 Some(Reply { body: reply.body.replace("desk", active), ..reply })
             }
             "/v1/me/player/devices" => devices(&[device("desk", active == "desk", false), device("phone", active == "phone", false)]),
-            "/v1/me/player/queue" => {
-                let next = track(if song == "Voyager" { "Aerodynamic" } else { "Windowlicker" }, "DaftPunk", "Discovery");
-                Reply::json(format!(r#"{{"currently_playing":{},"queue":[{next}]}}"#, track(song, "DaftPunk", "Discovery")))
-            }
+            "/v1/me/player/queue" => queue(song, &[if song == "Voyager" { "Aerodynamic" } else { "Windowlicker" }]),
             _ => None,
         }
     });
@@ -1754,7 +2106,7 @@ fn an_open_panel_is_asked_for_again_once_spotify_has_done_what_it_was_told() {
     host.state.toolbar.open = Some(ConnectSection::Devices);
     host.until("the devices", |host| active(host).as_deref() == Some("desk"));
     host.send(Intent::Transfer { device: "phone".into() });
-    host.until("the move is answered", |host| host.to("GET", "/v1/me/player/devices").len() == 2 && !host.state.connect.loading && host.settled());
+    host.until("the move is answered", |host| host.to("PUT", "/v1/me/player").len() == 1 && host.settled());
     assert_eq!(active(&host).as_deref(), Some("desk"), "the music is still on its way");
     now.lock().unwrap().1 = "phone";
     host.state.now = 2.0;
@@ -1762,6 +2114,14 @@ fn an_open_panel_is_asked_for_again_once_spotify_has_done_what_it_was_told() {
 }
 
 // MARK: Covers
+
+/// Covers that come from `Pictures`, and a window that has none yet.
+fn covering() -> (Covers, Pictures, Receiver<()>, State) {
+    let (wake, woken) = waker();
+    let pictures = Pictures::default();
+    let source = pictures.clone();
+    (Covers::new(move || source.clone(), wake), pictures, woken, State::default())
+}
 
 fn until(woken: &Receiver<()>, what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1773,11 +2133,7 @@ fn until(woken: &Receiver<()>, what: &str, mut done: impl FnMut() -> bool) {
 
 #[test]
 fn a_missed_cover_is_fetched_at_the_size_it_is_drawn_and_a_broken_one_is_left_alone_for_a_while() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     state.art.set_density(2.0);
     let images: Vec<tint_web::Image> = serde_json::from_str(IMAGES).unwrap();
     let cover = catalog::art(&images).unwrap();
@@ -1805,8 +2161,7 @@ fn a_missed_cover_is_fetched_at_the_size_it_is_drawn_and_a_broken_one_is_left_al
     assert_eq!(pictures.asked(), ["https://covers.test/300", "https://covers.test/640"]);
 
     // The playing song's cover is also read for the backdrop's colours.
-    let song: tint_web::Track = serde_json::from_str(&track("Voyager", "DaftPunk", "Discovery")).unwrap();
-    state.player.track = Some(catalog::track(&song));
+    state.player.track = Some(here::song("Voyager"));
     until(&woken, "the colours", || {
         covers.poll(&mut state);
         state.art.palette(&cover).is_some()
@@ -1836,11 +2191,7 @@ fn a_missed_cover_is_fetched_at_the_size_it_is_drawn_and_a_broken_one_is_left_al
 
 #[test]
 fn a_cover_scrolled_past_before_it_arrived_is_no_longer_waited_for() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     let (shown, passed) = (ArtId::from("https://covers.test/shown"), ArtId::from("https://covers.test/slow"));
     assert!(state.art.get(&shown, 40.0).is_none());
     until(&woken, "the cover that stays", || {
@@ -1884,11 +2235,7 @@ fn a_cover_scrolled_past_before_it_arrived_is_no_longer_waited_for() {
 /// Each view is of the whole page.
 #[test]
 fn covers_that_come_one_after_another_share_a_view() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     let of = |name: &str| ArtId::from(format!("https://covers.test/{name}").as_str());
     let (first, second, third, slow) = (of("first"), of("second"), of("third"), of("slow"));
     // A page with four covers, one of which takes its time.
@@ -1936,11 +2283,7 @@ fn covers_that_come_one_after_another_share_a_view() {
 /// again, and be built again for the answer, for as long as it was open.
 #[test]
 fn a_cover_drawn_larger_than_any_is_decoded_is_asked_for_once() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, _, woken, mut state) = covering();
     state.art.set_density(2.0);
     let cover = ArtId::from("https://covers.test/large");
     until(&woken, "the cover", || {
@@ -1957,11 +2300,7 @@ fn a_cover_drawn_larger_than_any_is_decoded_is_asked_for_once() {
 /// Nothing on the screen asks for it yet.
 #[test]
 fn the_next_songs_cover_is_ready_as_large_as_the_one_that_is_on_and_its_colours_with_it() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     let cover = |name: &str| ArtId::from(format!("https://covers.test/{name}").as_str());
     let (on, next, slow) = (cover("on"), cover("next"), cover("slow"));
     state.player.track = Some(tint_ui::model::Track { art: Some(on.clone()), ..here::song("Voyager") });
@@ -2000,11 +2339,7 @@ fn the_next_songs_cover_is_ready_as_large_as_the_one_that_is_on_and_its_colours_
 /// They come while the window is made.
 #[test]
 fn covers_that_were_got_ready_are_in_the_first_picture_and_the_ones_it_has_no_use_for_are_let_go() {
-    let (wake, woken) = waker();
-    let pictures = Pictures::default();
-    let source = pictures.clone();
-    let mut covers = Covers::new(move || source.clone(), wake);
-    let mut state = State::default();
+    let (mut covers, pictures, woken, mut state) = covering();
     let cover = |name: &str| ArtId::from(format!("https://covers.test/{name}").as_str());
     let (tile, row, slow) = (cover("tile"), cover("row"), cover("slow"));
     covers.prepare(vec![(tile.clone(), 300), (row.clone(), 80), (slow.clone(), 80)]);
@@ -2021,6 +2356,69 @@ fn covers_that_were_got_ready_are_in_the_first_picture_and_the_ones_it_has_no_us
     }
     assert_eq!(pictures.asked().len(), 3, "nothing is asked for twice");
     pictures.hold.open();
+}
+
+/// Both are read from the one address the engine names, and both are asked for in the same poll.
+#[test]
+fn the_playing_songs_cover_and_its_colours_come_of_one_download() {
+    let folder = std::env::temp_dir().join(format!("tint-rune-one-download-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let (wake, woken) = waker();
+    let pictures = Pictures::default();
+    // Kept on the disk, as the app keeps them.
+    let (source, kept) = (pictures.clone(), folder.clone());
+    let mut covers = Covers::new(move || DiskCache::new(source.clone(), kept.clone()), wake);
+    let mut state = State::default();
+    let cover = ArtId::from("https://covers.test/slow");
+    state.player.track = Some(tint_ui::model::Track { art: Some(cover.clone()), ..here::song("Voyager") });
+    assert!(state.art.get(&cover, 48.0).is_none());
+    covers.poll(&mut state);
+    until(&woken, "the download has begun", || !pictures.asked().is_empty());
+    // Time for a second one to begin as well.
+    std::thread::sleep(Duration::from_millis(200));
+    pictures.hold.open();
+    until(&woken, "the cover and its colours", || {
+        covers.poll(&mut state);
+        state.art.side(&cover) == Some(48) && state.art.palette(&cover).is_some()
+    });
+    assert_eq!(pictures.asked(), ["https://covers.test/slow"]);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The cover and the colours wait for one download, and neither may be left waiting for it.
+#[test]
+fn a_download_that_fails_or_panics_leaves_neither_the_cover_nor_its_colours_waiting() {
+    struct Bad(Pictures);
+    impl Fetch for Bad {
+        fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+            let came = self.0.fetch(url);
+            // The first two come to nothing, so whether both shared a download or had one each.
+            if self.0.asked().len() > 2 {
+                return Ok(PICTURE.to_vec());
+            }
+            if url.contains("panics") { panic!("made up") } else { came }
+        }
+    }
+    for name in ["slow-broken", "slow-panics"] {
+        let (wake, woken) = waker();
+        let pictures = Pictures::default();
+        let source = pictures.clone();
+        let mut covers = Covers::new(move || Bad(source), wake);
+        let mut state = State::default();
+        let cover = ArtId::from(format!("https://covers.test/{name}").as_str());
+        state.player.track = Some(tint_ui::model::Track { art: Some(cover.clone()), ..here::song("Voyager") });
+        assert!(state.art.get(&cover, 48.0).is_none());
+        covers.poll(&mut state);
+        until(&woken, "the download has begun", || !pictures.asked().is_empty());
+        pictures.hold.open();
+        // Both are told, and after the pause both are tried again.
+        until(&woken, "the cover and its colours", || {
+            state.now += 31.0;
+            let _ = state.art.get(&cover, 48.0);
+            covers.poll(&mut state);
+            state.art.side(&cover) == Some(48) && state.art.palette(&cover).is_some()
+        });
+    }
 }
 
 /// A dropped connection says nothing about the colours a cover has.

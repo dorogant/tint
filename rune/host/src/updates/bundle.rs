@@ -125,11 +125,27 @@ fn said(path: &Path) -> Retained<NSString> {
 /// permissions and seal.
 fn unpack(archive: &Path, staging: &Path) -> Result<PathBuf, Problem> {
     let folder = staging.join("Unpacked");
-    if !ran(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(archive).arg(&folder)) {
-        return Err(Problem::Damaged);
-    }
+    unpacked(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(archive).arg(&folder))?;
     let mut unpacked = fs::read_dir(&folder).map_err(|_| Problem::Damaged)?.flatten().map(|entry| entry.path());
     unpacked.find(|path| is_app(path)).ok_or(Problem::Damaged)
+}
+
+/// Has a program of the system's unpack an archive.
+pub fn unpacked(unpacker: &mut Command) -> Result<(), Problem> {
+    match quiet(unpacker).stderr(Stdio::piped()).output() {
+        Ok(told) if told.status.success() => Ok(()),
+        Ok(told) if is_full(&String::from_utf8_lossy(&told.stderr)) => Err(Problem::NoRoom),
+        _ => Err(Problem::Damaged),
+    }
+}
+
+/// What ditto or tar said means that the disk is full. They end with 1 whatever went wrong.
+fn is_full(said: &str) -> bool {
+    [libc::ENOSPC, libc::EDQUOT].iter().any(|&code| {
+        // SAFETY: the system's own words for a number, copied before anything else is asked.
+        let words = unsafe { std::ffi::CStr::from_ptr(libc::strerror(code)) };
+        said.contains(&*words.to_string_lossy())
+    })
 }
 
 /// This Mac's system, as it calls itself: a program is told an older number than the real
@@ -175,4 +191,15 @@ fn quiet(command: &mut Command) -> &mut Command {
 
 fn ran(command: &mut Command) -> bool {
     quiet(command).status().is_ok_and(|status| status.success())
+}
+
+#[cfg(test)]
+mod tests {
+    /// As ditto said it on a disk of 3 MB and tar on one of 16, and then ditto of an archive that ends too soon.
+    #[test]
+    fn a_full_disk_is_told_from_a_broken_archive() {
+        assert!(super::is_full("ditto: /Volumes/Small/Unpacked/big: No space left on device\nditto: Couldn't read pkzip signature."));
+        assert!(super::is_full("soloist: Write failed: No space left on device\ntar: Error exit delayed from previous errors.\n"));
+        assert!(!super::is_full("ditto: Couldn't read pkzip signature."));
+    }
 }

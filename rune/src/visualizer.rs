@@ -8,6 +8,7 @@
 
 use crate::app::{State, Tint};
 use crate::backdrop::SpectrumFrame;
+use crate::motion::sprung;
 use crate::player::progress::Played;
 use crate::settings::{Shape as Kind, Style};
 use crate::theme::{BLACK, WHITE, accent};
@@ -16,6 +17,7 @@ use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 use tint_song::BANDS;
+use tint_song::beat::BeatDetector;
 
 /// One level per band of the spectrum, bass first, 0 to 1.
 type Levels = [f32; BANDS];
@@ -37,10 +39,13 @@ pub(crate) struct Reading {
     up: f32,
     /// Seconds since it leapt.
     leapt: f32,
+    /// How near a hand is to the ring, 0 to 1, and in what direction from its middle, in radians. It swells out there.
+    near: f32,
+    toward: f32,
 }
 
 impl Reading {
-    const REST: Reading = Reading { levels: [0.0; BANDS], bands: [0.0; BANDS], flow: 0.0, awake: 0.0, hears: 0.0, up: 1.0, leapt: CALM };
+    const REST: Reading = Reading { levels: [0.0; BANDS], bands: [0.0; BANDS], flow: 0.0, awake: 0.0, hears: 0.0, up: 1.0, leapt: CALM, near: 0.0, toward: 0.0 };
 
     /// How loud the song is round a frequency, 0 to 1 over the analyzer's `RANGE`. It hears from
     /// 40 Hz to 16 kHz. Past either end the last band dies away, as a song's own ends do.
@@ -66,6 +71,11 @@ struct Dial {
     unseen: Cell<bool>,
     /// Where the ring's height is on its way to, and how fast.
     stands: Cell<(f32, f32)>,
+    /// Where in the window the pointer is on the page with the disc, and that one's middle and radius there.
+    hand: Cell<Option<[f32; 2]>>,
+    disc: Cell<Option<([f32; 2], f32)>>,
+    /// How fast `near` and `toward` change, and whether either does.
+    leans: Cell<([f32; 2], bool)>,
     rev: LiveRev,
 }
 
@@ -79,7 +89,7 @@ impl Default for Meter {
         let silence = Cell::new(f32::INFINITY);
         let (now, heard, pace) = (Cell::new(Reading::REST), Cell::new(([0.0; BANDS], [0.0; BANDS])), Cell::new(0.5));
         let stands = Cell::new((1.0, 0.0));
-        Meter(Rc::new(Dial { now, heard, pace, silence, unseen: Cell::default(), stands, rev: LiveRev::new() }))
+        Meter(Rc::new(Dial { now, heard, pace, silence, unseen: Cell::default(), stands, hand: Cell::default(), disc: Cell::default(), leans: Cell::default(), rev: LiveRev::new() }))
     }
 }
 
@@ -92,7 +102,73 @@ const THERE: f32 = 0.002;
 /// How long the ring takes to be calm again after it leapt, in seconds.
 const CALM: f32 = 0.7;
 
+/// The hand is felt from so many of the disc's radii away, and in full from the second of these on. In the disc's
+/// middle it is in no direction from there: the ring lets go of it between the last two.
+const FELT: [f32; 2] = [2.05, 1.16];
+const LOST: [f32; 2] = [0.18, 0.62];
+
+/// `angle` less whole turns, the short way round.
+fn turned(angle: f32) -> f32 {
+    angle - TAU * (angle / TAU).round()
+}
+
 impl Meter {
+    /// The pointer is there in the window, on the page with the disc, or it isn't on that any more. Whoever plays
+    /// nothing has no picture drawn for the ring, so it is asked for here.
+    pub(crate) fn hand(&self, at: Option<[f32; 2]>) {
+        self.0.hand.set(at);
+        if self.feels().0 > 0.0 || self.0.now.get().near > 0.0 {
+            self.0.rev.bump();
+        }
+    }
+
+    /// Where the disc's middle is in the window, and its radius, if there is one.
+    pub(crate) fn stands_round(&self, disc: Option<([f32; 2], f32)>) {
+        self.0.disc.set(disc);
+        if disc.is_none() {
+            self.0.hand.take();
+        }
+    }
+
+    /// How near the hand is and in what direction, as `Reading` has it once it is there.
+    fn feels(&self) -> (f32, f32) {
+        let (Some([x, y]), Some(([left, top], radius))) = (self.0.hand.get(), self.0.disc.get()) else { return (0.0, 0.0) };
+        let (across, down) = (x - left, y - top);
+        let far = across.hypot(down) / radius.max(1.0);
+        (BeatDetector::smoothstep(FELT[0], FELT[1], far) * BeatDetector::smoothstep(LOST[0], LOST[1], far), down.atan2(across))
+    }
+
+    /// Whether the ring is still on its way to where the hand is, or back from there.
+    pub(crate) fn leans(&self) -> bool {
+        self.0.leans.get().1
+    }
+
+    /// What of the light on the disc's rim gathers on one side: towards where, and how much of it.
+    pub(crate) fn side(&self) -> [f32; 3] {
+        let Reading { near, toward, .. } = self.0.now.get();
+        [toward.cos(), toward.sin(), near.clamp(0.0, 1.0)]
+    }
+
+    /// Has the ring follow the hand for `dt` seconds. True while it isn't there.
+    fn lean(&self, now: &mut Reading, dt: f32, still: bool) -> bool {
+        let (near, at) = if still { (0.0, 0.0) } else { self.feels() };
+        let ([mut nears, mut turns], _) = self.0.leans.get();
+        if near > 0.0 && now.near < 0.03 {
+            // It rises where the hand is, and doesn't go round to there first.
+            (now.toward, turns) = (at, 0.0);
+        }
+        let toward = if near > 0.0 { now.toward + turned(at - now.toward) } else { now.toward };
+        [now.near, nears] = sprung([now.near, nears], near, 0.28, 1.0, dt);
+        [now.toward, turns] = sprung([now.toward, turns], toward, 0.18, 0.88, dt);
+        let there = |at: f32, goal: f32, goes: f32| (at - goal).abs() < THERE && goes.abs() < 5.0 * THERE;
+        let moves = !still && !(there(now.near, near, nears) && there(now.toward, toward, turns));
+        if !moves {
+            (now.near, now.toward, nears, turns) = (near, turned(toward), 0.0, 0.0);
+        }
+        self.0.leans.set(([nears, turns], moves));
+        moves
+    }
+
     /// The disc turns over, and the ring round it lies down.
     pub(crate) fn falls(&self) {
         self.0.stands.set((0.0, self.0.stands.get().1));
@@ -141,16 +217,13 @@ impl Meter {
         now.hears += (hears - now.hears) * ease(5.0);
         now.flow += f64::from(dt * now.awake * if hearing { dial.pace.get() } else { 0.6 });
         let (goal_up, mut rises) = dial.stands.get();
-        let pull = std::f32::consts::TAU / 0.36;
-        for _ in 0..4 {
-            rises += (pull * pull * (goal_up - now.up) - 1.64 * pull * rises) * dt / 4.0;
-            now.up += rises * dt / 4.0;
-        }
+        [now.up, rises] = sprung([now.up, rises], goal_up, 0.36, 0.82, dt);
         let stands = (now.up - goal_up).abs() < THERE && rises.abs() < THERE;
         if stands {
             (now.up, rises) = (goal_up, 0.0);
         }
         now.leapt = (now.leapt + dt).min(CALM);
+        let leans = self.lean(&mut now, dt, still);
         dial.stands.set((goal_up, rises));
         let near = |shown: &Levels, goal: &Levels| shown.iter().zip(goal).all(|(shown, goal)| (goal - shown).abs() < THERE);
         let arrived = stands
@@ -159,10 +232,10 @@ impl Meter {
             && near(&now.bands, &loud)
             && (awake - now.awake).abs() < THERE
             && (hears - now.hears).abs() < THERE;
-        let moving = !still && (alive || !arrived);
+        let moving = !still && (alive || !arrived || leans);
         if !moving {
             // To the exact value, so a meter at rest is the same every time it is looked at.
-            now = Reading { flow: before.flow, ..Reading::REST };
+            now = Reading { flow: before.flow, near: now.near, toward: now.toward, ..Reading::REST };
             dial.stands.set((1.0, 0.0));
         }
         if now != before {
@@ -177,6 +250,11 @@ impl Meter {
         if self.0.unseen.take() {
             self.0.rev.bump();
         }
+    }
+
+    /// Half the height of each of the bars beside what plays (`sounding`), on the 24 points of a glyph.
+    pub(crate) fn bars(&self) -> [f32; 6] {
+        tall(&self.0.now.get())
     }
 
     /// A shape drawn from the meter now and again whenever it moves, in the
@@ -220,9 +298,9 @@ pub(crate) fn ring(app: &Tint, diameter: f32) -> El {
     let ring = app.meter.canvas(move |size, now, shape| {
         let levels = leaping(now, voiced(now, gain));
         match kind {
-            Kind::Rays => radial_rays(size, &levels, tints, shape),
-            Kind::Bars => radial_bars(size, &levels, tints, shape),
-            Kind::Wave => halo(size, &levels, now.flow, tints, shape),
+            Kind::Rays => radial_rays(size, &levels, now, tints, shape),
+            Kind::Bars => radial_bars(size, &levels, now, tints, shape),
+            Kind::Wave => halo(size, &levels, now, tints, shape),
         }
     });
     ring.key("visualizer-ring").size(side, side)
@@ -329,6 +407,15 @@ fn leaping(now: &Reading, mut levels: Levels) -> Levels {
     levels
 }
 
+/// How much further the ring stands out at `angle` for the hand that is near it.
+fn swells(now: &Reading, angle: f32) -> f32 {
+    if now.near <= 0.0 {
+        return 0.0;
+    }
+    let off = turned(angle - now.toward);
+    (now.near * now.up.clamp(0.0, 1.0) * 1.25 * (-off * off / 0.075).exp()).min(1.0)
+}
+
 /// The level `share` of the way from the lowest band (0) to the highest (1).
 fn sample(levels: &[f32], share: f32) -> f32 {
     let at = share.clamp(0.0, 1.0) * (levels.len() - 1) as f32;
@@ -348,7 +435,7 @@ fn lit(level: f32) -> f32 {
 }
 
 /// Hairlines round the cover, bass at the top and treble at the bottom, mirrored.
-fn radial_rays([width, height]: [f32; 2], levels: &Levels, tints: Tints, mut shape: Shape) -> Shape {
+fn radial_rays([width, height]: [f32; 2], levels: &Levels, now: &Reading, tints: Tints, mut shape: Shape) -> Shape {
     const RAYS: usize = 168;
     let centre = [width / 2.0, height / 2.0];
     let outer = width.min(height) / 2.0;
@@ -359,8 +446,8 @@ fn radial_rays([width, height]: [f32; 2], levels: &Levels, tints: Tints, mut sha
     let room = outer - start - thick / 2.0;
     for ray in 0..RAYS {
         let turn = (ray as f32 + 0.5) / RAYS as f32;
-        let level = sample(levels, if turn < 0.5 { 2.0 * turn } else { 2.0 * (1.0 - turn) });
         let angle = turn * TAU - PI / 2.0;
+        let level = (sample(levels, if turn < 0.5 { 2.0 * turn } else { 2.0 * (1.0 - turn) }) + swells(now, angle)).min(1.0);
         let tip = start + room * (0.04 + 0.96 * level);
         // Saturated where it leaves the cover, pale at its tip.
         let ink = tints.at(0.2 + 0.8 * level).alpha(lit(level));
@@ -370,7 +457,7 @@ fn radial_rays([width, height]: [f32; 2], levels: &Levels, tints: Tints, mut sha
 }
 
 /// Bars round the cover with a glow under each, one to a band, mirrored.
-fn radial_bars([width, height]: [f32; 2], levels: &Levels, tints: Tints, mut shape: Shape) -> Shape {
+fn radial_bars([width, height]: [f32; 2], levels: &Levels, now: &Reading, tints: Tints, mut shape: Shape) -> Shape {
     const BARS: usize = BANDS * 2;
     let centre = [width / 2.0, height / 2.0];
     let outer = width.min(height) / 2.0;
@@ -379,8 +466,8 @@ fn radial_bars([width, height]: [f32; 2], levels: &Levels, tints: Tints, mut sha
     let start = inner + thick / 2.0;
     let room = outer - start - thick / 2.0;
     let ends = |bar: usize| {
-        let level = levels[if bar < BANDS { bar } else { BARS - bar - 1 }];
         let angle = (bar as f32 + 0.5) / BARS as f32 * TAU - PI / 2.0;
+        let level = (levels[if bar < BANDS { bar } else { BARS - bar - 1 }] + swells(now, angle)).min(1.0);
         (around(centre, angle, start), around(centre, angle, start + room * (0.05 + 0.95 * level)))
     };
     for bar in 0..BARS {
@@ -423,7 +510,7 @@ const UNDER: f32 = 0.95;
 ///
 /// Rune paints the box round each triangle. As fans from the middle of the cover, which hides all but
 /// their ends, the three covered three and a half windows: 10 of the 12 ms a picture took on an M3.
-fn halo([width, height]: [f32; 2], levels: &Levels, flow: f64, tints: Tints, mut shape: Shape) -> Shape {
+fn halo([width, height]: [f32; 2], levels: &Levels, now: &Reading, tints: Tints, mut shape: Shape) -> Shape {
     let centre = [width / 2.0, height / 2.0];
     let outer = width.min(height) / 2.0;
     let cover = outer / RING;
@@ -435,7 +522,7 @@ fn halo([width, height]: [f32; 2], levels: &Levels, flow: f64, tints: Tints, mut
         smoothed(&levels[bands], &mut heights[..tier.petals]);
         // Quiet petals keep a little height, so silence isn't a plain circle.
         let petal = |petal: usize| 0.12 + 0.88 * heights[petal % tier.petals];
-        let turn = ((flow * tier.spin) % std::f64::consts::TAU) as f32;
+        let turn = ((now.flow * tier.spin) % std::f64::consts::TAU) as f32;
         // Enough of them to a petal that its tip is round, and to the circle that its long sides are: round
         // a large cover a piece 18 points long was seen to be straight.
         let points = (tier.petals * 24).max(192);
@@ -448,7 +535,8 @@ fn halo([width, height]: [f32; 2], levels: &Levels, flow: f64, tints: Tints, mut
                 let (from, eased) = (along as usize, along.fract() * along.fract() * (3.0 - 2.0 * along.fract()));
                 let height = petal(from) * (1.0 - eased) + petal(from + 1) * eased;
                 let swell = ((1.0 + (TAU * along).cos()) / 2.0).powf(tier.sharpness);
-                at(point, cover + room * (tier.rest + (tier.reach - tier.rest) * height * swell))
+                let out = tier.rest + (tier.reach - tier.rest) * height * swell;
+                at(point, cover + room * (out + (tier.reach - out) * swells(now, towards(point))))
             })
             .collect();
         // A band from under the cover out: no outline to cut up into triangles every frame.
@@ -629,6 +717,26 @@ pub(crate) fn gap(app: &Tint, size: f32, sung: bool) -> El {
     dots.size(width, height)
 }
 
+/// The bars that say "this is what plays": `icons::WAVES` while nothing sounds, and with a song each rises and falls in
+/// its own time. They go by the song's pace and not by its bands, so that they move for one on another device too, and
+/// nobody has to listen to a song for them.
+pub(crate) fn sounding(side: f32, ink: u32) -> El {
+    crate::fx::bars(ink).size(side, side)
+}
+
+/// Half of each bar's height, on the 24 points the glyph is drawn on.
+fn tall(now: &Reading) -> [f32; 6] {
+    const REST: [f32; 6] = [2.0, 6.0, 9.0, 5.0, 7.0, 3.0];
+    // Turns a second. No two bars go together for long, and the ends stay the lowest.
+    const PACE: [f64; 6] = [0.83, 1.13, 0.97, 1.31, 1.07, 0.91];
+    std::array::from_fn(|bar| {
+        let turn = (now.flow * PACE[bar] + bar as f64 * 0.37).fract() * std::f64::consts::TAU;
+        let swing = 0.5 + 0.5 * turn.sin() as f32;
+        let most = REST[bar].max(4.0) * 1.1;
+        REST[bar] + (1.5 + (most - 1.5) * swing - REST[bar]) * now.awake
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,6 +789,26 @@ mod tests {
         let before = now.flow;
         run(&meter, None, 1.0, true);
         assert!(meter.0.now.get().flow > before + 0.3);
+    }
+
+    #[test]
+    fn the_bars_of_what_plays_move_with_any_song_and_stand_as_the_glyph_does_without() {
+        let meter = Meter::default();
+        let glyph = [2.0, 6.0, 9.0, 5.0, 7.0, 3.0];
+        assert_eq!(tall(&meter.0.now.get()), glyph);
+        // A song on another device: nothing is heard of it.
+        let (mut low, mut high) = ([f32::MAX; 6], [0.0_f32; 6]);
+        run(&meter, None, 2.0, true);
+        for _ in 0..240 {
+            run(&meter, None, FRAME * 1.5, true);
+            for (bar, tall) in tall(&meter.0.now.get()).into_iter().enumerate() {
+                (low[bar], high[bar]) = (low[bar].min(tall), high[bar].max(tall));
+            }
+        }
+        assert!(low.iter().all(|low| *low < 1.7) && high.iter().zip(low).all(|(high, low)| high - low > 2.5), "{low:?} to {high:?}");
+        assert!(high.iter().all(|high| *high <= 11.0), "a bar leaves the glyph's square: {high:?}");
+        run(&meter, None, 3.0, false);
+        assert_eq!(tall(&meter.0.now.get()), glyph);
     }
 
     #[test]
@@ -792,16 +920,48 @@ mod tests {
     }
 
     #[test]
+    fn the_ring_reaches_for_the_hand_and_lies_down_again_when_that_goes() {
+        let meter = Meter::default();
+        meter.stands_round(Some(([400.0, 300.0], 100.0)));
+        let rests = |meter: &Meter| (1..200).find(|_| !meter.step(&[], 1.0 / 60.0, false, false)).expect("it is never done");
+        assert!(!meter.step(&[], 1.0 / 60.0, false, false));
+        // To the right of the disc, below it, far from it and in its middle.
+        for (at, near, toward) in [([520.0, 300.0], 1.0, 0.0), ([400.0, 412.0], 1.0, PI / 2.0), ([640.0, 300.0], 0.0, PI / 2.0), ([402.0, 301.0], 0.0, PI / 2.0)] {
+            meter.hand(Some(at));
+            let frames = rests(&meter);
+            let now = meter.0.now.get();
+            assert!((now.near - near).abs() < 0.01 && turned(now.toward - toward).abs() < 0.01, "{at:?}: {now:?}");
+            assert!(frames < 60, "{frames} frames to {at:?}");
+            // It swells on that side alone, and by no more than there is room for.
+            assert!((swells(&now, toward) - near).abs() < 0.01 && swells(&now, toward + PI) < 0.001);
+        }
+        // Across the seam of the circle it goes the short way.
+        meter.hand(Some([280.0, 299.0]));
+        rests(&meter);
+        meter.hand(Some([280.0, 301.0]));
+        while meter.step(&[], 1.0 / 60.0, false, false) {
+            assert!(meter.0.now.get().toward.abs() > 3.0, "it goes round");
+        }
+        // With motion off there is none of it, and none where no disc is.
+        meter.step(&[], 1.0 / 60.0, false, true);
+        assert_eq!(meter.side()[2], 0.0);
+        meter.stands_round(None);
+        assert_eq!(meter.feels(), (0.0, 0.0));
+    }
+
+    #[test]
     fn every_shape_stays_in_its_box_from_silence_to_the_loudest() {
         let tints = Tints { deep: accent(), pale: WHITE };
         for level in [0.0, 0.4, 1.0] {
             let levels = [level; BANDS];
-            for flow in [0.0, 3.7, 90_000.0] {
+            // With no hand near it, and with one to the right of it.
+            for (flow, near) in [(0.0, 0.0), (3.7, 1.0), (90_000.0, 0.6)] {
+                let now = Reading { flow, near, ..Reading::REST };
                 let drawn = |size: [f32; 2]| {
                     [
-                        radial_rays(size, &levels, tints, Shape::new()),
-                        radial_bars(size, &levels, tints, Shape::new()),
-                        halo(size, &levels, flow, tints, Shape::new()),
+                        radial_rays(size, &levels, &now, tints, Shape::new()),
+                        radial_bars(size, &levels, &now, tints, Shape::new()),
+                        halo(size, &levels, &now, tints, Shape::new()),
                         rays(size, &levels, tints, Tone::EVEN, Shape::new()),
                         bars(size, &levels, tints, Tone::EVEN, Shape::new()),
                         beads(size, &levels, flow, tints, Tone::EVEN, Shape::new()),

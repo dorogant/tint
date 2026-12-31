@@ -28,7 +28,7 @@ impl Behind {
             Behind::Strings => "Each rib holds a string. Your hand pulls it along and lets it go, and it rings out.",
             Behind::Prism => "White light comes from the cover to your hand, and leaves it as a spectrum.",
             Behind::Blocks => "The glass is laid in blocks that float. Your hand presses them down, and the swell runs on.",
-            Behind::Koi => "Something lives behind the glass. It swims up to your hand, and home under the cover when you leave.",
+            Behind::Koi => "Something lives behind the glass. It swims in from the top and follows your hand, until you leave.",
             Behind::Record => "The record slides out from behind the cover. Your hand can spin it.",
         }
     }
@@ -171,17 +171,6 @@ mod tests {
         assert_eq!((heading.behind, heading.ribs, heading.knobs()), (Behind::Wave, 1.8, [1.0; 3]));
         assert_eq!(Heading { behind: Behind::Koi, ..heading }.knobs(), [0.4, 1.0, 1.8]);
         assert_eq!(open(r#"{"knobs":"none"}"#), Heading::default());
-    }
-
-    /// Five were there for a day, and somebody may have chosen one of them.
-    #[test]
-    fn who_had_a_version_that_is_gone_has_the_wave_and_all_else_as_it_was() {
-        for gone in ["ribbons", "sand", "liquid", "needles", "breath"] {
-            let file = format!(r#"{{"behind":"{gone}","ribs":1.2,"light":0.5,"lands":false,"knobs":{{"{gone}":[1.1,1.2,1.3],"wave":[1.5,1.0,1.0]}}}}"#);
-            let heading = open(&file);
-            assert_eq!((heading.behind, heading.knobs()), (Behind::Wave, [1.5, 1.0, 1.0]), "{gone}");
-            assert_eq!((heading.ribs, heading.light, heading.lands), (1.2, 0.5, false), "{gone}");
-        }
     }
 
     #[test]

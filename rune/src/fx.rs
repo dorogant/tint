@@ -23,18 +23,17 @@ mod plate;
 pub use compositor::{Gfx, is_slow};
 
 use crate::backdrop::mesh::Flow;
-use crate::backdrop::{Backdrop, band, clear, frost, halo, playhead};
+use crate::backdrop::{Backdrop, band, clear, frost, halo, playhead, tiles};
 use crate::model::ArtId;
 use crate::theme::{eyes, hairline};
 use rune::{Color, El, Transition, effect, el};
 use rune_fx::{
-    FillAnchor, FlutedGlassParams, Fx, FxLayer, GlowParams, GlowStyle, LensParams, LiquidMetalParams, MeshGradientParams,
+    FillAnchor, Fx, FxLayer, GlowParams, GlowStyle, LensParams, LiquidMetalParams, MeshGradientParams,
     PulseParams, PulseStyle, Rgb, Shape, Stops, rgb,
 };
 
 const METAL: u32 = 1;
 const GLASS: u32 = 2;
-const FLUTED: u32 = 3;
 const MESH: u32 = 4;
 const GLOW: u32 = 5;
 const PULSE: u32 = 6;
@@ -47,6 +46,11 @@ const PLAYHEAD: u32 = 12;
 const RIBS: u32 = 16;
 const FLIP: u32 = 17;
 const SHED: u32 = 18;
+const BARS: u32 = 19;
+const PILL: u32 = 20;
+
+/// How far past a small control the shadow of its glass goes: `REACH` in pill.wgsl.
+const SHADOW: f32 = 24.0;
 
 /// What a piece of `GLASS` looks through, in the mark's second byte.
 ///
@@ -93,30 +97,13 @@ impl Metal {
 }
 
 /// Liquid metal filling the slot: a studio reflected in a polished, domed face
-/// that ripples while music plays. For faces up to a few hundred points across:
-/// a button, a knob, a badge.
-pub fn metal(metal: Metal) -> El {
-    metal_slot(metal, 0.0, 0.0)
-}
-
-/// Until the graphics chip is ready a metal is its flat colour.
-fn metal_slot(metal: Metal, border: f32, own: f32) -> El {
-    let flat = Color::srgb([0xb9c0c9, 0x565d68][metal as usize]);
-    let slot = effect(METAL).effect_data([metal as u32 as f32, border, 1.0, own]);
-    if border > 0.0 { slot.effect_fallback_border(border, flat) } else { slot.effect_fallback(flat) }
-}
-
-/// A tube of liquid metal `width` points wide just inside the slot's edge. Not
-/// for a cover, a tile, a panel or the bar: a window full of them is a window of
-/// silver outlines, and the owner asked for those to go.
-pub fn metal_rim(metal: Metal, width: f32) -> El {
-    metal_slot(metal, width, 0.0)
-}
-
-/// Like `metal`, with the ripples pinned to the slot instead of the window, so a
-/// row of equal knobs matches and a knob that moves carries its reflections.
+/// that ripples while music plays. For small faces: a button, a knob. The ripples
+/// are pinned to the slot and not to the window, so a row of equal knobs matches
+/// and a knob that moves carries its reflections. Until the graphics chip is ready
+/// a metal is its flat colour.
 pub fn metal_own(metal: Metal) -> El {
-    metal_slot(metal, 0.0, 1.0)
+    let flat = Color::srgb([0xb9c0c9, 0x565d68][metal as usize]);
+    effect(METAL).effect_data([metal as u32 as f32, 0.0, 0.0, 0.0]).effect_fallback(flat)
 }
 
 /// What a piece of glass stands on, which is what it is looked through at.
@@ -127,7 +114,7 @@ pub fn metal_own(metal: Metal) -> El {
 /// instead (`On::BACKGROUND`), and what stands on such glass looks through both.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct On {
-    /// `CLEAR`, `MISTED`, `DRAWN` or `EDGED`.
+    /// `CLEAR`, `SHEER`, `DRAWN` or `EDGED`.
     looks: u32,
     /// How much the glass between it and the background darkens.
     veil: f32,
@@ -135,9 +122,6 @@ pub struct On {
 
 impl On {
     pub const BACKGROUND: On = On { looks: CLEAR, veil: 0.0 };
-
-    /// The background blurred, for what has words on it.
-    pub const MIST: On = On { looks: MISTED, veil: 0.0 };
 
     /// Whatever is drawn there: a picture, a page that scrolls.
     pub const DRAWN: On = On { looks: DRAWN, veil: 0.0 };
@@ -148,13 +132,8 @@ impl On {
 
     /// What stands on a `sheer` pane of `veil` that stands on this.
     pub fn sheer(self, veil: f32) -> On {
-        if matches!(self.looks, DRAWN | EDGED) { self } else { On { looks: SHEER, veil: both(self.veil, veil) } }
-    }
-
-    /// What stands on a `sheet` of `veil` that stands on this.
-    pub fn sheet(self, veil: f32) -> On {
         // What is drawn has been darkened already.
-        if matches!(self.looks, DRAWN | EDGED) { self } else { On { looks: MISTED, veil: both(self.veil, veil) } }
+        if matches!(self.looks, DRAWN | EDGED) { self } else { On { looks: SHEER, veil: both(self.veil, veil) } }
     }
 }
 
@@ -209,12 +188,20 @@ pub(crate) fn crystal(on: On) -> El {
         .effect_fallback_border(1.0, Color::WHITE.alpha(0.08))
 }
 
-/// Glass that bends what it stands on at its edge, which only just catches the light: the small
-/// controls that stand next to each other in the window's frame, and those on a page. Lit in
-/// full they were a row of silver outlines.
-pub fn quiet(on: On, veil: f32) -> El {
-    let slot = glass_slot(on.looks, 0.0, both(on.veil, veil), 0.72, 24.0);
-    if on.looks == DRAWN { over(slot) } else { slot }
+/// The glass of a small control: the toolbar's, and those on a page. It is a little lighter than what
+/// it stands `on`, which shows through blurred and is bent at its edge, and only a hair of that edge
+/// catches the light, at the upper left and the lower right (`pill.wgsl`). `plate` is how dark a plate
+/// stands in for it where nothing is to show through (`Eyes`).
+pub fn quiet(on: On, plate: f32) -> El {
+    if eyes().solid {
+        return solid(plate, true);
+    }
+    // Until the graphics chip is ready, what it makes of what is behind it, but for the blur.
+    effect(PILL + (on.looks << 8))
+        .effect_data([on.veil, 0.0, 0.0, 0.0])
+        .effect_bleed(SHADOW)
+        .effect_fallback(Color::srgb(0x5d6066).alpha(0.35))
+        .effect_fallback_border(1.0, Color::WHITE.alpha(0.06))
 }
 
 /// Until the graphics chip is ready glass is a flat plate, about as light as what it shows of
@@ -254,7 +241,7 @@ fn over(slot: El) -> El {
 /// `blob-{blob}` anywhere in the window, wherever Rune presents it this frame.
 /// Move that element on a spring and the glass bulges round it and lets go. The
 /// keyed element paints nothing itself; give it a size and a place.
-/// `blob` is 1 to 255. Taken: 2 and 3 the pickers on Stats, 20 to 27 Settings and the
+/// `blob` is 1 to 255. Taken: 2 and 3 the pickers on Stats, 20 to 28 Settings and the
 /// popovers, 41 and 42 an artist's releases.
 ///
 /// It darkens what it stands on, bends none of it, and its edge is all but unlit: lit in
@@ -266,14 +253,6 @@ pub fn film_blob(veil: f32, blob: u8) -> El {
 /// The marker a `film_blob` merges with. Lay it out and move it; it is invisible.
 pub fn blob(id: u8) -> El {
     el().key(format!("blob-{id}"))
-}
-
-/// Ribbed glass, `rib` points a flute, over what is behind the slot, blurred by
-/// `frost` (0 to 1). For something with colour behind it and at most a large title
-/// on it: small words are lost among the ribs (the lyrics were tried). It is dear, for
-/// what is behind it is copied and blurred for every picture: `band` draws its own.
-pub fn fluted(rib: f32, frost: f32) -> El {
-    effect(FLUTED).effect_data([rib, frost, 0.0, 0.0]).effect_backdrop(true).effect_backdrop_bounded(true)
 }
 
 /// A slow mesh gradient in the playing cover's colours (`Artwork::palette`), or
@@ -290,7 +269,9 @@ pub fn backdrop(kind: Backdrop) -> El {
 }
 
 fn live(kind: Backdrop, dusk: f32) -> El {
-    effect(BACKDROP).effect_data([kind.number(), dusk, 0.0, 0.0]).effect_fallback(Color::srgb(0x0b0e14))
+    let slot = effect(BACKDROP).effect_data([kind.number(), dusk, 0.0, 0.0]).effect_fallback(Color::srgb(0x0b0e14));
+    // It fades as it is laid (`backdrop::Slot::share`).
+    slot.effect_applies_opacity(true)
 }
 
 /// `backdrop` for the window itself. The live ones are held down
@@ -299,7 +280,11 @@ fn live(kind: Backdrop, dusk: f32) -> El {
 /// further, 0 to 1, for a page that has no glass of its own: the window comes to it over a moment,
 /// and what stands on `On::BACKGROUND` with it.
 pub(crate) fn behind(kind: Backdrop, dusk: f32) -> El {
-    if kind == Backdrop::Gradient { effect(MESH).effect_data([-1.0, 0.42, 0.0, 0.0]) } else { live(kind, dusk) }
+    if kind != Backdrop::Gradient {
+        return live(kind, dusk);
+    }
+    // It fades as it is laid, as the live ones do (`Plan::stand`).
+    effect(MESH).effect_data([-1.0, 0.42, 0.0, 0.0]).effect_applies_opacity(true)
 }
 
 /// The playing cover's light, filling the slot: a copy of it that is blurred until nothing
@@ -320,12 +305,13 @@ pub(crate) fn band_of(colors: [u32; 4], seed: u8) -> El {
     effect(BAND + ((u32::from(seed) + 1) << 8)).effect_data(colors.map(|color| (color & 0xff_ffff) as f32))
 }
 
-/// The light of a cover, or of the gradient that what has no picture has, that comes out into its tile on Home while the
-/// pointer is there. The tile is as high as the cover is wide.
-pub(crate) fn ribs(of: band::Of) -> El {
+/// The light of a cover, or of the gradient that what has no picture has, that comes out as `cast` says while the pointer
+/// is on this, in the library (`gleam::followed`).
+pub(crate) fn ribs(of: band::Of, cast: tiles::Cast) -> El {
+    let mark = RIBS + (cast.number() << 17);
     match of {
-        band::Of::Cover([a, b]) => effect(RIBS).effect_data([a, b, 0.0, 0.0]),
-        band::Of::Mesh(colors, seed) => effect(RIBS + ((seed + 1) << 8)).effect_data(colors.map(|color| (color & 0xff_ffff) as f32)),
+        band::Of::Cover([a, b]) => effect(mark).effect_data([a, b, 0.0, 0.0]),
+        band::Of::Mesh(colors, seed) => effect(mark + ((seed + 1) << 8)).effect_data(colors.map(|color| (color & 0xff_ffff) as f32)),
     }
 }
 
@@ -352,25 +338,15 @@ pub fn mesh_of(colors: [u32; 4], seed: u8) -> El {
     slot.effect_fallback(Color::srgb(between(between(a, b, 0.5), between(c, d, 0.5), 0.5)))
 }
 
-/// Light round the slot's outline, reaching `radius` points past it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Glow {
-    /// An even halo in one colour.
-    Soft,
-    /// A bright tube on the outline with bloom either side.
-    Neon,
-    /// A spectrum that travels round the rim.
-    Aura,
-}
-
-pub fn glow(style: Glow, color: u32, intensity: f32, radius: f32) -> El {
-    effect(GLOW).effect_data([style as u32 as f32, (color & 0xff_ffff) as f32, intensity, radius]).effect_bleed(radius * 4.5)
+/// An even light in one colour round the slot's outline, reaching `radius` points past it.
+pub fn glow(color: u32, intensity: f32, radius: f32) -> El {
+    effect(GLOW).effect_data([(color & 0xff_ffff) as f32, intensity, radius, 0.0]).effect_bleed(radius * 4.5)
 }
 
 /// The playing cover's own colours travelling round the slot's rim, with bloom:
 /// this is the thing that is playing.
 pub fn aura(intensity: f32, radius: f32) -> El {
-    effect(GLOW).effect_data([Glow::Aura as u32 as f32, -1.0, intensity, radius]).effect_bleed(radius * 4.5)
+    effect(GLOW).effect_data([-1.0, intensity, radius, 0.0]).effect_bleed(radius * 4.5)
 }
 
 /// The playing disc while it turns over for another song (`playing::turn`), over that. At other times nothing.
@@ -382,6 +358,11 @@ pub(crate) fn flip() -> El {
 /// travelling `reach` points: something is waiting or listening.
 pub fn radar(color: u32, reach: f32, period: f32) -> El {
     effect(PULSE).effect_data([0.0, (color & 0xff_ffff) as f32, period, reach]).effect_bleed(reach + 8.0)
+}
+
+/// The six bars beside what plays, as tall as the visualizer's `Meter` has them.
+pub(crate) fn bars(color: u32) -> El {
+    effect(BARS).effect_data([(color & 0xff_ffff) as f32, 0.0, 0.0, 0.0])
 }
 
 /// The window-wide slot a ripple is drawn in. The root view adds it while one is
@@ -471,7 +452,7 @@ const GLIMPSE: f64 = 246.0 / 255.0;
 const GLIMPSED: f32 = 0.2085;
 
 /// `share` of the way from one colour to another.
-fn between(from: u32, to: u32, share: f32) -> u32 {
+pub(crate) fn between(from: u32, to: u32, share: f32) -> u32 {
     let (from, to) = (channels(from), channels(to));
     packed([0, 1, 2].map(|channel| from[channel] + (to[channel] - from[channel]) * share))
 }
@@ -495,25 +476,19 @@ fn metal_of(d: [f32; 4], least: f32) -> LiquidMetalParams {
         _ => LiquidMetalParams::gunmetal(),
     };
     // Small faces want small ripples, or a knob shows one flat reflection.
-    LiquidMetalParams { scale: 64.0, bevel: (least * 0.2).min(6.0), flow: metal.flow * d[2], ..metal }
+    LiquidMetalParams { scale: 64.0, bevel: (least * 0.2).min(6.0), ..metal }
 }
 
 fn layer(kind: u32, variant: u32, d: [f32; 4], shape: Shape, least: f32, second: Option<Shape>, scene: &Scene) -> Option<FxLayer> {
     let fx = match kind {
-        METAL => {
-            let mut metal = metal_of(d, least);
-            if d[3] > 0.5 {
-                metal = metal.anchor(FillAnchor::Element);
-            }
-            if d[1] > 0.0 { Fx::fill(metal.border(d[1])) } else { Fx::fill(metal) }
-        }
-        // Dull glass (1) only darkens what it is given to look through, blurred or not. The
-        // rest also bends it at a rim, which is lit by what is left. Where it finds nothing behind
-        // itself (a page that fades is drawn apart from the window) it must stay see-through, which
-        // is what `preserve_backdrop_alpha` is: by default it closes over the hole in black.
+        METAL => Fx::fill(metal_of(d, least).anchor(FillAnchor::Element)),
+        // It darkens what it is given to look through, blurred or not, and bends none of it: small
+        // controls do, and have glass of their own (`PILL`). Its rim is lit by what it is short of dull
+        // (1). Where it finds nothing behind itself (a page that fades is drawn apart from the window)
+        // it must stay see-through, which is what `preserve_backdrop_alpha` is: by default it closes
+        // over the hole in black.
         GLASS => {
             let [_, veil, dull, _] = d;
-            let flat = dull >= 1.0 || variant == EDGED;
             let rim = (1.0 - dull) * if least > 120.0 { 0.8 } else { 1.1 };
             // The part of `EDGED` glass that is drawn whole darkens too, and lights less.
             let (veil, rim) =
@@ -525,29 +500,23 @@ fn layer(kind: u32, variant: u32, d: [f32; 4], shape: Shape, least: f32, second:
                 // A bevel wider than a third of a small pill leaves it no flat face.
                 bevel: (least * 0.3).min(12.0),
                 rim,
-                depth: if flat { 0.0 } else { 14.0 },
-                dispersion: if flat { 0.0 } else { 0.16 },
-                magnification: if flat { 1.0 } else { 1.05 },
+                depth: 0.0,
+                dispersion: 0.0,
+                magnification: 1.0,
                 union_k: clear::MERGE,
                 shadow: 0.25,
                 preserve_backdrop_alpha: true,
                 ..LensParams::default()
             })
         }
-        FLUTED => Fx::fill(FlutedGlassParams { rib: d[0], frost: d[1], refraction: d[0] * 0.6, dispersion: 0.05, highlight: 0.14, ..FlutedGlassParams::reeded() }),
         MESH => return Some(gradient(flow_of(variant, d, scene), shape)),
         GLOW => {
-            let style = match d[0] as u32 {
-                1 => GlowStyle::Neon,
-                2 => GlowStyle::Aura,
-                _ => GlowStyle::Soft,
-            };
-            let glow = GlowParams { style, intensity: d[2], radius: d[3].max(1.0), aura_speed: halo::ROUNDS, ..GlowParams::default() };
-            if d[1] < 0.0 {
+            let glow = GlowParams { intensity: d[1], radius: d[2].max(1.0), aura_speed: halo::ROUNDS, ..GlowParams::default() };
+            if d[0] < 0.0 {
                 let [color, core, third] = scene.rim();
-                Fx::glow(GlowParams { color, core, third, ..glow })
+                Fx::glow(GlowParams { style: GlowStyle::Aura, color, core, third, ..glow })
             } else {
-                Fx::glow(GlowParams { color: rgb(hex(d[1])), ..glow })
+                Fx::glow(GlowParams { style: GlowStyle::Soft, color: rgb(hex(d[0])), ..glow })
             }
         }
         PULSE => {

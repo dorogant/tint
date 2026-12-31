@@ -4,12 +4,13 @@ use crate::app::{Intent, Tint};
 use crate::backdrop::Backdrop;
 use crate::controls::{Kit, PRESSED, Segment, segmented, spelled};
 use crate::faces::Face;
-use crate::form::{dial, group, line, named, pick, push, switch, words};
-use crate::settings::{Accent, CoverShape, Language, Settings, Shape, Size, Style, Visualizer};
-use crate::theme::WHITE;
+use crate::form::{choice, dial, group, line, named, pick, push, switch, words};
+use crate::library::gleam;
+use crate::settings::{Accent, CoverShape, Language, Pointer, Settings, Shape, Size, Style, Visualizer};
+use crate::theme::{WHITE, snappy};
 use crate::visuals;
 use crate::words::t;
-use rune::{Color, El, Tx, el, row};
+use rune::{Color, Curve, Easing, El, Transition, Tx, el, row};
 
 pub(super) fn visualizer(app: &Tint, width: f32) -> Vec<El> {
     vec![
@@ -98,6 +99,7 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
                     app.send(tx, Intent::HideArtist { uri: uri.clone(), hidden: false })
                 }),
             )
+            .key(artist.uri.clone())
         })
         .collect();
     if hidden.is_empty() {
@@ -109,20 +111,21 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
             "Accent",
             "",
             [
-                switch(app, "settings-accent-from-cover", "Accent from cover", "", settings.accent_from_cover, true, |app, on| {
+                Some(switch(app, "settings-accent-from-cover", "Accent from cover", "", settings.accent_from_cover, true, |app, on| {
                     app.settings.accent_from_cover = on
-                }),
-                line(app, "Fixed accent", "", accents(app)),
-            ],
+                })),
+                Some(line(app, "Fixed accent", "", accents(app))),
+                crate::appearance::keyboard(app, "settings-light-keyboard"),
+            ]
+            .into_iter()
+            .flatten(),
         ),
         group(
             app,
             "Interface",
             "The computer's own Reduce Motion setting is always respected.",
             [
-                pick(app, 23, "Interface size", &Size::ALL.iter().map(|size| (*size, size.label())).collect::<Vec<_>>(), settings.size, true, |app, size| {
-                    app.settings.size = size
-                }),
+                sizes(app),
                 // In the smallest window the switch has no room beside its name, and stands under it.
                 line(app, "Lyrics font", "", faces(app, width - app.scale().px(28.0))).flex_wrap(),
                 dial(app, "glass", "Glass intensity", settings.glass, Settings::GLASS, true, |app, value| app.settings.glass = value),
@@ -154,10 +157,16 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
         ),
         group(
             app,
+            "Under the pointer",
+            "Reduce motion turns all of these off. Increased contrast turns off the light.",
+            pointer(app),
+        ),
+        group(
+            app,
             "YouTube Music",
             "When off, YouTube Music gets Tint's colors, background, sidebar and player bar. YouTube doesn't endorse this. If its site changes, Tint shows the original look.",
             [switch(app, "youtube-original", "Use YouTube's original look", "", settings.youtube_original, true, |app, on| {
-                app.settings.youtube_original = on
+                crate::youtube::redraw(app, !on)
             })],
         ),
         group(
@@ -166,6 +175,29 @@ pub(super) fn appearance(app: &Tint, width: f32) -> Vec<El> {
             "To hide an artist from Your top artists on Home, right-click it. Spotify's own ranking doesn't change.",
             hidden,
         ),
+    ]
+}
+
+/// What answers the pointer, each with a switch of its own.
+fn pointer(app: &Tint) -> [El; 6] {
+    let on = app.settings.pointer;
+    let lamp = gleam::has_lamp(app);
+    let one = |key, name, about, on, enabled, set: fn(&mut Pointer, bool)| {
+        switch(app, key, name, about, on, enabled, move |app, on| set(&mut app.settings.pointer, on))
+    };
+    // The card has no ring.
+    let ring = !app.still.get() && app.settings.cover == CoverShape::Disc;
+    [
+        one("pointer-tiles", "Tiles on Home", "The cover's light shines through ribbed glass.", on.tiles, lamp, |pointer, on| pointer.tiles = on),
+        one("pointer-songs", "Songs in lists", "The same light in the song's row.", on.songs, lamp, |pointer, on| pointer.songs = on),
+        one("pointer-sidebar", "Sidebar", "The same light in playlists and albums.", on.sidebar, lamp, |pointer, on| pointer.sidebar = on),
+        one("pointer-covers", "Covers", "Light spills around the cover and under its name.", on.covers, lamp, |pointer, on| pointer.covers = on),
+        switch(app, "pointer-ring", "Ring around the disc", "On Now Playing, it reaches toward the pointer.", on.ring, ring, |app, on| {
+            app.settings.pointer.ring = on;
+            // A hand that lies there would hold it out for good: nobody says any more that it has gone.
+            app.meter.hand(None);
+        }),
+        one("pointer-stats", "Stats", "The numbers light up, and the dots near the pointer grow.", on.stats, lamp, |pointer, on| pointer.stats = on),
     ]
 }
 
@@ -192,27 +224,54 @@ fn faces(app: &Tint, room: f32) -> El {
 fn accents(app: &Tint) -> El {
     let s = app.scale();
     let follows = app.settings.accent_from_cover;
-    let mut drops = row().gap(s.px(12.0)).role("radiogroup").label(t("Fixed accent"));
-    for accent in Accent::ALL {
-        let (accent, on) = (*accent, app.settings.accent == *accent);
-        let side = s.px(26.0);
-        let ring = el().absolute(-s.px(4.0), -s.px(4.0)).size(side + s.px(8.0), side + s.px(8.0)).radius(side / 2.0 + s.px(4.0));
-        drops = drops.child(
-            el().key(format!("accent-{}", accent.label().to_lowercase()))
-                .size(side, side)
-                .radius(side / 2.0)
-                .fill(Color::srgb(accent.color()))
-                .role("radio")
-                .label(t(accent.label()))
-                .checked(on)
-                .focusable(true)
-                .press_scale(PRESSED)
-                .on_press(move |app: &mut Tint| {
-                    app.settings.accent = accent;
-                    app.settings.accent_from_cover = false;
-                })
-                .child(ring.border(1.5, WHITE.alpha(if on && !follows { 0.85 } else { 0.0 }))),
-        );
+    let (side, gap, rim) = (s.px(26.0), s.px(12.0), s.px(4.0));
+    let mut drops = row().gap(gap).role("radiogroup").label(t("Fixed accent"));
+    let mut moving = None;
+    for (index, &accent) in Accent::ALL.iter().enumerate() {
+        let on = app.settings.accent == accent;
+        let mut drop = el().key(format!("accent-{}", accent.label().to_lowercase()))
+            .size(side, side)
+            .radius(side / 2.0)
+            .fill(Color::srgb(accent.color()))
+            .role("radio")
+            .label(t(accent.label()))
+            .checked(on)
+            .focusable(true)
+            .press_scale(PRESSED)
+            .on_press(move |app: &mut Tint, tx: &mut Tx| {
+                app.settings.accent = accent;
+                app.settings.accent_from_cover = false;
+                if tx.by_keys() {
+                    tx.instant();
+                }
+            });
+        if on && !follows {
+            let size = side + 2.0 * rim;
+            let fade = Curve::tween(0.1, Easing::EASE_OUT);
+            let ring = el().key("accent-ring").size(size, size).radius(size / 2.0).border(1.5, WHITE.alpha(0.85))
+                .transition(Transition::opacity()).transition_motion(fade, fade).inert();
+            if app.still.get() {
+                drop = drop.child(ring.absolute(-rim, -rim));
+            } else {
+                moving = Some(ring.absolute(index as f32 * (side + gap) - rim, -rim).motion(snappy()));
+            }
+        }
+        drops = drops.child(drop);
     }
-    if follows { drops.opacity(0.55) } else { drops }
+    if follows { drops.opacity(0.55) } else { drops.children(moving) }
+}
+
+/// How large everything is, and what the window has to say to that.
+fn sizes(app: &Tint) -> El {
+    let chosen = app.settings.size;
+    let small = app.growth.drawn(chosen) != chosen;
+    let about = match () {
+        _ if small => "This window is too small for it. Make the window larger.",
+        _ if app.growth.can() => "On a large screen it grows with the window.",
+        _ => "",
+    };
+    let sizes: Vec<_> = Size::ALL.iter().map(|size| (*size, size.label())).collect();
+    let line = line(app, "Interface size", about, choice(app, 23, &sizes, chosen, |app, size| app.settings.size = size));
+    // Beside the switch a window like that has room for one word of it to a line.
+    if small { line.flex_wrap() } else { line }
 }

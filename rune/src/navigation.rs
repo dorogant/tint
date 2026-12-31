@@ -11,12 +11,16 @@ pub enum Route {
     Search,
     Songs,
     Albums,
+    /// Everybody the listener follows.
+    Artists,
     Stats,
     Playlist(String),
     Album(String),
     Artist(String),
     /// Everything this artist put out.
     Releases(String),
+    /// Others that this artist's listeners play.
+    Alike(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,11 +60,11 @@ impl Route {
         Some(format!("{}:{kind}:{id}", service.scheme()))
     }
 
-    /// The address of the list this page is made from: an artist's releases come with the artist.
+    /// The address of the list this page is made from: an artist's releases and those like them come with the artist.
     pub fn source(&self, service: Service) -> Option<String> {
         match self {
             Route::Songs => Some(Library::SONGS.to_owned()),
-            Route::Releases(id) => Some(format!("{}:artist:{id}", service.scheme())),
+            Route::Releases(id) | Route::Alike(id) => Some(format!("{}:artist:{id}", service.scheme())),
             _ => self.uri(service),
         }
     }
@@ -112,7 +116,6 @@ struct History {
 pub struct Navigator {
     surface: Surface,
     trail: Vec<Surface>,
-    controls_hidden: bool,
     service: Service,
     spotify: History,
     youtube: History,
@@ -158,21 +161,12 @@ impl Navigator {
         if self.surface == surface {
             return;
         }
-        self.controls_hidden = false;
         if let Some(index) = self.trail.iter().position(|previous| *previous == surface) {
             self.trail.truncate(index);
         } else {
             self.trail.push(self.surface);
         }
         self.surface = surface;
-    }
-
-    pub fn controls_hidden(&self) -> bool {
-        self.controls_hidden
-    }
-
-    pub fn set_controls_hidden(&mut self, hidden: bool) {
-        self.controls_hidden = hidden && self.surface != Surface::Library;
     }
 
     pub fn arrival(&self) -> Arrival {

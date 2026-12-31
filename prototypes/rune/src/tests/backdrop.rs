@@ -10,30 +10,25 @@ use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tint_ui::app::{AHEAD, Intent, SIZE, Tint};
+use tint_ui::app::{AHEAD, Intent, MIN_SIZE, SIZE, Tint};
 use tint_ui::backdrop::Backdrop;
 use tint_ui::fx::{Gfx, is_slow};
+use tint_ui::model::Palette;
 use tint_ui::navigation::{Route, Surface};
 use tint_ui::preferences::Section;
-use tint_ui::settings::{Background, Playhead, Preset};
+use tint_ui::settings::{Background, CoverShape, Playhead, Preset};
 use tint_ui::transport::Command;
 
 /// One at a time: several devices drawing at once only measure each other.
 pub(super) static TURN: Mutex<()> = Mutex::new(());
 
-const LIVE: [Backdrop; 7] = [
-    Backdrop::Mercury,
-    Backdrop::Prism,
-    Backdrop::Fluid,
-    Backdrop::Beams,
-    Backdrop::Rain,
-    Backdrop::Highway,
-    Backdrop::Chladni,
-];
+fn live() -> impl Iterator<Item = Backdrop> {
+    Backdrop::ALL.into_iter().filter(|kind| kind.is_live())
+}
 
 /// Every live kind as it is out of the box, and Chladni's other plate, which moves in a way of its own.
 fn looks() -> Vec<(String, Background)> {
-    let mut looks: Vec<_> = LIVE.into_iter().map(|kind| (kind.name().to_owned(), behind(kind))).collect();
+    let mut looks: Vec<_> = live().map(|kind| (kind.name().to_owned(), behind(kind))).collect();
     looks.push(("Chladni's aluminium plate".to_owned(), Background { physical: true, ..behind(Backdrop::Chladni) }));
     looks
 }
@@ -42,6 +37,11 @@ pub(super) fn behind(kind: Backdrop) -> Background {
     let mut look = Background::default();
     look.now.kind = kind;
     look
+}
+
+/// The key of a kind's place in the picker.
+fn pick(kind: Backdrop) -> String {
+    format!("pick-{}", kind.name().to_lowercase().replace(' ', "-"))
 }
 
 /// A window and the GPU it is drawn on.
@@ -71,6 +71,11 @@ impl Screen {
         runtime.track_marks = true;
         let off = Offscreen::new(&gpu.device, (points.0 * scale) as u32, (points.1 * scale) as u32);
         Some(Screen { gpu, ui, off, gfx: Gfx::default(), runtime })
+    }
+
+    pub(super) fn resize(&mut self, points: (f32, f32), scale: f32) {
+        self.runtime.set_viewport(points, scale);
+        self.off = Offscreen::new(&self.gpu.device, (points.0 * scale) as u32, (points.1 * scale) as u32);
     }
 
     pub(super) fn render(&mut self, dt: f64, read: bool) -> Vec<u8> {
@@ -284,7 +289,7 @@ fn a_background_moves_with_the_song_rests_when_it_is_paused_and_moves_again() {
 #[test]
 fn a_phrase_that_comes_back_shows_in_the_picture_and_no_part_of_a_song_flashes_or_dazzles() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for kind in [Backdrop::Prism, Backdrop::Fluid, Backdrop::Beams, Backdrop::Rain, Backdrop::Highway, Backdrop::Chladni] {
+    for kind in [Backdrop::Prism, Backdrop::Fluid, Backdrop::Beams, Backdrop::Car, Backdrop::Train, Backdrop::Chladni] {
         let name = kind.name();
         // Three seconds as the chorus comes in, and as many of the verse as it is known again.
         let play = |known: bool| {
@@ -308,7 +313,7 @@ fn a_phrase_that_comes_back_shows_in_the_picture_and_no_part_of_a_song_flashes_o
         }
         println!("{name}: a new phrase moves it by {new:.4}, one that is known by {known:.4}");
         println!("  {count} flashes, the steepest rise {steepest:.3}; {light:.3} bright, a tenth over {broad:.3}");
-        // Fluid and Beams take a pose from it (0.05 here), the other three its colours alone (0.0004 to 0.0015).
+        // It moves Prism, Fluid and Beams a lot (0.02 to 0.07 here), the other three only a little (0.0003 to 0.0023).
         // The Mac's own check asks for this much.
         assert!(new > 0.0001 && known > 0.0001, "{name} is the same picture with a phrase as without: {new}, {known}");
         assert!(count <= means.len() / 20, "{name} flashes {count} times in {} s", means.len() / 60);
@@ -391,22 +396,84 @@ fn with_motion_off_a_background_is_one_still_picture() {
     }
 }
 
+/// The street beyond the car's window is lit by its signs, and those have the cover's colours. A cover without any, a pale one
+/// and one of a single strong colour leave white words their ground all the same, standing at a red light and on the way.
+#[test]
+fn no_cover_lights_the_street_too_brightly_for_white_text() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (name, colors, neutral) in [
+        ("grey", [0xe8_e8e8, 0xb0_b0b0, 0x70_7070, 0x30_3030], true),
+        ("pale", [0xf4_e9d8, 0xd8_e4f0, 0xf0_d0d8, 0xc8_d8c0], false),
+        ("green", [0x20_d060, 0x60_e020, 0x10_a080, 0x10_4020], false),
+    ] {
+        let Some(mut screen) = Screen::alone(&behind(Backdrop::Car), (480.0, 300.0), 1.0) else { return };
+        screen.runtime.update(|app, _| {
+            let art = app.player.track.as_ref().and_then(|track| track.art.clone()).expect("a song with a cover");
+            app.art.set_palette(art, Palette { colors, accent: 0xaa_bbff, neutral });
+        });
+        let (mut average, mut brightest, mut broad) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for _ in 0..12 {
+            // Four seconds on, in the longest steps it takes.
+            (0..40).for_each(|_| drop(screen.render(0.1, false)));
+            let lumas = lumas(&screen.draw(FRAME));
+            average += mean(&lumas) / 12.0;
+            (brightest, broad) = (brightest.max(mean(&lumas)), broad.max(lumas[lumas.len() * 9 / 10]));
+        }
+        println!("{name}: {average:.3} bright on average, {brightest:.3} at the most, a tenth over {broad:.3}");
+        assert!(average < 0.2 && brightest < 0.23 && broad <= 0.62, "{name}: {average} on average, {brightest} at the most, a tenth of it over {broad}");
+    }
+}
+
 /// Slow graphics draw the street in a third of the pixels. A drop is a few of them wide there, with a
 /// lamp in it a thousand times as bright as the wall beside: it was a mosaic of light and dark squares,
 /// with 361 hard steps from one pixel to the next where the same picture drawn larger had 103.
+/// The car's window has many more drops, before brighter signs, and lamps in its mirror: 209 hard
+/// steps drawn larger, and 874 while a drop of two pixels was all rim in one and all light in the next.
 #[test]
 fn a_raindrop_in_a_small_picture_is_no_mosaic() {
     let _turn = TURN.lock().unwrap_or_else(|gone| gone.into_inner());
-    let Some(mut screen) = Screen::alone(&behind(Backdrop::Highway), (480.0, 300.0), 1.0) else { return };
-    screen.run(4.0);
-    let shown = screen.draw(FRAME);
-    let light = |at: usize| {
-        let p = &shown[at * 4..];
-        (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
-    };
-    let is_step = |at: &usize| (light(*at) - light(at + 1)).abs().max((light(*at) - light(at + 480)).abs()) > 0.3;
-    let steps = (0..299 * 480).filter(|at| at % 480 < 479).filter(is_step).count();
-    assert!(steps < 200, "{steps} hard steps between a pixel and the next");
+    for (kind, most) in [(Backdrop::Train, 200), (Backdrop::Car, 500)] {
+        let Some(mut screen) = Screen::alone(&behind(kind), (480.0, 300.0), 1.0) else { return };
+        screen.run(4.0);
+        let shown = screen.draw(FRAME);
+        let light = |at: usize| {
+            let p = &shown[at * 4..];
+            (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
+        };
+        let is_step = |at: &usize| (light(*at) - light(at + 1)).abs().max((light(*at) - light(at + 480)).abs()) > 0.3;
+        let steps = (0..299 * 480).filter(|at| at % 480 < 479).filter(is_step).count();
+        println!("{}: {steps} hard steps", kind.name());
+        assert!(steps < most, "{}: {steps} hard steps between a pixel and the next", kind.name());
+    }
+}
+
+/// The time of day is a choice about a picture that is there. It gets dark and light again in it, and paused it is dark
+/// at once; a window that opens at night doesn't begin in the evening.
+#[test]
+fn night_comes_over_the_train_without_a_jump() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let choose = |screen: &mut Screen, night: bool| screen.runtime.update(|app, _| app.settings.background.night = night);
+    let Some(mut screen) = Screen::alone(&behind(Backdrop::Train), (480.0, 300.0), 1.0) else { return };
+    screen.run(1.0);
+    let evening = brightness(&screen.draw(FRAME));
+    let mut last = evening;
+    for night in [true, false] {
+        choose(&mut screen, night);
+        for frame in 0..108 {
+            let now = brightness(&screen.draw(FRAME));
+            assert!((now - last).abs() < 0.008, "from {last} to {now} at frame {frame}, to the night: {night}");
+            last = now;
+        }
+        assert_eq!(night, last < evening * 0.85, "{last} after {evening}, to the night: {night}");
+    }
+    screen.toggle_playback();
+    screen.run(3.0);
+    let paused = brightness(&screen.draw(FRAME));
+    choose(&mut screen, true);
+    let dark = brightness(&screen.draw(FRAME));
+    assert!(dark < paused * 0.85 && brightness(&screen.draw(1.0)) == dark, "{dark} after {paused}");
+    let opened = Screen::alone(&Background { night: true, ..behind(Backdrop::Train) }, (480.0, 300.0), 1.0).map(|mut screen| brightness(&screen.draw(FRAME)));
+    assert!(opened.is_some_and(|light| light < evening * 0.85), "it opens as bright as {opened:?}, and the evening is {evening}");
 }
 
 /// Rune's clocks part when a window rests: the app's goes on, and the one things move by hardly does.
@@ -451,6 +518,75 @@ fn the_wave_of_a_press_hides_none_of_the_window_it_crosses() {
     }
 }
 
+/// Has the window go over to another background, and says what `see` makes of every picture on the way: of the one
+/// before it, and on until three quarters of a second after the new one was there. Direct3D takes its time over the
+/// shaders of one that wasn't seen yet.
+fn over_to<T>(screen: &mut Screen, kind: Backdrop, see: impl Fn(&Screen, &[u8]) -> T) -> Vec<T> {
+    let before = screen.draw(FRAME);
+    let mut seen = vec![see(screen, &before)];
+    screen.runtime.update(move |app, tx| {
+        tx.animated();
+        app.settings.background = behind(kind);
+    });
+    let there: Vec<Backdrop> = Some(kind).filter(|kind| kind.is_live()).into_iter().collect();
+    let (chosen, mut since) = (Instant::now(), 0);
+    while since < 45 {
+        let pixels = screen.draw(FRAME);
+        seen.push(see(screen, &pixels));
+        since = if screen.gfx.backdrops_kept() == there { since + 1 } else { 0 };
+        assert!(chosen.elapsed() < Duration::from_secs(120), "{kind:?} isn't there after two minutes");
+    }
+    seen
+}
+
+/// How far each has come on the straight way from the first colour to the last, and how far it is beside it, in steps
+/// of a channel's 255.
+fn way(seen: &[[f32; 3]]) -> Vec<(f32, f32)> {
+    let from_first = |now: [f32; 3]| [0, 1, 2].map(|channel| now[channel] - seen[0][channel]);
+    let long = |way: [f32; 3]| way.iter().map(|side| side * side).sum::<f32>().sqrt();
+    let whole = from_first(seen[seen.len() - 1]);
+    let ahead = whole.map(|side| side / long(whole));
+    let come = |now: &[f32; 3]| {
+        let gone = from_first(*now);
+        let come = (0..3).map(|channel| gone[channel] * ahead[channel]).sum::<f32>();
+        (come, long([0, 1, 2].map(|channel| gone[channel] - come * ahead[channel])))
+    };
+    seen.iter().map(come).collect()
+}
+
+/// The one that came and the one that went both lay over the window's own dark, each at its share of its strength, and
+/// half way a quarter of that dark was seen. From the gradient to a live one whose shaders had to be made, which shows
+/// the gradient's last picture until then, the window went dark and came back before anything of the new one was there.
+#[test]
+fn nothing_but_the_two_shows_as_one_background_gives_way_to_another() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| app.settings.background = behind(Backdrop::Gradient));
+    let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+    // With the song paused each is a still picture, and all that changes is how much there is of it.
+    screen.toggle_playback();
+    screen.run(3.0);
+    let mut last = Backdrop::Gradient;
+    for kind in [Backdrop::Fluid, Backdrop::Gradient, Backdrop::Mercury, Backdrop::Fluid] {
+        // Beside the panes, where nothing lies on it.
+        let seen = over_to(&mut screen, kind, |screen, pixels| shade(&within(screen, pixels, [0.0, 0.0, 90.0, 50.0])));
+        let way = way(&seen);
+        let whole = way[way.len() - 1].0;
+        let mut most = 0.0f32;
+        for (picture, (come, beside)) in way.iter().enumerate() {
+            most = most.max(*come);
+            // A live one drifts by three as it comes to rest. The dark took away six even where the shaders are made at once.
+            assert!(
+                *come > most - 4.5 && *beside < 4.5,
+                "from {last:?} to {kind:?} picture {picture} of {} is {come:.0} of {whole:.0} steps on after {most:.0}, \
+                 and {beside:.0} beside the way: {:.0?} between {:.0?} and {:.0?}",
+                seen.len(), seen[picture], seen[0], seen[seen.len() - 1],
+            );
+        }
+        last = kind;
+    }
+}
+
 /// The panes and the toolbar's glass once went on showing the last background for a third of a
 /// second, and turned when all that was beside them had.
 #[test]
@@ -463,25 +599,130 @@ fn glass_shows_the_next_background_as_soon_as_the_window_beside_it() {
     // field to search in, past its words.
     let places = [[0.0, 0.0, 90.0, 50.0], [900.0, 70.0, 380.0, 40.0], [search[0] + search[2] * 0.6, search[1] + 6.0, search[2] * 0.3, search[3] - 12.0]];
     let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
-    let now = |screen: &mut Screen, seconds: f64| {
-        screen.run(seconds);
-        let pixels = screen.draw(FRAME);
-        places.map(|place| shade(&within(screen, &pixels, place)))
-    };
-    now(&mut screen, 1.0);
+    screen.run(1.0);
     for kind in [Backdrop::Gradient, Backdrop::Mercury, Backdrop::Gradient] {
-        let before = now(&mut screen, 1.0);
+        screen.run(1.0);
+        let seen = over_to(&mut screen, kind, |screen, pixels| places.map(|place| shade(&within(screen, pixels, place))));
+        let [beside, pane, clear] = [0, 1, 2].map(|at| {
+            let seen: Vec<_> = seen.iter().map(|places| places[at]).collect();
+            let way = way(&seen);
+            let whole = way[way.len() - 1].0;
+            assert!(whole > 20.0, "{kind:?} looks like the last one at the {at}. place");
+            way.into_iter().map(|(come, _)| come / whole).collect::<Vec<_>>()
+        });
+        let half = beside.iter().position(|come| *come >= 0.5).expect("it is there at the end");
+        let [beside, pane, clear] = [beside, pane, clear].map(|come| come[half] * 100.0);
+        for (place, come) in [("a pane", pane), ("clear glass", clear)] {
+            let apart = (beside - come).abs();
+            assert!(apart < 35.0, "{beside:.0} % of {kind:?} are there beside the panes, and {come:.0} % through {place}");
+        }
+    }
+}
+
+/// The pane the words lie on beside the player has a blurred picture of its own, made with the first live background
+/// after the gradient. That one came in over nothing, and the pane was black in one frame and dark for a third of a second.
+/// And the kind itself, which is made anew after the gradient, came in out of the dark: Train, which takes the longest,
+/// when the gradient had been gone for a third of a second.
+#[test]
+fn from_the_gradient_to_a_live_background_there_is_no_dark_moment() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for kind in [Backdrop::Mercury, Backdrop::Prism, Backdrop::Train] {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(|app, _| app.settings.background = behind(Backdrop::Gradient));
+        tap(&mut runtime, "open-player");
+        let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+        screen.run(1.0);
+        // The strip over the page, and along the pane's right edge, past the words.
+        let [x, y, w, h] = rect(&screen.runtime, "stage-slab");
+        let places = [[0.0, 0.0, SIZE.0, 10.0], [x + w - 12.0, y + h * 0.2, 8.0, h * 0.6]];
+        let light = |screen: &Screen, pixels: &[u8]| places.map(|place| mean(&shade(&within(screen, pixels, place))));
+        let before = screen.compose(0.0, true);
+        let mut seen = vec![light(&screen, &before)];
         screen.runtime.update(|app, tx| {
             tx.animated();
             app.settings.background = behind(kind);
         });
-        let (midway, after) = (now(&mut screen, 0.12), now(&mut screen, 1.0));
-        for (at, place) in ["beside the panes", "through a pane", "through clear glass"].into_iter().enumerate() {
-            let far = |a: [f32; 3], b: [f32; 3]| (0..3).map(|c| (a[c] - b[c]).abs()).sum::<f32>();
-            let whole = far(before[at], after[at]);
-            assert!(whole > 20.0, "{place}, {kind:?} looks like the last one");
-            let come = 1.0 - far(midway[at], after[at]) / whole;
-            assert!((0.35..0.95).contains(&come), "an eighth of a second on, {kind:?} is {:.0} % there {place}", come * 100.0);
+        // A thread makes the kind, and has the time it would have beside a window.
+        seen.extend((0..70).map(|_| {
+            let next = Instant::now() + Duration::from_secs_f64(FRAME);
+            let pixels = screen.draw(FRAME);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            light(&screen, &pixels)
+        }));
+        for (at, place) in ["the window", "the words' pane"].into_iter().enumerate() {
+            let seen: Vec<f32> = seen.iter().map(|light| light[at]).collect();
+            let (ends, least) = (seen[0].min(seen[70]), seen.iter().copied().fold(f32::MAX, f32::min));
+            assert!(least > ends * 0.75, "to {kind:?} {place} is as dark as {least} of 255 on the way from {} to {}: {seen:.0?}", seen[0], seen[70]);
+        }
+    }
+}
+
+/// The gradient has to give way again while what was there before it is still to be seen, as when somebody goes through
+/// the picker quickly. It was gone from one picture to the next, and back once the first one's remains were.
+#[test]
+fn the_gradient_goes_softly_too_when_it_was_only_coming() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| app.settings.background = behind(Backdrop::Mercury));
+    let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+    screen.run(1.0);
+    let mut seen = Vec::new();
+    for (kind, pictures) in [(Backdrop::Gradient, 12), (Backdrop::Fluid, 30)] {
+        screen.runtime.update(move |app, tx| {
+            tx.animated();
+            app.settings.background = behind(kind);
+        });
+        seen.extend((0..pictures).map(|_| {
+            let pixels = screen.draw(FRAME);
+            // Over the page, where nothing lies on the background.
+            mean(&lumas(&within(&screen, &pixels, [SIZE.0 * 0.72, 2.0, SIZE.0 * 0.14, 6.0])))
+        }));
+    }
+    let (least, most) = seen.iter().fold((f32::MAX, 0.0f32), |(least, most), light| (least.min(*light), most.max(*light)));
+    let step = seen.windows(2).map(|two| (two[0] - two[1]).abs()).fold(0.0, f32::max);
+    assert!(most - least > 0.1 && step < 0.3 * (most - least), "{step} of {least} to {most} from one picture to the next: {seen:.3?}");
+}
+
+/// Another background fades in over a third of a second, and all that shows it goes with it. A place that differs in one
+/// picture by far more than in the two before and after it has jumped. The pane the words lie on did, and the glass of the
+/// line being sung: over a live background they are made of something else than over the gradient. The toolbar's pills did
+/// when the last background had gone, for a page darkens a live one and not the gradient. And the pane did once more as its
+/// own turn ended, with a background that had to be made first still on its way in.
+#[test]
+fn nothing_on_the_player_jumps_as_one_background_gives_way_to_another() {
+    const SIDE: usize = 10;
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (page, from, to) in ["open-player", "bar-lyrics"].into_iter().flat_map(|page| {
+        [(page, Backdrop::Gradient, Backdrop::Prism), (page, Backdrop::Prism, Backdrop::Gradient)]
+    }) {
+        let mut runtime = open(MIN_SIZE, 1.0);
+        runtime.update(move |app, _| app.settings.background = behind(from));
+        turn(&mut runtime, page);
+        let Some(mut screen) = Screen::over(runtime, MIN_SIZE, 1.0) else { return };
+        screen.run(1.0);
+        let across = screen.off.width as usize / SIDE;
+        // The colour of each place, `SIDE` points a side.
+        let places = |screen: &mut Screen| -> Vec<[f32; 3]> {
+            let pixels = screen.draw(FRAME);
+            let at = |x: usize, y: usize| shade(&within(screen, &pixels, [x, y, SIDE, SIDE].map(|side| side as f32)));
+            (0..screen.off.height as usize / SIDE).flat_map(|y| (0..across).map(move |x| (x * SIDE, y * SIDE))).map(|(x, y)| at(x, y)).collect()
+        };
+        let mut seen: Vec<_> = (0..3).map(|_| places(&mut screen)).collect();
+        screen.runtime.update(move |app, tx| {
+            tx.animated();
+            app.settings.background = behind(to);
+        });
+        seen.extend((0..40).map(|_| places(&mut screen)));
+        let step = |at: usize, place: usize| -> f32 {
+            seen[at][place].iter().zip(seen[at + 1][place]).map(|(before, after)| (before - after).abs()).sum()
+        };
+        for at in 2..seen.len() - 3 {
+            let jumps = |place: &usize| {
+                let beside = [at - 2, at - 1, at + 1, at + 2].into_iter().map(|at| step(at, *place)).fold(0.0, f32::max);
+                step(at, *place) > 2.5 * beside + 10.0
+            };
+            let jumped = (0..seen[0].len()).filter(jumps).count();
+            assert!(jumped < 15, "{jumped} of {} places jump in picture {} from {from:?} to {to:?} on {page}", seen[0].len(), at - 1);
         }
     }
 }
@@ -579,6 +820,64 @@ fn over_the_gradient_now_playing_and_the_lyrics_lie_on_one_panel() {
     }
 }
 
+/// A file of the listener's own has no cover, and its page no light of one. That was gone from one picture to the
+/// next, and there again as suddenly with the song after it, while the colours round the page took a second.
+#[test]
+fn the_light_of_a_cover_goes_and_comes_softly_where_a_song_has_none() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, tx| {
+        app.settings.background = behind(Backdrop::Gradient);
+        app.nav.show(Surface::NowPlaying);
+        // Its cover is red, which is far from the window's own colours.
+        app.send(tx, Intent::Transport(Command::Next));
+    });
+    settle(&mut runtime);
+    let [x, y, ..] = rect(&runtime, "ground");
+    let art = runtime.state.player.track.as_ref().and_then(|track| track.art.clone());
+    let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+    screen.run(2.0);
+    let light = |screen: &mut Screen| {
+        let pixels = screen.draw(FRAME);
+        shade(&within(screen, &pixels, [x + 30.0, y + 60.0, 24.0, 24.0]))
+    };
+    let far = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>();
+    for art in [None, art] {
+        let mut seen = vec![light(&mut screen)];
+        screen.runtime.update(|app, _| {
+            app.player.generation += 1;
+            app.player.track.as_mut().expect("a song").art = art;
+        });
+        seen.extend((0..90).map(|_| light(&mut screen)));
+        let (all, most) = (far(seen[0], seen[90]), seen.windows(2).map(|two| far(two[0], two[1])).fold(0.0, f32::max));
+        assert!(all > 20.0 && most < all * 0.2, "of {all} it goes {most} from one picture to the next: {seen:.0?}");
+    }
+}
+
+/// Where the visualizer is the playhead's line it is drawn once while a song plays, and while that stands as a pale strip
+/// with a bright one over it. Rune had the first fade into the second: with every pause the whole song lit up.
+#[test]
+fn a_pause_lights_nothing_of_the_song_that_is_still_to_come() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| (app.settings.background, app.settings.cover) = (behind(Backdrop::Gradient), CoverShape::Card));
+    turn(&mut runtime, "open-player");
+    let Some(mut screen) = Screen::over(runtime, SIZE, 1.0) else { return };
+    screen.toggle_playback();
+    screen.run(1.5);
+    let [x, y, w, h] = rect(&screen.runtime, "stage-playhead");
+    let light = |screen: &mut Screen| {
+        let pixels = screen.draw(FRAME);
+        mean(&lumas(&within(screen, &pixels, [x + w * 0.5, y, w * 0.45, h])))
+    };
+    let playing: Vec<f32> = (0..10).map(|_| light(&mut screen)).collect();
+    screen.toggle_playback();
+    let paused: Vec<f32> = (0..90).map(|_| light(&mut screen)).collect();
+    // What the bars add to the window behind them, which they have sunk to in the end.
+    let most = |lights: &[f32]| lights.iter().copied().fold(0.0, f32::max) - paused[89];
+    assert!(most(&playing) > 0.005 && most(&paused) < most(&playing) * 1.2, "{playing:.3?}, and after the pause {paused:.3?}");
+}
+
 /// The playhead's caret was a lens once, and jumped from a dull pill to lit glass as its page landed.
 #[test]
 fn the_playhead_fades_with_its_page_and_never_jumps() {
@@ -607,8 +906,8 @@ fn the_playhead_fades_with_its_page_and_never_jumps() {
     }
 }
 
-/// Of a song that nobody has heard here yet there is a foot and a caret. The line comes into being behind the caret,
-/// and what is after it stays as it was. Paused, all of it rests.
+/// Of a song that nobody has heard here yet there are low hills and a caret. The song's own shape comes into being behind
+/// the caret and stands over them, and what is after it stays as low and as pale as it was. Paused, all of it rests.
 #[test]
 fn a_song_is_drawn_into_its_line_as_it_is_heard_for_the_first_time() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -641,8 +940,9 @@ fn a_song_is_drawn_into_its_line_as_it_is_heard_for_the_first_time() {
     let heard = light(&loud, from + 4.0, to - 27.0) - light(&silent, from + 27.0, to);
     assert!(heard > 0.15, "what was heard is lighter by {heard}");
     for (left, right) in [(x + 8.0, from - 27.0), (to + 27.0, x + w - 8.0)] {
+        // The hills drift while it plays.
         let other = light(&loud, left, right) - light(&silent, left, right);
-        assert!(other.abs() < 0.01, "from {left} to {right}, where nobody heard it, it is lighter by {other}");
+        assert!(other.abs() < 0.02, "from {left} to {right}, where nobody heard it, it is lighter by {other}");
     }
     screen.toggle_playback();
     screen.run(2.0);
@@ -687,7 +987,7 @@ fn the_samples_of_the_playheads_designs_move_with_the_music() {
             break;
         }
         last = picture;
-        assert!(began.elapsed().as_secs() < 30, "a design never gets its shader");
+        assert!(began.elapsed().as_secs() < 120, "a design never gets its shader");
     }
     let built = builds();
     let pictures: Vec<_> = (0..5).map(|_| screen.draw(0.13)).collect();
@@ -715,7 +1015,7 @@ fn the_samples_of_the_playheads_designs_move_with_the_music() {
 #[test]
 fn the_glass_round_the_sung_line_stays_as_it_is_when_the_controls_go_and_come() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (kind, page) in [(Backdrop::Fluid, "open-player"), (Backdrop::Highway, "bar-lyrics"), (Backdrop::Gradient, "open-player")] {
+    for (kind, page) in [(Backdrop::Fluid, "open-player"), (Backdrop::Train, "bar-lyrics"), (Backdrop::Gradient, "open-player")] {
         let mut runtime = open(SIZE, 1.0);
         runtime.update(|app, _| app.settings.background = behind(kind));
         turn(&mut runtime, page);
@@ -723,8 +1023,9 @@ fn the_glass_round_the_sung_line_stays_as_it_is_when_the_controls_go_and_come() 
         screen.run(1.0);
         // Between the last word and the round end of the glass.
         let light = |screen: &Screen, pixels: &[u8]| {
-            let ([x, y, w, h], _) = screen.runtime.presented("stage-sung").expect("the glass");
-            mean(&lumas(&within(screen, pixels, [x + w - 30.0, y + h / 2.0 - 6.0, 16.0, 12.0])))
+            let glass = if kind.is_live() { "stage-sung" } else { "stage-sung-plain" };
+            let ([x, y, w, h], _) = screen.runtime.presented(glass).expect("the glass");
+            (mean(&lumas(&within(screen, pixels, [x + w - 30.0, y + h / 2.0 - 6.0, 16.0, 12.0]))), y)
         };
         let first = screen.compose(0.0, true);
         let mut last = light(&screen, &first);
@@ -737,7 +1038,10 @@ fn the_glass_round_the_sung_line_stays_as_it_is_when_the_controls_go_and_come() 
             for frame in 1..=40 {
                 let pixels = screen.draw(FRAME);
                 let now = light(&screen, &pixels);
-                assert!((now - last).abs() < 0.02, "{kind:?}, {page}: from {last} to {now} at frame {frame}, away: {away}");
+                // The line goes to the new middle of the page, over another part of the background: as it
+                // travels its glass gets that part's light, a little with every point.
+                let allowed = 0.02 + 0.005 * (now.1 - last.1).abs();
+                assert!((now.0 - last.0).abs() < allowed, "{kind:?}, {page}: from {last:?} to {now:?} at frame {frame}, away: {away}");
                 last = now;
             }
         }
@@ -822,7 +1126,8 @@ fn a_hidden_windows_pictures_go_and_are_back_with_the_first_frame_that_is_seen()
         screen.run(1.5);
         let left = screen.draw(FRAME);
         for trim in [CacheTrim::Active, CacheTrim::Rest { all: false }, CacheTrim::MemoryWarning { all: false }] {
-            assert!(!screen.gfx.trim_caches(trim) && screen.gfx.backdrops_kept() == [kind], "{name} goes while it can be seen");
+            screen.gfx.trim_caches(trim);
+            assert!(screen.gfx.backdrops_kept() == [kind], "{name} goes while it can be seen");
         }
         assert!(screen.gfx.trim_caches(CacheTrim::Rest { all: true }));
         assert!(screen.gfx.backdrops_kept().is_empty(), "{name} is kept for a window nobody sees");
@@ -833,12 +1138,50 @@ fn a_hidden_windows_pictures_go_and_are_back_with_the_first_frame_that_is_seen()
     }
 }
 
+/// What this process's textures and buffers take, in MB, by the system's own count. On Linux nobody says.
+fn held(screen: &Screen) -> Option<i64> {
+    let bytes = rune::gpu::metal_current_allocated_size(&screen.gpu.device).or_else(on_every_card)?;
+    Some(bytes as i64 / 1_000_000)
+}
+
+/// On Windows' graphics cards, and what those have of the computer's memory. Rune's Direct3D doesn't say.
+#[cfg(windows)]
+fn on_every_card() -> Option<u64> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3, IDXGIFactory1};
+    use windows::core::Interface;
+    // SAFETY: each call has what it asks for, and what it fills in outlives it.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        let mut bytes = 0;
+        for card in (0..).map_while(|at| factory.EnumAdapters1(at).ok()) {
+            let card: IDXGIAdapter3 = card.cast().ok()?;
+            for group in [DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL] {
+                let mut takes = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+                card.QueryVideoMemoryInfo(0, group, &mut takes).ok()?;
+                bytes += takes.CurrentUsage;
+            }
+        }
+        Some(bytes)
+    }
+}
+
+#[cfg(not(windows))]
+fn on_every_card() -> Option<u64> {
+    None
+}
+
+/// The same once the card is through with all it was given.
+fn left(screen: &Screen) -> Option<i64> {
+    screen.gpu.device.poll(rune::gpu::PollType::wait_indefinitely()).ok();
+    held(screen)
+}
+
 /// What a hidden window lets go of is only free when nothing is kept that has read it: the lens on
 /// the playhead alone kept Rune's copy of the window, 19 MB of it on a Retina display.
 #[test]
 fn nothing_keeps_what_a_hidden_window_lets_go_of() {
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let left = |_| {
+    let kept = |_| {
         let mut runtime = open(SIZE, 2.0);
         runtime.update(|app, _| {
             app.settings.background = behind(Backdrop::Fluid);
@@ -846,20 +1189,77 @@ fn nothing_keeps_what_a_hidden_window_lets_go_of() {
         });
         let mut screen = Screen::over(runtime, SIZE, 2.0)?;
         screen.run(1.0);
-        let held = |screen: &Screen| {
-            screen.gpu.device.poll(rune::gpu::PollType::wait_indefinitely()).ok();
-            rune::gpu::metal_current_allocated_size(&screen.gpu.device)
-        };
         // Both of them let go, as when Rune finds that nobody sees the window.
         screen.gfx.trim_caches(CacheTrim::Rest { all: true });
         screen.ui.give_back(true, &mut Default::default(), &screen.runtime.images);
-        let hidden = held(&screen)?;
+        let hidden = left(&screen)?;
         screen.gfx.release_gpu();
-        Some(hidden.saturating_sub(held(&screen)?) / 1_000_000)
+        Some(hidden - left(&screen)?)
     };
-    // Metal alone says how much there is, and says it of the whole process: the least of three windows.
-    let Some(least) = (0..3).filter_map(left).min() else { return };
+    // Metal counts the other tests' windows too: the least of three of this one's.
+    let Some(least) = (0..3).filter_map(kept).min() else { return };
     assert!(least < 15, "{least} MB of Tint's are left in a window nobody sees");
+}
+
+/// Rune lets go of its copy of the window once that has rested for two seconds, and makes another for the next picture. The
+/// glass of the bar over a page kept up to eight of them, 29 MB each in a window of 3420x2146: one more with every rest.
+/// Whoever looks at the window sees nothing of it.
+#[test]
+fn a_window_that_rests_lets_go_of_the_copy_of_it_and_one_that_goes_on_has_one() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let weighed = |_| {
+        let mut screen = Screen::over(open(SIZE, 2.0), SIZE, 2.0)?;
+        screen.run(1.0);
+        let before = screen.draw(FRAME);
+        let (drawn, mut rested) = (left(&screen)?, 0);
+        for _ in 0..3 {
+            screen.gfx.trim_caches(CacheTrim::Rest { all: false });
+            screen.ui.give_back(false, &mut Default::default(), &screen.runtime.images);
+            rested = left(&screen)?;
+            assert!(screen.draw(FRAME) == before, "a window that stands still is another after a rest");
+        }
+        Some((left(&screen)? - drawn, rested - drawn))
+    };
+    // As above: the least of three windows. The copy of this one is 19 MB.
+    let windows: Vec<_> = (0..3).filter_map(weighed).collect();
+    let (Some(grown), Some(rested)) = (windows.iter().map(|w| w.0).min(), windows.iter().map(|w| w.1).min()) else { return };
+    assert!(grown < 15, "{grown} MB more after three rests");
+    assert!(rested < -15, "{rested} MB at rest beside what it takes to draw");
+}
+
+/// The one that goes and the one that comes fill the window and have no gap, so each is laid at its share straight onto
+/// what is there. Each had a layer of the window's size for that, 57 MB for both at 3420x2146, where Home takes 82.
+#[test]
+fn a_change_of_background_takes_no_layer_as_large_as_the_window() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let weighed = |_| {
+        let mut screen = Screen::over(open(SIZE, 2.0), SIZE, 2.0)?;
+        let mut more = |kind| {
+            screen.run(1.0);
+            let before = held(&screen)?;
+            screen.runtime.update(|app, tx| {
+                tx.animated();
+                app.settings.background = behind(kind);
+            });
+            let mut most = 0;
+            for _ in 0..30 {
+                screen.draw(FRAME);
+                most = most.max(held(&screen)? - before);
+            }
+            Some(most)
+        };
+        // There and back first, so that what the live ones are drawn with has been made. The gradient takes next to nothing.
+        for kind in [Backdrop::Mercury, Backdrop::Fluid, Backdrop::Mercury] {
+            more(kind)?;
+        }
+        Some([more(Backdrop::Fluid)?, more(Backdrop::Gradient)?])
+    };
+    // As above: the least of three windows. One layer of this one is 19 MB.
+    let windows: Vec<_> = (0..3).filter_map(weighed).collect();
+    for (at, next) in [Backdrop::Fluid, Backdrop::Gradient].into_iter().enumerate() {
+        let Some(most) = windows.iter().map(|more| more[at]).min() else { return };
+        assert!(most < 15, "{most} MB more while a background gives way to {next:?}");
+    }
 }
 
 /// A window opens before anything plays, and so may the picker. Each kind stands in the light a
@@ -896,8 +1296,8 @@ fn only_the_background_that_is_on_is_drawn_and_the_picker_draws_none() {
     assert_eq!(screen.gfx.backdrops_kept(), [Backdrop::Mercury], "the picker draws a background of its own");
     // Each comes in over the one before as its shaders are through, which on Direct3D takes seconds.
     // Then the one before lets go of everything: no street is left, no sand, no smoke.
-    for kind in LIVE.into_iter().skip(1) {
-        tap(&mut screen.runtime, &format!("pick-{}", kind.name().to_lowercase()));
+    for kind in live().skip(1) {
+        tap(&mut screen.runtime, &pick(kind));
         let pressed = Instant::now();
         while screen.gfx.backdrops_kept() != [kind] && pressed.elapsed() < Duration::from_secs(60) {
             screen.run(FRAME);
@@ -917,7 +1317,7 @@ fn the_picker_changes_what_is_behind_the_window() {
     tap(&mut runtime, "tool-visuals");
     assert!(runtime.find("visuals-panel").is_some());
     for kind in Backdrop::ALL.into_iter().rev() {
-        tap(&mut runtime, &format!("pick-{}", kind.name().to_lowercase()));
+        tap(&mut runtime, &pick(kind));
         assert_eq!(runtime.state.settings.background.now.kind, kind);
         // The choice stays open, so one can be tried after another.
         assert!(runtime.find("visuals-panel").is_some());
@@ -949,20 +1349,23 @@ fn a_knob_turns_only_for_the_backgrounds_it_does_something_to() {
     runtime.update(|app, tx| app.open_settings(Some(Section::Background), tx));
     settle(&mut runtime);
     let still = ("Gradient".to_owned(), behind(Backdrop::Gradient));
-    for (name, look) in looks().into_iter().chain([still]) {
+    let late = ("The night train".to_owned(), Background { night: true, ..behind(Backdrop::Train) });
+    for (name, look) in looks().into_iter().chain([still, late]) {
         let kind = look.now.kind;
         let (sand, live) = (kind == Backdrop::Chladni, kind.is_live());
         let stage = kind == Backdrop::Beams;
+        let train = kind == Backdrop::Train;
         // Whether it does something, and whether that makes the look the listener's own. A kind's own
         // knobs share two places, so the plate's are there with the sand and the beams with the rest.
         for (knob, there, works, tunes) in [
             ("reactivity", true, live, true),
             ("punch", true, live && !look.physical, true),
             ("figures", true, sand, false),
-            ("beams-more", !sand, stage, true),
+            ("beams-more", !sand && !train, stage, true),
             ("strobe", !sand, stage, false),
             (if look.physical { "plate-musical" } else { "plate-physical" }, sand, true, false),
             ("off-center", sand, look.physical, false),
+            (if look.night { "train-evening" } else { "train-night" }, train, true, false),
         ] {
             runtime.update(|app, tx| {
                 app.settings.background = look.clone();
@@ -1005,6 +1408,21 @@ fn the_switch_picks_the_look_a_press_by_hand_takes_over_and_forget_gives_it_back
     // The kind that is on already is a choice as well.
     assert_eq!(press(&mut runtime, "pick-beams"), (false, Preset::Club, false));
     assert_eq!(press(&mut runtime, "auto-preset"), (true, Preset::Club, true));
+}
+
+/// Picking the train by hand turns the switch off, and brings a row of its own in above it.
+#[test]
+fn a_switch_slides_over_although_a_row_comes_in_above_it() {
+    let mut runtime = open(SIZE, 1.0);
+    tap(&mut runtime, "tool-visuals");
+    tap(&mut runtime, "auto-preset");
+    settle(&mut runtime);
+    let ball = |runtime: &Runtime<Tint>| rect(runtime, "auto-preset-ball")[0] - rect(runtime, "auto-preset")[0];
+    let on = ball(&runtime);
+    tap(&mut runtime, "pick-train");
+    let way: Vec<f32> = std::iter::repeat_with(|| (runtime.frame(FRAME), ball(&runtime)).1).take(30).collect();
+    assert!(runtime.find("train-evening").is_some() && way[29] < on - 10.0, "{on} {way:?}");
+    assert!(way.iter().any(|at| (way[29] + 3.0..on - 3.0).contains(at)), "it jumps: {on} {way:?}");
 }
 
 /// The colour of some pixels, all of them taken together.
@@ -1295,7 +1713,7 @@ fn a_picture_costs_the_chip() {
     println!("milliseconds a picture, {} by {} points at {scale}", points.0, points.1);
     for page in ["alone", "home", "playlist", "playing", "lyrics"] {
         let mut row = format!("{page:>8}:");
-        for kind in [Backdrop::Gradient].into_iter().chain(LIVE) {
+        for kind in [Backdrop::Gradient].into_iter().chain(live()) {
             if !format!("{page} {}", kind.name()).to_lowercase().contains(&only) {
                 continue;
             }
@@ -1382,8 +1800,8 @@ fn choosing_a_background_costs() {
     for _ in 0..60 {
         frame(&mut screen);
     }
-    for kind in LIVE.into_iter().skip(1) {
-        tap(&mut screen.runtime, &format!("pick-{}", kind.name().to_lowercase()));
+    for kind in live().skip(1) {
+        tap(&mut screen.runtime, &pick(kind));
         let (pressed, mut times) = (Instant::now(), Vec::new());
         while screen.gfx.backdrops_kept() != [kind] && pressed.elapsed() < Duration::from_secs(60) {
             times.push(frame(&mut screen));

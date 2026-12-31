@@ -11,7 +11,7 @@
 //   swift scripts/update-signature.swift verify <public> <file> <sig> exit 0 when the signature fits
 //
 // The key file holds the private key and belongs outside the repository
-// (scripts/release.sh looks in ~/.config/tint/update-key). Lose it and
+// (scripts/release-rune.sh looks in ~/.config/tint/update-key). Lose it and
 // installed copies can't be updated from inside the app again.
 import CryptoKit
 import Foundation

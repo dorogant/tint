@@ -71,7 +71,7 @@ fn search_debounces_and_drops_late_first_and_later_pages_even_when_the_text_retu
             host.send(Intent::Search(Action::More));
             host.send(Intent::Search(Action::More));
             host.until("show more", |host| host.to("GET", "/v1/search").len() == 3);
-            assert_eq!(host.to("GET", "/v1/search")[2].offset(), 1);
+            assert_eq!(host.to("GET", "/v1/search")[2].offset(), 10, "after the ten places, not after the one song");
         }
     }
     let taken = host.session.taken();
@@ -174,6 +174,21 @@ fn search_retries_without_losing_previous_rows_or_exposing_error_bodies() {
     let results = host.state.search.results.ready().unwrap();
     assert_eq!(results.songs.iter().map(|entry| entry.track.name.as_str()).collect::<Vec<_>>(), ["First", "Next"]);
     assert!(results.error.is_none());
+}
+
+/// From Statistics an artist without an address is searched for by name, which may be the one that just failed.
+#[test]
+fn words_that_failed_are_searched_for_again_when_they_are_looked_up() {
+    let calls = AtomicUsize::new(0);
+    let mut host = Host::start(move |request| {
+        if !request.is("GET", "/v1/search") { return None; }
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 { Reply::status(500) } else { found("First", false) }
+    });
+    edit(&mut host, "Days");
+    host.send(Intent::Search(Action::Whole));
+    host.until("failed", |host| matches!(host.state.search.results, Loadable::Failed(_)));
+    host.send(Intent::Search(Action::Whole));
+    host.until("found", |host| host.state.search.results.ready().is_some());
 }
 
 /// Rows of what was typed before are up while the next search runs. One that fails takes
@@ -336,10 +351,10 @@ fn what_was_searched_for_is_kept_for_the_next_run_with_its_covers() {
     // One an other build wrote, which this one can't read, takes nothing with it.
     vault.save_later("searches.json", &serde_json::json!([{ "words": "rain" }, { "podcast": 1 }]));
     vault.flush();
-    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Engine)) };
+    let nobody = || -> Finder { Arc::new(|_, _, _| Err(Missing::Key)) };
     let mut host = Host::open(|request| request.is("GET", "/v1/search").then(|| found("One", false)).flatten(), State::default(), nobody(), vault.clone());
     assert_eq!(before(&host.state), ["\"rain\""]);
-    // Words that find something and are left, and some Spotify wouldn't look for.
+    // Words that find something and are left.
     edit(&mut host, "days");
     host.state.now = 0.3;
     host.until("found", |host| host.state.search.results.ready().is_some());
@@ -396,6 +411,8 @@ fn what_is_picked_from_the_results_is_what_was_searched_for() {
     runtime.frame(0.3);
     runtime.frame(0.3);
     let song = runtime.state.search.history.past().iter().find_map(|past| if let Past::Song(track) = past { Some(track.clone()) } else { None }).expect("the song");
+    // The one in the player would be paused or gone on with. By now that is a song of the playlist's.
+    runtime.state.player.track = None;
     tap(&mut runtime, &format!("search-past:{}", song.uri));
     let host = runtime.state.backend::<Host>().unwrap();
     until(&host.woken, "the third start", || host.to("PUT", "/v1/me/player/play").len() == 3);

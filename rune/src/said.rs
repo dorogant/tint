@@ -4,20 +4,39 @@
 
 use crate::app::{State, Tint};
 use crate::fx::{self, On};
-use crate::icons::{ALERT, CHECK};
-use crate::theme::{TROUBLE, accent, eyes};
+use crate::icons::{ALERT, CHECK, INFO};
+use crate::theme::{TROUBLE, WHITE, accent, eyes};
 use crate::words::relay;
 use rune::{Color, El, LiveRegion, Transition, Tx, WakeKey, icon, row};
 
 const WAKE: WakeKey = WakeKey::new(0x7469_6e74_0006);
 
-/// How long good news stays, and how long trouble does: it has more words and
-/// is not expected, so it takes longer to read.
-const STAYS: (f64, f64) = (2.5, 6.0);
+/// What a line is about, which gives it its mark.
+#[derive(Clone, Copy, PartialEq)]
+enum Tone {
+    /// Something was done.
+    Done,
+    /// Something wasn't, and nothing is wrong.
+    Aside,
+    /// Something didn't work.
+    Trouble,
+}
+
+impl Tone {
+    /// How long good news stays, in seconds, and how long the others do: they have more words and
+    /// are not expected, so they take longer to read.
+    fn stays(self) -> f64 {
+        match self {
+            Tone::Done => 2.5,
+            Tone::Aside => 4.5,
+            Tone::Trouble => 6.0,
+        }
+    }
+}
 
 pub(crate) struct Said {
     words: String,
-    trouble: bool,
+    tone: Tone,
     /// On the app clock.
     until: f64,
     /// A screen reader has been given it.
@@ -28,8 +47,16 @@ impl State {
     /// Says `words` over the bar for a moment, in place of what was said last.
     /// `trouble` marks what didn't work.
     pub fn say(&mut self, words: impl Into<String>, trouble: bool) {
-        let stays = if trouble { STAYS.1 } else { STAYS.0 };
-        self.said = Some(Said { words: words.into(), trouble, until: self.now + stays, told: false });
+        self.pass(words.into(), if trouble { Tone::Trouble } else { Tone::Done });
+    }
+
+    /// Says there in the same way why a press did nothing, where nothing is wrong.
+    pub(crate) fn mention(&mut self, words: impl Into<String>) {
+        self.pass(words.into(), Tone::Aside);
+    }
+
+    fn pass(&mut self, words: String, tone: Tone) {
+        self.said = Some(Said { words, tone, until: self.now + tone.stays(), told: false });
     }
 
     /// What is being said, for a test.
@@ -47,7 +74,7 @@ pub(crate) fn tick(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         Some(said) => {
             if !std::mem::replace(&mut said.told, true) {
-                tx.announce(relay(&said.words), if said.trouble { LiveRegion::Assertive } else { LiveRegion::Polite });
+                tx.announce(relay(&said.words), if said.tone == Tone::Trouble { LiveRegion::Assertive } else { LiveRegion::Polite });
             }
             tx.wake_at_key(WAKE, said.until);
             false
@@ -61,7 +88,11 @@ pub(crate) fn line(app: &Tint, width: f32) -> Option<El> {
     let s = app.scale();
     let said = app.said.as_ref()?;
     let height = s.px(HEIGHT);
-    let (glyph, color) = if said.trouble { (&ALERT, Color::srgb(TROUBLE)) } else { (&CHECK, accent()) };
+    let (glyph, color) = match said.tone {
+        Tone::Done => (&CHECK, accent()),
+        Tone::Aside => (&INFO, WHITE.alpha(0.8)),
+        Tone::Trouble => (&ALERT, Color::srgb(TROUBLE)),
+    };
     // It looks past the page. On its way in it can't see the page, and what it saw of it once
     // it had landed changed its shade: 52 of 255 to 38 over a violet cover, 22 to 28 over Chladni.
     // A plate has nothing to show, and needs an edge to be told from the rows it lies on.

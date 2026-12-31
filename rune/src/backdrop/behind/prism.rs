@@ -2,8 +2,9 @@
 //! moves, and opens the faster that is.
 
 use super::spring::Spring;
-use super::{Glass, Hand, Play, Told, eased, halves};
+use super::{Glass, Hand, Play, Told, halves};
 use std::f32::consts::PI;
+use tint_song::beat::BeatDetector;
 
 /// How far the spectrum swings to either side at the most, in radians.
 const SWINGS: f32 = 0.34;
@@ -58,7 +59,7 @@ impl Play for Prism {
             self.landed.take_if(|_| part >= 1.0);
             if hand.lit < 0.1 && part < 1.0 {
                 let to = [glass.size[0] + 40.0, 60.0];
-                let way = |axis: usize| (self.cover[axis] + 170.0 * [1.0, 0.7][axis]) + (to[axis] - self.cover[axis] - 170.0 * [1.0, 0.7][axis]) * eased(0.0, 1.0, part);
+                let way = |axis: usize| (self.cover[axis] + 170.0 * [1.0, 0.7][axis]) + (to[axis] - self.cover[axis] - 170.0 * [1.0, 0.7][axis]) * BeatDetector::smoothstep(0.0, 1.0, part);
                 (self.split, self.lit) = ([way(0), way(1)], (PI * part).sin());
             }
         }

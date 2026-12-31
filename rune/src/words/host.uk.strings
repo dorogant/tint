@@ -9,9 +9,15 @@
 "Spotify returned an unexpected response." = "Spotify надіслав неочікувану відповідь.";
 "Couldn't reach Spotify. Check the connection and try again." = "Не вдалося зв'язатися зі Spotify. Перевірте з'єднання і спробуйте ще раз.";
 "Playback changed. Refresh and try again." = "Відтворення змінилося. Оновіть і спробуйте ще раз.";
+"Spotify's player couldn't be downloaded. Check the connection and try again." = "Не вдалося завантажити програвач Spotify. Перевірте з'єднання і спробуйте ще раз.";
+"Spotify's player couldn't be saved. A virus scanner may be reading it: try again in a minute." = "Не вдалося зберегти програвач Spotify. Можливо, його саме перевіряє антивірус: спробуйте ще раз за хвилину.";
+"Spotify has no newer player yet. Try again later." = "Новішого програвача у Spotify поки немає. Спробуйте пізніше.";
+"The download is damaged, so it wasn't installed." = "Завантажений файл пошкоджено, тому його не встановлено.";
 "No Spotify device is active. Open Spotify on a phone, speaker or computer, then try again." = "Немає активного пристрою Spotify. Відкрийте Spotify на телефоні, колонці чи комп'ютері й спробуйте ще раз.";
 "Spotify refused that. Controlling playback needs Premium, and some devices don't allow it." = "Spotify відмовив. Для керування відтворенням потрібен Premium, а деякі пристрої його не дозволяють.";
+"Couldn't switch to that device. Check that it is on and try again." = "Не вдалося перемкнутися на цей пристрій. Перевірте, чи він увімкнений, і спробуйте ще раз.";
 "The rest couldn't be loaded." = "Решту не вдалося завантажити.";
+"Similar artists couldn't be loaded. Try again later." = "Схожих виконавців не вдалося завантажити. Спробуйте пізніше.";
 "Liked Songs wasn't changed." = "Улюблені пісні не змінено.";
 "Your library is still loading. Try again in a moment." = "Ваша медіатека ще завантажується. Спробуйте за хвилину.";
 "Tint signs in through a Spotify developer app of yours. Paste its Client ID first." = "Tint входить через ваш застосунок Spotify для розробників. Спершу вставте його Client ID.";
@@ -28,3 +34,11 @@
 "Only links to Spotify songs can be added to a playlist." = "До плейлиста можна додати лише посилання на пісні зі Spotify.";
 "That playlist isn't there any more." = "Цього плейлиста більше немає.";
 "The playlist wasn't changed." = "Плейлист не змінено.";
+"Choose a JPEG or PNG image up to 24 MB and 32 megapixels." = "Виберіть зображення JPEG або PNG до 24 МБ і 32 мегапікселів.";
+"Playlist cover updated." = "Обкладинку плейлиста оновлено.";
+"Only the playlist owner can change its cover." = "Лише власник плейлиста може змінити обкладинку.";
+"Only %lld of %lld songs were added." = "Додано лише %lld пісень зі %lld.";
+"Your albums weren't changed." = "Ваші альбоми не змінено.";
+"The artists you follow weren't changed." = "Виконавців, за якими ви стежите, не змінено.";
+"The browser is signed in to another Spotify account. Choose the one Tint uses there." = "У браузері відкрито інший обліковий запис Spotify. Виберіть там той, яким користується Tint.";
+"Spotify didn't give Tint the permission. Nothing was changed." = "Spotify не надав Tint дозволу. Нічого не змінено.";

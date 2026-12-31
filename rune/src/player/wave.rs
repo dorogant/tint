@@ -56,7 +56,9 @@ pub(crate) fn wave(app: &Tint, s: Scale, width: f32, head: Head, hand: Hand) -> 
     let slot = fx::playhead(if strip { Of::Caret } else { Of::Song(design) }).size(span, height);
     let line = if strip {
         let lay = |strip: El| strip.size(span, s.px(STRIP)).absolute(0.0, s.px(OUT));
-        let line = el().size(span, height);
+        // The two look the same and take each other's place at once: a pale strip that faded in out of the whole one
+        // lit up all of the song with every pause.
+        let line = el().size(span, height).instant_changes();
         let line = if app.player.clock.running && !hand.held && !hand.still {
             line.child(lay(visualizer::sung(app, head.played, AHEAD)))
         } else {

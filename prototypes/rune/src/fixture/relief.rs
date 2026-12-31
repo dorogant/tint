@@ -96,6 +96,14 @@ pub fn skipped(state: &State, from: f32, to: f32) {
     state.relief.open(Some(track.uri.clone()), Relief::of(|step| there(step).then(|| levels(song, step))));
 }
 
+/// The other way round: nothing of it was heard but these parts, from one second to another.
+pub fn only(state: &State, parts: &[[f32; 2]]) {
+    let Some(track) = &state.player.track else { return };
+    let song = number(&track.uri).unwrap_or(0);
+    let there = |step: usize| parts.iter().any(|[from, to]| (*from..*to).contains(&((step as f32 + 0.5) / STEPS as f32 * LONG)));
+    state.relief.open(Some(track.uri.clone()), Relief::of(|step| there(step).then(|| levels(song, step))));
+}
+
 impl Fixture {
     /// The listener's part, for a song that nobody has heard all of: a step of it as soon as it is over.
     pub(super) fn listen(&mut self, state: &State) {

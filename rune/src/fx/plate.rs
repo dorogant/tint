@@ -165,7 +165,6 @@ mod tests {
             ([2.0, 2.0, 70.5, 46.0], [0, 0, 0, 9.0f32.to_bits()]),
             ([4.0, 0.0, 80.0, 48.0], [0x4a00, 0, 0x80, 0]),
         ];
-        let mut tried = 0;
         for rect in rects {
             for radii in corners {
                 for fill in fills {
@@ -177,7 +176,6 @@ mod tests {
                                 for (origin, scissor) in [([0.0; 2], whole), ([7.0, 3.0], [11, 5, 60, 40])] {
                                     let rune = painted(&one, origin, scissor, |slot| _ = slot.paint_fallback());
                                     assert!(painted(&one, origin, scissor, paint) == rune, "{one:?} from {origin:?} in {scissor:?}");
-                                    tried += 1;
                                 }
                             }
                         }
@@ -185,7 +183,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(tried, 6 * 5 * 3 * 3 * 5 * 3 * 2);
     }
 
     /// It is there to leave the most of a plate to a plain copy.

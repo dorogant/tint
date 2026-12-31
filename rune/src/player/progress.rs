@@ -12,13 +12,13 @@
 //! the compositor puts where the song is in every picture. What is bound comes along with
 //! the times, and with every step while the pointer is over the playhead, where it can be seen.
 
-use crate::app::{Intent, Tint};
+use crate::app::{Intent, Tint, is_space, play_or_pause};
 use crate::fx;
-use crate::player::{Clock, Player, wave};
+use crate::player::{Clock, Player, advert, wave};
 use crate::theme::{BLACK, SECONDARY, Scale, WHITE, accent, duration};
 use crate::transport::{Placement, Playback};
 use crate::words::t;
-use rune::{Align, Color, Drag, El, Live, LiveRev, LiveText, Phase, PointerEvent, Shape, Tx, WakeKey, canvas_with_live, el, row};
+use rune::{Align, Color, Drag, El, KeyEvent, Live, LiveRev, LiveText, Phase, PointerEvent, Shape, Tx, WakeKey, canvas_with_live, el, row};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -415,15 +415,19 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
     // The track's own thickness stays a hairline measure at every interface size, as on the Mac.
     let m = Metrics { track: 4.0, active: 6.0, thumb: 12.0, hit: if large { wave::height(app, s) } else { s.px(12.0) } };
     let length = player.duration_ms();
-    // The times stand at the track's two ends. On Now Playing they are a size up, and have the room this song's need.
+    // The times stand at the track's two ends. On Now Playing they are a size up, and have the room this song's need. In the
+    // bar every song's have as much, but for a mix of a hundred minutes and more.
+    let marks = duration(length).len() as f32;
     let (lead, trail, gap) = if large {
-        let marks = duration(length).len() as f32;
         (s.px(marks * 8.0), s.px((marks + 1.0) * 8.0), s.px(10.0))
     } else {
-        (s.px(36.0), s.px(40.0), s.px(8.0))
+        let more = (marks - 5.0).max(0.0) * 7.0;
+        (s.px(36.0 + more), s.px(40.0 + more), s.px(8.0))
     };
     let track_width = (width - lead - trail - gap * 2.0).max(0.0);
-    let enabled = can_seek(player);
+    // Its times go on in an advertisement: they say how long it still takes.
+    let advert = app.advert();
+    let enabled = can_seek(player) && !advert;
     let scrub = progress.scrub(player);
     let position = match scrub {
         Some(scrub) => f64::from(scrub.fraction) * length,
@@ -456,7 +460,7 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
         slider = slider
             .hover_group_pointer()
             .focusable(true)
-            .on_drag(scrub_handler)
+            .on_drag(self::scrub)
             .on_pointer_move_local(|app: &mut Tint, at: PointerEvent, tx: &mut Tx| {
                 app.bar.progress.come_near(true);
                 let fraction = app.bar.progress.aimed(at.x);
@@ -481,7 +485,13 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
             .on_set_value(|app: &mut Tint, seconds: f64, tx: &mut Tx| seek(app, tx, seconds.max(0.0) * 1000.0));
     } else {
         progress.hide_readout();
-        slider = slider.disabled(true);
+        slider = if advert {
+            // A press asks why. With the keyboard here Space is still the music's, as it is on a song's playhead.
+            let music = |app: &mut Tint, event: &KeyEvent, tx: &mut Tx| is_space(event) && play_or_pause(app, tx);
+            advert::waiting(slider).on_background_press(advert::say_why).focusable(true).on_key(music)
+        } else {
+            slider.disabled(true)
+        };
     }
 
     // On Now Playing the first stands over the song's name, and begins where that does.
@@ -501,10 +511,6 @@ pub fn progress(app: &Tint, s: Scale, placement: Placement, width: f32, still: b
         .child(time(&progress.elapsed, lead, first, elapsed_ink))
         .child(slider)
         .child(time(&progress.remaining, trail, Align::End, SECONDARY))
-}
-
-fn scrub_handler(app: &mut Tint, drag: &mut Drag, tx: &mut Tx) {
-    scrub(app, drag, tx);
 }
 
 fn readout_width(app: &Tint) -> f32 {

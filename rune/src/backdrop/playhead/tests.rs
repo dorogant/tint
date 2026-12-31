@@ -11,6 +11,8 @@ const RECT: [f32; 4] = [70.0, 60.0, 960.0, 69.0];
 const UNIT: f32 = 1.5;
 const LENGTH: f64 = 240_000.0;
 const COVER: [u32; 4] = [0x2050d0, 0x7040c0, 0xd03080, 0xe07030];
+/// How tall the hills are on Ridge where nobody has heard the song, in points. What was loud stands over them.
+const HILLS: std::ops::Range<f32> = 3.0..17.0;
 
 type Picture = Vec<[f32; 4]>;
 
@@ -233,8 +235,9 @@ fn the_light_of_every_design_ends_before_its_picture_does() {
 
 #[test]
 fn a_paused_song_lies_still_and_nothing_moves_where_motion_is_off() {
-    for &design in Playhead::ALL {
-        let Some(mut desk) = Desk::new(design, song(|_| Some(0.8))) else { return };
+    let known = |design| (design, song(|_| Some(0.8)));
+    for (design, relief) in Playhead::ALL.iter().copied().map(known).chain([(Playhead::Ridge, Relief::default())]) {
+        let Some(mut desk) = Desk::new(design, relief) else { return };
         let playing = desk.play(&kick(0.8), 40);
         desk.alive = false;
         let (pictures, first) = desk.settle();
@@ -305,7 +308,7 @@ fn what_was_known_of_the_last_song_is_gone_after_another_design() {
     desk.relief.open(Some("a".into()), Relief::default());
     desk.of = Of::Song(Playhead::Ridge);
     let (_, picture) = desk.settle();
-    assert!(stands(&picture, 0.3) < 1.0 && stands(&picture, 0.8) < 1.0);
+    assert!([0.3, 0.8].iter().all(|share| HILLS.contains(&stands(&picture, *share))));
 }
 
 /// Where the visualizer's strip is the line.
@@ -391,8 +394,9 @@ fn a_sample_shows_a_design_without_a_song() {
 fn a_line_costs_the_chip() {
     const TIMES: usize = 100;
     let area = |long: f32, unit: f32| (long + 2.0 * REACH) * (TALL + 2.0 * REACH) * unit * unit;
-    for &design in Playhead::ALL {
-        let Some(mut desk) = Desk::new(design, song(|at| Some(0.3 + 0.7 * at))) else { return };
+    let known = |design| (design, song(|at| Some(0.3 + 0.7 * at)));
+    for (design, relief) in Playhead::ALL.iter().copied().map(known).chain([(Playhead::Ridge, Relief::default())]) {
+        let Some(mut desk) = Desk::new(design, relief) else { return };
         desk.play(&kick(0.9), 60);
         let device = desk.card.device.clone();
         let off = Offscreen::new(&device, WINDOW[0], WINDOW[1]);
@@ -558,7 +562,7 @@ mod ridge {
     use super::*;
 
     #[test]
-    fn it_stands_as_tall_as_the_song_is_loud_and_lies_flat_where_nobody_heard_it() {
+    fn it_stands_as_tall_as_the_song_is_loud_and_is_low_where_nobody_heard_it() {
         // A quiet half, a loud part, one that was skipped, and a loud end.
         let relief = song(|at| if at < 0.4 { Some(0.4) } else if (0.6..0.8).contains(&at) { None } else { Some(1.0) });
         let Some(mut desk) = Desk::new(Playhead::Ridge, relief) else { return };
@@ -566,7 +570,7 @@ mod ridge {
         assert!(!moving, "nothing plays, and what a page opens with is there");
         let (quiet, loud, skipped, end) = (stands(&picture, 0.2), stands(&picture, 0.45), stands(&picture, 0.7), stands(&picture, 0.9));
         assert!((9.0..13.0).contains(&quiet) && (25.0..30.0).contains(&loud), "{quiet} and {loud}");
-        assert!(skipped < 1.0 && (25.0..30.0).contains(&end), "{skipped} and {end}");
+        assert!(HILLS.contains(&skipped) && (25.0..30.0).contains(&end), "{skipped} and {end}");
         // Its foot goes all the way, and ends where the song does.
         let foot = |share: f32| at(&picture, RECT[0] + share * RECT[2], (RECT[1] + FOOT * UNIT).round())[3];
         assert!([0.01, 0.2, 0.7, 0.99].iter().all(|share| foot(*share) > 0.2), "{:?}", [0.01, 0.7, 0.99].map(foot));
@@ -596,11 +600,11 @@ mod ridge {
         let Some(mut desk) = Desk::new(Playhead::Ridge, song(|at| (at < 0.5 - 1.5 * step).then_some(1.0))) else { return };
         let (picture, _) = desk.draw(0.016, false, &[]);
         assert!(reaches(&picture, 0.5 - 0.6 * step, 0.7) > 24.0, "a gap before the caret");
-        assert!(stands(&picture, 0.5 + 14.0 * step) < 1.0, "it goes on past the caret");
+        assert!(HILLS.contains(&stands(&picture, 0.5 + 14.0 * step)), "it goes on past the caret");
         // The song goes on, and nobody hears it: what is known ends where it does.
         desk.share = Some(0.6);
         let (picture, _) = desk.draw(0.016, false, &[]);
-        assert!(stands(&picture, 0.49) > 24.0 && stands(&picture, 0.52) < 1.0 && stands(&picture, 0.58) < 1.0);
+        assert!(stands(&picture, 0.49) > 24.0 && [0.52, 0.58].iter().all(|share| HILLS.contains(&stands(&picture, *share))));
     }
 
     #[test]
@@ -612,11 +616,71 @@ mod ridge {
         assert!(moving && (15.0..26.0).contains(&stands(&picture, 0.4)), "{} high after a tenth of a second", stands(&picture, 0.4));
         let (pictures, picture) = desk.settle();
         assert!((20..80).contains(&pictures), "it took {pictures} pictures");
-        assert!((9.0..13.0).contains(&stands(&picture, 0.4)) && stands(&picture, 0.75) < 1.0);
+        assert!((9.0..13.0).contains(&stands(&picture, 0.4)) && HILLS.contains(&stands(&picture, 0.75)));
         // With motion off it is there at once.
         desk.relief.open(Some("a".into()), song(|_| Some(1.0)));
         let (picture, moving) = desk.draw(0.016, true, &[]);
         assert!(!moving && stands(&picture, 0.75) > 25.0);
+    }
+
+    /// The part of a picture between two shares of the way along the line, from two points over it upwards.
+    fn part(picture: &Picture, from: f32, to: f32) -> Picture {
+        let columns = (RECT[0] + from * RECT[2]) as u32..(RECT[0] + to * RECT[2]) as u32;
+        let rows = RECT[1] as u32..(RECT[1] + (FOOT - 2.0) * UNIT) as u32;
+        rows.flat_map(|y| columns.clone().map(move |x| (x, y))).map(|(x, y)| at(picture, x as f32, y as f32)).collect()
+    }
+
+    #[test]
+    fn a_song_nobody_has_heard_is_low_hills_from_its_first_second() {
+        let Some(mut desk) = Desk::new(Playhead::Ridge, Relief::default()) else { return };
+        desk.share = Some(0.0);
+        let (picture, moving) = desk.draw(0.016, false, &[]);
+        assert!(!moving, "it moves while nothing plays");
+        let tall: Vec<f32> = (8..95).map(|share| stands(&picture, share as f32 / 100.0)).collect();
+        let (low, high) = (tall.iter().copied().fold(f32::MAX, f32::min), tall.iter().copied().fold(0.0, f32::max));
+        assert!(HILLS.contains(&low) && HILLS.contains(&high) && high > low + 5.0, "hills between {low} and {high}");
+        for share in [0.2, 0.5, 0.9] {
+            let inside = over(&picture, Playhead::Ridge, share, 2.0);
+            assert!(colour(inside) < 0.06 && (0.1..0.35).contains(&inside[3]), "{inside:?} at {share}");
+        }
+        // They come out of the line where the song begins, and go back into it where it ends.
+        desk.share = Some(0.5);
+        let (picture, _) = desk.draw(0.016, false, &[]);
+        assert!([0.004, 0.996].iter().all(|share| reaches(&picture, *share, 0.01) == 0.0) && stands(&picture, 0.05) > 3.0);
+    }
+
+    #[test]
+    fn the_hills_say_nothing_of_the_song_and_give_way_to_it() {
+        // One that was quiet as far as it was heard, and one that was loud. Neither was heard between a fifth and a third.
+        let heard = |loud: f32| song(move |at| (at < 0.2 || (0.33..0.5).contains(&at)).then_some(loud));
+        let [quiet, loud] = [0.3, 1.0].map(|loud| Desk::new(Playhead::Ridge, heard(loud)).map(|mut desk| desk.draw(0.016, false, &[]).0));
+        let (Some(quiet), Some(loud)) = (quiet, loud) else { return };
+        for (from, to) in [(0.22, 0.31), (0.53, 1.0)] {
+            assert_eq!(apart(&part(&quiet, from, to), &part(&loud, from, to)), 0.0, "between {from} and {to}");
+        }
+        // Behind the caret they are in the cover's colours too, and what was heard stands over them.
+        let skipped = over(&loud, Playhead::Ridge, 0.27, 2.0);
+        assert!(colour(skipped) > 0.15 && HILLS.contains(&stands(&loud, 0.27)) && stands(&loud, 0.4) > 24.0, "{skipped:?}");
+        // A song that is known all through has none, not even at its two ends, where it comes out of nothing itself. This
+        // one is silent but for its middle.
+        let relief = song(|at| Some(if (0.45..0.55).contains(&at) { 1.0 } else { 1e-3 }));
+        let Some(mut desk) = Desk::new(Playhead::Ridge, relief) else { return };
+        let (silent, _) = desk.draw(0.016, false, &[]);
+        let most = [(0.0, 0.42), (0.58, 1.0)].map(|(from, to)| part(&silent, from, to).iter().map(|pixel| pixel[3]).fold(0.0, f32::max));
+        assert_eq!(most, [0.0; 2], "there are hills in a song that is known");
+    }
+
+    #[test]
+    fn the_hills_drift_while_the_song_plays_and_rise_with_it_where_it_is() {
+        let Some(mut desk) = Desk::new(Playhead::Ridge, Relief::default()) else { return };
+        let first = desk.play(&sound(0.0), 60);
+        let later = desk.play(&sound(0.0), 180);
+        let drift = apart(&part(&first, 0.6, 0.95), &part(&later, 0.6, 0.95));
+        assert!((0.03..0.2).contains(&drift), "{drift} in three seconds");
+        let (loud, _) = desk.draw(0.001, false, &[kick(1.0)]);
+        let lifted = |share: f32, least: f32| reaches(&loud, share, least) - reaches(&later, share, least);
+        let (here, far) = (lifted(0.49, 0.3), [lifted(0.3, 0.3), lifted(0.7, 0.1)]);
+        assert!(here > 2.0 && far == [0.0; 2], "{here} by the caret and {far:?} far from it");
     }
 
     #[test]

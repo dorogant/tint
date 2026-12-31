@@ -2,46 +2,179 @@
 //! pressed through over the made-up session.
 
 use super::*;
-use rune::{Key, KeyEvent, Mods, PopupItem};
-use tint_ui::app::State;
+use rune::PopupItem;
 use tint_ui::library::Action;
-use tint_ui::model::{Collection, CollectionKind, Entry, Kept, Library};
+use tint_ui::model::{Collection, CollectionKind, CoverStage, Crop, Entry, Kept, Library};
 
-/// The study's own "Rainlight" and others: "On Repeat", which the listener made.
+/// "On Repeat", a playlist the listener made.
 const OWN: &str = "spotify:playlist:3";
-
-fn key(runtime: &mut Runtime<Tint>, key: Key) {
-    runtime.key(KeyEvent { key, mods: Mods::default() });
-    runtime.frame(FRAME);
-}
 
 fn write(runtime: &mut Runtime<Tint>, words: &str) {
     key(runtime, Key::Text(words.into()));
 }
 
-fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
-    for _ in 0..(seconds / FRAME).round() as usize {
-        runtime.frame(FRAME);
-    }
-}
-
 /// What the backend was asked of the library since the last look, nothing else.
-fn edits(runtime: &mut Runtime<Tint>) -> Vec<Action> {
+pub(super) fn edits(runtime: &mut Runtime<Tint>) -> Vec<Action> {
     log(runtime).into_iter().filter_map(|intent| if let Intent::Library(action) = intent { Some(action) } else { None }).collect()
 }
 
 fn item<'a>(runtime: &'a Runtime<Tint>, id: &str) -> &'a PopupItem {
-    runtime.popup_menu().and_then(|menu| menu.find(id)).unwrap_or_else(|| panic!("{id} isn't among {:?}", offered(runtime)))
+    runtime.state.browse.song_menu().and_then(|menu| menu.find(id)).unwrap_or_else(|| panic!("{id} isn't among {:?}", offered(runtime)))
 }
 
 fn songs(runtime: &Runtime<Tint>, list: &str) -> Vec<String> {
     runtime.state.entries(list).expect("the list").iter().map(|entry| entry.track.uri.clone()).collect()
 }
 
-/// What the next poll brings, as another thread's answer would.
-fn arrives(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State) + 'static) {
-    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(change));
+#[test]
+fn the_playlist_cover_is_the_owners_even_when_somebody_else_can_edit_songs() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    assert_eq!(rect(&runtime, "change-cover"), rect(&runtime, "library-cover"));
+    runtime.update(|app, _| {
+        let Some(Loadable::Ready(page)) = app.library.collections.get_mut(OWN) else { panic!("the list") };
+        assert!(page.editable);
+        page.owned = false;
+    });
     runtime.frame(FRAME);
+    assert!(runtime.find("change-cover").is_none());
+    tap(&mut runtime, "library-cover");
+    assert!(runtime.file_dialog().is_none());
+}
+
+#[test]
+fn the_owner_renames_a_playlist_where_its_name_stands() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    log(&mut runtime);
+    // The old name is selected, and typing takes its place.
+    tap(&mut runtime, "collection-rename");
+    settle(&mut runtime);
+    write(&mut runtime, "Rainy days");
+    key(&mut runtime, Key::Enter);
+    let renamed = |name: &str| Action::Rename { playlist: OWN.into(), name: name.into() };
+    assert_eq!(edits(&mut runtime), [renamed("Rainy days")]);
+    assert_eq!(runtime.state.library.collection(OWN).ready().unwrap().title, "Rainy days");
+    assert!(runtime.find("rename").is_none());
+    // Escape, an empty field and another page leave it as it is.
+    tap(&mut runtime, "collection-rename");
+    settle(&mut runtime);
+    write(&mut runtime, "No");
+    key(&mut runtime, Key::Escape);
+    tap(&mut runtime, "collection-rename");
+    settle(&mut runtime);
+    write(&mut runtime, " ");
+    tap(&mut runtime, "rename-save");
+    tap(&mut runtime, "collection-rename");
+    settle(&mut runtime);
+    turn(&mut runtime, "playlist-0");
+    settle(&mut runtime);
+    assert!(runtime.find("collection-rename").is_none(), "it is somebody else's");
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    assert!(runtime.find("rename").is_none() && edits(&mut runtime).is_empty());
+}
+
+#[test]
+fn the_playlist_cover_picker_accepts_a_handle_and_asks_once_before_saving() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "change-cover");
+    assert!(runtime.file_dialog_handles() && !runtime.file_dialog_multiple());
+    assert_eq!(runtime.file_dialog().unwrap().1.filters[0].1, ["jpg", "jpeg", "png"]);
+    runtime.resolve_file_dialog_handle(None).unwrap();
+    runtime.frame(FRAME);
+    assert!(edits(&mut runtime).is_empty());
+    runtime.update(|_, tx| tx.focus("change-cover", true));
+    runtime.frame(FRAME);
+    key(&mut runtime, Key::Enter);
+    runtime.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes("sky.png", vec![1]))).unwrap();
+    settle(&mut runtime);
+    assert!(matches!(&edits(&mut runtime)[..], [Action::ChooseCover { playlist, file }]
+        if playlist == OWN && file.0.name() == "sky.png"));
+    assert!(runtime.find("cover-note").is_some());
+    tap(&mut runtime, "cover-save");
+    assert_eq!(runtime.state.library.cover_edit.as_ref().unwrap().stage, CoverStage::Asking);
+    assert!(runtime.find("cover-zoom").is_none());
+    tap(&mut runtime, "cover-save");
+    key(&mut runtime, Key::Escape);
+    assert_eq!(edits(&mut runtime), [Action::SaveCover, Action::SaveCover, Action::CancelCover]);
+    assert!(runtime.state.library.cover_edit.is_none());
+    assert!(runtime.state.library.uploaded.is_empty());
+    assert_eq!(runtime.state.nav.current(), &Route::Playlist("3".into()));
+}
+
+#[test]
+fn a_dropped_playlist_cover_can_be_zoomed_moved_and_saved() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    log(&mut runtime);
+    let [left, top, width, height] = rect(&runtime, "change-cover");
+    let at = Some((left + width / 2.0, top + height / 2.0));
+    runtime.drop_file_handles(vec![rune::FileHandle::from_bytes("photo.txt", vec![1])], at);
+    runtime.frame(FRAME);
+    assert!(edits(&mut runtime).is_empty());
+    runtime.drop_file_handles(vec![rune::FileHandle::from_bytes("photo.JPG", vec![2])], at);
+    settle(&mut runtime);
+    assert!(matches!(&edits(&mut runtime)[..], [Action::ChooseCover { playlist, file }]
+        if playlist == OWN && file.0.name() == "photo.JPG"));
+    runtime.update(|app, _| app.library.cover_edit.as_mut().unwrap().needs_permission = false);
+    runtime.frame(FRAME);
+    assert!(runtime.find("cover-note").is_none());
+    tap(&mut runtime, "cover-zoom");
+    let crop = |runtime: &Runtime<Tint>| runtime.state.library.cover_edit.as_ref().unwrap().crop;
+    assert_eq!(crop(&runtime), Crop { zoom: 2.0, ..Crop::default() });
+    let [left, top, side, height] = rect(&runtime, "cover-preview");
+    assert_eq!(side, height);
+    carry(&mut runtime, "cover-preview", (left + 20.0 + side / 4.0, top - side));
+    assert_eq!(crop(&runtime), Crop { x: 0.25, y: 1.0, zoom: 2.0 });
+    let [across, down, wide, tall] = rect(&runtime, "cover-image");
+    assert!(close(across, left - side / 4.0) && close(down, top - side));
+    assert!(close(wide, side * 2.0) && close(tall, wide));
+    runtime.update(|_, tx| tx.focus("cover-preview", true));
+    runtime.frame(FRAME);
+    key(&mut runtime, Key::Down);
+    assert!(crop(&runtime).y < 1.0);
+    tap(&mut runtime, "cover-save");
+    assert_eq!(edits(&mut runtime), [Action::SaveCover]);
+    assert!(runtime.state.library.cover_edit.is_none());
+    assert!(runtime.state.library.uploaded.contains_key(OWN));
+}
+
+#[test]
+fn the_playlist_cover_stays_put_while_saving_and_can_be_retried_after_an_error() {
+    let mut runtime = open(MIN_SIZE, 1.0);
+    runtime.update(|app, _| {
+        app.settings.language = Language::Ukrainian;
+        app.settings.size = Size::Huge;
+        app.nav.select(Route::Playlist("3".into()));
+        let mut edit = fixture::cover(OWN.into());
+        edit.stage = CoverStage::Saving;
+        app.library.cover_edit = Some(edit);
+    });
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "cover-save");
+    tap(&mut runtime, "cover-cancel");
+    key(&mut runtime, Key::Escape);
+    assert!(edits(&mut runtime).is_empty());
+    assert!(runtime.find("cover-editor").is_some());
+    runtime.update(|app, _| {
+        let edit = app.library.cover_edit.as_mut().unwrap();
+        edit.stage = CoverStage::Ready;
+        edit.error = Some("Не вдалося зберегти обкладинку. Спробуйте ще раз.".into());
+    });
+    runtime.frame(FRAME);
+    assert!(runtime.find("cover-error").is_some());
+    let [left, top, width, height] = rect(&runtime, "cover-editor");
+    assert!(left >= 0.0 && top >= 0.0 && left + width <= MIN_SIZE.0 && top + height <= MIN_SIZE.1);
+    tap(&mut runtime, "cover-cancel");
+    assert_eq!(edits(&mut runtime), [Action::CancelCover]);
 }
 
 /// Carries the element keyed `key` to `(x, y)` and lets go there.
@@ -120,6 +253,19 @@ fn a_right_click_offers_what_can_be_done_with_a_song_wherever_it_is() {
     assert_eq!(edits(&mut runtime), [Action::Remove { playlist: OWN.into(), song: gone.clone() }]);
     assert!(!songs(&runtime, OWN).contains(&gone));
 
+    // A file of the listener's own has nothing else to offer, and nothing to set that apart from.
+    runtime.update(|app, _| {
+        let Some(Loadable::Ready(page)) = app.library.collections.get_mut(OWN) else { panic!("the list") };
+        let track = &mut page.entries[0].track;
+        (track.uri, track.album, track.playable) = ("spotify:local:Somebody::A+file:200".into(), None, false);
+        track.artists.iter_mut().for_each(|artist| artist.uri = None);
+    });
+    runtime.frame(FRAME);
+    right(&mut runtime, "row-300");
+    let menu = runtime.state.browse.song_menu().or_else(|| runtime.popup_menu()).expect("a menu");
+    assert!(matches!(menu.entries(), [PopupEntry::Item(only)] if only.id() == "remove"), "{} entries", menu.entries().len());
+    key(&mut runtime, Key::Escape);
+
     // The bar's song, the queue's and Home's have the same menu, without a list to be taken from.
     for place in ["bar-song", "recent-1"] {
         turn(&mut runtime, "home-link");
@@ -138,8 +284,8 @@ fn a_songs_menu_leaves_out_the_page_it_is_opened_on() {
     let menu = |runtime: &mut Runtime<Tint>, row: &str| {
         right(runtime, row);
         let menu = offered(runtime);
-        runtime.resolve_popup(None).expect("a menu is open");
-        runtime.frame(FRAME);
+        key(runtime, Key::Escape);
+        assert!(runtime.state.browse.song_menu().is_none());
         menu
     };
     let first = |runtime: &Runtime<Tint>, list: &str| format!("row-{}", runtime.state.entries(list).unwrap()[0].id);
@@ -167,7 +313,48 @@ fn without_a_device_a_song_cant_be_queued() {
     arrives(&mut runtime, |state| state.connect.available = false);
     right(&mut runtime, "row-100");
     assert!(!item(&runtime, "queue").is_enabled() && item(&runtime, "unlike").is_enabled());
-    assert!(runtime.resolve_popup(Some("queue")).is_err());
+    log(&mut runtime);
+    tap(&mut runtime, "song-action-queue");
+    assert!(edits(&mut runtime).is_empty());
+    assert!(runtime.state.browse.song_menu().is_some());
+}
+
+#[test]
+fn the_song_menu_takes_the_keys_and_an_outside_click_only_dismisses_it() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-1");
+    right(&mut runtime, "row-101");
+    log(&mut runtime);
+    key(&mut runtime, Key::Right);
+    tap(&mut runtime, "row-100");
+    assert!(runtime.state.browse.song_menu().is_none());
+    assert!(log(&mut runtime).is_empty());
+    right(&mut runtime, "row-101");
+    key(&mut runtime, Key::End);
+    key(&mut runtime, Key::Down);
+    key(&mut runtime, Key::Enter);
+    assert_eq!(edits(&mut runtime), [Action::Queue { song: "spotify:track:2".into() }]);
+    assert!(runtime.state.browse.song_menu().is_none());
+}
+
+#[test]
+fn a_long_song_menu_fits_and_scrolls_to_the_last_action() {
+    let mut runtime = open(MIN_SIZE, 1.0);
+    runtime.update(|app, _| {
+        app.settings.size = Size::Large;
+        let artists = &mut app.player.track.as_mut().unwrap().artists;
+        artists.resize(24, artists[0].clone());
+    });
+    run(&mut runtime, 0.4);
+    right(&mut runtime, "bar-song");
+    key(&mut runtime, Key::End);
+    run(&mut runtime, 0.6);
+    let [left, top, width, height] = rect(&runtime, "song-menu");
+    assert!(left >= 0.0 && top >= 0.0 && left + width <= MIN_SIZE.0 && top + height <= MIN_SIZE.1);
+    let [_, last, _, tall] = rect(&runtime, "song-action-copy");
+    assert!(last >= top && last + tall <= top + height, "{last} + {tall} outside {top} + {height}");
+    runtime.update(|app, tx| tint_ui::app::on_focus(app, false, tx));
+    assert!(runtime.state.browse.song_menu().is_none());
 }
 
 #[test]
@@ -192,6 +379,33 @@ fn the_queues_menu_leads_out_of_its_panel_and_its_sheet_outlives_the_row() {
     assert_eq!(rect(&runtime, "save-sheet"), at);
     tap(&mut runtime, "save-cancel");
     assert!(runtime.find("save-sheet").is_none());
+}
+
+#[test]
+fn library_motion_reserves_done_without_moving_cancel_or_sending_a_tick() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-1");
+    turn(&mut runtime, "row-100-keep");
+    log(&mut runtime);
+    let cancel = rect(&runtime, "save-cancel");
+    let place = "save-spotify:playlist:3";
+    tap(&mut runtime, place);
+    runtime.frame(0.04);
+    let (during, opacity) = runtime.presented("save-done").unwrap();
+    assert!(opacity > 0.0 && opacity < 1.0);
+    run(&mut runtime, 0.3);
+    assert_eq!(rect(&runtime, "save-cancel"), cancel);
+    assert!(rect(&runtime, "save-done")[2] > during[2]);
+    tap(&mut runtime, place);
+    assert!(runtime.find("save-done").is_none());
+    run(&mut runtime, 0.2);
+    assert!(runtime.presented("save-done").is_none());
+    assert_eq!(rect(&runtime, "save-cancel"), cancel);
+    runtime.update(|_, tx| tx.focus(place, true));
+    runtime.frame(FRAME);
+    key(&mut runtime, Key::Enter);
+    assert_eq!(runtime.presented("save-done").unwrap().1, 1.0);
+    assert!(edits(&mut runtime).is_empty());
 }
 
 #[test]
@@ -222,8 +436,6 @@ fn the_sheet_gathers_its_ticks_and_sends_them_together() {
     for leave in ["cancel", "escape"] {
         sheet(&mut runtime);
         tap(&mut runtime, &format!("save-{out}"));
-        // Cancel makes room for Done.
-        run(&mut runtime, 0.4);
         if leave == "cancel" { tap(&mut runtime, "save-cancel") } else { key(&mut runtime, Key::Escape) }
         assert!(runtime.find("save-sheet").is_none(), "{leave} left it open");
         assert_eq!(edits(&mut runtime), [], "{leave}");
@@ -235,12 +447,10 @@ fn the_sheet_gathers_its_ticks_and_sends_them_together() {
     assert!(runtime.find("save-none").is_some() && runtime.find(&format!("save-{out}")).is_none());
     tap(&mut runtime, "save-find-clear");
     tap(&mut runtime, &format!("save-{out}"));
+    tap(&mut runtime, "save-find");
     key(&mut runtime, Key::Enter);
-    let sent = edits(&mut runtime);
-    assert!(matches!(&sent[..], [] | [Action::Keep { .. }]), "sent {sent:?}");
-    if runtime.find("save-sheet").is_some() {
-        tap(&mut runtime, "save-done");
-    }
+    assert_eq!(edits(&mut runtime), [Action::Keep { song: song.into(), places: vec![(out.into(), false)] }]);
+    assert!(runtime.find("save-sheet").is_none());
     assert!(!songs(&runtime, out).contains(&song.to_owned()));
 
     // One made here is named after the song and has it, and is seen at once whatever was looked for. It stays made, so
@@ -250,7 +460,7 @@ fn the_sheet_gathers_its_ticks_and_sends_them_together() {
     assert!(says(&runtime, "Cancel") && !says(&runtime, "Done"));
     let name = runtime.state.entries("spotify:playlist:1").unwrap()[0].track.name.clone();
     tap(&mut runtime, "save-new");
-    assert_eq!(edits(&mut runtime), [Action::Create { name: name.clone(), song: song.into() }]);
+    assert_eq!(edits(&mut runtime), [Action::Create { name: name.clone(), song: Some(song.into()) }]);
     let made = &runtime.state.library.places.list[1];
     assert_eq!((made.title.as_str(), made.holds), (name.as_str(), Some(true)));
     let made = made.uri.clone();
@@ -273,15 +483,18 @@ fn a_list_is_searched_and_sorted_and_plays_on_in_that_order() {
     log(&mut runtime);
     tap(&mut runtime, "row-104-number");
     let sent = log(&mut runtime);
-    let [Intent::Play(Play::Among { songs: among, at, track })] = &sent[..] else { panic!("sent {sent:?}") };
-    assert_eq!((among[*at].as_str(), track.name.as_str()), (track.uri.as_str(), wanted.as_str()));
+    let [Intent::Play(Play::Among { page, songs: among, at, track })] = &sent[..] else { panic!("sent {sent:?}") };
+    assert_eq!((page.as_str(), among[*at].as_str(), track.name.as_str()), ("spotify:playlist:1", track.uri.as_str(), wanted.as_str()));
+    // The cross empties the field for something else to be typed.
     tap(&mut runtime, "collection-find-clear");
-    tap(&mut runtime, "collection-find");
     write(&mut runtime, "nothing like it");
     assert!(runtime.find("collection-nothing").is_some() && runtime.find("tracks").is_none());
-    // Escape empties the field, and the page stays.
+    // So does Escape, and the page stays.
     key(&mut runtime, Key::Escape);
     assert!(row(&runtime, 100) && runtime.find("collection-nothing").is_none());
+    write(&mut runtime, &wanted);
+    assert!(row(&runtime, 104) && !row(&runtime, 100), "what was typed after Escape went nowhere");
+    key(&mut runtime, Key::Escape);
 
     tap(&mut runtime, "collection-sort");
     pick(&mut runtime, "Title");
@@ -416,18 +629,17 @@ fn a_searched_list_that_comes_back_in_part_asks_for_the_rest_of_it() {
 #[test]
 fn a_pinned_playlist_stands_at_the_head_of_the_sidebar() {
     let mut runtime = open(SIZE, 1.0);
-    assert!(runtime.find("pinned-0").is_none());
     let playlist = "spotify:playlist:4";
+    let (first, before) = (rect(&runtime, "playlist-0"), rect(&runtime, "playlist-4"));
     right(&mut runtime, "playlist-4");
     assert_eq!(offered(&runtime), ["play", "shuffle", "pin"]);
     pick(&mut runtime, "pin");
     assert!(edits(&mut runtime).contains(&Action::Pin { playlist: playlist.into(), pinned: true }));
     settle(&mut runtime);
-    // It is in both lists, and the plate is on the pinned one.
-    let whole = |runtime: &Runtime<Tint>| (rect(runtime, "pinned-0"), rect(runtime, "library-selection"));
-    turn(&mut runtime, "pinned-0");
+    assert!(close(rect(&runtime, "playlist-4")[1], first[1]) && rect(&runtime, "playlist-0")[1] > first[1], "it isn't on top");
+    turn(&mut runtime, "playlist-4");
     settle(&mut runtime);
-    let (row, plate) = whole(&runtime);
+    let (row, plate) = (rect(&runtime, "playlist-4"), rect(&runtime, "library-selection"));
     assert!(close(row[1], plate[1]) && close(row[3], plate[3]), "the plate is at {plate:?} and the row at {row:?}");
     assert_eq!(runtime.state.nav.section(), &Route::Playlist("4".into()));
     // Its page can let it go again.
@@ -435,8 +647,8 @@ fn a_pinned_playlist_stands_at_the_head_of_the_sidebar() {
     tap(&mut runtime, "collection-pin");
     assert_eq!(edits(&mut runtime), [Action::Pin { playlist: playlist.into(), pinned: false }]);
     settle(&mut runtime);
-    assert!(runtime.find("pinned-0").is_none());
-    assert!(close(rect(&runtime, "library-selection")[1], rect(&runtime, "playlist-4")[1]));
+    assert!(close(rect(&runtime, "playlist-4")[1], before[1]), "it didn't go back to its place");
+    assert!(close(rect(&runtime, "library-selection")[1], before[1]));
 }
 
 #[test]
@@ -450,9 +662,14 @@ fn a_song_is_carried_to_a_playlist_or_to_another_place_in_its_own() {
     let [x, y, w, h] = rect(&runtime, "playlist-1");
     carry(&mut runtime, "row-301", (x + w / 2.0, y + h / 2.0));
     assert_eq!(edits(&mut runtime), []);
+    runtime.update(|_, tx| tx.scroll_center("playlist-9"));
+    settle(&mut runtime);
     let [x, y, w, h] = rect(&runtime, "playlist-9");
     carry(&mut runtime, "row-303", (x + w / 2.0, y + h / 2.0));
     assert_eq!(edits(&mut runtime), [Action::Add { playlist: "spotify:playlist:9".into(), song: before[3].clone() }]);
+    runtime.frame(0.04);
+    let strength = runtime.presented("drop-spotify:playlist:9").unwrap().1;
+    assert!(strength > 0.0 && strength < 1.0);
     // Below the fourth row: the gap before the fifth.
     let [x, y, _, h] = rect(&runtime, "row-303");
     carry(&mut runtime, "row-300", (x + 200.0, y + h - 4.0));
@@ -478,6 +695,20 @@ fn a_song_is_carried_to_a_playlist_or_to_another_place_in_its_own() {
     let [x, y, _, h] = rect(&runtime, "row-305");
     carry(&mut runtime, "row-302", (x + 200.0, y + h));
     assert_eq!(edits(&mut runtime), []);
+}
+
+/// To put a song last the hand goes past the last one, and lets it go there. It went back to where it had been.
+#[test]
+fn a_song_let_go_under_the_last_row_goes_to_the_end() {
+    let mut runtime = open(SIZE, 1.0);
+    let short = Collection { editable: true, uri: OWN.into(), ..part(3, 3) };
+    runtime.state.library.collections.insert(OWN.into(), Loadable::Ready(short));
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    log(&mut runtime);
+    let [x, y, _, h] = rect(&runtime, "row-2");
+    carry(&mut runtime, "row-0", (x + 200.0, y + h + 20.0));
+    assert_eq!(edits(&mut runtime), [Action::Move { playlist: OWN.into(), id: 0, gap: 3 }]);
 }
 
 /// The page runs on beneath the bar. A song held just above the bar, where the list can be
@@ -565,9 +796,49 @@ fn rows_follow_a_change_that_leaves_as_many_as_there_were() {
 }
 
 #[test]
+fn library_motion_fades_only_the_playlist_that_received_a_drop() {
+    for reduced in [false, true] {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(|app, tx| {
+            app.settings.reduce_motion = reduced;
+            app.settings.shelving = tint_ui::settings::Shelving::Name;
+            tx.scroll_center("playlist-9");
+        });
+        settle(&mut runtime);
+        let [left, top, width, height] = rect(&runtime, "playlist-9");
+        let at = Some((left + width / 2.0, top + height / 2.0));
+        let ring = "drop-spotify:playlist:9";
+        let strength = |runtime: &Runtime<Tint>| runtime.presented(ring).map_or(0.0, |(_, opacity)| opacity);
+        runtime.drag_text(at);
+        runtime.frame(FRAME);
+        assert_eq!(strength(&runtime), 1.0);
+        runtime.drag_text(None);
+        runtime.frame(FRAME);
+        assert_eq!(strength(&runtime), 0.0);
+        runtime.drag_text(at);
+        runtime.frame(FRAME);
+        runtime.drop_text("spotify:track:7", at);
+        run(&mut runtime, 0.05);
+        assert!(strength(&runtime) > 0.0 && strength(&runtime) < 1.0);
+        run(&mut runtime, 0.08);
+        assert_eq!(strength(&runtime) == 0.0, reduced);
+        run(&mut runtime, 0.1);
+        assert_eq!(strength(&runtime), 0.0);
+        runtime.drag_text(at);
+        runtime.frame(FRAME);
+        assert_eq!(strength(&runtime), 1.0);
+        runtime.drag_text(None);
+        runtime.frame(FRAME);
+        assert_eq!(strength(&runtime), 0.0);
+    }
+}
+
+#[test]
 fn links_dropped_on_a_playlist_are_added_to_it() {
     let mut runtime = open(SIZE, 1.0);
     log(&mut runtime);
+    runtime.update(|_, tx| tx.scroll_center("playlist-9"));
+    settle(&mut runtime);
     let [x, y, w, h] = rect(&runtime, "playlist-9");
     let text = "spotify:track:7";
     let at = Some((x + w / 2.0, y + h / 2.0));
@@ -627,6 +898,10 @@ fn an_artists_page_opens_with_a_few_songs_and_shows_the_rest_when_asked() {
     let ids: Vec<u64> = runtime.state.entries("spotify:artist:0").unwrap().iter().map(|entry| entry.id).collect();
     let shown = |runtime: &Runtime<Tint>| ids.iter().filter(|id| runtime.find(&format!("row-{id}")).is_some()).count();
     assert_eq!((ids.len(), shown(&runtime)), (9, 5));
+    let [left, top, width, height] = rect(&runtime, &format!("row-{}", ids[4]));
+    let [button, below, wide, _] = rect(&runtime, "popular-more");
+    assert!(below >= top + height, "Show more should follow the last song");
+    assert!(close(button + wide, left + width), "Show more should line up with the right edge of the list");
     tap(&mut runtime, "popular-more");
     settle(&mut runtime);
     assert_eq!(shown(&runtime), 9);
@@ -671,17 +946,12 @@ fn what_was_done_is_said_for_a_moment_and_takes_no_press() {
 
 #[test]
 fn the_account_can_be_left_from_the_sidebar() {
-    // Leaving brings the welcome page, which looks at once for what its second step needs.
-    for (id, sent) in [
-        ("reload", vec![Intent::LoadLibrary]),
-        ("leave", vec![Intent::DisconnectAccount, Intent::FindEngine]),
-        ("out", vec![Intent::LogOut, Intent::FindEngine]),
-    ] {
+    for (id, sent) in [("reload", Intent::LoadLibrary), ("leave", Intent::DisconnectAccount), ("out", Intent::LogOut)] {
         let mut runtime = open(SIZE, 1.0);
         log(&mut runtime);
         right(&mut runtime, "service-spotify");
         pick(&mut runtime, id);
-        assert_eq!(log(&mut runtime), sent);
+        assert_eq!(log(&mut runtime), [sent]);
     }
 }
 
@@ -703,4 +973,46 @@ fn liking_a_song_puts_it_on_top_of_liked_songs() {
 /// Whether anything in the window is called that.
 fn says(runtime: &Runtime<Tint>, name: &str) -> bool {
     runtime.accessibility_tree().nodes.iter().any(|(_, node)| node.label() == Some(name))
+}
+
+#[test]
+fn an_album_is_saved_from_its_page_and_from_its_menu() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "albums-link");
+    let album = "spotify:album:2";
+    let saved = |runtime: &Runtime<Tint>| runtime.state.library.albums.ready().unwrap().iter().any(|card| card.uri == album);
+    right(&mut runtime, "album-2");
+    assert_eq!(offered(&runtime), ["play", "shuffle", "save"]);
+    log(&mut runtime);
+    pick(&mut runtime, "save");
+    assert_eq!(edits(&mut runtime), [Action::Save { album: album.into(), saved: false }]);
+    assert!(!saved(&runtime));
+    // Its page can put it back, on top of the others, and take it out again.
+    runtime.update(|app, _| _ = app.nav.open(album));
+    settle(&mut runtime);
+    log(&mut runtime);
+    turn(&mut runtime, "collection-save");
+    assert_eq!(edits(&mut runtime), [Action::Save { album: album.into(), saved: true }]);
+    assert_eq!(runtime.state.library.albums.ready().unwrap()[0].uri, album);
+    turn(&mut runtime, "collection-save");
+    assert!(!saved(&runtime));
+    // While nobody knows whether it is, nothing says so.
+    runtime.update(|app, _| app.library.albums = Loadable::Loading);
+    runtime.frame(FRAME);
+    assert!(runtime.find("collection-save").is_none());
+    // A playlist is no album.
+    turn(&mut runtime, "playlist-1");
+    assert!(runtime.find("collection-save").is_none());
+}
+
+#[test]
+fn a_release_saved_on_its_artists_page_is_listed_with_whose_it_is() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| _ = app.nav.open("spotify:artist:0"));
+    settle(&mut runtime);
+    let page = runtime.state.library.collection("spotify:artist:0").ready().expect("an artist's page");
+    let (artist, release) = (page.title.clone(), page.releases.all().next().expect("a release").card.clone());
+    runtime.update(|app, tx| app.send(tx, Intent::Library(Action::Save { album: release.uri.clone(), saved: true })));
+    let first = &runtime.state.library.albums.ready().unwrap()[0];
+    assert_eq!((&first.uri, first.subtitle.as_deref()), (&release.uri, Some(artist.as_str())));
 }

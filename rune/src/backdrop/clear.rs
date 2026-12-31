@@ -1,10 +1,9 @@
-//! What clear glass looks through where the window has a live background: the same picture, as
-//! dark as the window has it, held back where it is bright.
+//! What the clear glass on a page of words (`fx::crystal`) looks through where the window has a live
+//! background: the same picture, as dark as the window has it, held back where it is bright.
 //!
-//! The backgrounds keep their light under what white words can stand on by themselves, and
-//! the toolbar's words don't: they are small, some are at four fifths of white, and a lamp of
-//! Beams stands just behind them. Glass dark enough for a lamp would be dark everywhere else,
-//! so it is given a picture without one.
+//! The backgrounds keep their light under what white words can stand on by themselves, and where
+//! nothing blurs it a lamp of Beams stands just behind them. Glass dark enough for a lamp would
+//! be dark everywhere else, so it is given a picture without one.
 
 use super::frost::{Window, Work};
 use super::gpu::{self, Canvas, Given, Pass};
@@ -17,8 +16,8 @@ const REACH: f32 = 20.0;
 /// How near to each other two shapes of one piece of glass begin to run together, in points.
 pub(crate) const MERGE: f32 = 22.0;
 
-/// The pieces of glass whose outline the shader is told: the toolbar's five and a page's few,
-/// twice while one page leaves for another.
+/// The pieces of glass whose outline the shader is told: more than two pages have, while one
+/// leaves for the other.
 const MOST: usize = 12;
 
 /// A piece of clear glass, in the window's pixels.

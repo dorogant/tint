@@ -36,8 +36,8 @@ const TENS: usize = 30;
 
 type Ten = Result<Paging<AlbumRef>, ApiError>;
 
-/// An artist's page as Spotify answered for it. Only the artist has to answer: without the songs
-/// or some of the releases the page shows the rest.
+/// An artist's page as Spotify answered for it. Only who they are has to be there: without the
+/// songs or some of the releases the page shows the rest.
 #[derive(Clone, PartialEq)]
 pub(super) struct Front {
     pub(super) artist: Artist,
@@ -47,14 +47,19 @@ pub(super) struct Front {
 }
 
 impl Front {
-    /// All of it at once. That is as many requests as there were for albums and singles together.
-    pub(super) fn ask(client: &Client, discography: &Client, id: &str) -> Result<Front, ApiError> {
+    /// All of it at once. An artist who is `known` isn't asked for, and the songs don't wait for the answer.
+    pub(super) fn ask(client: &Client, discography: &Client, id: &str, known: Option<&Artist>) -> Result<Front, ApiError> {
         thread::scope(|scope| {
             let releases = ReleaseKind::ALL.map(|kind| scope.spawn(move || ten(discography, id, kind, 0)));
-            let artist = client.artist(id);
+            let artist = known.cloned().map_or_else(|| client.artist(id), Ok);
             let popular = artist.as_ref().map_err(Clone::clone).and_then(|artist| client.more_popular(&PopularSongs::new(), artist));
             let releases = releases.map(|asked| asked.join().unwrap_or_else(|_| Err(ApiError::Network("request failed".into()))));
-            Ok(Front { artist: artist?, popular, releases })
+            let front = Front { artist: artist?, popular, releases };
+            match &front.popular {
+                // Nothing came at all. For somebody who had to be asked for that is a refusal as well.
+                Err(error) if known.is_some() && front.releases.iter().all(Result::is_err) => Err(error.clone()),
+                _ => Ok(front),
+            }
         })
     }
 
@@ -125,15 +130,16 @@ fn take(releases: &mut Releases, kind: ReleaseKind, from: usize, answer: Ten) ->
             return false;
         }
     };
-    let total = page.total.map(|total| total as usize);
-    // Ten may come as fewer, or as none: one that nobody can read is left out of them.
-    releases.more = page.next.is_some() && total.map_or(!page.items.is_empty(), |total| from + TEN < total);
+    let (total, before) = (page.total.map(|total| total as usize), releases.items.len());
     for album in &page.items {
         // One that came out since moves the others down, and the last of ten is the first of the next.
         if !releases.items.iter().any(|known| known.card.uri == album.uri) {
             releases.items.push(catalog::release(kind, album));
         }
     }
+    // Ten may come as fewer, or as none: one that nobody can read is left out of them. Where nothing
+    // says how many there are, ten without another are the last.
+    releases.more = page.next.is_some() && total.map_or(releases.items.len() > before, |total| from + TEN < total);
     releases.total = total.unwrap_or(0).max(releases.items.len());
     releases.note = None;
     true
@@ -308,8 +314,9 @@ impl Session {
             known.reading.sung.insert(release.clone());
             state.library.collections.insert(release.clone(), Loadable::Loading);
             self.sight.busy.push(release.clone());
-            self.run(move |client| {
-                let page = client.album_page(&id);
+            let discography = self.discography.clone();
+            self.run(move |_| {
+                let page = discography.album_page(&id);
                 Loaded::Release(artist, release, page)
             });
         }
@@ -340,6 +347,7 @@ impl Session {
         for old in sung.iter().map(String::as_str).chain([page]) {
             if !self.kept.iter().any(|kept| kept == old) && !self.artists.values().any(|known| known.reading.sung.contains(old)) {
                 state.library.collections.remove(old);
+                state.library.alike.remove(old);
             }
         }
     }

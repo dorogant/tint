@@ -2,17 +2,17 @@
 //! was played lately, and shelves of artists and albums. The cards the shelves
 //! are made of fill the page of saved albums as well.
 
-use crate::app::{Intent, Tint};
-use crate::backdrop::band::{Of, number};
+use crate::app::{Intent, State, Tint};
+use crate::backdrop::tiles::Cast;
 use crate::components::cover;
-use crate::fx;
-use crate::icons::{ALBUMS, ALERT, BACK, FORWARD, PLAY};
+use crate::icons::{ALBUMS, ALERT, ARTISTS, BACK, FORWARD, PAUSE, PLAY};
 use crate::library::song::{answering, titles};
-use crate::library::{answers, asking, face, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, pressed, remark, settle, standin, waiting};
+use crate::library::{Action, answers, asking, flight, flying, ghost, gleam, identities, is_artist, leads, name, open, picture, place, remark, settle, standin, waiting};
 use crate::model::{ArtId, Card, Home, Loadable, Play, Recent, Shelf, ShelfKind, Track};
-use crate::navigation::Arrival;
-use crate::theme::{BLACK, Scale, WHITE, accent, accent_hover, bouncy};
-use crate::transport::Playback;
+use crate::navigation::{Arrival, Route};
+use crate::theme::{BLACK, Scale, WHITE, accent, accent_hex, accent_hover, bouncy};
+use crate::transport::{Command, Playback};
+use crate::visualizer::sounding;
 use crate::words::{self, fill, t};
 use rune::{Color, El, GrowthSpec, Icon, Transition, Tx, col, el, icon, row, spacer};
 use std::ops::Range;
@@ -42,6 +42,7 @@ pub fn home(app: &Tint, width: f32) -> El {
     // The greeting needs nothing from Spotify: the page opens with it, and it keeps
     // its place in the tree whatever comes under it.
     let greeting = s.label(greeting, 32.0, 800.0, 0.88).key("home-greeting").h(s.px(38.0)).role("heading");
+    let greeting = row().w_full().flex_wrap().center_y().gaps(s.px(12.0), s.px(16.0)).child(greeting).child(spacer()).children(crate::welcome::offer(app));
     let page = |under: El| col().key("home").gap(s.section_gap).child(col().key("home-top").gap(s.px(20.0)).child(greeting).child(under));
     let home = match &app.library.home {
         Loadable::Ready(home) => home,
@@ -118,14 +119,26 @@ pub(crate) fn grid(app: &Tint, columns: usize, size: (f32, f32), gap: (f32, f32)
 }
 
 /// Play, coming up under the pointer on a tile or a cover: it starts the thing
-/// without opening it.
-fn start(app: &Tint, key: String, card: &Card, side: f32) -> El {
-    play(app, key, card, side).shadow(4.0, 16.0, BLACK.alpha(0.35)).group_opacity(0.0, 1.0)
+/// without opening it. Of what plays now it is Pause, and with the pointer elsewhere
+/// bars that move with the music stand in its place, on a plate of their own `over` a cover.
+fn start(app: &Tint, key: String, card: &Card, side: f32, over: bool) -> El {
+    let bars = format!("{key}-bars");
+    let button = play(app, key, card, side).shadow(4.0, 16.0, BLACK.alpha(0.35)).group_opacity(0.0, 1.0);
+    let place = el().size(side, side);
+    if app.player.plays_from(&card.uri) != Some(true) {
+        return place.child(button);
+    }
+    let bars = el().key(bars).absolute(0.0, 0.0).size(side, side).radius(side / 2.0).center().child(sounding((side * 0.5).round(), accent_hex()));
+    let bars = if over { bars.fill(BLACK.alpha(0.62)) } else { bars };
+    place.child(bars.group_opacity(1.0, 0.0)).child(button)
 }
 
-/// Starts what `card` stands for.
+/// Starts what `card` stands for. While that is what the player has, it pauses it and goes on
+/// with it, as on Spotify.
 pub(crate) fn play(app: &Tint, key: String, card: &Card, side: f32) -> El {
     let uri = card.uri.clone();
+    let here = app.player.plays_from(&uri);
+    let (glyph, says) = if here == Some(true) { (&PAUSE, "Pause %@") } else { (&PLAY, "Play %@") };
     let face = el()
         .key(key)
         .size(side, side)
@@ -134,11 +147,42 @@ pub(crate) fn play(app: &Tint, key: String, card: &Card, side: f32) -> El {
         .fill(accent())
         .hover_fill(accent_hover())
         .role("button")
-        .label(fill("Play %@", &[name(&card.uri, &card.title)]))
+        .label(fill(says, &[name(&card.uri, &card.title)]))
         .focusable(true)
-        .child(icon(&PLAY, (side * 0.46).round()).color(BLACK))
-        .on_press(move |app: &mut Tint, tx: &mut Tx| app.send(tx, Intent::Play(Play::Context { uri: uri.clone(), shuffled: false })));
-    pressed(app, face, 0.94)
+        .child(icon(glyph, (side * 0.46).round()).color(BLACK))
+        .on_press(move |app: &mut Tint, tx: &mut Tx| {
+            // Asked now: what plays may have changed since the button was drawn.
+            let next = match app.player.plays_from(&uri) {
+                Some(_) => Intent::Transport(Command::TogglePlayPause),
+                None => Intent::Play(Play::Context { uri: uri.clone(), shuffled: false }),
+            };
+            app.send(tx, next);
+        });
+    face.press_scale(0.94)
+}
+
+/// A press on the song the player has pauses it, or goes on with it. False for any other song.
+pub(crate) fn toggles(app: &mut Tint, tx: &mut Tx, song: &str) -> bool {
+    let here = app.player.track.as_ref().is_some_and(|playing| playing.uri == song);
+    if here && app.player.transport.playback != Playback::Loading {
+        app.send(tx, Intent::Transport(Command::TogglePlayPause));
+    }
+    here
+}
+
+/// What a press does to a song, over its cover while the pointer is on it. On the one that
+/// `sounds` it is Pause, and the bars that move with the music are there the rest of the time.
+pub(crate) fn hint(app: &Tint, side: f32, radius: f32, sounds: bool) -> El {
+    let s = app.scale();
+    let veil = || el().absolute(0.0, 0.0).size(side, side).radius(radius).center().fill(BLACK.alpha(0.45));
+    if !sounds {
+        return veil().key("hint").group_opacity(0.0, 1.0).child(s.symbol(&PLAY, 16.0, 1.0));
+    }
+    let place = || el().absolute(0.0, 0.0).size(side, side).center();
+    veil()
+        .key("hint-plays")
+        .child(place().group_opacity(1.0, 0.0).child(sounding(s.px(18.0), 0xff_ffff)))
+        .child(place().group_opacity(0.0, 1.0).child(s.symbol(&PAUSE, 16.0, 1.0)))
 }
 
 /// Lines of tiles, each a cover flush to its leading edge and a title.
@@ -147,8 +191,6 @@ fn tiles(app: &Tint, cards: &[Card], columns: usize, cell: f32) -> El {
     let (height, radius) = (s.px(56.0), s.px(8.0));
     let (apart, clear) = (s.px(12.0), s.px(52.0));
     let kept = identities("library-tile", cards.iter().map(|card| card.uri.as_str()));
-    // Under the pointer the cover's light comes out into the tile, behind ribbed glass.
-    let lit = gleam::has_lamp(app);
     let tiles = cards.iter().zip(kept).enumerate().map(|(index, (card, kept))| {
         let source = format!("tile-{index}");
         // An artist keeps the round portrait, inset like the picture of a person.
@@ -157,13 +199,6 @@ fn tiles(app: &Tint, cards: &[Card], columns: usize, cell: f32) -> El {
         // The tile's cover is the one its page's heading shows: it flies there and back.
         let art = picture(app, card.art.as_ref(), &card.uri, side, corner).key(format!("library-tile-cover-{index}"));
         let art = flying(app, art, flight(&source, &card.uri));
-        let of = card.art.as_ref().map_or_else(
-            || {
-                let (colors, seed) = face(&card.uri);
-                Of::Mesh(colors, seed.into())
-            },
-            |art| Of::Cover(number(art)),
-        );
         let (uri, from) = (card.uri.clone(), source.clone());
         let tile = row()
             .key(source)
@@ -186,15 +221,15 @@ fn tiles(app: &Tint, cards: &[Card], columns: usize, cell: f32) -> El {
                 move |app: &mut Tint| open(app, &uri, &from)
             })
             .on_secondary_press(move |app: &mut Tint, press, tx: &mut Tx| answers(app, tx, &uri, press))
-            .children(lit.then(|| fx::under(fx::ribs(of), radius)))
-            .child(el().size(height, height).center().child(art))
+            // Under the pointer the cover's light comes out into the tile, behind ribbed glass.
+            .children(gleam::ribs(app, card.art.as_ref(), &card.uri, Cast::Tile, radius))
+            .child(el().key("tile-art").size(height, height).center().child(art))
             // Room for the Play button, so the title never runs under it.
-            .child(s.line(name(&card.uri, &card.title), 13.0, 600.0, 1.0, cell - height - apart - clear).shrink().mr(clear));
-        let play = start(app, format!("tile-play-{index}"), card, s.px(32.0)).absolute(cell - s.px(44.0), s.px(12.0)).mount_whole();
-        (kept, el().size(cell, height).hover_group().child(pressed(app, leads(tile, &card.uri), 0.98)).child(play))
+            .child(s.line(name(&card.uri, &card.title), 13.0, 600.0, 1.0, cell - height - apart - clear).key("tile-name").shrink().mr(clear));
+        let play = start(app, format!("tile-play-{index}"), card, s.px(32.0), false).absolute(cell - s.px(44.0), s.px(12.0)).mount_whole();
+        (kept, el().size(cell, height).hover_group().child(leads(tile, &card.uri).press_scale(0.98)).child(play))
     });
-    let tiles = grid(app, columns, (cell, height), (s.px(12.0), s.px(12.0)), 0.0, tiles.collect());
-    gleam::lit(app, tiles, gleam::Over::Tiles, f32::INFINITY)
+    grid(app, columns, (cell, height), (s.px(12.0), s.px(12.0)), 0.0, tiles.collect())
 }
 
 /// The side of a song's cover.
@@ -204,8 +239,8 @@ pub(crate) const SONG: f32 = 40.0;
 /// title column of a track row. `lit` is the song on the player, whose cover
 /// stands in light of its own colour while it `sounds`. `key` names the cover,
 /// which a ripple starts from when the song is picked. A `cell` stands by itself:
-/// it shows Play over the cover while the pointer is on it, and its artists are
-/// words, since a press anywhere on it plays the song.
+/// it shows Play or Pause over the cover while the pointer is on it, and its artists
+/// are words, since a press anywhere on it plays the song.
 pub(crate) fn song(app: &Tint, track: &Track, width: f32, lit: bool, sounds: bool, key: String, cell: bool) -> El {
     let s = app.scale();
     let art = s.px(SONG);
@@ -215,18 +250,16 @@ pub(crate) fn song(app: &Tint, track: &Track, width: f32, lit: bool, sounds: boo
         let own = track.art.as_ref().and_then(|art| app.art.palette(art)).map_or(accent(), |palette| Color::srgb(palette.accent));
         picture = picture.shadow(0.0, 24.0, own.alpha(0.55));
     }
-    let mut frame = el().key(key).size(art, art).child(picture);
-    if cell {
-        let play = el().key("hint").absolute(0.0, 0.0).size(art, art).radius(radius).center().fill(BLACK.alpha(0.45));
-        frame = frame.child(play.group_opacity(0.0, 1.0).child(s.symbol(&PLAY, 16.0, 1.0)));
-    }
     // The cover lifts a touch toward the pointer, as the cards do.
-    let frame = if app.still.get() { frame } else { frame.group_scale(1.03) };
+    let mut frame = el().key(key).size(art, art).group_scale(1.03).child(picture);
+    if cell {
+        frame = frame.child(hint(app, art, radius, sounds));
+    }
     let names = titles(app, track, width - art - s.px(12.0), lit, !cell);
     row().size(width, art).gap(s.px(12.0)).center_y().child(frame).child(names)
 }
 
-/// Resumes a song in the playlist or album it was played from, else by itself.
+/// Resumes a song where it was played from, else by itself.
 fn resume(app: &mut Tint, tx: &mut Tx, recent: &Recent) {
     let play = match &recent.context {
         Some(context) => Play::InContext { context: context.clone(), track: recent.track.clone(), index: None },
@@ -265,12 +298,16 @@ fn recent(app: &Tint, home: &Home, columns: usize, cell: f32) -> El {
             .transition(Transition::none())
             .mount_whole()
             .on_press(move |app: &mut Tint, tx: &mut Tx| {
+                if toggles(app, tx, &picked.track.uri) {
+                    return;
+                }
                 // The wave leaves the cover of the song that was picked.
                 app.ripple(tx, &from);
                 resume(app, tx, &picked);
             })
-            .child(song(app, &recent.track, cell, lit, lit && playing, key, true));
-        (kept, pressed(app, answering(plate, &recent.track, format!("recent-{index}")), 0.98))
+            .children(gleam::ribs(app, recent.track.art.as_ref(), &recent.track.uri, Cast::row(s, reach, art), s.px(6.0) + reach))
+            .child(song(app, &recent.track, cell, lit, lit && playing, key, true).key("recent-song"));
+        (kept, answering(plate, &recent.track, format!("recent-{index}")).press_scale(0.98))
     });
     grid(app, columns, (cell, art), (s.px(12.0), s.px(16.0)), reach, cells.collect())
 }
@@ -283,10 +320,10 @@ pub(crate) fn card_size(s: Scale, kind: ShelfKind) -> (f32, f32) {
     }
 }
 
-/// A cover over its name. Under the pointer a plate comes up behind it, reaching
-/// past the cover so the covers stay on the page's lines, and Play comes up in
-/// the cover's corner. `source` and `play` are the keys of the two buttons.
-fn card(app: &Tint, card: &Card, kind: ShelfKind, source: String, play: String) -> El {
+/// A cover over its name. Under the pointer its light falls out from behind it, down over
+/// the name, or with motion off a plate comes up there. Both reach past the cover, so the
+/// covers stay on the page's lines, and Play comes up in the cover's corner. `source` and `play` are the keys of the two buttons.
+pub(crate) fn card(app: &Tint, card: &Card, kind: ShelfKind, source: String, play: String) -> El {
     saying(app, card, card.subtitle.clone(), kind, source, play)
 }
 
@@ -304,8 +341,7 @@ pub(crate) fn saying(app: &Tint, card: &Card, words: Option<String>, kind: Shelf
     let from = format!("{:?} {source}", app.nav.current());
     let art = flying(app, art, flight(&from, &card.uri));
     // Only the picture grows: words that did would be redrawn at every size on the way.
-    let art = el().size(side, side).child(art);
-    let art = if app.still.get() { art } else { art.group_scale(1.02) };
+    let art = el().size(side, side).group_scale(1.02).child(art);
     let title = s.line(name(&card.uri, &card.title), 13.0, 600.0, 0.92, side).h(s.px(18.0));
     let mut body = col()
         .key(source)
@@ -327,18 +363,17 @@ pub(crate) fn saying(app: &Tint, card: &Card, words: Option<String>, kind: Shelf
         body = body.child(s.line(&words, 12.0, 400.0, 0.63, side).h(s.px(17.0)).w_full());
     }
     let reach = s.plate;
-    let plate = el()
-        .absolute(-reach, -reach)
-        .size(side + reach * 2.0, height + reach * 2.0)
-        .radius(s.px(8.0) + reach)
-        .group_fill(WHITE.alpha(0.07));
+    // The light runs out into the room between two covers, which the plate is half of.
+    let light = gleam::ribs(app, card.art.as_ref(), &card.uri, Cast::spill(s, round), s.px(8.0) + reach).map(|light| light.effect_bleed(reach));
+    let plate = light.unwrap_or_else(|| el().radius(s.px(8.0) + reach).group_fill(WHITE.alpha(0.07)));
+    let plate = plate.absolute(-reach, -reach).size(side + reach * 2.0, height + reach * 2.0);
     let button = s.px(if round { 34.0 } else { 40.0 });
     let corner = side - button - s.px(if round { 4.0 } else { 8.0 });
     el().size(side, height)
         .hover_group()
         .child(plate)
-        .child(pressed(app, leads(body, &card.uri), 0.97))
-        .child(start(app, play, card, button).absolute(corner, corner))
+        .child(leads(body, &card.uri).press_scale(0.97))
+        .child(start(app, play, card, button, true).absolute(corner, corner))
 }
 
 /// "Show all" at the end of a shelf's heading: the way from the start of a list to the whole of it.
@@ -357,7 +392,7 @@ pub(crate) fn all(app: &Tint, key: String, press: impl Fn(&mut Tint, &mut Tx) + 
         .hover_fill(WHITE.alpha(0.12))
         .on_press(press)
         .child(s.label(t("Show all"), 12.0, 600.0, 0.74));
-    pressed(app, all, 0.95)
+    all.press_scale(0.95)
 }
 
 /// How far a strip of `count` cards goes past the `width` it is seen through.
@@ -393,7 +428,7 @@ pub(crate) fn arrows(app: &Tint, key: &str, strip: &str, count: usize, pitch: f3
         // A screenful on, less the card at its edge, which then leads the next one.
         let step = step * ((width / pitch).floor() - 1.0).max(1.0);
         let arrow = arrow.focusable(true).help(t(words)).fill(WHITE.alpha(0.07)).hover_fill(WHITE.alpha(0.14));
-        pressed(app, arrow, 0.92).on_press(move |_: &mut Tint, tx: &mut Tx| {
+        arrow.press_scale(0.92).on_press(move |_: &mut Tint, tx: &mut Tx| {
             let strip = cards.clone();
             tx.read_scroll_offset(cards.clone(), move |app: &mut Tint, at, tx: &mut Tx| {
                 let Some(at) = at else { return };
@@ -402,7 +437,9 @@ pub(crate) fn arrows(app: &Tint, key: &str, strip: &str, count: usize, pitch: f3
             });
         })
     };
-    Some(row().gap(s.px(6.0)).child(arrow(-1.0, &BACK, "Previous", before)).child(arrow(1.0, &FORWARD, "Next", after)))
+    // Keyed: “Show all” comes in before them.
+    let both = row().key(format!("{key}-arrows")).gap(s.px(6.0));
+    Some(both.child(arrow(-1.0, &BACK, "Previous", before)).child(arrow(1.0, &FORWARD, "Next", after)))
 }
 
 /// How far the strip remembered by `strip` is moved sideways. On a page opened anew it starts at
@@ -412,23 +449,28 @@ fn moved(app: &Tint, strip: &str) -> f32 {
     if left { app.browse.strips.get(strip).copied().unwrap_or(0.0) } else { 0.0 }
 }
 
-/// What a strip of cards `height` tall scrolls sideways in, under the panel's edges, while the
-/// first cover rests on the page's own line. `news` says whether going from one place to another
+/// What a strip of cards `height` tall scrolls sideways in, while the first cover rests on the page's
+/// own line. It ends a gap past the last cover's place, short of the end of the bar over the page: run on
+/// to the panel's edge, the next cover showed beside the bar as a sliver, cut off at the bar's foot. There
+/// is no edge there to go under, so covers fade out. `news` says whether going from one place to another
 /// is worth a view.
 pub(crate) fn sideways(app: &Tint, key: String, strip: String, width: f32, height: f32, news: impl Fn(f32, f32) -> bool + 'static) -> El {
     let s = app.scale();
     let reach = s.plate;
+    let past = reach * 2.0;
     // As the page is built for the first time. Once it is there, whatever it was left at is where it is.
     let left = moved(app, &strip);
     let (this, place) = (key.clone(), strip.clone());
     row()
         .key(key)
         .absolute(-s.gutter, -reach)
-        .size(width + s.gutter * 2.0, height + reach * 2.0)
-        .px(s.gutter)
+        .size(s.gutter + width + past, height + reach * 2.0)
+        .pl(s.gutter)
+        .pr(past)
         .py(reach)
-        .gap(reach * 2.0)
+        .gap(past)
         .scroll_x()
+        .scroll_edge_fade(past)
         // As with the page: gone back to, it is where it was left, and a card has its place to
         // fly back to.
         .on_mount(move |app: &mut Tint, tx: &mut Tx| {
@@ -465,8 +507,11 @@ pub(crate) fn shelf(app: &Tint, shelf: &Shelf, index: usize, width: f32) -> El {
         .child(spacer());
     if let Some(route) = &shelf.more {
         let route = route.clone();
-        // To a place the sidebar has, and so as a press there goes.
-        header = header.child(all(app, format!("shelf-{index}-all"), move |app: &mut Tint, _: &mut Tx| app.nav.select(route.clone())));
+        header = header.child(all(app, format!("shelf-{index}-all"), move |app: &mut Tint, _: &mut Tx| match &route {
+            Route::Alike(_) => app.nav.push(route.clone()),
+            // To a place the sidebar has, and so as a press there goes.
+            _ => app.nav.select(route.clone()),
+        }));
     }
     let (side, height) = card_size(s, shelf.kind);
     let key = format!("shelf-{index}");
@@ -502,29 +547,31 @@ fn built(at: f32, count: usize, pitch: f32, width: f32) -> Range<usize> {
     first.saturating_sub(PAST).min(end)..end
 }
 
-/// How covers stand in lines on a page `width` across: how many to a line, how far from one to
-/// the next, and the height of a line. A cover keeps one size, so it is decoded once whatever the
-/// window's width; the columns share out the room that is left.
-pub(crate) fn ranks(s: Scale, width: f32) -> (usize, f32, f32) {
-    let (side, height) = card_size(s, ShelfKind::Covers);
+/// How cards of a `kind` stand in lines on a page `width` across: how many to a line, how far from
+/// one to the next, and the height of a line. A cover keeps one size, so it is decoded once whatever
+/// the window's width; the columns share out the room that is left.
+pub(crate) fn ranks(s: Scale, kind: ShelfKind, width: f32) -> (usize, f32, f32) {
+    let (side, height) = card_size(s, kind);
     let least = side + s.plate * 2.0;
     let columns = (((width + s.plate * 2.0) / least) as usize).max(1);
     (columns, (width + s.plate * 2.0) / columns as f32, height + s.plate * 2.0 + s.px(4.0))
 }
 
-/// `count` covers in lines. Only the lines near the ones in view are built, and the pictures of the
+/// `count` cards of a `kind` in lines. Only the lines near the ones in view are built, and the pictures of the
 /// line after those, which `art` tells, are had ready. `card` draws the cover at a place of the list,
 /// and the place itself is keyed by `name`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lines(
     app: &Tint,
     key: &'static str,
     name: &'static str,
+    kind: ShelfKind,
     width: f32,
     count: usize,
     art: impl Fn(&Tint, usize) -> Option<ArtId> + 'static,
     card: impl Fn(&Tint, usize) -> El + 'static,
 ) -> El {
-    let (columns, pitch, line) = ranks(app.scale(), width);
+    let (columns, pitch, line) = ranks(app.scale(), kind, width);
     col().key(key).w(width).growth(GrowthSpec::default()).virtual_rows(
         count.div_ceil(columns),
         line,
@@ -533,7 +580,7 @@ pub(crate) fn lines(
             let first = line_at * columns;
             let (before, after) = (first.saturating_sub(columns)..first, first + columns..count.min(first + columns * 2));
             for art in before.chain(after).filter_map(|index| art(app, index)) {
-                app.art.ready(&art, card_size(app.scale(), ShelfKind::Covers).0);
+                app.art.ready(&art, card_size(app.scale(), kind).0);
             }
             (first..count.min(first + columns)).fold(el().h(line), |place, index| {
                 let at = (index - first) as f32 * pitch;
@@ -543,44 +590,93 @@ pub(crate) fn lines(
     )
 }
 
-/// The place of a cover that is on its way, with its name's.
-pub(crate) fn blank(s: Scale) -> El {
-    let (side, height) = card_size(s, ShelfKind::Covers);
-    col().size(side, height).child(ghost(side, side, s.px(8.0))).child(ghost(s.px(110.0), s.px(10.0), s.px(5.0)).mt(s.px(12.0)))
+/// The place of a cover that is on its way, or of a portrait, with its name's.
+pub(crate) fn blank(s: Scale, kind: ShelfKind) -> El {
+    let (side, height) = card_size(s, kind);
+    let (radius, words) = if kind == ShelfKind::Artists { (side / 2.0, 80.0) } else { (s.px(8.0), 110.0) };
+    let words = ghost(s.px(words), s.px(10.0), s.px(5.0)).mt(s.px(12.0));
+    let words = if kind == ShelfKind::Artists { words.self_center() } else { words };
+    col().size(side, height).child(ghost(side, side, radius)).child(words)
+}
+
+/// A page with a card for everything there is of one kind.
+struct Wall {
+    /// What the page is keyed by, and one of its cards.
+    key: &'static str,
+    name: &'static str,
+    title: &'static str,
+    kind: ShelfKind,
+    glyph: &'static Icon,
+    cards: fn(&State) -> &Loadable<Vec<Card>>,
+    /// "12 albums".
+    count: fn(u64) -> String,
+    /// What it says with nothing on it.
+    nothing: (&'static str, String),
+    /// Asks for all of it again.
+    again: Intent,
 }
 
 /// Every saved album.
 pub fn albums(app: &Tint, width: f32) -> El {
+    let nothing = ("No saved albums yet", fill("Albums you save in %@ show here.", &["Spotify"]));
+    wall(app, width, Wall {
+        key: "albums",
+        name: "album",
+        title: "Albums",
+        kind: ShelfKind::Covers,
+        glyph: &ALBUMS,
+        cards: |app| &app.library.albums,
+        count: words::albums,
+        nothing,
+        again: Intent::LoadLibrary,
+    })
+}
+
+/// Everybody the listener follows.
+pub fn artists(app: &Tint, width: f32) -> El {
+    let nothing = ("No artists yet", t("You don't follow any artists yet. Open an artist's page and press Follow.").to_owned());
+    wall(app, width, Wall {
+        key: "artists",
+        name: "followed",
+        title: "Artists",
+        kind: ShelfKind::Artists,
+        glyph: &ARTISTS,
+        cards: |app| &app.library.artists,
+        count: words::artists,
+        nothing,
+        again: Intent::Library(Action::Artists),
+    })
+}
+
+fn wall(app: &Tint, width: f32, wall: Wall) -> El {
     let s = app.scale();
-    let data = &app.library.albums;
+    let Wall { key, name, title, kind, glyph, cards: list, count, nothing, again } = wall;
     let count_height = s.px(17.0);
+    let page = || col().key(format!("{key}-page"));
     let heading = |count: El| {
-        let title = s.label(t("Albums"), 32.0, 800.0, 0.94).key("albums-title").role("heading").h(s.px(38.0));
-        col().key("albums-heading").gap(s.px(6.0)).child(title).child(count)
+        let title = s.label(t(title), 32.0, 800.0, 0.94).key(format!("{key}-title")).role("heading").h(s.px(38.0));
+        col().key(format!("{key}-heading")).gap(s.px(6.0)).child(title).child(count.key(format!("{key}-count")))
     };
-    let cards = match data {
+    let cards = match list(app) {
         Loadable::Ready(cards) => cards,
-        Loadable::Failed(message) => {
-            let note = remark(app, &ALERT, message, Some(Intent::LoadLibrary), width);
-            return col().key("albums-page").gap(s.px(20.0)).child(heading(el().key("albums-count"))).child(note);
-        }
+        Loadable::Failed(message) => return page().gap(s.px(20.0)).child(heading(el())).child(remark(app, &ALERT, message, Some(again), width)),
         Loadable::Idle | Loadable::Loading => {
-            let (columns, pitch, line) = ranks(s, width);
-            let line = |_| (0..columns).fold(row().h(line), |line, _| line.child(el().w(pitch).child(blank(s))));
+            let (columns, pitch, line) = ranks(s, kind, width);
+            let line = |_| (0..columns).fold(row().h(line), |line, _| line.child(el().w(pitch).child(blank(s, kind))));
             let outline = (0..2).map(line).fold(col(), |lines, line| lines.child(line));
-            let count = row().key("albums-count").h(count_height).center_y().child(ghost(s.px(64.0), s.px(9.0), s.px(4.5)));
-            return col().key("albums-page").gap(s.section_gap).child(heading(count)).child(waiting(outline));
+            let count = row().h(count_height).center_y().child(ghost(s.px(64.0), s.px(9.0), s.px(4.5)));
+            return page().gap(s.section_gap).child(heading(count)).child(waiting(outline));
         }
     };
     if cards.is_empty() {
-        let words = fill("Albums you save in %@ show here.", &["Spotify"]);
-        return standin(app, "albums-empty", crate::library::badge("albums", &ALBUMS, s.px(72.0), s.px(20.0)), t("No saved albums yet"), &words);
+        let (title, words) = nothing;
+        return standin(app, format!("{key}-empty"), crate::library::badge(key, glyph, s.px(72.0), s.px(20.0)), t(title), &words);
     }
-    let count = s.label(words::albums(cards.len() as u64), 13.0, 400.0, 0.62).key("albums-count").h(count_height);
-    let art = |app: &Tint, index: usize| app.library.albums.ready()?.get(index)?.art.clone();
-    let lines = lines(app, "albums", "album", width, cards.len(), art, |app: &Tint, index| {
-        let album = app.library.albums.ready().and_then(|albums| albums.get(index));
-        album.map_or_else(el, |album| card(app, album, ShelfKind::Covers, format!("album-{index}"), format!("album-play-{index}")))
+    let count = s.label(count(cards.len() as u64), 13.0, 400.0, 0.62).h(count_height);
+    let art = move |app: &Tint, index: usize| list(app).ready()?.get(index)?.art.clone();
+    let lines = lines(app, key, name, kind, width, cards.len(), art, move |app: &Tint, index| {
+        let shown = list(app).ready().and_then(|cards| cards.get(index));
+        shown.map_or_else(el, |shown| card(app, shown, kind, format!("{name}-{index}"), format!("{name}-play-{index}")))
     });
-    col().key("albums-page").gap(s.section_gap).child(heading(count)).child(lines)
+    page().gap(s.section_gap).child(heading(count)).child(lines)
 }

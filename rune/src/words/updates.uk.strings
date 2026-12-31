@@ -1,5 +1,5 @@
 // A newer Tint, where the Mac app has no words for it.
-"Once a day Tint asks GitHub whether a newer version is out. Nothing about you or your music is sent. Nothing is downloaded by itself: a newer version is yours to get from its page." = "Раз на день Tint питає GitHub, чи вийшла новіша версія. Нічого про вас чи вашу музику не надсилається. Само нічого не завантажується: новішу версію ви берете з її сторінки.";
+"Once a day Tint asks GitHub whether a newer version is out. Nothing about you or your music is sent. It isn't downloaded by itself: a newer version is yours to get from its page." = "Раз на день Tint питає GitHub, чи вийшла новіша версія. Нічого про вас чи вашу музику не надсилається. Сама вона не завантажується: новішу версію ви берете з її сторінки.";
 "The new version needs a newer macOS than this Mac has, so it wasn't installed." = "Новій версії потрібна новіша macOS, ніж на цьому Mac, тому її не встановлено.";
 "There isn't enough room on the disk for the download. Free some and try again." = "На диску замало місця для завантаження. Звільніть трохи і спробуйте ще раз.";
 "%@ of %@ MB" = "%@ із %@ МБ";

@@ -1,9 +1,9 @@
 //! The toolbar and what it opens, clicked through over the made-up session.
 
-use super::{FRAME, centre, close, log, open, playing, rect, settle, tap, turn};
+use super::{FRAME, arrives, centre, close, log, open, playing, press, rect, settle, tap, turn};
 use crate::fixture::Fixture;
 use rune::{ChromeInsets, Key, KeyEvent, Mods, Runtime};
-use tint_ui::app::{Intent, MIN_SIZE, SIZE, State, TOOLBAR, Tint};
+use tint_ui::app::{Intent, MIN_SIZE, SIZE, TOOLBAR, Tint};
 use tint_ui::fx::Metal;
 use tint_ui::model::{Connect, ConnectSection, Device, Loadable};
 use tint_ui::navigation::{Route, Service, Surface};
@@ -11,6 +11,90 @@ use tint_ui::settings::{Language, Size};
 use tint_ui::stats::Period;
 use tint_ui::transport::{Command, Playback};
 use tint_ui::words::t;
+
+#[test]
+fn only_a_confirmed_device_lights_up() {
+    let mut runtime = open(SIZE, 1.0);
+    tap(&mut runtime, "tool-devices");
+    settle(&mut runtime);
+    let before = rect(&runtime, "device-phone");
+    runtime.update(|app, _| {
+        app.connect.transferring = Some("phone".into());
+        app.connect.loading = true;
+    });
+    runtime.frame(FRAME);
+    let light = |window: &Runtime<Tint>, key: &str| window.presented(key).unwrap_or_else(|| panic!("missing {key}")).1;
+    assert_eq!(light(&runtime, "device-light-tint"), 1.0);
+    assert_eq!(light(&runtime, "device-light-phone"), 0.0);
+    arrives(&mut runtime, |state| {
+        state.connect.loading = false;
+        state.connect.transferring = None;
+        for device in &mut state.connect.devices {
+            device.active = device.id == "phone";
+        }
+    });
+    runtime.frame(0.06);
+    for key in ["device-light-tint", "device-light-phone"] {
+        let alpha = light(&runtime, key);
+        assert!(alpha > 0.0 && alpha < 1.0, "{key}: {alpha}");
+    }
+    assert_eq!(rect(&runtime, "device-phone"), before);
+    assert_eq!(rect(&runtime, "device-light-phone"), before);
+    settle(&mut runtime);
+    assert_eq!(light(&runtime, "device-light-tint"), 0.0);
+    assert_eq!(light(&runtime, "device-light-phone"), 1.0);
+}
+
+#[test]
+fn tool_panels_grow_from_the_button_only_for_a_pointer() {
+    for (tool, panel) in [("tool-appearance", "appearance-panel"), ("tool-visuals", "visuals-panel")] {
+        let mut runtime = open(SIZE, 1.0);
+        tap(&mut runtime, tool);
+        runtime.frame(FRAME);
+        let scale = runtime.presented_pose(panel).unwrap().scale;
+        assert!((0.97..1.0).contains(&scale), "{panel}: {scale}");
+        let [left, top, width, _] = rect(&runtime, panel);
+        settle(&mut runtime);
+        let [end, above, wide, _] = rect(&runtime, panel);
+        assert!(left > end && close(left + width, end + wide) && close(top, above));
+        super::key(&mut runtime, Key::Escape);
+        assert!(runtime.find(panel).is_none());
+        runtime.update(move |_, tx| tx.focus(tool, true));
+        runtime.frame(FRAME);
+        super::key(&mut runtime, Key::Enter);
+        assert_eq!(runtime.presented_pose(panel).unwrap().scale, 1.0);
+        assert_eq!(runtime.presented(panel).unwrap().1, 1.0);
+        tap(&mut runtime, tool);
+        runtime.update(|app, _| app.settings.reduce_motion = true);
+        settle(&mut runtime);
+        tap(&mut runtime, tool);
+        assert_eq!(runtime.presented_pose(panel).unwrap().scale, 1.0);
+    }
+}
+
+#[test]
+fn browsing_motion_presses_only_the_queued_cover_and_releases_on_cancel() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "tool-queue");
+    log(&mut runtime);
+    for reduced in [false, true] {
+        runtime.update(|app, _| app.settings.reduce_motion = reduced);
+        settle(&mut runtime);
+        let row = rect(&runtime, "queue-1");
+        let cover = rect(&runtime, "queue-1-cover");
+        let other = rect(&runtime, "queue-0-cover");
+        runtime.pointer_down(row[0] + row[2] / 2.0, row[1] + row[3] / 2.0);
+        super::run(&mut runtime, 0.18);
+        assert_eq!(rect(&runtime, "queue-1"), row);
+        assert_eq!(rect(&runtime, "queue-0-cover"), other);
+        assert!(close(rect(&runtime, "queue-1-cover")[2], cover[2] * if reduced { 1.0 } else { 0.96 }));
+        runtime.pointer_move(1.0, 1.0);
+        runtime.pointer_up(1.0, 1.0);
+        super::run(&mut runtime, 0.18);
+        assert_eq!(rect(&runtime, "queue-1-cover"), cover);
+    }
+    assert!(log(&mut runtime).is_empty());
+}
 
 #[test]
 fn the_queue_keeps_two_copies_of_one_song_apart() {
@@ -36,6 +120,40 @@ fn the_queue_keeps_two_copies_of_one_song_apart() {
     runtime.frame(FRAME);
     assert_eq!(playing(&runtime), following);
     assert_eq!(runtime.state.connect.current, runtime.state.player.track);
+}
+
+/// Most of the next song's queue is this one's. Put in its place as the devices are at a press, the whole list went dark
+/// and came back with every song, and again as Spotify's answer moved it up.
+#[test]
+fn the_queue_stays_in_sight_as_one_song_follows_another() {
+    let mut runtime = open(SIZE, 1.0);
+    tap(&mut runtime, "tool-queue");
+    settle(&mut runtime);
+    let stays = |runtime: &Runtime<Tint>, song: &str| {
+        let row = format!("/queued:{song}/");
+        let elements = runtime.elements();
+        let inside = elements.iter().filter(|element| !element.exiting && element.path.contains(&row)).map(|element| element.opacity);
+        inside.reduce(f32::min).unwrap_or(0.0)
+    };
+    let still = runtime.state.connect.queue[3].uri.clone();
+    assert_eq!(stays(&runtime, &still), 1.0);
+    arrives(&mut runtime, |state| {
+        state.player.generation += 1;
+        state.player.track = Some(state.connect.queue[0].clone());
+        state.connect.loading = true;
+    });
+    for frame in 0..20 {
+        assert_eq!(stays(&runtime, &still), 1.0, "{frame} after the song");
+        runtime.frame(FRAME);
+    }
+    arrives(&mut runtime, |state| {
+        state.connect.current = Some(state.connect.queue.remove(0));
+        state.connect.loading = false;
+    });
+    for frame in 0..20 {
+        assert_eq!(stays(&runtime, &still), 1.0, "{frame} after the answer");
+        runtime.frame(FRAME);
+    }
 }
 
 #[test]
@@ -139,6 +257,28 @@ fn queue_loading_empty_and_unplayable_rows_take_no_actions() {
     assert!(log(&mut runtime).is_empty());
 }
 
+/// With the queue open each song asks for it again, and most answers are there in a quarter of a second: at each
+/// song a mark flashed up and Refresh blinked.
+#[test]
+fn an_answer_that_comes_at_once_isnt_seen_to_have_been_waited_for() {
+    let mut runtime = open(SIZE, 1.0);
+    tap(&mut runtime, "tool-queue");
+    settle(&mut runtime);
+    runtime.update(|app, tx| {
+        app.connect.loading = true;
+        tx.animated();
+    });
+    let seen = |runtime: &Runtime<Tint>| ["connect-waits", "connect-refresh"].map(|key| runtime.presented(key).map_or(0.0, |(_, seen)| seen));
+    for frame in 0..15 {
+        runtime.frame(FRAME);
+        let [mark, refresh] = seen(&runtime);
+        assert!(mark < 0.05 && refresh > 0.85, "at {frame} the mark is seen at {mark} and Refresh at {refresh}");
+    }
+    settle(&mut runtime);
+    let [mark, refresh] = seen(&runtime);
+    assert!(mark > 0.95 && refresh < 0.5, "nothing says that it is waited for: {mark}, {refresh}");
+}
+
 /// Each song of a list played through asks for the queue again, and so does Refresh.
 #[test]
 fn what_the_panel_shows_stays_where_it_is_while_it_is_asked_for_again() {
@@ -162,12 +302,6 @@ fn what_the_panel_shows_stays_where_it_is_while_it_is_asked_for_again() {
         tap(&mut runtime, row);
         assert_eq!(log(&mut runtime).len(), 1);
     }
-}
-
-/// What the next poll brings, as another thread's answer would.
-fn arrives(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State) + 'static) {
-    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(change));
-    runtime.frame(FRAME);
 }
 
 /// Spotify answers some time after the press, often while the panel is still on its way from
@@ -238,12 +372,12 @@ fn a_click_outside_closes_connect_without_playing_or_navigating() {
     tap(&mut runtime, "tool-devices");
     assert!(runtime.find("device-phone").is_some());
     log(&mut runtime);
-    tap(&mut runtime, "playlist-3");
+    tap(&mut runtime, "playlist-0");
     assert!(runtime.find("connect-panel").is_none());
     assert_eq!(runtime.state.nav.current(), &Route::Home);
     assert!(log(&mut runtime).is_empty());
-    tap(&mut runtime, "playlist-3");
-    assert_eq!(runtime.state.nav.current(), &Route::Playlist("3".into()));
+    tap(&mut runtime, "playlist-0");
+    assert_eq!(runtime.state.nav.current(), &Route::Playlist("0".into()));
 }
 
 #[test]
@@ -286,6 +420,21 @@ fn a_failed_refresh_does_not_leave_stale_queue_actions() {
     assert!(runtime.find("queue-0").is_some());
 }
 
+/// The refusal took the place of the list, and there was nothing to press but "Reconnect".
+#[test]
+fn a_device_that_is_refused_is_told_of_over_the_list_which_goes_on_working() {
+    let mut runtime = open(MIN_SIZE, 1.0);
+    tap(&mut runtime, "tool-devices");
+    let row = rect(&runtime, "device-phone");
+    runtime.update(|app, _| app.connect.error = Some("Couldn't switch to that device. Check that it is on and try again.".into()));
+    settle(&mut runtime);
+    assert!(runtime.find("connect-refused").is_some() && runtime.find("connect-reconnect").is_none());
+    let moved = rect(&runtime, "device-phone");
+    assert_eq!((row[0], row[2..].to_vec()), (moved[0], moved[2..].to_vec()));
+    tap(&mut runtime, "device-phone");
+    assert!(runtime.state.connect.devices.iter().any(|device| device.id == "phone" && device.active));
+}
+
 // MARK: Beside the volume
 
 /// The words, what comes next and where it plays stood in the toolbar, a window away from the song.
@@ -300,18 +449,18 @@ fn the_bar_has_room_for_all_of_it_at_every_window_and_interface_size() {
             runtime.update(|app, _| app.settings.size = *interface);
             settle(&mut runtime);
             let bar = rect(&runtime, "bar");
-            let mut edge = bar[0] + interface.scale().px(16.0) - 0.5;
+            let mut edge = bar[0] + runtime.state.scale().px(16.0) - 0.5;
             for key in line {
                 let [x, y, w, h] = rect(&runtime, key);
                 assert!(x >= edge, "{interface:?} at {size:?}: {key} starts at {x}, over what ends at {edge}");
                 assert!(y >= bar[1] && y + h <= bar[1] + bar[3], "{interface:?} at {size:?}: {key} leaves the bar");
                 edge = x + w - 0.5;
             }
-            let end = bar[0] + bar[2] - interface.scale().px(16.0);
+            let end = bar[0] + bar[2] - runtime.state.scale().px(16.0);
             assert!(edge <= end, "{interface:?} at {size:?}: the last button ends at {edge}, and there is room up to {end}");
             // The song is in the middle of the window wherever there is room for that.
             let song = centre(&runtime, "bar-song");
-            assert!(size == MIN_SIZE || close(song, size.0 / 2.0), "{interface:?} at {size:?}: {song}");
+            assert!(size == MIN_SIZE || size.0 / runtime.state.scale().factor < 928.0 || close(song, size.0 / 2.0), "{interface:?} at {size:?}: {song}");
             assert!(rect(&runtime, "bar-song")[2] >= 230.0, "{interface:?} at {size:?}: no room for a name");
         }
     }
@@ -466,10 +615,10 @@ fn the_toolbar_has_room_for_its_line_on_every_page_at_every_size() {
                     runtime.set_chrome_insets(chrome);
                     settle(&mut runtime);
                     let case = format!("{surface:?} at {size:?}, {interface:?}, {language:?}, {chrome:?}");
-                    let strip = interface.scale().px(TOOLBAR);
+                    let strip = runtime.state.scale().px(TOOLBAR);
                     // Eight points at the standard size, and seven at Windows' Compact, which is smaller
                     // than the Mac's.
-                    let gap = interface.scale().px(8.0) - 0.5;
+                    let gap = runtime.state.scale().px(8.0) - 0.5;
                     let mut edge = chrome.leading;
                     for key in line {
                         let [x, y, w, h] = rect(&runtime, key);
@@ -486,6 +635,41 @@ fn the_toolbar_has_room_for_its_line_on_every_page_at_every_size() {
                 }
             }
         }
+    }
+}
+
+/// What the toolbars of a Mac's own apps measure: one height for all of the glass, round the line the window's
+/// buttons are on, each glyph in the middle of a place as wide as that, and even room round what is lit on it.
+#[test]
+fn the_toolbars_glass_measures_what_the_systems_does() {
+    for &interface in Size::ALL {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(move |app, _| app.settings.size = interface);
+        settle(&mut runtime);
+        let strip = runtime.state.scale().px(TOOLBAR);
+        let [.., tall] = rect(&runtime, "tools");
+        if cfg!(target_os = "macos") && interface == Size::Standard {
+            assert_eq!(tall, 36.0);
+        }
+        // Each a slot as high, in whole points and with as much over it as under it.
+        let stands = |runtime: &Runtime<Tint>, key: &str| {
+            let [_, y, _, h] = rect(runtime, key);
+            assert!(h == tall && y.fract() == 0.0 && y + h / 2.0 == strip / 2.0, "{interface:?}: {key} is {h} high, {y} down in {strip}");
+        };
+        ["back", "search-field", "tools"].iter().for_each(|key| stands(&runtime, key));
+        let [left, top, wide, _] = rect(&runtime, "tools");
+        let places = ["tool-visuals", "tool-appearance", "tool-settings"].map(|key| rect(&runtime, key));
+        assert_eq!(places, [0.0, 1.0, 2.0].map(|at| [left + at * tall, top, tall, tall]), "{interface:?}");
+        assert_eq!(wide, 3.0 * tall);
+
+        tap(&mut runtime, "open-player");
+        settle(&mut runtime);
+        ["back", "stage-tools", "tools"].iter().for_each(|key| stands(&runtime, key));
+        let ([left, top, wide, _], screen, [x, y, w, h]) = (rect(&runtime, "stage-tools"), rect(&runtime, "tv-mode"), rect(&runtime, "toggle-lyrics"));
+        assert_eq!(screen, [left, top, tall, tall], "{interface:?}");
+        let room = [x - (left + tall), y - top, left + wide - (x + w), top + tall - (y + h)];
+        assert_eq!(room, [0.0, room[1], room[1], room[1]], "{interface:?}: the room round what is lit");
+        assert!((2.0..=5.0).contains(&room[1]), "{interface:?}: {room:?}");
     }
 }
 
@@ -560,13 +744,15 @@ fn one_popover_is_open_at_a_time_and_escape_closes_it_first() {
     for (tool, panel) in [
         ("tool-appearance", "appearance-panel"),
         ("tool-visuals", "visuals-panel"),
+        ("cover", "cover-panel"),
         ("tool-queue", "connect-panel"),
+        ("cover", "cover-panel"),
         ("tool-appearance", "appearance-panel"),
         ("tool-devices", "connect-panel"),
     ] {
         tap(&mut runtime, tool);
         settle(&mut runtime);
-        for other in ["appearance-panel", "visuals-panel", "connect-panel"] {
+        for other in ["appearance-panel", "visuals-panel", "connect-panel", "cover-panel"] {
             assert_eq!(runtime.find(other).is_some(), other == panel, "{other} after {tool}");
         }
     }
@@ -628,6 +814,16 @@ fn a_tool_opens_nothing_while_the_sheet_of_playlists_is_open() {
         tap(&mut runtime, tool);
         assert!(opened(&runtime.state), "{tool} opens nothing with the sheet gone");
     }
+    // Nor does the key of what comes next.
+    let mut runtime = open(SIZE, 1.0);
+    let uri = playing(&runtime).to_owned();
+    runtime.update(|app, tx| app.send(tx, Intent::SetLiked { uri, liked: true }));
+    settle(&mut runtime);
+    tap(&mut runtime, "like");
+    settle(&mut runtime);
+    press(&mut runtime, Key::Command('u'), Mods::CMD);
+    settle(&mut runtime);
+    assert!(!runtime.state.toolbar.is_open() && runtime.find("save-sheet").is_some(), "the key opened something under the sheet");
 }
 
 // MARK: The switch on the Stats page

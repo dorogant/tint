@@ -2,13 +2,14 @@
 //! Its playlists live in `Library::collections`: one that hasn't been opened is
 //! put there before it is changed.
 
-use super::{Fixture, art, playlist_card, track};
+use super::{Fixture, playlist_card, track};
 use crate::catalog::{PLAYLISTS, SONGS};
 use tint_ui::app::State;
 use tint_ui::library::Action;
-use tint_ui::model::{Card, Collection, CollectionKind, Entry, Kept, Library, Loadable, Place, Places, Track};
+use tint_ui::library::order::natural;
+use tint_ui::model::{Card, Collection, CollectionKind, CoverStage, Entry, Kept, Library, Loadable, Place, Places, Track};
 use tint_ui::navigation::Route;
-use tint_ui::words::fill;
+use tint_ui::words::{fill, t};
 
 /// The song at `uri`, one of the study's.
 pub(super) fn song(uri: &str) -> Option<Track> {
@@ -88,6 +89,18 @@ impl Fixture {
             list.entries.retain(|entry| entry.track.uri != song);
         }
         list.revision += 1;
+        if inside && uri != Library::SONGS {
+            self.uses(state, uri);
+        }
+    }
+
+    /// The playlist at `uri` was used later than everything else.
+    fn uses(&mut self, state: &mut State, uri: &str) {
+        self.made += 1;
+        let (library, now) = (&state.library, 1_000 + self.made as i64);
+        let kept = library.playlists.ready().into_iter().chain(library.albums.ready()).flatten();
+        let known: Vec<_> = kept.filter_map(|card| Some((card.uri.clone(), library.used.at(&card.uri)?))).collect();
+        state.library.used = known.into_iter().chain([(uri.to_owned(), now)]).collect();
     }
 
     pub(super) fn edit(&mut self, state: &mut State, action: Action) {
@@ -104,6 +117,42 @@ impl Fixture {
                     state.library.pinned.push(playlist);
                 }
             }
+            Action::ChooseCover { playlist, .. } => state.library.cover_edit = Some(super::cover(playlist)),
+            Action::CancelCover => state.library.cover_edit = None,
+            Action::SaveCover => {
+                let Some(edit) = &mut state.library.cover_edit else { return };
+                if edit.needs_permission {
+                    edit.stage = CoverStage::Asking;
+                } else {
+                    state.library.uploaded.insert(edit.playlist.clone(), super::art(22));
+                    state.library.cover_edit = None;
+                }
+            }
+            Action::Save { album, saved } => {
+                let card = tint_ui::library::listed(state, &album);
+                let Loadable::Ready(albums) = &mut state.library.albums else { return };
+                albums.retain(|known| known.uri != album);
+                if let Some(card) = card.filter(|_| saved) {
+                    albums.insert(0, card);
+                }
+                state.say(fill(if saved { "Added to %@" } else { "Removed from %@" }, &[t("Albums")]), false);
+            }
+            Action::Follow { artist, followed } => {
+                let card = tint_ui::library::listed(state, &artist);
+                let Loadable::Ready(artists) = &mut state.library.artists else { return };
+                artists.retain(|known| known.uri != artist);
+                if let Some(card) = card.filter(|_| followed) {
+                    artists.push(card);
+                    artists.sort_by(|a, b| natural(&a.title, &b.title));
+                }
+                state.library.following.insert(artist, followed);
+                state.say(fill(if followed { "Added to %@" } else { "Removed from %@" }, &[t("Artists")]), false);
+            }
+            // There is no browser to ask in, so it stays asked.
+            Action::Allow(true) => state.library.consent.iter_mut().for_each(|consent| consent.asking = true),
+            Action::Allow(false) => state.library.consent = None,
+            // Everybody the listener follows is here from the start.
+            Action::Artists => {}
             Action::Add { playlist, song } => {
                 let name = title(state, &playlist);
                 if list(state, &playlist).is_some_and(|list| holds(list, &song)) {
@@ -143,13 +192,27 @@ impl Fixture {
             }
             Action::Create { name, song } => {
                 let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
-                let uri = format!("spotify:playlist:{}", playlists.len());
-                playlists.insert(0, Card { uri: uri.clone(), title: name.clone(), subtitle: None, art: None });
+                self.made += 1;
+                let name = if name.is_empty() { format!("My Playlist #{}", self.made) } else { name };
+                let uri = format!("spotify:playlist:made-{}", self.made);
+                playlists.insert(0, Card { uri: uri.clone(), title: name.clone(), subtitle: Some("Alex".into()), art: None });
                 state.library.editable.insert(0, uri.clone());
-                let made = Collection { byline: "Alex".into(), editable: true, ..Collection::new(uri.clone(), CollectionKind::Playlist, name.clone()) };
+                let made = Collection {
+                    byline: "Alex".into(), editable: true, owned: true,
+                    ..Collection::new(uri.clone(), CollectionKind::Playlist, name.clone())
+                };
                 state.library.collections.insert(uri.clone(), Loadable::Ready(made));
+                self.uses(state, &uri);
+                let Some(song) = song else { return state.say(fill("Created “%@”", &[&name]), false) };
                 self.put(state, &uri, &song, true);
                 state.library.places.list.insert(1, Place { uri, title: name, art: None, count: Some(1), holds: Some(true) });
+            }
+            Action::Rename { playlist, name } => {
+                if let Some(list) = list(state, &playlist) {
+                    list.title.clone_from(&name);
+                }
+                let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
+                playlists.iter_mut().filter(|card| card.uri == playlist).for_each(|card| card.title.clone_from(&name));
             }
             Action::Keep { song, places } => {
                 let words = match &places[..] {
@@ -169,7 +232,7 @@ impl Fixture {
             // Every song the study has is here from the start.
             Action::More { .. } => {}
             Action::Releases { artist, of, upto } => self.release(state, &artist, of, upto),
-            Action::Songs { of, .. } => self.sing(state, of),
+            Action::Songs { of, again, .. } => self.sing(state, of, again),
         }
     }
 }
@@ -207,13 +270,9 @@ pub(super) fn page(index: usize, entries: Vec<Entry>) -> Collection {
         art: playlist_card(index).art,
         entries,
         editable: own,
+        owned: own,
         ..Collection::new(format!("spotify:playlist:{index}"), CollectionKind::Playlist, PLAYLISTS[index].0)
     }
-}
-
-/// The picture of the song at `index`, for a card of its album.
-pub(super) fn sleeve(index: usize) -> tint_ui::model::ArtId {
-    art(SONGS[index].art)
 }
 
 /// Whose a playlist of the study's library is.

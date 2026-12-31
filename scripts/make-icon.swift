@@ -1,139 +1,170 @@
-// Tint's icon: sound as bands of indigo, navy at the edges and ice along the middle
-// line, seen through the app's scalloped cover shape on a pale body. No green and no
-// sound arcs, so it never reads as Spotify's mark.
+// Tint's icon: Aurora, three folds of light over a dark ground, blue behind, violet, and
+// pink in front, each with a bright edge drawn as a slow wave.
 //
-// The whole picture is one function of the pixel over signed distances (negative
-// inside a shape), so every edge, shadow and glass rim comes from the same outline.
-// Usage: swift scripts/make-icon.swift out.png
+// Every size is drawn by itself and none is a smaller copy of another: an edge that is right
+// at 1024 pixels is a tenth of a pixel at 32 and gone, so an edge is never drawn thinner than
+// `thinnest`, and the smallest sizes show two folds.
+//
+// Usage: swift scripts/make-icon.swift out.png [pixels]     one picture, 1024 pixels unless told
+//        swift scripts/make-icon.swift --iconset folder     what iconutil makes AppIcon.icns from
+//        swift scripts/make-icon.swift --ico file.ico       Windows' (rune/host/assets/tint.ico)
 import AppKit
 
-typealias RGB = (r: Double, g: Double, b: Double)
-typealias Shape = (Double, Double) -> Double
+typealias RGB = SIMD3<Double>
 
-func clamp01(_ v: Double) -> Double { max(0, min(1, v)) }
-func mix(_ a: RGB, _ b: RGB, _ t: Double) -> RGB { (a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t) }
-func scale(_ a: RGB, _ k: Double) -> RGB { (a.r * k, a.g * k, a.b * k) }
-func smooth(_ t: Double) -> Double { let x = clamp01(t); return x * x * (3 - 2 * x) }
-/// How much of a pixel at signed distance `d` the shape covers.
-func cover(_ d: Double) -> Double { clamp01(0.5 - d) }
-let white: RGB = (1, 1, 1)
-let center = 512.0
+func smooth(_ t: Double) -> Double { let x = max(0, min(1, t)); return x * x * (3 - 2 * x) }
+func mix(_ a: RGB, _ b: RGB, _ t: Double) -> RGB { a + (b - a) * t }
+/// A colour as it is written in CSS, in linear light: that is where light adds up as it does in the eye.
+func light(_ hex: Int) -> RGB {
+    func part(_ shift: Int) -> Double {
+        let v = Double(hex >> shift & 255) / 255
+        return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+    }
+    return RGB(part(16), part(8), part(0))
+}
+func encoded(_ v: Double) -> Double {
+    let x = max(0, min(1, v))
+    return x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055
+}
 
-// MARK: Shapes
+// MARK: The picture, on a square from -1 to 1
 
-func roundedSquare(half: Double, radius: Double) -> Shape {
-    { x, y in
-        let qx = abs(x - center) - half + radius, qy = abs(y - center) - half + radius
+struct Fold: Sendable {
+    let height, phase: Double
+    let edge, body: RGB
+}
+let folds = [
+    Fold(height: 0.20, phase: 2.6, edge: light(0x3A7BFF), body: light(0x1A4AFF)),
+    Fold(height: -0.10, phase: 1.2, edge: light(0xA04BFF), body: light(0x5A4BFF)),
+    Fold(height: -0.42, phase: -0.3, edge: light(0xFF4A7A), body: light(0xC03DFF)),
+]
+/// For 16 and 20 pixels: three folds in 14 rows run into one another, two are still two waves.
+let few = [Fold(height: 0.14, phase: 1.9, edge: folds[0].edge, body: folds[0].body), folds[2]]
+let floor = light(0x06050C), sky = light(0x110E22), night = light(0x0A0818)
+
+/// Linear light at a point; `thinnest` is the least width of an edge, in the square's units.
+func aurora(_ x: Double, _ y: Double, of folds: [Fold], thinnest: Double) -> RGB {
+    var c = mix(floor, sky, y / 2 + 0.5)
+    let width = max(0.007, thinnest)
+    for f in folds {
+        let above = y - f.height - 0.2 * sin(x * 2.5 + f.phase)
+        let t = above / 0.75
+        let veil = t < 0.5 ? mix(f.edge, f.body, max(0, t) * 2) : mix(f.body, night, min(1, t * 2 - 1))
+        c = mix(c, veil * 0.95, smooth(above / 0.008 + 0.5) * exp(-max(above, 0) / 0.42))
+        c += (f.edge * 0.6 + 0.4) * 0.55 * exp(-abs(above - 0.004) / width)
+        // Each fold throws a shadow on the one behind it, which is what tells them apart.
+        if above < 0 { c *= 1 - 0.55 * exp(above / 0.10) }
+    }
+    return c
+}
+
+// MARK: The body and its frame
+
+/// The icon with premultiplied RGBA bytes, rows from the top. On a Mac the body leaves the margin
+/// and has the shadow Apple's template gives it; Windows draws neither, so there it is larger.
+func draw(_ side: Int, windows: Bool = false) -> [UInt8] {
+    let s = Double(side), unit = s / 1024
+    var half = windows ? s * 0.48 : 412 * unit
+    // On whole pixels, or a small body has blurred sides.
+    if windows && side <= 64 { half = half.rounded(.up) }
+    let radius = half * 185 / 412, samples = side <= 64 ? 4 : side <= 256 ? 2 : 1
+    let shown = side <= 20 ? few : folds
+    func body(_ x: Double, _ y: Double) -> Double {
+        let qx = abs(x - s / 2) - half + radius, qy = abs(y - s / 2) - half + radius
         return (max(qx, 0) * max(qx, 0) + max(qy, 0) * max(qy, 0)).squareRoot() + min(max(qx, qy), 0) - radius
     }
-}
-/// The scalloped cover mask. The app's own has 22 shallow petals; twelve deeper ones
-/// are still petals at 32 px, where 22 turn into a plain circle.
-func scallop(tip: Double, petals: Double = 12, depth: Double = 0.1) -> Shape {
-    let soft = 0.16, peak = (1 + soft * soft).squareRoot() - soft, base = tip / (1 + depth)
-    func radius(_ a: Double) -> Double {
-        let wave = cos(petals / 2 * (a - .pi / 2))
-        return base * (1 + depth * ((wave * wave + soft * soft).squareRoot() - soft) / peak)
-    }
-    return { x, y in
-        let dx = x - center, dy = y - center, a = atan2(dy, dx)
-        // r - R is the distance along the ray; dividing by the outline's slope makes it the distance to the outline.
-        let R = radius(a), slope = (radius(a + 0.002) - R) / 0.002 / R
-        return ((dx * dx + dy * dy).squareRoot() - R) / (1 + slope * slope).squareRoot()
-    }
-}
-/// Band `index` of the sound: `half` tall either side of the middle line, with a
-/// different wave on its upper and lower edge so the two halves don't mirror.
-func band(_ index: Int, half: Double) -> Shape {
-    let n = Double(index), amp = 12 + half * 0.13
-    let k1 = 2 * .pi / ((560 - n * 30) * 0.72), p1 = 0.6 + n * 1.7
-    let k2 = 2 * .pi / ((500 + n * 36) * 0.72), p2 = 3.4 + n * 1.1
-    func top(_ x: Double) -> Double { center + half + amp * sin(x * k1 + p1) }
-    func low(_ x: Double) -> Double { center - half - amp * sin(x * k2 + p2) }
-    return { x, y in
-        let st = (top(x + 1) - top(x - 1)) / 2, sl = (low(x + 1) - low(x - 1)) / 2
-        return max((y - top(x)) / (1 + st * st).squareRoot(), (low(x) - y) / (1 + sl * sl).squareRoot())
-    }
-}
-
-// MARK: Shading
-
-/// Navy to ice, t in 0...1.
-func indigo(_ t: Double) -> RGB {
-    let stops: [RGB] = [(0.20, 0.20, 0.66), (0.33, 0.42, 0.98), (0.50, 0.68, 1.0), (0.82, 0.93, 1.0)]
-    let u = clamp01(t) * Double(stops.count - 1), i = min(Int(u), stops.count - 2)
-    return mix(stops[i], stops[i + 1], u - Double(i))
-}
-/// How much of a soft shadow `s` throws on the point, the light coming from above.
-func shadow(_ s: Shape, _ x: Double, _ y: Double, drop: Double, blur: Double) -> Double {
-    1 - smooth((s(x, y + drop) + blur * 0.4) / blur)
-}
-/// Glass edge on colour `c`: denser toward the rim, then a lit line on the upper left.
-func glass(_ c: RGB, _ s: Shape, _ x: Double, _ y: Double, rim: Double, light: Double) -> RGB {
-    let d = s(x, y)
-    let gx = (s(x + 1, y) - s(x - 1, y)) / 2, gy = (s(x, y + 1) - s(x, y - 1)) / 2
-    let lit = max(0, -0.66 * gx + 0.75 * gy)
-    let dense = mix(c, scale(c, 0.8), 0.5 * smooth((d + rim * 5) / (rim * 5)))
-    return mix(dense, white, light * smooth((d + rim) / rim) * (0.22 + 0.78 * lit))
-}
-/// Diagonal sheen over a shape `size` across, brighter toward the upper left.
-func sheen(_ c: RGB, _ x: Double, _ y: Double, size: Double, _ amount: Double) -> RGB {
-    mix(c, white, amount * smooth((((y - center) * 0.8 - (x - center) * 0.6) / size + 0.15) / 1.3))
-}
-
-// MARK: The icon
-
-let body = roundedSquare(half: 412, radius: 185)
-let disc = scallop(tip: 306)
-let bands = [236.0, 176, 118, 64, 20].enumerated().map { band($0, half: $1) }
-
-/// The colour at a point inside the body.
-func icon(_ x: Double, _ y: Double) -> RGB {
-    // Pale body with a little of the disc's blue behind it.
-    var c: RGB = mix((0.89, 0.91, 0.98), (0.985, 0.985, 1.0), smooth((y - 100) / 824))
-    let r2 = (x - center) * (x - center) + (y - center) * (y - center)
-    c = mix(c, (0.72, 0.82, 1.0), 0.35 * exp(-r2 / (400 * 400) * 1.6))
-    // The disc's shadow is blue, not grey: grey looks like dirt on a pale body.
-    c = mix(c, (0.30, 0.36, 0.75), 0.42 * shadow(disc, x, y, drop: 24, blur: 56))
-
-    let a = cover(disc(x, y))
-    guard a > 0 else { return c }
-    // The disc has a navy of its own under the bands, so its outline is whole where the widest band dips away from it.
-    var inside = sheen((0.12, 0.12, 0.44), x, y, size: 320, 0.12)
-    for (i, s) in bands.enumerated() {
-        inside = mix(inside, scale(inside, 0.4), 0.5 * (1 - smooth((s(x, y + 10) + 12) / 30)))
-        let tone = indigo(0.04 + 0.96 * Double(i) / Double(bands.count - 1))
-        inside = mix(inside, glass(sheen(tone, x, y, size: 420, 0.2), s, x, y, rim: 7, light: 0.6), cover(s(x, y)))
-    }
-    return mix(c, glass(inside, disc, x, y, rim: 9, light: 0.9), a)
-}
-
-let output = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "AppIcon.png")
-let side = 1024
-let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
-                           samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                           colorSpaceName: .deviceRGB, bytesPerRow: side * 4, bitsPerPixel: 32)!
-let pixels = rep.bitmapData!
-// One row per task: `swift` runs this without optimisation, about 5 s on one thread and 1.2 s across the cores.
-DispatchQueue.concurrentPerform(iterations: side) { row in
-    for column in 0..<side {
-        let x = Double(column) + 0.5, y = Double(side - row) - 0.5
-        let d = body(x, y), a = cover(d)
-        var c: RGB = (0, 0, 0)
-        if a > 0 {
-            c = icon(x, y)
-            // Tahoe-style lit edge on the body: brightest along the top, faint along the bottom.
-            let t = (y - 100) / 824
-            let lit = t > 0.5 ? 0.04 + 0.30 * smooth((t - 0.5) * 2) : 0.04 + 0.06 * smooth((0.5 - t) * 2)
-            c = mix(c, white, 0.5 * lit * (1 - cover(d + 3)))
+    var bytes = [UInt8](repeating: 0, count: side * side * 4)
+    bytes.withUnsafeMutableBufferPointer { buffer in
+        nonisolated(unsafe) let out = buffer.baseAddress!
+        DispatchQueue.concurrentPerform(iterations: side) { row in
+            var random = UInt64(row + 1) &* 0x9E37_79B9_7F4A_7C15
+            for column in 0..<side {
+                let x = Double(column) + 0.5, y = s - Double(row) - 0.5
+                let d = body(x, y), inside = max(0, min(1, 0.5 - d))
+                var c = RGB.zero
+                if inside > 0 {
+                    for i in 0..<samples * samples {
+                        let dx = (Double(i % samples) + 0.5) / Double(samples) - 0.5
+                        let dy = (Double(i / samples) + 0.5) / Double(samples) - 0.5
+                        c += aurora((x + dx - s / 2) / half, (y + dy - s / 2) / half, of: shown, thinnest: 0.42 / half)
+                    }
+                    c /= Double(samples * samples)
+                    c = RGB(encoded(c.x), encoded(c.y), encoded(c.z))
+                    // The lit rim, brightest along the top: a dark icon has no outline on a dark Dock without it.
+                    let t = (y - s / 2) / half / 2 + 0.5
+                    let rim = (0.05 + 0.13 * smooth(t * 1.6 - 0.6)) * smooth(1 + d / max(1, 3 * unit))
+                    c = mix(c, RGB(repeating: 1), rim)
+                }
+                let shadow = windows ? 0 : 0.3 * (1 - smooth((body(x, y + 12 * unit) + 14 * unit) / (44 * unit)))
+                let o = (row * side + column) * 4
+                for (k, v) in [c.x * inside, c.y * inside, c.z * inside].enumerated() {
+                    // Half a step of noise, or the dark slopes show their steps.
+                    random ^= random << 13; random ^= random >> 7; random ^= random << 17
+                    let noise = inside == 1 ? Double(random >> 40) / Double(1 << 24) - 0.5 : 0
+                    out[o + k] = UInt8(max(0, min(255, (v * 255 + noise).rounded())))
+                }
+                out[o + 3] = UInt8(((inside + (1 - inside) * shadow) * 255).rounded())
+            }
         }
-        // The macOS drop shadow under the body.
-        let alpha = a + (1 - a) * 0.3 * (1 - smooth((body(x, y + 12) + 14) / 44))
-        let o = (row * side + column) * 4
-        func byte(_ v: Double) -> UInt8 { UInt8(max(0, min(255, (v * 255).rounded()))) }
-        pixels[o] = byte(c.r * a); pixels[o + 1] = byte(c.g * a); pixels[o + 2] = byte(c.b * a); pixels[o + 3] = byte(alpha)
     }
+    return bytes
 }
-guard let png = rep.retagging(with: .sRGB)?.representation(using: .png, properties: [:])
-else { fatalError("could not render the icon") }
-try png.write(to: output)
+
+func png(_ side: Int, windows: Bool = false) -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: side * 4, bitsPerPixel: 32)!
+    draw(side, windows: windows).withUnsafeBufferPointer { rep.bitmapData!.update(from: $0.baseAddress!, count: $0.count) }
+    guard let data = rep.retagging(with: .sRGB)?.representation(using: .png, properties: [:])
+    else { fatalError("could not write the icon") }
+    return data
+}
+
+/// Up to 128 pixels the images are bitmaps, which Windows shows without starting its picture decoder.
+func ico() -> Data {
+    func number(_ v: Int, _ count: Int) -> [UInt8] { (0..<count).map { UInt8(v >> ($0 * 8) & 255) } }
+    func bitmap(_ side: Int) -> Data {
+        let pixels = draw(side, windows: true), mask = (side + 31) / 32 * 4 * side
+        var data = Data(number(40, 4) + number(side, 4) + number(side * 2, 4) + number(1, 2) + number(32, 2)
+            + number(0, 4) + number(side * side * 4 + mask, 4) + number(0, 16))
+        // From the bottom row up, blue first, and not premultiplied. Its old one-bit mask stays empty.
+        for row in stride(from: side - 1, through: 0, by: -1) {
+            for column in 0..<side {
+                let o = (row * side + column) * 4, a = Int(pixels[o + 3])
+                func plain(_ k: Int) -> UInt8 { a == 0 ? 0 : UInt8(min(255, (Int(pixels[o + k]) * 255 + a / 2) / a)) }
+                data.append(contentsOf: [plain(2), plain(1), plain(0), UInt8(a)])
+            }
+        }
+        data.append(Data(count: mask))
+        return data
+    }
+    let sides = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+    let images = sides.map { $0 < 256 ? bitmap($0) : png($0, windows: true) }
+    var head = Data(number(0, 2) + number(1, 2) + number(sides.count, 2)), start = 6 + 16 * sides.count
+    for (side, image) in zip(sides, images) {
+        head.append(contentsOf: number(side & 255, 1) + number(side & 255, 1) + number(0, 2) + number(1, 2)
+            + number(32, 2) + number(image.count, 4) + number(start, 4))
+        start += image.count
+    }
+    return images.reduce(head, +)
+}
+
+let words = Array(CommandLine.arguments.dropFirst())
+switch words.first {
+case "--iconset" where words.count == 2:
+    let folder = URL(fileURLWithPath: words[1])
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    // Nothing under 64 pixels: macOS 26 puts a picture of 16 or 32 into a grey frame, whatever its
+    // shape (nine tried), and makes those sizes from the 64 without one when they are missing.
+    for side in [32, 128, 256, 512] {
+        if side > 32 { try png(side).write(to: folder.appendingPathComponent("icon_\(side)x\(side).png")) }
+        try png(side * 2).write(to: folder.appendingPathComponent("icon_\(side)x\(side)@2x.png"))
+    }
+case "--ico" where words.count == 2:
+    try ico().write(to: URL(fileURLWithPath: words[1]))
+case let path? where !path.hasPrefix("--"):
+    try png(words.count > 1 ? Int(words[1]) ?? 1024 : 1024).write(to: URL(fileURLWithPath: path))
+default:
+    print("usage: make-icon.swift out.png [pixels] | --iconset folder | --ico file.ico")
+    exit(2)
+}

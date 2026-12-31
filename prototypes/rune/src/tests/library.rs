@@ -1,39 +1,27 @@
 //! The pages of the library, clicked through over the made-up session.
 
 use super::*;
-use tint_ui::app::State;
-use tint_ui::model::{Account, ArtId, Card, Collection, CollectionKind, Entry, Library};
-use tint_ui::settings::Size;
+use tint_ui::library::Action;
+use tint_ui::model::{Account, ArtId, Card, Collection, CollectionKind, Consent, Entry, Library};
+use tint_ui::settings::{Language, Size};
 use tint_ui::transport::Command;
 
 const PAGE: &str = "spotify:playlist:1";
-
-fn run(runtime: &mut Runtime<Tint>, seconds: f64) {
-    for _ in 0..(seconds / FRAME).round() as usize {
-        runtime.frame(FRAME);
-    }
-}
 
 /// How much of the element keyed `key` is seen, 0 to 1. Nothing where it isn't.
 fn seen(runtime: &Runtime<Tint>, key: &str) -> f32 {
     runtime.presented(key).map_or(0.0, |(_, opacity)| opacity)
 }
 
-/// What the next poll brings, as another thread's answer would.
-fn arrives(runtime: &mut Runtime<Tint>, change: impl FnOnce(&mut State) + 'static) {
-    runtime.state.backend::<Fixture>().expect("the fixture").arrives = Some(Box::new(change));
-    runtime.frame(FRAME);
-}
-
 /// Gives the listener `count` playlists, none of them the study's own.
 pub(super) fn many_playlists(runtime: &mut Runtime<Tint>, count: usize) {
     let playlist = |index: usize| Card { uri: format!("spotify:playlist:many{index}"), title: format!("Playlist {index}"), subtitle: None, art: None };
-    arrives(runtime, move |state| state.library.playlists = Loadable::Ready((0..count).map(playlist).collect()));
+    arrives(runtime, move |state| (state.library.playlists, state.library.albums) = (Loadable::Ready((0..count).map(playlist).collect()), Loadable::Ready(Vec::new())));
     settle(runtime);
 }
 
 /// Presses `key` and follows the element keyed `cover` for a second and a half.
-fn flight(runtime: &mut Runtime<Tint>, key: &str, cover: &str) -> Vec<[f32; 4]> {
+pub(super) fn flight(runtime: &mut Runtime<Tint>, key: &str, cover: &str) -> Vec<[f32; 4]> {
     tap(runtime, key);
     let way = |_| {
         let at = rect(runtime, cover);
@@ -44,7 +32,7 @@ fn flight(runtime: &mut Runtime<Tint>, key: &str, cover: &str) -> Vec<[f32; 4]> 
 }
 
 /// Whether two places are within `reach` points of each other, sizes too.
-fn near(a: [f32; 4], b: [f32; 4], reach: f32) -> bool {
+pub(super) fn near(a: [f32; 4], b: [f32; 4], reach: f32) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() <= reach)
 }
 
@@ -331,6 +319,23 @@ fn a_playlist_without_a_name_is_headed_as_one_and_plays() {
     assert_eq!(log(&mut runtime), [Intent::Play(Play::Context { uri: uri.into(), shuffled: false })]);
 }
 
+/// Windows, Linux and Android read a text out as it is written, whatever name it was given besides.
+#[test]
+fn a_text_has_no_name_but_its_words_and_a_song_is_told_to_be_explicit() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-1");
+    let (mut told, mut named) = (0, Vec::new());
+    for (_, node) in &runtime.accessibility_tree().nodes {
+        let text = format!("{:?}", node.role()) == "Label";
+        if text && node.label().is_some_and(|name| Some(name) != node.value()) {
+            named.push(format!("{:?} is called {:?}", node.value(), node.label()));
+        }
+        told += usize::from(!text && node.label() == Some("Explicit"));
+    }
+    assert!(named.is_empty(), "{named:?}");
+    assert!(told > 0, "nothing says that a song is explicit");
+}
+
 /// Their albums came and their songs didn't.
 #[test]
 fn an_artist_without_songs_can_be_asked_for_again() {
@@ -376,6 +381,7 @@ fn a_playlist_that_heads_the_list_is_seen_going_there() {
     arrives(&mut runtime, |state| {
         let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
         playlists[..5].rotate_right(1);
+        state.library.used = playlists.iter().map(|card| card.uri.clone()).zip((0..100).rev()).collect();
         let Loadable::Ready(home) = &mut state.library.home else { return };
         home.shortcuts[..5].rotate_right(1);
         home.recent.rotate_right(1);
@@ -510,8 +516,7 @@ fn the_sidebar_builds_the_playlists_near_the_ones_in_view_and_is_where_it_was_le
     let before = rect(&runtime, &row);
     arrives(&mut runtime, move |state| {
         state.player.context = Some(format!("spotify:playlist:many{chosen}"));
-        let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
-        playlists[..=chosen].rotate_right(1);
+        state.library.used = [(format!("spotify:playlist:many{chosen}"), 1_000)].into_iter().collect();
     });
     assert!(near(rect(&runtime, &row), before, step * 20.0), "it jumped to {:?}", rect(&runtime, &row));
     settle(&mut runtime);
@@ -581,7 +586,7 @@ fn a_sidebar_that_is_flung_has_the_covers_of_what_comes_ready() {
     let art = |index: usize| ArtId::from(format!("made-{index}"));
     let mut runtime = open(SIZE, 1.0);
     let playlist = move |index: usize| Card { uri: format!("spotify:playlist:many{index}"), title: format!("Playlist {index}"), subtitle: None, art: Some(art(index)) };
-    arrives(&mut runtime, move |state| state.library.playlists = Loadable::Ready((0..300).map(playlist).collect()));
+    arrives(&mut runtime, move |state| (state.library.playlists, state.library.albums) = (Loadable::Ready((0..300).map(playlist).collect()), Loadable::Ready(Vec::new())));
     settle(&mut runtime);
     has_ready(&mut runtime, 100.0, 85.0, 4, |key| Some((art(key.strip_prefix("playlist-")?.parse().ok()?), None)));
 }
@@ -691,6 +696,57 @@ fn a_press_asks_for_its_page_before_it_opens_it() {
     }
 }
 
+/// Wherever what plays can be started from it can be paused, and goes on from there. Until the pointer
+/// comes, bars stand there that say it plays.
+#[test]
+fn what_plays_is_paused_where_it_was_started_and_shows_bars_there() {
+    let mut runtime = open(SIZE, 1.0);
+    let over = |runtime: &mut Runtime<Tint>, key: &str| {
+        let [x, y, w, h] = rect(runtime, key);
+        runtime.pointer_move(x + w / 2.0, y + h / 2.0);
+        run(runtime, 0.5);
+    };
+    let pressed = |runtime: &mut Runtime<Tint>, key: &str| {
+        log(runtime);
+        tap(runtime, key);
+        run(runtime, 0.5);
+        log(runtime)
+    };
+    let toggle = [Intent::Transport(Command::TogglePlayPause)];
+    for (place, play) in [("shelf-0-card-1", "shelf-0-play-1"), ("tile-1", "tile-play-1")] {
+        let bars = format!("{play}-bars");
+        // The wheel over the page: down to the shelf, and back up to the tiles.
+        runtime.wheel(800.0, 420.0, if play.starts_with("shelf") { -400.0 } else { 1_000.0 });
+        run(&mut runtime, 0.6);
+        over(&mut runtime, "home-link");
+        assert!(runtime.find(&bars).is_none(), "{play} has bars before it plays");
+        over(&mut runtime, place);
+        let started = pressed(&mut runtime, play);
+        assert!(matches!(&started[..], [Intent::Play(Play::Context { .. })]), "{play} sent {started:?}");
+        // The pointer is still there: Pause, and no bars.
+        assert!(seen(&runtime, play) > 0.99 && seen(&runtime, &bars) < 0.01, "{play} under the pointer");
+        over(&mut runtime, "home-link");
+        assert!(seen(&runtime, play) < 0.01 && seen(&runtime, &bars) > 0.99, "{play} with the pointer elsewhere");
+        assert_eq!(pressed(&mut runtime, play), toggle);
+        assert_eq!(runtime.state.player.transport.playback, Playback::Paused);
+        assert!(runtime.find(&bars).is_none(), "{play} has bars while it is paused");
+        assert_eq!(pressed(&mut runtime, play), toggle);
+        assert_eq!(runtime.state.player.transport.playback, Playback::Playing);
+    }
+    // Its row in the sidebar, where the others have no such button.
+    assert!(runtime.find("playlist-2-play").is_none());
+    over(&mut runtime, "home-link");
+    assert!(seen(&runtime, "playlist-1-play-bars") > 0.99 && seen(&runtime, "playlist-1-play") < 0.01);
+    over(&mut runtime, "playlist-1");
+    assert!(seen(&runtime, "playlist-1-play-bars") < 0.01 && seen(&runtime, "playlist-1-play") > 0.99);
+    assert_eq!(pressed(&mut runtime, "playlist-1-play"), toggle);
+    assert_eq!((runtime.state.player.transport.playback, runtime.state.nav.current()), (Playback::Paused, &Route::Home));
+    // And a song played lately.
+    assert!(matches!(&pressed(&mut runtime, "recent-2")[..], [Intent::Play(Play::InContext { .. })]));
+    assert_eq!(pressed(&mut runtime, "recent-2"), toggle);
+    assert_eq!(pressed(&mut runtime, "recent-2"), toggle);
+}
+
 /// As on Spotify: on the page of what plays the large button pauses it and goes on, and on another's it starts that.
 #[test]
 fn the_large_button_of_a_page_that_plays_pauses_it_and_goes_on() {
@@ -714,4 +770,250 @@ fn the_large_button_of_a_page_that_plays_pauses_it_and_goes_on() {
     turn(&mut runtime, "playlist-3");
     assert_eq!(says(&runtime), 1);
     assert!(matches!(&pressed(&mut runtime)[..], [Intent::Play(Play::Context { .. })]));
+}
+
+/// An album was shuffled on its page, which said nothing of it and had no way back, and every list was from then on.
+#[test]
+fn shuffle_is_lit_on_the_page_whose_list_it_is_for_and_goes_off_there_or_with_the_list() {
+    let mut runtime = open(SIZE, 1.0);
+    let pressed = |runtime: &mut Runtime<Tint>, key: &str| {
+        log(runtime);
+        tap(runtime, key);
+        run(runtime, 0.4);
+        log(runtime)
+    };
+    // How many of the two say that they are on: the bar's and the page's.
+    let lit = |runtime: &Runtime<Tint>| {
+        let on = Some(rune::a11y::Toggled::True);
+        runtime.accessibility_tree().nodes.iter().filter(|(_, node)| node.label() == Some("Shuffle") && node.toggled() == on).count()
+    };
+    let whole = [Intent::Play(Play::Context { uri: PAGE.into(), shuffled: true })];
+    let off = [Intent::Transport(Command::Shuffle)];
+    turn(&mut runtime, "playlist-1");
+    assert_eq!((pressed(&mut runtime, "collection-shuffle"), lit(&runtime)), (whole.to_vec(), 2));
+    // The song goes on, and the next ones come in order.
+    let song = runtime.state.player.track.clone();
+    assert_eq!((pressed(&mut runtime, "collection-shuffle"), lit(&runtime)), (off.to_vec(), 0));
+    assert_eq!(runtime.state.player.track, song);
+    assert_eq!((pressed(&mut runtime, "collection-shuffle"), lit(&runtime)), (whole.to_vec(), 2));
+    // On another page it is that page's to press, and a song there is the end of it.
+    turn(&mut runtime, "playlist-3");
+    assert_eq!(lit(&runtime), 1);
+    let sent = pressed(&mut runtime, "row-302-number");
+    assert!(matches!(&sent[..], [Intent::Play(Play::InContext { index: Some(2), .. })]), "sent {sent:?}");
+    assert_eq!(lit(&runtime), 0);
+    // Turned on at the bar it stays, and each page that plays says so.
+    pressed(&mut runtime, "shuffle");
+    assert_eq!(lit(&runtime), 2);
+    turn(&mut runtime, "playlist-1");
+    pressed(&mut runtime, "row-102-number");
+    assert_eq!(lit(&runtime), 2);
+}
+
+#[test]
+fn library_motion_marks_following_without_scaling_the_words_or_waiting_on_keys() {
+    let mut runtime = open(SIZE, 1.0);
+    runtime.update(|app, _| _ = app.nav.open("spotify:artist:3"));
+    settle(&mut runtime);
+    tap(&mut runtime, "collection-follow");
+    runtime.frame(0.04);
+    let (mark, strength) = runtime.presented("follow-check").unwrap();
+    assert!(strength > 0.0 && strength < 0.7);
+    assert!(seen(&runtime, "Follow") > 0.0 && seen(&runtime, "Following") > 0.0);
+    settle(&mut runtime);
+    assert!(mark[2] < rect(&runtime, "follow-check")[2]);
+    runtime.update(|_, tx| tx.focus("collection-follow", true));
+    runtime.frame(FRAME);
+    key(&mut runtime, Key::Enter);
+    assert_eq!(seen(&runtime, "Follow"), 1.0);
+    assert_eq!(seen(&runtime, "follow-check"), 0.0);
+}
+
+/// Those the listener follows, by name, and whether they do on each one's own page.
+#[test]
+fn an_artist_let_go_or_followed_on_their_page_is_gone_from_the_others_or_among_them() {
+    let mut runtime = open(SIZE, 1.0);
+    let names = |runtime: &Runtime<Tint>| -> Vec<String> { runtime.state.library.artists.ready().unwrap().iter().map(|card| card.title.clone()).collect() };
+    let says = |runtime: &Runtime<Tint>, name: &str| {
+        let tree = runtime.accessibility_tree();
+        tree.nodes.iter().any(|(_, node)| [node.label(), node.value()].contains(&Some(name)))
+    };
+    turn(&mut runtime, "artists-link");
+    assert_eq!((runtime.state.nav.current(), runtime.state.nav.section()), (&Route::Artists, &Route::Artists));
+    assert_eq!(names(&runtime), ["City Lights", "Juniper", "Low Season", "Mira Vale", "Neon Choir", "Northline", "The Hours"]);
+    assert!(says(&runtime, "7 artists"));
+    // The first one there, and their page has their portrait.
+    turn(&mut runtime, "followed-0");
+    assert_eq!(runtime.state.nav.current(), &Route::Artist("7".into()));
+    assert!(says(&runtime, "Following"));
+    turn(&mut runtime, "collection-follow");
+    assert!(says(&runtime, "Follow") && !says(&runtime, "Following"));
+    turn(&mut runtime, "back");
+    assert!(names(&runtime).len() == 6 && says(&runtime, "6 artists") && !says(&runtime, "City Lights"));
+    // One nobody followed takes their place by name.
+    runtime.update(|app, _| _ = app.nav.open("spotify:artist:3"));
+    settle(&mut runtime);
+    turn(&mut runtime, "collection-follow");
+    assert_eq!(names(&runtime)[..2], ["Iris Bloom", "Juniper"]);
+    // Only an artist is followed, and nobody while it isn't known.
+    runtime.update(|app, _| app.library.following.clear());
+    settle(&mut runtime);
+    assert!(runtime.find("collection-follow").is_none());
+    turn(&mut runtime, "playlist-1");
+    assert!(runtime.find("collection-follow").is_none());
+}
+
+#[test]
+fn the_page_of_artists_says_what_it_waits_for_and_how_to_ask_again() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "artists-link");
+    arrives(&mut runtime, |state| state.library.artists = Loadable::Loading);
+    assert!(runtime.find("page-loading").is_some());
+    arrives(&mut runtime, |state| state.library.artists = Loadable::Failed(refusal()));
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "page-again");
+    assert_eq!(log(&mut runtime), [Intent::Library(Action::Artists)]);
+    arrives(&mut runtime, |state| state.library.artists = Loadable::Ready(Vec::new()));
+    settle(&mut runtime);
+    assert!(runtime.find("artists-empty").is_some());
+}
+
+/// As with the albums, and two hundred portraits are fewer lines of them.
+#[test]
+fn a_page_of_a_thousand_artists_builds_the_ones_in_view() {
+    let mut runtime = open(SIZE, 1.0);
+    let artist = |index: usize| Card { uri: format!("spotify:artist:many{index}"), title: format!("Artist {index}"), subtitle: None, art: None };
+    runtime.state.library.artists = Loadable::Ready((0..1000).map(artist).collect());
+    turn(&mut runtime, "artists-link");
+    let built = |runtime: &Runtime<Tint>| (0..1000).filter(|index| runtime.find(&format!("followed-{index}")).is_some()).collect::<Vec<_>>();
+    let first = built(&runtime);
+    assert!(first[0] == 0 && first.len() < 120, "{} are built", first.len());
+    let [x, y, w, h] = rect(&runtime, "followed-0");
+    assert!(close(w, 128.0) && h > w, "a portrait is {w} by {h}");
+    runtime.wheel(x + w / 2.0, y + h / 2.0, -10_000.0);
+    settle(&mut runtime);
+    let later = built(&runtime);
+    assert!(later[0] > 100 && later.len() < 120, "{} are built from {}", later.len(), later[0]);
+}
+
+/// A sign-in from before Tint could follow anybody: one press asks Spotify, and one leaves it.
+#[test]
+fn a_page_that_needs_spotifys_word_offers_to_ask_for_it() {
+    let mut runtime = open(SIZE, 1.0);
+    let artist = "spotify:artist:3";
+    runtime.update(move |app, _| {
+        app.nav.open(artist);
+        app.library.consent = Some(Consent { artist: artist.into(), followed: true, asking: false });
+    });
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "consent-allow");
+    assert_eq!(log(&mut runtime), [Intent::Library(Action::Allow(true))]);
+    settle(&mut runtime);
+    // The browser has it now, and can be sent there once more.
+    assert!(runtime.state.library.consent.as_ref().is_some_and(|consent| consent.asking));
+    tap(&mut runtime, "consent-allow");
+    tap(&mut runtime, "consent-back");
+    assert_eq!(log(&mut runtime), [Intent::Library(Action::Allow(true)), Intent::Library(Action::Allow(false))]);
+    settle(&mut runtime);
+    assert!(runtime.find("consent-allow").is_none());
+    // On that artist's page and no other.
+    runtime.update(move |app, _| {
+        app.library.consent = Some(Consent { artist: artist.into(), followed: true, asking: true });
+        app.nav.open("spotify:artist:0");
+    });
+    settle(&mut runtime);
+    assert!(runtime.find("consent-allow").is_none());
+}
+
+/// Whether they are followed can be known before who they are: from the list of an earlier look, or a quick answer
+/// on a slow line. A press would do nothing then, so there is nothing to press.
+#[test]
+fn an_artist_nobody_knows_by_name_yet_has_no_follow_button() {
+    let mut runtime = open(SIZE, 1.0);
+    let artist = "spotify:artist:somebody";
+    runtime.update(|app, _| _ = app.nav.open("spotify:artist:0"));
+    settle(&mut runtime);
+    let page = runtime.state.library.collection("spotify:artist:0").ready().cloned().expect("a page");
+    runtime.update(move |app, _| {
+        app.library.following.insert(artist.into(), false);
+        app.library.collections.insert(artist.into(), Loadable::Loading);
+        app.nav.open(artist);
+    });
+    settle(&mut runtime);
+    assert!(runtime.find("collection-play").is_some() && runtime.find("collection-follow").is_none());
+    runtime.update(move |app, _| {
+        app.library.collections.insert(artist.into(), Loadable::Ready(Collection { title: "Somebody".into(), ..page }));
+    });
+    settle(&mut runtime);
+    log(&mut runtime);
+    tap(&mut runtime, "collection-follow");
+    assert_eq!(log(&mut runtime), [Intent::Library(Action::Follow { artist: artist.into(), followed: true })]);
+}
+
+/// Follow says so in words, in both languages, in the narrowest window, at every size and beside a name of any
+/// length, and so does what asks for Spotify's permission. Nothing beside it moves with a press.
+#[test]
+fn follow_is_written_out_and_fits_wherever_it_stands() {
+    for (language, words) in [(Language::English, ["Follow", "Following"]), (Language::Ukrainian, ["Стежити", "Ви стежите"])] {
+        for &size in Size::ALL {
+            let mut runtime = open(MIN_SIZE, 1.0);
+            runtime.update(move |app, _| {
+                (app.settings.language, app.settings.size) = (language, size);
+                app.nav.open("spotify:artist:3");
+            });
+            settle(&mut runtime);
+            runtime.update(|app, _| {
+                let Some(Loadable::Ready(page)) = app.library.collections.get_mut("spotify:artist:3") else { panic!("no page") };
+                page.title = "The Orchestra of a Small Town and Everybody Who Ever Played in It for a Winter or Two".into();
+            });
+            settle(&mut runtime);
+            let mut before = None;
+            for word in words {
+                let [x, y, w, h] = rect(&runtime, "collection-follow");
+                let text = runtime.elements().into_iter().find(|element| element.text.as_deref() == Some(word)).unwrap_or_else(|| panic!("no {word}"));
+                let [left, _, wide, _] = text.rect;
+                assert!(!text.text_cut && left > x && left + wide < x + w && x + w < MIN_SIZE.0, "{word} at {size:?}");
+                let there = (rect(&runtime, "collection-shuffle"), x, y, w, h);
+                assert!(*before.get_or_insert(there) == there, "something moved for {word} at {size:?}");
+                turn(&mut runtime, "collection-follow");
+            }
+            for asking in [false, true] {
+                runtime.update(move |app, _| app.library.consent = Some(Consent { artist: "spotify:artist:3".into(), followed: true, asking }));
+                settle(&mut runtime);
+                let [left, top, wide, high] = rect(&runtime, "consent-remark");
+                assert!(left + wide < MIN_SIZE.0, "the note leaves the window at {size:?}");
+                for key in ["consent-allow", "consent-back"] {
+                    let [x, y, w, h] = rect(&runtime, key);
+                    assert!(x >= left && x + w <= left + wide && y >= top && y + h <= top + high, "{key} leaves its note at {size:?}");
+                }
+                let inside = |rect: [f32; 4]| rect[0] >= left && rect[0] < left + wide && rect[1] >= top && rect[1] < top + high;
+                let cut: Vec<_> = runtime.elements().into_iter().filter(|element| element.text_cut && inside(element.rect)).map(|element| element.text).collect();
+                assert!(cut.is_empty(), "{cut:?} at {size:?}");
+                // The words have room to be read in: a note is no column of single words.
+                assert!(high < runtime.state.scale().px(100.0), "the note is {high} tall at {size:?}, {language:?}");
+            }
+        }
+    }
+}
+
+/// Covers ran on to the page's edge, a little further than the bar does, and one that scrolled down there
+/// showed beside the bar as a sliver, cut off at the bar's foot.
+#[test]
+fn a_row_of_covers_ends_before_the_bar_does() {
+    for &size in Size::ALL {
+        let mut runtime = open(SIZE, 1.0);
+        runtime.update(|app, _| app.settings.size = size);
+        settle(&mut runtime);
+        let end = |key: &str| {
+            let [left, _, wide, _] = rect(&runtime, key);
+            left + wide
+        };
+        let (bar, line) = (end("bar"), end("shelf-1-on"));
+        for row in ["shelf-0", "shelf-1"] {
+            assert!(end(row) < bar, "{size:?}: {row} ends at {}, the bar at {bar}", end(row));
+            assert!(end(row) > line, "{size:?}: a cover on the page's line is cut");
+        }
+    }
 }

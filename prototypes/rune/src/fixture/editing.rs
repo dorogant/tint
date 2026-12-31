@@ -207,6 +207,13 @@ impl Fixture {
                 self.put(state, &uri, &song, true);
                 state.library.places.list.insert(1, Place { uri, title: name, art: None, count: Some(1), holds: Some(true) });
             }
+            Action::Rename { playlist, name } => {
+                if let Some(list) = list(state, &playlist) {
+                    list.title.clone_from(&name);
+                }
+                let Loadable::Ready(playlists) = &mut state.library.playlists else { return };
+                playlists.iter_mut().filter(|card| card.uri == playlist).for_each(|card| card.title.clone_from(&name));
+            }
             Action::Keep { song, places } => {
                 let words = match &places[..] {
                     [(place, true)] => fill("Added to %@", &[&title(state, place)]),

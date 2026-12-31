@@ -569,6 +569,100 @@ fn a_second_playlist_is_made_while_the_first_is_on_its_way() {
     assert_eq!(titles(host.state.library.playlists.ready().unwrap())[..2], ["Later", "Fresh"]);
 }
 
+// MARK: Names
+
+fn called(host: &Host) -> (String, String) {
+    let card = host.state.library.playlists.ready().unwrap().iter().find(|card| card.uri.ends_with(&id("Mine"))).unwrap().title.clone();
+    (card, host.collection(&format!("spotify:playlist:{}", id("Mine"))).unwrap().title.clone())
+}
+
+fn both(name: &str) -> (String, String) {
+    (name.into(), name.into())
+}
+
+/// Spotify answers the names in `refuses` with 403, and tells the library's playlists once the gate lets it, if it is `held`.
+fn with_mine(refuses: &'static [&'static str], held: Arc<AtomicBool>, gate: Gate) -> Host {
+    let list = Stored::of("Mine", &["One"]);
+    let one = format!("/v1/playlists/{}", id("Mine"));
+    let mut host = Host::start(account(&[&list], move |request| match (request.method.as_str(), request.path.as_str()) {
+        ("PUT", path) if path == one => Reply::status(if refuses.contains(&request.json()["name"].as_str().unwrap()) { 403 } else { 200 }),
+        ("GET", "/v1/me/playlists") if held.load(Ordering::SeqCst) => {
+            gate.wait();
+            None
+        }
+        _ => None,
+    }));
+    host.rest();
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    host
+}
+
+fn name(host: &mut Host, name: &str) {
+    host.act(Action::Rename { playlist: format!("spotify:playlist:{}", id("Mine")), name: name.into() });
+}
+
+#[test]
+fn a_playlist_has_its_new_name_everywhere_at_once_and_spotify_is_told() {
+    let mut host = with_mine(&[], Arc::default(), Gate::default());
+    assert_eq!(called(&host), both("Mine"));
+    name(&mut host, "Rainy days");
+    assert_eq!(called(&host), both("Rainy days"));
+    host.rest();
+    // The same name again is nothing to send.
+    name(&mut host, "Rainy days");
+    host.rest();
+    let sent = host.to("PUT", &format!("/v1/playlists/{}", id("Mine")));
+    assert_eq!(sent.iter().map(Request::json).collect::<Vec<_>>(), [serde_json::json!({ "name": "Rainy days" })]);
+    assert_eq!(called(&host), both("Rainy days"));
+}
+
+#[test]
+fn a_name_spotify_refuses_gives_way_to_the_last_one_it_took() {
+    let mut host = with_mine(&["Bad", "Worse"], Arc::default(), Gate::default());
+    for given in ["Good", "Bad", "Worse"] {
+        name(&mut host, given);
+    }
+    assert_eq!(called(&host), both("Worse"));
+    host.rest();
+    assert_eq!(called(&host), both("Good"));
+    assert_eq!(host.state.saying(), Some("Spotify didn't allow this change to the playlist."));
+}
+
+#[test]
+fn a_library_read_from_before_a_new_name_doesnt_bring_the_old_one_back() {
+    let (held, gate) = (Arc::new(AtomicBool::new(false)), Gate::default());
+    let mut host = with_mine(&[], held.clone(), gate.clone());
+    held.store(true, Ordering::SeqCst);
+    host.send(Intent::LoadLibrary);
+    host.until("the library is asked for", |host| host.to("GET", "/v1/me/playlists").len() == 2);
+    name(&mut host, "Rainy days");
+    host.until("it is told", |host| host.to("PUT", &format!("/v1/playlists/{}", id("Mine"))).len() == 1);
+    gate.open();
+    host.rest();
+    assert_eq!(called(&host), both("Rainy days"));
+    // One from after it has the last word.
+    host.send(Intent::LoadLibrary);
+    host.rest();
+    assert_eq!(called(&host), both("Mine"));
+}
+
+#[test]
+fn only_the_owner_gives_a_playlist_another_name() {
+    let mut host = Host::start(|request| {
+        if request.path != "/v1/me/playlists" { return None }
+        let list = playlist("Mine", "other").replace("\"collaborative\":false", "\"collaborative\":true");
+        Reply::json(page(&[list], 1, 0, false))
+    });
+    host.rest();
+    host.show(Route::Playlist(id("Mine")));
+    host.rest();
+    name(&mut host, "Rainy days");
+    host.rest();
+    assert_eq!(called(&host), both("Mine"));
+    assert!(host.to("PUT", &format!("/v1/playlists/{}", id("Mine"))).is_empty());
+}
+
 // MARK: Ticks
 
 #[test]

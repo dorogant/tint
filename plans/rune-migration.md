@@ -857,6 +857,9 @@ share a corner had it two ways and Fluid's ink had hard edges. Shared corners go
   (`Player::origin`), and by that it is lit and Play goes on in it. A playlist Spotify won't list for
   a developer app has its heading, a note why, and a Play that works. Ask for the songs even when the playlist belongs
   to someone else: since December 2026 ownership and collaboration govern editing, not whether Spotify lists the songs.
+- **A playlist's name is changed on its page**, by its owner alone (`library/rename.rs`, `rename` in `session/editing.rs`). It
+  shows everywhere at once. A library that was being read meanwhile may have the old name, and is given the new one again; a
+  name Spotify refuses gives way to the last one it took.
 - **Shuffle has the whole list to choose from** (`session/mixing.rs`). Spotify mixes only what it is started with, and until
   2026-12-31 a song pressed in Queue was started with the twenty songs that Queue shows: whatever came after it was one of
   those. It is started in the list it comes from now, and Queue's songs go along for when Spotify refuses that. A song that

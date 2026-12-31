@@ -344,7 +344,7 @@ pub(super) fn sidebar(app: &Tint, height: f32, under: f32) -> El {
 }
 
 /// A round button with only a glyph on it. `on` says that what it stands for is.
-fn icon_button(app: &Tint, key: &'static str, name: &'static str, glyph: &'static Icon, on: bool) -> El {
+pub(super) fn icon_button(app: &Tint, key: &'static str, name: &'static str, glyph: &'static Icon, on: bool) -> El {
     let s = app.scale();
     // No smaller than a hand can hit, however small all else is drawn.
     let side = s.px(28.0).max(24.0);

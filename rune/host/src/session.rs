@@ -1705,6 +1705,7 @@ impl Session {
                             self.library.add_playlist(playlist, unix_now());
                         }
                     }
+                    self.call_again();
                 }
                 if changes.intersects(LibraryChanges::ERROR) {
                     self.failed = self.library.load_error().cloned();
@@ -1728,6 +1729,7 @@ impl Session {
                 self.parts = self.parts.saturating_sub(1);
                 if self.parts == 0 {
                     self.made.clear();
+                    self.forget_names();
                 }
                 self.dusty &= !changes.intersects(LibraryChanges::RECENT);
                 self.publish(state, changes);

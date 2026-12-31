@@ -44,6 +44,40 @@ fn the_playlist_cover_is_the_owners_even_when_somebody_else_can_edit_songs() {
 }
 
 #[test]
+fn the_owner_renames_a_playlist_where_its_name_stands() {
+    let mut runtime = open(SIZE, 1.0);
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    log(&mut runtime);
+    // The old name is selected, and typing takes its place.
+    tap(&mut runtime, "collection-rename");
+    settle(&mut runtime);
+    write(&mut runtime, "Rainy days");
+    key(&mut runtime, Key::Enter);
+    let renamed = |name: &str| Action::Rename { playlist: OWN.into(), name: name.into() };
+    assert_eq!(edits(&mut runtime), [renamed("Rainy days")]);
+    assert_eq!(runtime.state.library.collection(OWN).ready().unwrap().title, "Rainy days");
+    assert!(runtime.find("rename").is_none());
+    // Escape, an empty field and another page leave it as it is.
+    tap(&mut runtime, "collection-rename");
+    settle(&mut runtime);
+    write(&mut runtime, "No");
+    key(&mut runtime, Key::Escape);
+    tap(&mut runtime, "collection-rename");
+    settle(&mut runtime);
+    write(&mut runtime, " ");
+    tap(&mut runtime, "rename-save");
+    tap(&mut runtime, "collection-rename");
+    settle(&mut runtime);
+    turn(&mut runtime, "playlist-0");
+    settle(&mut runtime);
+    assert!(runtime.find("collection-rename").is_none(), "it is somebody else's");
+    turn(&mut runtime, "playlist-3");
+    settle(&mut runtime);
+    assert!(runtime.find("rename").is_none() && edits(&mut runtime).is_empty());
+}
+
+#[test]
 fn the_playlist_cover_picker_accepts_a_handle_and_asks_once_before_saving() {
     let mut runtime = open(SIZE, 1.0);
     turn(&mut runtime, "playlist-3");

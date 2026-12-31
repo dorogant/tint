@@ -73,6 +73,16 @@ describe('the library', () => {
     await expect(screen.getByRole('heading', 'Rainy days').first()).toBeVisible();
   });
 
+  test('a playlist is given another name on its page', async ({ screen }) => {
+    await screen.getByRole('switch', /^On Repeat,/).tap();
+    await screen.getByRole('button', 'Rename').tap();
+    await screen.getByRole('textbox', 'Name of the playlist').fill('Rainy days');
+    await screen.getByRole('button', 'Save').tap();
+    await expect(screen.getByRole('heading', 'Rainy days').first()).toBeVisible();
+    await expect(screen.getByRole('switch', /^Rainy days,/)).toBeVisible();
+    await expect(screen.getByRole('switch', /^On Repeat,/)).toBeHidden();
+  });
+
   test('a song of a playlist plays', async ({ screen }) => {
     await screen.getByRole('switch', /^On Repeat,/).tap();
     await screen.getByRole('row', 'After the Rain').tap();

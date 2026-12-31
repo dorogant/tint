@@ -6,10 +6,10 @@ resolver = "3"
 [workspace.dependencies]
 # Rune leaves the system's own windows for picking a file out unless asked, and then refuses every pick.
 rune = { git = "https://github.com/anomalyco/rune", rev = "ab5a2f676af782a31cf1d5cdfdda019628855315", features = ["native-file-dialog"] }
-tint-player = { git = "https://github.com/dorogant/tint", rev = "7f205c4d94ba1086207f14b68751f4f910c325a1" }
-tint-web = { git = "https://github.com/dorogant/tint", rev = "7f205c4d94ba1086207f14b68751f4f910c325a1" }
-tint-artwork = { git = "https://github.com/dorogant/tint", rev = "7f205c4d94ba1086207f14b68751f4f910c325a1" }
-tint-history = { git = "https://github.com/dorogant/tint", rev = "7f205c4d94ba1086207f14b68751f4f910c325a1" }
+tint-player = { git = "https://github.com/dorogant/tint", rev = "9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5" }
+tint-web = { git = "https://github.com/dorogant/tint", rev = "9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5" }
+tint-artwork = { git = "https://github.com/dorogant/tint", rev = "9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5" }
+tint-history = { git = "https://github.com/dorogant/tint", rev = "9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5" }
 
 [package]
 name = "tint-ui"

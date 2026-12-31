@@ -14,9 +14,9 @@ tint-history.workspace = true
 # What the live backgrounds hear, and on its way there: a ring between two threads, the sound brought to
 # one rate, and the tap on the player on Windows.
 tint-song = { path = "../song" }
-tint-audio = { git = "https://github.com/dorogant/tint", rev = "7f205c4d94ba1086207f14b68751f4f910c325a1" }
+tint-audio = { git = "https://github.com/dorogant/tint", rev = "9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5" }
 # Runs Spotify's own headless player, which `engine/supply.rs` downloads.
-tint-soloist = { git = "https://github.com/dorogant/tint", rev = "7f205c4d94ba1086207f14b68751f4f910c325a1" }
+tint-soloist = { git = "https://github.com/dorogant/tint", rev = "9dd487ca0c0f5a2011165ba20d4879a4aafa6fe5" }
 # Update signatures are written in it.
 base64 = "0.23"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }

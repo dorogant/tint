@@ -9,14 +9,14 @@
 use super::gleam;
 use super::order::{Look, Sort};
 use super::song::{At, Carried, credits, dots, keep, slip, way};
-use super::{Action, Landing, alike, asking, face, failed, flight, flying, ghost, home, known, leads, picture, releases, remark, remark_on, song, title, waiting};
+use super::{Action, Landing, alike, asking, face, failed, flight, flying, ghost, home, known, leads, picture, releases, rename, remark, remark_on, song, title, waiting};
 use crate::app::{Intent, State, Tint};
 use crate::backdrop::band::RIB;
 use crate::backdrop::tiles::Cast;
 use crate::components::{coin, cover, swapped, waits};
 use crate::form;
 use crate::fx;
-use crate::icons::{ADD, ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PIN, PLAY, SAVED, SHUFFLE, SORT};
+use crate::icons::{ADD, ALERT, CLOCK, DOWN, LOCK, MUSIC, PAUSE, PENCIL, PIN, PLAY, SAVED, SHUFFLE, SORT};
 use crate::model::{ArtId, Collection, CollectionKind, Entry, Library, Loadable, Play};
 use crate::motion::{BOUNCE, KICK, answers, replaces};
 use crate::navigation::Route;
@@ -298,6 +298,7 @@ fn heading(app: &Tint, uri: &str, data: &Loadable<Collection>, width: f32, art: 
     );
     let room = width - art - s.px(24.0);
     let title = match title(app, uri) {
+        Some(_) if rename::is_open(app, uri) => rename::field(app, room).mt(s.px(12.0)),
         Some(title) => s.headline(title, room, 0.87).mt(s.px(9.0)),
         None => ghost(s.px(280.0), s.px(34.0), s.px(10.0)).mt(s.px(15.0)),
     };
@@ -426,6 +427,13 @@ fn buttons(app: &Tint, uri: &str, kind: CollectionKind, loaded: Option<&Collecti
             app.answer(tx, "collection-pin");
             app.send(tx, Intent::Library(Action::Pin { playlist: playlist.clone(), pinned: !pinned }));
         }));
+    }
+    if let Some(page) = loaded.filter(|page| page.owned && kind == CollectionKind::Playlist) {
+        let name = t("Rename");
+        let (playlist, title) = (uri.to_owned(), page.title.clone());
+        let glyph = icon(&PENCIL, s.px(18.0)).color(WHITE.alpha(0.78));
+        let rename = round().key("collection-rename").role("button").label(name).help(name).focusable(true).child(glyph);
+        buttons = buttons.child(rename.press_scale(0.93).on_press(move |app: &mut Tint, tx: &mut Tx| rename::open(app, tx, &playlist, &title)));
     }
     buttons
 }

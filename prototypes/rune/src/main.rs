@@ -304,6 +304,10 @@ const SCENES: &[app::Scene] = &[
         app.library.pinned = vec!["spotify:playlist:3".into(), "spotify:playlist:6".into()];
         app.nav.select(Route::Playlist("3".into()));
     }),
+    ("playlist-rename", |app| {
+        app.nav.select(Route::Playlist("3".into()));
+        app.pose_rename("spotify:playlist:3", "On Repeat");
+    }),
     // A long one of which a part has loaded.
     ("playlist-long", |app| waiting(app, Loadable::Ready(Collection { total: Some(1204), more: true, loading: true, ..fixture::playlist(1) }))),
     ("said", |app| {

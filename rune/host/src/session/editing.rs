@@ -91,6 +91,8 @@ pub(super) enum Change {
     Album { uri: String, saved: bool },
     Artist { uri: String, followed: bool },
     Create { name: String, song: Option<String> },
+    /// The playlist's ID, and what it is called from now on.
+    Rename { id: String, name: String },
     Songs(Songs),
 }
 
@@ -123,6 +125,7 @@ pub(super) enum Made {
     Artist { uri: String, followed: bool, result: Result<(), ApiError> },
     /// The playlist for a song, and why the song isn't in it, if it isn't.
     Playlist(Option<String>, Result<(PlaylistRef, Option<ApiError>), ApiError>),
+    Renamed { id: String, name: String, result: Result<(), ApiError> },
     Songs {
         songs: Songs,
         /// The version the change made.
@@ -181,6 +184,7 @@ impl Edit {
                 });
                 Made::Playlist(song, made)
             }
+            Change::Rename { id, name } => Made::Renamed { result: client.rename_playlist(&id, &name), id, name },
             Change::Songs(songs) => songs.send(client, remote, left),
         };
         Loaded::Made(Box::new(made), self.said, self.together)
@@ -250,6 +254,15 @@ impl Songs {
     }
 }
 
+/// A playlist that was given another name.
+struct Named {
+    name: String,
+    /// What Spotify calls it, as far as it has answered.
+    there: String,
+    /// How many of its names are on their way.
+    pending: usize,
+}
+
 /// The changes on their way, and what is read to know where songs are kept.
 pub(super) struct Edits {
     /// None once the program is on its way out.
@@ -272,6 +285,8 @@ pub(super) struct Edits {
     /// Playlists whose songs are being read, and those whose songs couldn't be.
     reading: HashSet<String>,
     unreadable: HashSet<String>,
+    /// By the playlist's ID, those whose name is on its way, or was while the library was being read.
+    named: HashMap<String, Named>,
 }
 
 impl Edits {
@@ -300,6 +315,7 @@ impl Edits {
             taken: HashMap::new(),
             reading: HashSet::new(),
             unreadable: HashSet::new(),
+            named: HashMap::new(),
         }
     }
 
@@ -375,6 +391,7 @@ impl Session {
             }
             Action::Locate { song } => self.locate(state, song),
             Action::Create { name, song } => self.create(state, &name, song),
+            Action::Rename { playlist, name } => self.rename(state, &playlist, name),
             Action::Keep { song, places } => self.keep_in(state, &song, places),
             Action::More { list, all } => self.load_more(state, &list, all),
             Action::Releases { artist, of, upto } => self.read_releases(state, &artist, of, upto),
@@ -446,6 +463,42 @@ impl Session {
         }
         let name = new_playlist_name(name, self.library.playlists().iter().map(|playlist| playlist.name.as_str()));
         self.edits.send(Change::Create { name, song }, None, Together::default());
+    }
+
+    /// Only its owner may, whoever else puts songs in it.
+    fn rename(&mut self, state: &mut State, list: &str, name: String) {
+        let me = self.library.profile().map(|me| me.id.as_str());
+        let playlist = uri::id(list, Kind::Playlist).and_then(|id| self.library.playlist(id));
+        let Some(playlist) = playlist.filter(|playlist| me == Some(&playlist.owner.id) && playlist.name != name) else { return };
+        if !self.client.has_editing_permission() {
+            return state.say(NO_PERMISSION, true);
+        }
+        let (id, there) = (playlist.id.clone(), playlist.name.clone());
+        let named = self.edits.named.entry(id.clone()).or_insert(Named { name: String::new(), there, pending: 0 });
+        named.name.clone_from(&name);
+        named.pending += 1;
+        self.call(state, &id, &name);
+        self.edits.send(Change::Rename { id, name }, None, Together::default());
+    }
+
+    /// Shows a playlist's name wherever it stands.
+    fn call(&mut self, state: &mut State, id: &str, name: &str) {
+        let changes = self.library.rename_playlist(id, name);
+        self.publish(state, changes);
+        self.renamed(state);
+        self.place(state);
+    }
+
+    /// The library was read, and may have names from before the ones that were given here.
+    pub(super) fn call_again(&mut self) {
+        for (id, named) in &self.edits.named {
+            self.library.rename_playlist(id, &named.name);
+        }
+    }
+
+    /// All of it was: the next that is read is from after them.
+    pub(super) fn forget_names(&mut self) {
+        self.edits.named.retain(|_, named| named.pending > 0);
     }
 
     /// Changes a playlist: here at once, at Spotify in its turn.
@@ -552,6 +605,7 @@ impl Session {
             Made::Album { uri, saved, result } => self.album_saved(state, &uri, saved, result, said),
             Made::Artist { uri, followed, result } => self.artist_followed(state, &uri, followed, result, said),
             Made::Playlist(song, made) => self.created(state, song.as_deref(), made),
+            Made::Renamed { id, name, result } => self.name_answered(state, &id, name, result),
             Made::Songs { songs, version, part, elsewhere, doubted } => self.edited(state, songs, (version, part), (elsewhere, doubted), said, together),
         }
     }
@@ -730,6 +784,29 @@ impl Session {
         if let Some(error) = refused {
             self.heard(&error);
             state.say(refusal(&error), true);
+        }
+    }
+
+    fn name_answered(&mut self, state: &mut State, id: &str, name: String, result: Result<(), ApiError>) {
+        let Some(named) = self.edits.named.get_mut(id) else { return };
+        named.pending -= 1;
+        let last = named.pending == 0;
+        let Err(error) = result else {
+            named.there = name;
+            if last && self.parts == 0 {
+                self.edits.named.remove(id);
+            }
+            return;
+        };
+        // One that was typed since stays, until that is answered.
+        if last && let Some(named) = self.edits.named.remove(id) {
+            self.call(state, id, &named.there);
+        }
+        self.heard(&error);
+        state.say(refusal(&error), true);
+        // It may be called that all the same, or be gone.
+        if is_open(&error) || error.status() == Some(404) {
+            self.reload(state);
         }
     }
 

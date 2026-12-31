@@ -9,6 +9,7 @@
 mod alike;
 pub mod collection;
 pub(crate) mod cover_edit;
+mod rename;
 pub(crate) mod gleam;
 pub mod home;
 pub mod order;
@@ -58,6 +59,8 @@ pub enum Action {
     ChooseCover { playlist: String, file: CoverFile },
     SaveCover,
     CancelCover,
+    /// Give a playlist of the listener's own another name.
+    Rename { playlist: String, name: String },
     /// Keep an album among the saved ones, or take it out.
     Save { album: String, saved: bool },
     /// Follow an artist, or no longer.
@@ -118,6 +121,9 @@ pub struct LibraryState {
     sheet: Option<sheet::Sheet>,
     sheet_find: TextEdit,
     over_cover: bool,
+    /// The playlist that is being given another name on its page, and what is typed.
+    naming: Option<String>,
+    name: TextEdit,
     /// Where the song that is being carried would land.
     landing: Option<Landing>,
     /// How far down the window it is held, over a list it can be put in.
@@ -610,6 +616,9 @@ pub fn library(app: &Tint, width: f32, height: f32, under: f32) -> El {
                 && let Some((_, down)) = app.browse.left.iter().find(|(page, _)| *page == this)
             {
                 tx.scroll_to_instant(this.clone(), 0.0, *down);
+            }
+            if app.browse.page.as_ref().is_some_and(|page| *page != this) {
+                app.browse.naming = None;
             }
             app.browse.page = Some(this.clone());
             tx.live_only();

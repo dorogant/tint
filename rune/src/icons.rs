@@ -43,6 +43,7 @@ glyph!(VOLUME, "M3 9h4l5-4v14l-5-4H3ZM16 8q3 4 0 8m3-11q6 7 0 14");
 glyph!(MUTED, "M3 9h4l5-4v14l-5-4H3ZM16 9l5 6m0-6-5 6");
 glyph!(UP, "M5 15l7-7 7 7");
 glyph!(CLOCK, "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l-4 2");
+glyph!(PENCIL, "M4 20l1-5L16 4l4 4L9 19l-5 1ZM13 7l4 4");
 glyph!(PIN, "M6 3h12l-3 3v5l4 4H5l4-4V6l-3-3ZM12 15v7");
 glyph!(BACK, "M15 5l-7 7 7 7");
 glyph!(FORWARD, "M9 5l7 7-7 7");

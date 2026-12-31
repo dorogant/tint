@@ -682,6 +682,13 @@ impl Client {
         serde_json::from_slice(&bytes).map_err(|error| ApiError::Decode(error.to_string()))
     }
 
+    /// Gives a playlist of the account's own another name. `PUT playlists/{id}` with `{ name }`: what isn't
+    /// named stays as it is.
+    pub fn rename_playlist(&self, id: &str, name: &str) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "name": name }).to_string();
+        self.send(Method::Put, &self.url(&["playlists", id], &[]), Body::Json(body.as_bytes())).map(drop)
+    }
+
     pub fn upload_playlist_cover(&self, id: &str, jpeg: &[u8]) -> Result<(), ApiError> {
         let body = STANDARD.encode(jpeg);
         self.send(Method::Put, &self.url(&["playlists", id, "images"], &[]), Body::Jpeg(body.as_bytes())).map(drop)

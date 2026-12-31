@@ -213,6 +213,16 @@ fn a_playlist_cover_is_sent_as_plain_base64_even_after_a_token_refresh() {
 }
 
 #[test]
+fn a_new_name_is_all_that_is_sent_of_a_playlist() {
+    let (server, _) = spotify(|_| Reply::status(200, ""));
+    let (client, _, _) = common::client(&server);
+    client.rename_playlist("PLAYLIST", "Дощ \"і\" ніч").unwrap();
+    let sent = server.to("/v1/playlists/PLAYLIST");
+    assert_eq!((sent.len(), sent[0].line()), (1, "PUT /v1/playlists/PLAYLIST".to_owned()));
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&sent[0].body).unwrap(), serde_json::json!({ "name": "Дощ \"і\" ніч" }));
+}
+
+#[test]
 fn a_401_to_a_fresh_token_means_the_sign_in_is_over() {
     let (server, desk) = spotify(|_| Reply::error(401, "Invalid access token"));
     let (client, tokens, _) = common::client(&server);

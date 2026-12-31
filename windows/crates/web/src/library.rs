@@ -641,6 +641,13 @@ impl Library {
         LibraryChanges::PLAYLISTS
     }
 
+    /// A playlist has another name. Returns `PLAYLISTS`, or `NONE` where it isn't here or is called that already.
+    pub fn rename_playlist(&mut self, id: &str, name: &str) -> LibraryChanges {
+        let Some(playlist) = self.playlists.iter_mut().find(|playlist| playlist.id == id && playlist.name != name) else { return LibraryChanges::NONE };
+        name.clone_into(&mut playlist.name);
+        LibraryChanges::PLAYLISTS
+    }
+
     /// A playlist made in Tint joins the library at the top. Spotify's answer to the making names its
     /// owner by ID alone.
     pub fn add_playlist(&mut self, mut playlist: PlaylistRef, at: i64) -> LibraryChanges {

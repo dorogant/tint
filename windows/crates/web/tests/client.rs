@@ -195,6 +195,24 @@ fn calls_refused_together_cause_exactly_one_refresh() {
 }
 
 #[test]
+fn a_playlist_cover_is_sent_as_plain_base64_even_after_a_token_refresh() {
+    let (server, _) = spotify(|request| match request.bearer() {
+        Some("access-1") => Reply::error(401, "The access token expired"),
+        Some("access-2") => Reply::status(202, ""),
+        _ => Reply::error(403, "Forbidden"),
+    });
+    let (client, _, _) = common::client(&server);
+    client.upload_playlist_cover("PLAYLIST", &[0xff, 0xd8, 0xff, 0xd9]).unwrap();
+    let uploads = server.to("/v1/playlists/PLAYLIST/images");
+    assert_eq!(uploads.len(), 2);
+    for request in uploads {
+        assert_eq!(request.line(), "PUT /v1/playlists/PLAYLIST/images");
+        assert_eq!(request.header("content-type"), Some("image/jpeg"));
+        assert_eq!(request.body, b"/9j/2Q==");
+    }
+}
+
+#[test]
 fn a_401_to_a_fresh_token_means_the_sign_in_is_over() {
     let (server, desk) = spotify(|_| Reply::error(401, "Invalid access token"));
     let (client, tokens, _) = common::client(&server);

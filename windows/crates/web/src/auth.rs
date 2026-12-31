@@ -56,6 +56,7 @@ pub enum Access {
     /// queued recommendations after it. With following artists as well, which
     /// no sign-in from before 2026-12-26 has.
     Everything,
+    WithCovers,
 }
 
 impl Access {
@@ -72,6 +73,7 @@ impl Access {
     const EDITING: [&'static str; 2] = ["playlist-modify-public", "playlist-modify-private"];
     /// Reading whom the listener follows is in `LIBRARY`; this is for changing it.
     const FOLLOWING: [&'static str; 1] = ["user-follow-modify"];
+    const COVER_UPLOAD: &'static str = "ugc-image-upload";
 
     /// The scopes, in the order the Mac sends them.
     pub fn scopes(self) -> Vec<&'static str> {
@@ -80,17 +82,20 @@ impl Access {
             Access::Library => {}
             Access::LibraryAndPlayback => scopes.extend(Self::PLAYBACK),
             Access::LibraryAndEditing => scopes.extend(Self::EDITING),
-            Access::Everything => {
+            Access::Everything | Access::WithCovers => {
                 scopes.extend(Self::PLAYBACK);
                 scopes.extend(Self::EDITING);
                 scopes.extend(Self::FOLLOWING);
+                if self == Access::WithCovers {
+                    scopes.push(Self::COVER_UPLOAD);
+                }
             }
         }
         scopes
     }
 
-    /// These scopes, and those of the extras (`PLAYBACK`, `EDITING`, `FOLLOWING`) that
-    /// `granted` already has. A new consent replaces the old grant, so asking
+    /// These scopes, and the extras `granted` already has.
+    /// A new consent replaces the old grant, so asking
     /// for editing must not drop the queue and the devices, nor the reverse.
     pub(crate) fn scopes_keeping(self, granted: Option<&str>) -> Vec<&'static str> {
         let mut scopes = self.scopes();
@@ -102,6 +107,9 @@ impl Access {
         }
         if grants_following(granted) {
             scopes.extend(Self::FOLLOWING.iter().filter(|scope| !scopes.contains(scope)).collect::<Vec<_>>());
+        }
+        if grants_upload(granted) && !scopes.contains(&Self::COVER_UPLOAD) {
+            scopes.push(Self::COVER_UPLOAD);
         }
         scopes
     }
@@ -118,6 +126,10 @@ pub(crate) fn grants_playback(scope: Option<&str>) -> bool {
 pub(crate) fn grants_editing(scope: Option<&str>) -> bool {
     let has = |wanted: &str| scope.unwrap_or("").split(' ').any(|granted| granted == wanted);
     has("playlist-modify-public") && has("playlist-modify-private")
+}
+
+pub(crate) fn grants_upload(scope: Option<&str>) -> bool {
+    scope.unwrap_or("").split(' ').any(|granted| granted == Access::COVER_UPLOAD)
 }
 
 /// Whether a granted scope string lets Tint follow artists and stop following them.
@@ -335,6 +347,18 @@ mod tests {
         let everything = Access::Everything.scopes().join(" ");
         assert!(grants_playback(Some(&everything)) && grants_editing(Some(&everything)));
         assert_eq!(Access::Everything.scopes_keeping(Some(&everything)).len(), 13);
+    }
+
+    #[test]
+    fn cover_upload_is_asked_for_separately_and_kept_afterwards() {
+        let mut expected = Access::Everything.scopes();
+        assert!(!expected.contains(&"ugc-image-upload"));
+        expected.push("ugc-image-upload");
+        assert_eq!(Access::WithCovers.scopes(), expected);
+        let granted = expected.join(" ");
+        for access in [Access::Library, Access::Everything, Access::WithCovers] {
+            assert_eq!(access.scopes_keeping(Some(&granted)), expected);
+        }
     }
 
     #[test]

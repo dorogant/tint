@@ -11,12 +11,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 
 use crate::error::ApiError;
-use crate::http::{Method, describe, lock};
+use crate::http::{Body, Method, describe, lock};
 use crate::models::{Album, AlbumRef, Artist, FollowedArtists, Paging, PlayHistory, PlaylistItem, PlaylistRef, SavedAlbum, SavedTrack, SearchResults, Track, UserProfile};
 use crate::playback::{ConnectDevice, PlaybackQueue, PlaybackStart};
 use crate::tokens::Tokens;
@@ -269,7 +271,7 @@ impl Client {
         if *recalls {
             return Err(ApiError::Network("nothing kept".into()));
         }
-        let bytes = self.send_while(wanted, Method::Get, url, None)?;
+        let bytes = self.send_while(wanted, Method::Get, url, Body::Empty)?;
         let answer = serde_json::from_slice(&bytes).map_err(|error| ApiError::Decode(error.to_string()))?;
         if let Some(shelf) = shelf {
             shelf.keep(url.as_str(), bytes);
@@ -282,12 +284,12 @@ impl Client {
     ///   sign-in is over;
     /// - a 429 is waited out twice when Spotify asks for 15 s or less (2 s when
     ///   it doesn't say), and reported at once when it asks for more.
-    fn send(&self, method: Method, url: &Url, body: Option<&[u8]>) -> Result<Vec<u8>, ApiError> {
+    fn send(&self, method: Method, url: &Url, body: Body<'_>) -> Result<Vec<u8>, ApiError> {
         self.send_while(None, method, url, body)
     }
 
     /// `send` for what may be dropped meanwhile, as `wanted` says: Spotify isn't asked for it any more then.
-    fn send_while(&self, wanted: Option<&dyn Fn() -> bool>, method: Method, url: &Url, body: Option<&[u8]>) -> Result<Vec<u8>, ApiError> {
+    fn send_while(&self, wanted: Option<&dyn Fn() -> bool>, method: Method, url: &Url, body: Body<'_>) -> Result<Vec<u8>, ApiError> {
         let dropped = || wanted.is_some_and(|wanted| !wanted());
         let tokens = &self.inner.tokens;
         let (mut refreshed, mut waits) = (false, 0);
@@ -598,12 +600,12 @@ impl Client {
 
     /// Likes songs (or saves albums, or follows artists). `PUT me/library?uris=…`
     pub fn save_to_library(&self, uris: &[String]) -> Result<(), ApiError> {
-        self.send(Method::Put, &self.url(&["me", "library"], &[("uris", &uris.join(","))]), None).map(drop)
+        self.send(Method::Put, &self.url(&["me", "library"], &[("uris", &uris.join(","))]), Body::Empty).map(drop)
     }
 
     /// Takes them out again. `DELETE me/library?uris=…`
     pub fn remove_from_library(&self, uris: &[String]) -> Result<(), ApiError> {
-        self.send(Method::Delete, &self.url(&["me", "library"], &[("uris", &uris.join(","))]), None).map(drop)
+        self.send(Method::Delete, &self.url(&["me", "library"], &[("uris", &uris.join(","))]), Body::Empty).map(drop)
     }
 
     // MARK: Editing playlists
@@ -676,8 +678,13 @@ impl Client {
     /// description, Spotify writes "null" under the playlist's name.
     pub fn create_playlist(&self, name: &str) -> Result<PlaylistRef, ApiError> {
         let body = serde_json::json!({ "name": name, "description": "" }).to_string();
-        let bytes = self.send(Method::Post, &self.url(&["me", "playlists"], &[]), Some(body.as_bytes()))?;
+        let bytes = self.send(Method::Post, &self.url(&["me", "playlists"], &[]), Body::Json(body.as_bytes()))?;
         serde_json::from_slice(&bytes).map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    pub fn upload_playlist_cover(&self, id: &str, jpeg: &[u8]) -> Result<(), ApiError> {
+        let body = STANDARD.encode(jpeg);
+        self.send(Method::Put, &self.url(&["playlists", id, "images"], &[]), Body::Jpeg(body.as_bytes())).map(drop)
     }
 
     /// One change to a playlist's songs; Spotify answers with the new snapshot.
@@ -687,7 +694,7 @@ impl Client {
             snapshot_id: String,
         }
         let body = body.to_string();
-        let bytes = self.send(method, &self.url(&["playlists", id, "items"], &[]), Some(body.as_bytes()))?;
+        let bytes = self.send(method, &self.url(&["playlists", id, "items"], &[]), Body::Json(body.as_bytes()))?;
         serde_json::from_slice::<Snapshot>(&bytes).map(|answer| answer.snapshot_id).map_err(|error| ApiError::Decode(error.to_string()))
     }
 
@@ -723,7 +730,7 @@ impl Client {
     /// Moves playback to a device without starting it. `PUT me/player`
     pub fn transfer(&self, device_id: &str) -> Result<(), ApiError> {
         let body = serde_json::json!({ "device_ids": [device_id], "play": false }).to_string();
-        self.send(Method::Put, &self.url(&["me", "player"], &[]), Some(body.as_bytes())).map(drop)
+        self.send(Method::Put, &self.url(&["me", "player"], &[]), Body::Json(body.as_bytes())).map(drop)
     }
 
     /// Starts a context or a list of songs on a device. `PUT me/player/play?device_id=…`
@@ -734,7 +741,8 @@ impl Client {
     /// The same for a start that a newer one may take the place of while Spotify has it wait.
     pub fn start_playback_while(&self, wanted: &dyn Fn() -> bool, playback: &PlaybackStart, device_id: &str) -> Result<(), ApiError> {
         let body = serde_json::to_vec(playback).map_err(|error| ApiError::Decode(error.to_string()))?;
-        self.send_while(Some(wanted), Method::Put, &self.url(&["me", "player", "play"], &[("device_id", device_id)]), Some(&body)).map(drop)
+        let url = self.url(&["me", "player", "play"], &[("device_id", device_id)]);
+        self.send_while(Some(wanted), Method::Put, &url, Body::Json(&body)).map(drop)
     }
 
     // MARK: Whole pages

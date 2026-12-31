@@ -301,6 +301,17 @@ fn held(server: &Server, client: &str, refresh: &str, scope: &str) -> (Tokens, A
 }
 
 #[test]
+fn covers_need_upload_and_both_playlist_permissions() {
+    let server = accounts(3600);
+    let covers = |scope| held(&server, CLIENT_ID, REFRESH_TOKEN, scope).0.has_covers();
+    assert!(covers("playlist-modify-private ugc-image-upload playlist-modify-public"));
+    assert!(!covers("playlist-modify-private playlist-modify-public ugc-image-upload-x"));
+    assert!(!covers("playlist-modify-private ugc-image-upload"));
+    assert!(!covers("ugc-image-upload playlist-modify-public"));
+    assert!(server.requests().is_empty());
+}
+
+#[test]
 fn a_wider_sign_in_takes_the_place_of_the_one_in_use() {
     let server = accounts(3600);
     let (tokens, store) = held(&server, CLIENT_ID, "old", LIBRARY_SCOPE);

@@ -30,6 +30,13 @@ pub(crate) enum Method {
     Delete,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Body<'a> {
+    Empty,
+    Json(&'a [u8]),
+    Jpeg(&'a [u8]),
+}
+
 pub(crate) struct Reply {
     pub status: u16,
     /// `Retry-After`, in seconds.
@@ -59,18 +66,24 @@ impl Http {
     }
 
     /// One authorised request, answer read to the end. Waits its turn first.
-    pub fn call(&self, method: Method, url: &str, bearer: &str, body: Option<&[u8]>) -> Result<Reply, ureq::Error> {
+    pub fn call(&self, method: Method, url: &str, bearer: &str, body: Body<'_>) -> Result<Reply, ureq::Error> {
         let _turn = self.gate.enter();
         let authorization = format!("Bearer {bearer}");
+        let send = |request: ureq::RequestBuilder<ureq::typestate::WithBody>| {
+            let request = request.header("Authorization", &authorization);
+            match body {
+                Body::Empty => request.send_empty(),
+                Body::Json(bytes) => request.content_type("application/json").send(bytes),
+                Body::Jpeg(bytes) => request.content_type("image/jpeg").send(bytes),
+            }
+        };
         let mut response = match (method, body) {
             (Method::Get, _) => self.agent.get(url).header("Authorization", &authorization).call(),
+            (Method::Delete, Body::Empty) => self.agent.delete(url).header("Authorization", &authorization).call(),
             // Spotify takes the songs to take out of a playlist as a JSON body on a DELETE.
-            (Method::Delete, Some(body)) => self.agent.delete(url).header("Authorization", &authorization).force_send_body().content_type("application/json").send(body),
-            (Method::Delete, None) => self.agent.delete(url).header("Authorization", &authorization).call(),
-            (Method::Post, Some(body)) => self.agent.post(url).header("Authorization", &authorization).content_type("application/json").send(body),
-            (Method::Post, None) => self.agent.post(url).header("Authorization", &authorization).send_empty(),
-            (Method::Put, Some(body)) => self.agent.put(url).header("Authorization", &authorization).content_type("application/json").send(body),
-            (Method::Put, None) => self.agent.put(url).header("Authorization", &authorization).send_empty(),
+            (Method::Delete, _) => send(self.agent.delete(url).force_send_body()),
+            (Method::Post, _) => send(self.agent.post(url)),
+            (Method::Put, _) => send(self.agent.put(url)),
         }?;
         let retry_after = retry_after(response.headers());
         let body = response.body_mut().with_config().limit(LARGEST_ANSWER).read_to_vec()?;

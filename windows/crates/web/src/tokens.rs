@@ -187,6 +187,12 @@ impl Tokens {
         auth::grants_editing(self.loaded().grant.as_ref().and_then(|grant| grant.scope.as_deref()))
     }
 
+    pub fn has_covers(&self) -> bool {
+        let state = self.loaded();
+        let scope = state.grant.as_ref().and_then(|grant| grant.scope.as_deref());
+        auth::grants_upload(scope) && auth::grants_editing(scope)
+    }
+
     /// Whether the sign-in lets Tint follow artists and stop following them.
     pub fn has_following(&self) -> bool {
         auth::grants_following(self.loaded().grant.as_ref().and_then(|grant| grant.scope.as_deref()))
